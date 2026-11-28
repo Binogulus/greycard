@@ -397,6 +397,13 @@ pub fn is_raw_path(path: &Path) -> bool {
         .is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Whether a path's extension is one of a frame's, as the library lists
+/// a folder: a raw ([`is_raw_path`]) or a picture
+/// ([`crate::picture::is_picture_path`]).
+pub fn is_frame_path(path: &Path) -> bool {
+    is_raw_path(path) || crate::picture::is_picture_path(path)
+}
+
 /// What a raw is to the short-named files of its stem, the other
 /// tools' `NAME.xmp` and `NAME.pp3`: whose they are when more than one
 /// raw has the stem ([`short_names`]).

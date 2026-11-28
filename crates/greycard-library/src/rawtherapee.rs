@@ -564,11 +564,6 @@ fn dialect_profile_for(file: &Path, ext: &str, stems: &mut RawStems) -> Option<P
     theirs.then_some(replaced)
 }
 
-/// Whether a path is a frame: a raw or a picture.
-fn is_frame(p: &Path) -> bool {
-    greycard_core::decode::is_raw_path(p) || greycard_core::picture::is_picture_path(p)
-}
-
 /// The frames `paths` name, each once: each folder's raws and pictures
 /// in name order (its own, not its subfolders'), and each file named
 /// that is one; then the files named that are not, passed over, so
@@ -588,7 +583,7 @@ pub fn frames_named(paths: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>), I
                 .collect();
             found.sort();
             frames.extend(found);
-        } else if is_frame(path) {
+        } else if greycard_core::decode::is_frame_path(path) {
             frames.push(path.clone());
         } else {
             passed.push(path.clone());
@@ -884,6 +879,21 @@ Enabled=true
         // RawTherapee's own naming wins when both are there.
         std::fs::write(dir.join("IMG_0001.CR3.pp3"), PROFILE).unwrap();
         assert_eq!(profile_beside(&raw), Some(dir.join("IMG_0001.CR3.pp3")));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A short-named profile and a short-named XMP beside one raw (issue
+    /// 229): the profile is found, and it leaves the XMP the raw's.
+    #[test]
+    fn a_short_profile_and_a_short_xmp_are_both_the_raws() {
+        let dir = scratch("pp3-and-xmp");
+        let raw = dir.join("IMG_0001.CR3");
+        std::fs::write(&raw, b"").unwrap();
+        std::fs::write(dir.join("IMG_0001.pp3"), PROFILE).unwrap();
+        let xmp = dir.join("IMG_0001.xmp");
+        std::fs::write(&xmp, "<x:xmpmeta/>").unwrap();
+        assert_eq!(profile_beside(&raw), Some(dir.join("IMG_0001.pp3")));
+        assert_eq!(greycard_edit_io::xmp::path_of(&raw), Some(xmp));
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

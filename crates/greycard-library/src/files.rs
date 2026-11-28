@@ -67,9 +67,7 @@ pub fn list(path: &Path, apart: bool) -> Result<crate::pairs::Paired> {
     // behind it used to pass and open a blank window that never said
     // anything.
     anyhow::ensure!(path.exists(), "there is no {}", path.display());
-    let opens = |p: &std::path::Path| {
-        greycard_core::decode::is_raw_path(p) || greycard_core::picture::is_picture_path(p)
-    };
+    let opens = greycard_core::decode::is_frame_path;
     if path.is_dir() {
         // In a directory, the files the index holds: raws and pictures,
         // not hidden ones (macOS's `._` resource forks on a share).
