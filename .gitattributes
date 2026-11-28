@@ -16,3 +16,5 @@ crates/greycard-ai/src/highlight/**/*.txt text eol=lf
 # Schema 10's golden files: the tests hold what a state writes to these
 # bytes, so they are the same bytes on every platform.
 crates/greycard-edit/fixtures/* text eol=lf
+# Sidecars greycard 0.12.0 wrote, and how: the bytes that build wrote.
+crates/greycard-edit/fixtures/v0.12.0/* text eol=lf

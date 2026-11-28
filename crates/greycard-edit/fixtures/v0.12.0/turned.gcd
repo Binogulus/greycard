@@ -1,0 +1,1286 @@
+{
+  "current": {
+    "version": 9,
+    "light": {
+      "enabled": true,
+      "exposure": 0.2,
+      "tone": {
+        "contrast": 1.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0
+      }
+    },
+    "white_balance": {
+      "mode": "as_shot"
+    },
+    "noise": {
+      "enabled": true,
+      "profiled": false,
+      "strength": 1.5,
+      "learned": "off",
+      "learned_strength": 1.0
+    },
+    "detail": {
+      "enabled": true,
+      "texture": 0.0,
+      "clarity": 0.0,
+      "dehaze": 0.0
+    },
+    "sharpen": {
+      "enabled": true,
+      "auto_radius": true,
+      "radius": 0.75,
+      "iterations": 20,
+      "auto_threshold": true,
+      "threshold": 0.1
+    },
+    "curves": {
+      "enabled": true,
+      "parametric": {
+        "highlights": 0.0,
+        "lights": 0.0,
+        "darks": 0.0,
+        "shadows": 0.0,
+        "splits": [0.25,0.5,0.75]
+      },
+      "rgb": [[0.0,0.0],[1.0,1.0]],
+      "red": [[0.0,0.0],[1.0,1.0]],
+      "green": [[0.0,0.0],[1.0,1.0]],
+      "blue": [[0.0,0.0],[1.0,1.0]],
+      "red_green": [[0.0,0.5],[1.0,0.5]],
+      "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+    },
+    "mixer": {
+      "enabled": true,
+      "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+      "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+      "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+    },
+    "color": {
+      "enabled": true,
+      "saturation": 0.0,
+      "vibrance": 0.0
+    },
+    "bw": {
+      "enabled": false,
+      "weights": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+      "strength": 1.0
+    },
+    "grading": {
+      "enabled": true,
+      "shadows": {
+        "hue": 0.0,
+        "saturation": 0.0
+      },
+      "midtones": {
+        "hue": 0.0,
+        "saturation": 0.0
+      },
+      "highlights": {
+        "hue": 0.0,
+        "saturation": 0.0
+      },
+      "balance": 0.0
+    },
+    "tint": {
+      "hue": 0.0,
+      "amount": 0.0
+    },
+    "look": {
+      "lut": "none",
+      "strength": 1.0
+    },
+    "lens": {
+      "enabled": true,
+      "profile": true,
+      "distortion": true,
+      "chromatic_aberration": true,
+      "vignetting": true,
+      "manual": 0.0,
+      "ca_red": 0.0,
+      "ca_blue": 0.0,
+      "auto_scale": true,
+      "scale": 1.0,
+      "defringe": false,
+      "defringe_radius": 2.0,
+      "defringe_threshold": 13.0,
+      "defringe_purple_center": 310.0,
+      "defringe_purple_width": 120.0,
+      "defringe_purple_amount": 1.0,
+      "defringe_green_center": 130.0,
+      "defringe_green_width": 120.0,
+      "defringe_green_amount": 1.0
+    },
+    "geometry": {
+      "turns": 2,
+      "flip": true,
+      "angle": 1.5,
+      "vertical": 0.0,
+      "horizontal": 0.0,
+      "crop": {
+        "x": 0.050000012,
+        "y": 0.14999998,
+        "w": 0.9,
+        "h": 0.75
+      },
+      "aspect": {
+        "kind": "ratio",
+        "w": 3.0,
+        "h": 2.0
+      },
+      "portrait": false
+    },
+    "vignette": {
+      "enabled": true,
+      "amount": 0.0,
+      "midpoint": 0.5,
+      "feather": 0.5,
+      "roundness": 0.0
+    },
+    "grain": {
+      "enabled": true,
+      "amount": 0.0,
+      "size": 0.5,
+      "kind": "cubic"
+    },
+    "demosaic": "amaze-vng4",
+    "camera": {
+      "profile": "embedded"
+    },
+    "adjustments": [
+      {
+        "id": 1,
+        "name": "Mask 1",
+        "enabled": true,
+        "mask": {
+          "components": [
+            {
+              "shape": {
+                "kind": "radial",
+                "center": [0.7,0.26666665],
+                "radius": [0.10000001,0.20000002],
+                "angle": -150.0,
+                "feather": 0.5
+              },
+              "mode": "add",
+              "invert": false,
+              "enabled": true
+            }
+          ],
+          "invert": false
+        },
+        "look": {
+          "light": {
+            "enabled": true,
+            "exposure": -0.4,
+            "tone": {
+              "contrast": 1.0,
+              "highlights": 0.0,
+              "shadows": 0.0,
+              "whites": 0.0,
+              "blacks": 0.0
+            }
+          },
+          "curves": {
+            "enabled": true,
+            "parametric": {
+              "highlights": 0.0,
+              "lights": 0.0,
+              "darks": 0.0,
+              "shadows": 0.0,
+              "splits": [0.25,0.5,0.75]
+            },
+            "rgb": [[0.0,0.0],[1.0,1.0]],
+            "red": [[0.0,0.0],[1.0,1.0]],
+            "green": [[0.0,0.0],[1.0,1.0]],
+            "blue": [[0.0,0.0],[1.0,1.0]],
+            "red_green": [[0.0,0.5],[1.0,0.5]],
+            "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+          },
+          "mixer": {
+            "enabled": true,
+            "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+          },
+          "color": {
+            "enabled": true,
+            "saturation": 0.0,
+            "vibrance": 0.0
+          },
+          "grading": {
+            "enabled": true,
+            "shadows": {
+              "hue": 0.0,
+              "saturation": 0.0
+            },
+            "midtones": {
+              "hue": 0.0,
+              "saturation": 0.0
+            },
+            "highlights": {
+              "hue": 0.0,
+              "saturation": 0.0
+            },
+            "balance": 0.0
+          },
+          "tint": {
+            "hue": 0.0,
+            "amount": 0.0
+          }
+        }
+      }
+    ],
+    "retouch": {
+      "enabled": true,
+      "patches": []
+    }
+  },
+  "id": "0a8005ecc4e8243296d99347be0e768d57f0c8c87353dee91207f1977233d5ab",
+  "history": [
+    {
+      "version": 9,
+      "light": {
+        "enabled": true,
+        "exposure": 0.0,
+        "tone": {
+          "contrast": 1.0,
+          "highlights": 0.0,
+          "shadows": 0.0,
+          "whites": 0.0,
+          "blacks": 0.0
+        }
+      },
+      "white_balance": {
+        "mode": "as_shot"
+      },
+      "noise": {
+        "enabled": true,
+        "profiled": false,
+        "strength": 1.5,
+        "learned": "off",
+        "learned_strength": 1.0
+      },
+      "detail": {
+        "enabled": true,
+        "texture": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      },
+      "sharpen": {
+        "enabled": true,
+        "auto_radius": true,
+        "radius": 0.75,
+        "iterations": 20,
+        "auto_threshold": true,
+        "threshold": 0.1
+      },
+      "curves": {
+        "enabled": true,
+        "parametric": {
+          "highlights": 0.0,
+          "lights": 0.0,
+          "darks": 0.0,
+          "shadows": 0.0,
+          "splits": [0.25,0.5,0.75]
+        },
+        "rgb": [[0.0,0.0],[1.0,1.0]],
+        "red": [[0.0,0.0],[1.0,1.0]],
+        "green": [[0.0,0.0],[1.0,1.0]],
+        "blue": [[0.0,0.0],[1.0,1.0]],
+        "red_green": [[0.0,0.5],[1.0,0.5]],
+        "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+      },
+      "mixer": {
+        "enabled": true,
+        "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+      },
+      "color": {
+        "enabled": true,
+        "saturation": 0.0,
+        "vibrance": 0.0
+      },
+      "bw": {
+        "enabled": false,
+        "weights": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "strength": 1.0
+      },
+      "grading": {
+        "enabled": true,
+        "shadows": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "midtones": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "highlights": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "balance": 0.0
+      },
+      "tint": {
+        "hue": 0.0,
+        "amount": 0.0
+      },
+      "look": {
+        "lut": "none",
+        "strength": 1.0
+      },
+      "lens": {
+        "enabled": true,
+        "profile": true,
+        "distortion": true,
+        "chromatic_aberration": true,
+        "vignetting": true,
+        "manual": 0.0,
+        "ca_red": 0.0,
+        "ca_blue": 0.0,
+        "auto_scale": true,
+        "scale": 1.0,
+        "defringe": false,
+        "defringe_radius": 2.0,
+        "defringe_threshold": 13.0,
+        "defringe_purple_center": 310.0,
+        "defringe_purple_width": 120.0,
+        "defringe_purple_amount": 1.0,
+        "defringe_green_center": 130.0,
+        "defringe_green_width": 120.0,
+        "defringe_green_amount": 1.0
+      },
+      "geometry": {
+        "turns": 0,
+        "flip": false,
+        "angle": 0.0,
+        "vertical": 0.0,
+        "horizontal": 0.0,
+        "crop": null,
+        "aspect": {
+          "kind": "free"
+        },
+        "portrait": false
+      },
+      "vignette": {
+        "enabled": true,
+        "amount": 0.0,
+        "midpoint": 0.5,
+        "feather": 0.5,
+        "roundness": 0.0
+      },
+      "grain": {
+        "enabled": true,
+        "amount": 0.0,
+        "size": 0.5,
+        "kind": "cubic"
+      },
+      "demosaic": "amaze-vng4",
+      "camera": {
+        "profile": "embedded"
+      },
+      "adjustments": [],
+      "retouch": {
+        "enabled": true,
+        "patches": []
+      },
+      "id": "0bf1ff7fba400bd60184ac58f7ab7140bad6025305132d4292b1d247b88efe1c"
+    },
+    {
+      "version": 9,
+      "light": {
+        "enabled": true,
+        "exposure": 0.0,
+        "tone": {
+          "contrast": 1.0,
+          "highlights": 0.0,
+          "shadows": 0.0,
+          "whites": 0.0,
+          "blacks": 0.0
+        }
+      },
+      "white_balance": {
+        "mode": "as_shot"
+      },
+      "noise": {
+        "enabled": true,
+        "profiled": false,
+        "strength": 1.5,
+        "learned": "off",
+        "learned_strength": 1.0
+      },
+      "detail": {
+        "enabled": true,
+        "texture": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      },
+      "sharpen": {
+        "enabled": true,
+        "auto_radius": true,
+        "radius": 0.75,
+        "iterations": 20,
+        "auto_threshold": true,
+        "threshold": 0.1
+      },
+      "curves": {
+        "enabled": true,
+        "parametric": {
+          "highlights": 0.0,
+          "lights": 0.0,
+          "darks": 0.0,
+          "shadows": 0.0,
+          "splits": [0.25,0.5,0.75]
+        },
+        "rgb": [[0.0,0.0],[1.0,1.0]],
+        "red": [[0.0,0.0],[1.0,1.0]],
+        "green": [[0.0,0.0],[1.0,1.0]],
+        "blue": [[0.0,0.0],[1.0,1.0]],
+        "red_green": [[0.0,0.5],[1.0,0.5]],
+        "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+      },
+      "mixer": {
+        "enabled": true,
+        "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+      },
+      "color": {
+        "enabled": true,
+        "saturation": 0.0,
+        "vibrance": 0.0
+      },
+      "bw": {
+        "enabled": false,
+        "weights": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "strength": 1.0
+      },
+      "grading": {
+        "enabled": true,
+        "shadows": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "midtones": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "highlights": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "balance": 0.0
+      },
+      "tint": {
+        "hue": 0.0,
+        "amount": 0.0
+      },
+      "look": {
+        "lut": "none",
+        "strength": 1.0
+      },
+      "lens": {
+        "enabled": true,
+        "profile": true,
+        "distortion": true,
+        "chromatic_aberration": true,
+        "vignetting": true,
+        "manual": 0.0,
+        "ca_red": 0.0,
+        "ca_blue": 0.0,
+        "auto_scale": true,
+        "scale": 1.0,
+        "defringe": false,
+        "defringe_radius": 2.0,
+        "defringe_threshold": 13.0,
+        "defringe_purple_center": 310.0,
+        "defringe_purple_width": 120.0,
+        "defringe_purple_amount": 1.0,
+        "defringe_green_center": 130.0,
+        "defringe_green_width": 120.0,
+        "defringe_green_amount": 1.0
+      },
+      "geometry": {
+        "turns": 0,
+        "flip": false,
+        "angle": 1.5,
+        "vertical": 0.0,
+        "horizontal": 0.0,
+        "crop": {
+          "x": 0.050000012,
+          "y": 0.14999998,
+          "w": 0.9,
+          "h": 0.75
+        },
+        "aspect": {
+          "kind": "ratio",
+          "w": 3.0,
+          "h": 2.0
+        },
+        "portrait": false
+      },
+      "vignette": {
+        "enabled": true,
+        "amount": 0.0,
+        "midpoint": 0.5,
+        "feather": 0.5,
+        "roundness": 0.0
+      },
+      "grain": {
+        "enabled": true,
+        "amount": 0.0,
+        "size": 0.5,
+        "kind": "cubic"
+      },
+      "demosaic": "amaze-vng4",
+      "camera": {
+        "profile": "embedded"
+      },
+      "adjustments": [],
+      "retouch": {
+        "enabled": true,
+        "patches": []
+      },
+      "id": "dd56ef2268fea9413fbdf3832960189104afc5a296090ab3cf822c933b222b3e"
+    },
+    {
+      "version": 9,
+      "light": {
+        "enabled": true,
+        "exposure": 0.0,
+        "tone": {
+          "contrast": 1.0,
+          "highlights": 0.0,
+          "shadows": 0.0,
+          "whites": 0.0,
+          "blacks": 0.0
+        }
+      },
+      "white_balance": {
+        "mode": "as_shot"
+      },
+      "noise": {
+        "enabled": true,
+        "profiled": false,
+        "strength": 1.5,
+        "learned": "off",
+        "learned_strength": 1.0
+      },
+      "detail": {
+        "enabled": true,
+        "texture": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      },
+      "sharpen": {
+        "enabled": true,
+        "auto_radius": true,
+        "radius": 0.75,
+        "iterations": 20,
+        "auto_threshold": true,
+        "threshold": 0.1
+      },
+      "curves": {
+        "enabled": true,
+        "parametric": {
+          "highlights": 0.0,
+          "lights": 0.0,
+          "darks": 0.0,
+          "shadows": 0.0,
+          "splits": [0.25,0.5,0.75]
+        },
+        "rgb": [[0.0,0.0],[1.0,1.0]],
+        "red": [[0.0,0.0],[1.0,1.0]],
+        "green": [[0.0,0.0],[1.0,1.0]],
+        "blue": [[0.0,0.0],[1.0,1.0]],
+        "red_green": [[0.0,0.5],[1.0,0.5]],
+        "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+      },
+      "mixer": {
+        "enabled": true,
+        "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+      },
+      "color": {
+        "enabled": true,
+        "saturation": 0.0,
+        "vibrance": 0.0
+      },
+      "bw": {
+        "enabled": false,
+        "weights": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "strength": 1.0
+      },
+      "grading": {
+        "enabled": true,
+        "shadows": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "midtones": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "highlights": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "balance": 0.0
+      },
+      "tint": {
+        "hue": 0.0,
+        "amount": 0.0
+      },
+      "look": {
+        "lut": "none",
+        "strength": 1.0
+      },
+      "lens": {
+        "enabled": true,
+        "profile": true,
+        "distortion": true,
+        "chromatic_aberration": true,
+        "vignetting": true,
+        "manual": 0.0,
+        "ca_red": 0.0,
+        "ca_blue": 0.0,
+        "auto_scale": true,
+        "scale": 1.0,
+        "defringe": false,
+        "defringe_radius": 2.0,
+        "defringe_threshold": 13.0,
+        "defringe_purple_center": 310.0,
+        "defringe_purple_width": 120.0,
+        "defringe_purple_amount": 1.0,
+        "defringe_green_center": 130.0,
+        "defringe_green_width": 120.0,
+        "defringe_green_amount": 1.0
+      },
+      "geometry": {
+        "turns": 0,
+        "flip": false,
+        "angle": 1.5,
+        "vertical": 0.0,
+        "horizontal": 0.0,
+        "crop": {
+          "x": 0.050000012,
+          "y": 0.14999998,
+          "w": 0.9,
+          "h": 0.75
+        },
+        "aspect": {
+          "kind": "ratio",
+          "w": 3.0,
+          "h": 2.0
+        },
+        "portrait": false
+      },
+      "vignette": {
+        "enabled": true,
+        "amount": 0.0,
+        "midpoint": 0.5,
+        "feather": 0.5,
+        "roundness": 0.0
+      },
+      "grain": {
+        "enabled": true,
+        "amount": 0.0,
+        "size": 0.5,
+        "kind": "cubic"
+      },
+      "demosaic": "amaze-vng4",
+      "camera": {
+        "profile": "embedded"
+      },
+      "adjustments": [
+        {
+          "id": 1,
+          "name": "Mask 1",
+          "enabled": true,
+          "mask": {
+            "components": [
+              {
+                "shape": {
+                  "kind": "radial",
+                  "center": [0.7,0.26666665],
+                  "radius": [0.10000001,0.20000002],
+                  "angle": -150.0,
+                  "feather": 0.5
+                },
+                "mode": "add",
+                "invert": false,
+                "enabled": true
+              }
+            ],
+            "invert": false
+          },
+          "look": {
+            "light": {
+              "enabled": true,
+              "exposure": -0.4,
+              "tone": {
+                "contrast": 1.0,
+                "highlights": 0.0,
+                "shadows": 0.0,
+                "whites": 0.0,
+                "blacks": 0.0
+              }
+            },
+            "curves": {
+              "enabled": true,
+              "parametric": {
+                "highlights": 0.0,
+                "lights": 0.0,
+                "darks": 0.0,
+                "shadows": 0.0,
+                "splits": [0.25,0.5,0.75]
+              },
+              "rgb": [[0.0,0.0],[1.0,1.0]],
+              "red": [[0.0,0.0],[1.0,1.0]],
+              "green": [[0.0,0.0],[1.0,1.0]],
+              "blue": [[0.0,0.0],[1.0,1.0]],
+              "red_green": [[0.0,0.5],[1.0,0.5]],
+              "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+            },
+            "mixer": {
+              "enabled": true,
+              "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+              "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+              "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+            },
+            "color": {
+              "enabled": true,
+              "saturation": 0.0,
+              "vibrance": 0.0
+            },
+            "grading": {
+              "enabled": true,
+              "shadows": {
+                "hue": 0.0,
+                "saturation": 0.0
+              },
+              "midtones": {
+                "hue": 0.0,
+                "saturation": 0.0
+              },
+              "highlights": {
+                "hue": 0.0,
+                "saturation": 0.0
+              },
+              "balance": 0.0
+            },
+            "tint": {
+              "hue": 0.0,
+              "amount": 0.0
+            }
+          }
+        }
+      ],
+      "retouch": {
+        "enabled": true,
+        "patches": []
+      },
+      "id": "44fab27cdf5211049bbdbd6f1417e6220da295da67ea940be3f98a2f4cc5b110"
+    },
+    {
+      "version": 9,
+      "light": {
+        "enabled": true,
+        "exposure": 0.0,
+        "tone": {
+          "contrast": 1.0,
+          "highlights": 0.0,
+          "shadows": 0.0,
+          "whites": 0.0,
+          "blacks": 0.0
+        }
+      },
+      "white_balance": {
+        "mode": "as_shot"
+      },
+      "noise": {
+        "enabled": true,
+        "profiled": false,
+        "strength": 1.5,
+        "learned": "off",
+        "learned_strength": 1.0
+      },
+      "detail": {
+        "enabled": true,
+        "texture": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      },
+      "sharpen": {
+        "enabled": true,
+        "auto_radius": true,
+        "radius": 0.75,
+        "iterations": 20,
+        "auto_threshold": true,
+        "threshold": 0.1
+      },
+      "curves": {
+        "enabled": true,
+        "parametric": {
+          "highlights": 0.0,
+          "lights": 0.0,
+          "darks": 0.0,
+          "shadows": 0.0,
+          "splits": [0.25,0.5,0.75]
+        },
+        "rgb": [[0.0,0.0],[1.0,1.0]],
+        "red": [[0.0,0.0],[1.0,1.0]],
+        "green": [[0.0,0.0],[1.0,1.0]],
+        "blue": [[0.0,0.0],[1.0,1.0]],
+        "red_green": [[0.0,0.5],[1.0,0.5]],
+        "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+      },
+      "mixer": {
+        "enabled": true,
+        "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+      },
+      "color": {
+        "enabled": true,
+        "saturation": 0.0,
+        "vibrance": 0.0
+      },
+      "bw": {
+        "enabled": false,
+        "weights": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "strength": 1.0
+      },
+      "grading": {
+        "enabled": true,
+        "shadows": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "midtones": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "highlights": {
+          "hue": 0.0,
+          "saturation": 0.0
+        },
+        "balance": 0.0
+      },
+      "tint": {
+        "hue": 0.0,
+        "amount": 0.0
+      },
+      "look": {
+        "lut": "none",
+        "strength": 1.0
+      },
+      "lens": {
+        "enabled": true,
+        "profile": true,
+        "distortion": true,
+        "chromatic_aberration": true,
+        "vignetting": true,
+        "manual": 0.0,
+        "ca_red": 0.0,
+        "ca_blue": 0.0,
+        "auto_scale": true,
+        "scale": 1.0,
+        "defringe": false,
+        "defringe_radius": 2.0,
+        "defringe_threshold": 13.0,
+        "defringe_purple_center": 310.0,
+        "defringe_purple_width": 120.0,
+        "defringe_purple_amount": 1.0,
+        "defringe_green_center": 130.0,
+        "defringe_green_width": 120.0,
+        "defringe_green_amount": 1.0
+      },
+      "geometry": {
+        "turns": 2,
+        "flip": true,
+        "angle": 1.5,
+        "vertical": 0.0,
+        "horizontal": 0.0,
+        "crop": {
+          "x": 0.050000012,
+          "y": 0.14999998,
+          "w": 0.9,
+          "h": 0.75
+        },
+        "aspect": {
+          "kind": "ratio",
+          "w": 3.0,
+          "h": 2.0
+        },
+        "portrait": false
+      },
+      "vignette": {
+        "enabled": true,
+        "amount": 0.0,
+        "midpoint": 0.5,
+        "feather": 0.5,
+        "roundness": 0.0
+      },
+      "grain": {
+        "enabled": true,
+        "amount": 0.0,
+        "size": 0.5,
+        "kind": "cubic"
+      },
+      "demosaic": "amaze-vng4",
+      "camera": {
+        "profile": "embedded"
+      },
+      "adjustments": [
+        {
+          "id": 1,
+          "name": "Mask 1",
+          "enabled": true,
+          "mask": {
+            "components": [
+              {
+                "shape": {
+                  "kind": "radial",
+                  "center": [0.7,0.26666665],
+                  "radius": [0.10000001,0.20000002],
+                  "angle": -150.0,
+                  "feather": 0.5
+                },
+                "mode": "add",
+                "invert": false,
+                "enabled": true
+              }
+            ],
+            "invert": false
+          },
+          "look": {
+            "light": {
+              "enabled": true,
+              "exposure": -0.4,
+              "tone": {
+                "contrast": 1.0,
+                "highlights": 0.0,
+                "shadows": 0.0,
+                "whites": 0.0,
+                "blacks": 0.0
+              }
+            },
+            "curves": {
+              "enabled": true,
+              "parametric": {
+                "highlights": 0.0,
+                "lights": 0.0,
+                "darks": 0.0,
+                "shadows": 0.0,
+                "splits": [0.25,0.5,0.75]
+              },
+              "rgb": [[0.0,0.0],[1.0,1.0]],
+              "red": [[0.0,0.0],[1.0,1.0]],
+              "green": [[0.0,0.0],[1.0,1.0]],
+              "blue": [[0.0,0.0],[1.0,1.0]],
+              "red_green": [[0.0,0.5],[1.0,0.5]],
+              "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+            },
+            "mixer": {
+              "enabled": true,
+              "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+              "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+              "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+            },
+            "color": {
+              "enabled": true,
+              "saturation": 0.0,
+              "vibrance": 0.0
+            },
+            "grading": {
+              "enabled": true,
+              "shadows": {
+                "hue": 0.0,
+                "saturation": 0.0
+              },
+              "midtones": {
+                "hue": 0.0,
+                "saturation": 0.0
+              },
+              "highlights": {
+                "hue": 0.0,
+                "saturation": 0.0
+              },
+              "balance": 0.0
+            },
+            "tint": {
+              "hue": 0.0,
+              "amount": 0.0
+            }
+          }
+        }
+      ],
+      "retouch": {
+        "enabled": true,
+        "patches": []
+      },
+      "id": "0931bbd306079cd388e3f8b9f5de771ebd0de2425841ca08e4ad6df99a76a9c6"
+    }
+  ],
+  "snapshots": [
+    {
+      "name": "Level",
+      "taken": 1760000005,
+      "edit": {
+        "version": 9,
+        "light": {
+          "enabled": true,
+          "exposure": 0.0,
+          "tone": {
+            "contrast": 1.0,
+            "highlights": 0.0,
+            "shadows": 0.0,
+            "whites": 0.0,
+            "blacks": 0.0
+          }
+        },
+        "white_balance": {
+          "mode": "as_shot"
+        },
+        "noise": {
+          "enabled": true,
+          "profiled": false,
+          "strength": 1.5,
+          "learned": "off",
+          "learned_strength": 1.0
+        },
+        "detail": {
+          "enabled": true,
+          "texture": 0.0,
+          "clarity": 0.0,
+          "dehaze": 0.0
+        },
+        "sharpen": {
+          "enabled": true,
+          "auto_radius": true,
+          "radius": 0.75,
+          "iterations": 20,
+          "auto_threshold": true,
+          "threshold": 0.1
+        },
+        "curves": {
+          "enabled": true,
+          "parametric": {
+            "highlights": 0.0,
+            "lights": 0.0,
+            "darks": 0.0,
+            "shadows": 0.0,
+            "splits": [0.25,0.5,0.75]
+          },
+          "rgb": [[0.0,0.0],[1.0,1.0]],
+          "red": [[0.0,0.0],[1.0,1.0]],
+          "green": [[0.0,0.0],[1.0,1.0]],
+          "blue": [[0.0,0.0],[1.0,1.0]],
+          "red_green": [[0.0,0.5],[1.0,0.5]],
+          "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+        },
+        "mixer": {
+          "enabled": true,
+          "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+          "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+          "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+        },
+        "color": {
+          "enabled": true,
+          "saturation": 0.0,
+          "vibrance": 0.0
+        },
+        "bw": {
+          "enabled": false,
+          "weights": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+          "strength": 1.0
+        },
+        "grading": {
+          "enabled": true,
+          "shadows": {
+            "hue": 0.0,
+            "saturation": 0.0
+          },
+          "midtones": {
+            "hue": 0.0,
+            "saturation": 0.0
+          },
+          "highlights": {
+            "hue": 0.0,
+            "saturation": 0.0
+          },
+          "balance": 0.0
+        },
+        "tint": {
+          "hue": 0.0,
+          "amount": 0.0
+        },
+        "look": {
+          "lut": "none",
+          "strength": 1.0
+        },
+        "lens": {
+          "enabled": true,
+          "profile": true,
+          "distortion": true,
+          "chromatic_aberration": true,
+          "vignetting": true,
+          "manual": 0.0,
+          "ca_red": 0.0,
+          "ca_blue": 0.0,
+          "auto_scale": true,
+          "scale": 1.0,
+          "defringe": false,
+          "defringe_radius": 2.0,
+          "defringe_threshold": 13.0,
+          "defringe_purple_center": 310.0,
+          "defringe_purple_width": 120.0,
+          "defringe_purple_amount": 1.0,
+          "defringe_green_center": 130.0,
+          "defringe_green_width": 120.0,
+          "defringe_green_amount": 1.0
+        },
+        "geometry": {
+          "turns": 0,
+          "flip": false,
+          "angle": 1.5,
+          "vertical": 0.0,
+          "horizontal": 0.0,
+          "crop": {
+            "x": 0.050000012,
+            "y": 0.14999998,
+            "w": 0.9,
+            "h": 0.75
+          },
+          "aspect": {
+            "kind": "ratio",
+            "w": 3.0,
+            "h": 2.0
+          },
+          "portrait": false
+        },
+        "vignette": {
+          "enabled": true,
+          "amount": 0.0,
+          "midpoint": 0.5,
+          "feather": 0.5,
+          "roundness": 0.0
+        },
+        "grain": {
+          "enabled": true,
+          "amount": 0.0,
+          "size": 0.5,
+          "kind": "cubic"
+        },
+        "demosaic": "amaze-vng4",
+        "camera": {
+          "profile": "embedded"
+        },
+        "adjustments": [
+          {
+            "id": 1,
+            "name": "Mask 1",
+            "enabled": true,
+            "mask": {
+              "components": [
+                {
+                  "shape": {
+                    "kind": "radial",
+                    "center": [0.7,0.26666665],
+                    "radius": [0.10000001,0.20000002],
+                    "angle": -150.0,
+                    "feather": 0.5
+                  },
+                  "mode": "add",
+                  "invert": false,
+                  "enabled": true
+                }
+              ],
+              "invert": false
+            },
+            "look": {
+              "light": {
+                "enabled": true,
+                "exposure": -0.4,
+                "tone": {
+                  "contrast": 1.0,
+                  "highlights": 0.0,
+                  "shadows": 0.0,
+                  "whites": 0.0,
+                  "blacks": 0.0
+                }
+              },
+              "curves": {
+                "enabled": true,
+                "parametric": {
+                  "highlights": 0.0,
+                  "lights": 0.0,
+                  "darks": 0.0,
+                  "shadows": 0.0,
+                  "splits": [0.25,0.5,0.75]
+                },
+                "rgb": [[0.0,0.0],[1.0,1.0]],
+                "red": [[0.0,0.0],[1.0,1.0]],
+                "green": [[0.0,0.0],[1.0,1.0]],
+                "blue": [[0.0,0.0],[1.0,1.0]],
+                "red_green": [[0.0,0.5],[1.0,0.5]],
+                "blue_yellow": [[0.0,0.5],[1.0,0.5]]
+              },
+              "mixer": {
+                "enabled": true,
+                "hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+                "saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+                "luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+              },
+              "color": {
+                "enabled": true,
+                "saturation": 0.0,
+                "vibrance": 0.0
+              },
+              "grading": {
+                "enabled": true,
+                "shadows": {
+                  "hue": 0.0,
+                  "saturation": 0.0
+                },
+                "midtones": {
+                  "hue": 0.0,
+                  "saturation": 0.0
+                },
+                "highlights": {
+                  "hue": 0.0,
+                  "saturation": 0.0
+                },
+                "balance": 0.0
+              },
+              "tint": {
+                "hue": 0.0,
+                "amount": 0.0
+              }
+            }
+          }
+        ],
+        "retouch": {
+          "enabled": true,
+          "patches": []
+        }
+      }
+    }
+  ],
+  "meta_at": {
+    "turn": "1760000030 e9dacc7e2e5ca8958c38b60c13859da5 d63bd9a8"
+  },
+  "turn": 2,
+  "saved": 3,
+  "revisions": [
+    "fcf0e385857a5d32ba1694224007b44c 1760000010 machine-a",
+    "f7cdfcd060bdb60b2b145cd2aa035a45 1760000020 machine-a",
+    "e9dacc7e2e5ca8958c38b60c13859da5 1760000030 machine-a"
+  ]
+}

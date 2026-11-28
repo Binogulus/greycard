@@ -1871,6 +1871,8 @@ mod parent_tests;
 pub(crate) mod placed_tests;
 #[cfg(test)]
 mod start_tests;
+#[cfg(test)]
+mod v012_tests;
 
 #[cfg(test)]
 mod tests {
