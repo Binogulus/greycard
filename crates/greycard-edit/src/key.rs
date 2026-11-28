@@ -145,6 +145,14 @@ pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
 /// same picture.
 pub const OUTPUT_SHARPEN: &str = "output-sharpen-1";
 
+/// How a look table is read, by version: taken into the key of an edit
+/// that names a look, so the pictures kept of such an edit are made
+/// again when it changes, and those of every other edit are kept. 2: a
+/// grey table's part outside its cube keeps its lightness and none of
+/// its color (issue 232), 2026-11-28; a color table reads as it did, to
+/// the bit.
+pub const LOOK_READ: &str = "look-read-2";
+
 /// The highlight fill's versions this build has, by the names an edit
 /// writes: `greycard_ai::highlight::VERSIONS`' names, which this crate
 /// cannot see; the engine's tests hold the two equal.
@@ -305,6 +313,35 @@ impl Edit {
         lenses: Option<&str>,
         pipelines: impl Fn(&Shape) -> Vec<String>,
     ) -> u64 {
+        self.develop_key_read(read, lenses, pipelines, Some(LOOK_READ))
+    }
+
+    /// [`Edit::develop_key_with`] as 0.13.0 made it, before
+    /// [`LOOK_READ`]: for the tests that hold a picture kept under it
+    /// stale.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn develop_key_before_look_read(&self, read: &[Read], lenses: Option<&str>) -> u64 {
+        self.develop_key_read(
+            read,
+            lenses,
+            |shape| {
+                mask_pipelines(shape)
+                    .iter()
+                    .map(|v| v.to_string())
+                    .collect()
+            },
+            None,
+        )
+    }
+
+    /// [`Edit::develop_key_by`] with the look's reading as `look_read`.
+    fn develop_key_read(
+        &self,
+        read: &[Read],
+        lenses: Option<&str>,
+        pipelines: impl Fn(&Shape) -> Vec<String>,
+        look_read: Option<&str>,
+    ) -> u64 {
         // What reaches no pixel is taken out: the version the edit was
         // written at, the process it was made under while only one
         // renders ([`PROCESS_KEYED`]; left out of the text below), and
@@ -376,6 +413,11 @@ impl Edit {
             hasher.update(b"highlight fill\0");
             hasher.update(&(HIGHLIGHT_FILL.len() as u64).to_le_bytes());
             hasher.update(HIGHLIGHT_FILL.as_bytes());
+        }
+        if let Some(look_read) = look_read.filter(|_| !self.look_lut.lut.is_none()) {
+            hasher.update(b"look read\0");
+            hasher.update(&(look_read.len() as u64).to_le_bytes());
+            hasher.update(look_read.as_bytes());
         }
         for Read { name, contents } in read {
             hasher.update(&(name.len() as u64).to_le_bytes());
@@ -613,6 +655,28 @@ mod tests {
         );
         edit.highlight_fill = None;
         assert_eq!(key(&edit, None), off, "and off again");
+    }
+
+    /// An edit that names a look carries [`LOOK_READ`], so its kept
+    /// pictures are made again; one with no look keys as before.
+    #[test]
+    fn the_look_read_is_keyed_only_where_a_look_is_named() {
+        let mut edit = Edit::default();
+        edit.light.exposure = 0.5;
+        assert_eq!(key(&edit, None), key_before_the_aspect_frame(&edit));
+        assert_eq!(
+            key(&edit, None),
+            edit.develop_key_before_look_read(&[], None)
+        );
+        edit.look_lut.lut = crate::look::LutChoice::Named("Monochrome".into());
+        assert_ne!(key(&edit, None), key_before_the_aspect_frame(&edit));
+        assert_eq!(
+            edit.develop_key_before_look_read(&[], None),
+            key_before_the_aspect_frame(&edit),
+            "the key as it was"
+        );
+        edit.look_lut.lut = crate::look::LutChoice::None;
+        assert_eq!(key(&edit, None), key_before_the_aspect_frame(&edit));
     }
 
     /// An output sharpen that acts carries [`OUTPUT_SHARPEN`]; one at no

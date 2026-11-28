@@ -121,7 +121,7 @@ pub fn render(
         own,
         own,
         edit,
-        &greycard_edit_io::Stores::user(),
+        &crate::stages::stores(),
         input.source,
         settings,
         &input.rasters,

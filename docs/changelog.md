@@ -76,6 +76,10 @@ design note behind it.
   stayed empty under its sliders until the frame was opened again.
 - Zooming in while a Clarity, Dehaze, or Detail move finishes no
   longer leaves the rest of the picture unsharpened for a moment.
+- A Monochrome camera match, or any black-and-white look, no longer
+  leaves a strongly saturated color in the picture; frames with a
+  look have their thumbnails made again once (issue 232,
+  [§766](https://github.com/jessolmstead/greycard/blob/master/docs/notes/766-a-grey-look-past-its-cube.md)).
 - A raw's `IMG.xmp` is read and written again when another program's
   sidecar shares its name (`.on1`, `.pp3`, `.dop`); such frames take
   the XMP's rating on the next pass, over one given in 0.13.0

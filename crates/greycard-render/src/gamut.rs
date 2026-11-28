@@ -633,6 +633,13 @@ pub fn look_kept(look: &greycard_core::lut::Look, c: [f32; 3]) -> [f32; 3] {
         .sample(g.map(|v| enc.encode(v)))
         .map(|v| enc.decode(v));
     let (back, base) = (apply3(from, o), apply3(from, g));
+    if look.is_grey() {
+        // A grey table (issue 232): what lies outside its cube keeps
+        // its lightness and none of its color, or a blue past sRGB
+        // would come out of a monochrome look blue.
+        let y = (0..3).map(|k| LUMA[k] * (c[k] - base[k])).sum::<f32>();
+        return [0, 1, 2].map(|k| c[k] + look.strength * (back[k] + y - c[k]));
+    }
     [0, 1, 2].map(|k| c[k] + look.strength * (back[k] - base[k]))
 }
 

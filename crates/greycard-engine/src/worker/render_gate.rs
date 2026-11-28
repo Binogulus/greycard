@@ -230,6 +230,9 @@ const CASES: &[Case] = &[
     full("vignette-display"),
     full("grain"),
     full("grain-tabular"),
+    // A color look table at 80%, its chart's saturated hues outside
+    // the table's sRGB cube: the table read at its cube.
+    full("look-table"),
     full("mask-linear"),
     full("mask-radial"),
     full("mask-white-held"),
@@ -518,6 +521,42 @@ fn frame(sensor: Sensor) -> RawFrame {
     }
 }
 
+/// The gate's look directory, written once a run under the build's
+/// target folder: the table `look-table` names, a color one of
+/// sRGB's primaries with every channel crossing into the others and a
+/// lift at black, made in code so no table is in the tree. 17 nodes an
+/// axis, each written to six places as a `.cube` holds it.
+fn looks() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = out_dir().join("looks");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        let n = 17;
+        let last = (n - 1) as f64;
+        let mut text = String::from("TITLE \"Gate Look\"\nLUT_3D_SIZE 17\n");
+        for b in 0..n {
+            for g in 0..n {
+                for r in 0..n {
+                    let [r, g, b] = [r, g, b].map(|v| v as f64 / last);
+                    let out = [
+                        0.04 + 0.86 * r + 0.08 * g * b,
+                        0.02 + 0.9 * g.powf(1.1) + 0.06 * r,
+                        0.05 + 0.8 * b + 0.1 * r * g,
+                    ];
+                    text.push_str(&format!("{:.6} {:.6} {:.6}\n", out[0], out[1], out[2]));
+                }
+            }
+        }
+        // Written beside and moved into place, so a run in another
+        // process (`render_gate_spread`'s children) never reads half.
+        let path = dir.join("Gate Look.cube");
+        let part = dir.join(format!("Gate Look.{}.part", std::process::id()));
+        std::fs::write(&part, text).unwrap_or_else(|e| panic!("{}: {e}", part.display()));
+        std::fs::rename(&part, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        dir
+    })
+}
+
 /// A case's edit, read as a sidecar's is: migrated, and its version 4
 /// step finished with the frame's shape, as `greycard_edit_io` does
 /// when it opens a sidecar beside a frame.
@@ -548,6 +587,14 @@ fn render(case: &Case, edit: &Edit, gpu: &mut Option<greycard_gpu::Context>) -> 
         metadata: Metadata::None,
         ..Settings::default()
     };
+    // The look directory the export reads: the gate's own ([`looks`]),
+    // never the user's.
+    crate::stages::TEST_STORES.with(|s| {
+        *s.borrow_mut() = Some(greycard_edit_io::Stores {
+            profiles: None,
+            looks: Some(looks().to_path_buf()),
+        })
+    });
     let input = Input::Raw(Arc::new(frame(case.sensor)));
     let deliver: Deliver = Arc::new(|_| {});
     let mut ai = Ai::new();

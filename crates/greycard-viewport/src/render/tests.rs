@@ -4055,6 +4055,96 @@ fn the_gamut_finish_on_the_gpu_is_the_cpus() {
     }
 }
 
+/// A grey look table, a monochrome style's camera match, gives no
+/// color on the GPU, as on the CPU (issue 232): over the saturated
+/// frame's hues to eight times white, under every display curve, into
+/// sRGB, P3, and Rec.2020, every pixel's channels within a level of
+/// each other, and within a level of the CPU's.
+#[test]
+fn a_grey_look_on_the_gpu_gives_no_color() {
+    let Some((device, queue)) = device("the grey look's check") else {
+        return;
+    };
+    let image = saturated_frame();
+    let (w, h) = (image.width, image.height);
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let seen: Vec<f32> = image
+        .data
+        .iter()
+        .map(|v| half::f16::from_f32(*v).to_f32())
+        .collect();
+    let mut table = lut::Lut3d::identity(17);
+    for v in table.data.iter_mut() {
+        let l = (0.3 * v[0] + 0.6 * v[1] + 0.1 * v[2]).powf(1.1);
+        *v = [half::f16::from_f32(l).to_f32(); 3];
+    }
+    let look = lut::Look::new(Arc::new(table), 1.0).expect("the table's primaries");
+    assert!(look.is_grey());
+    renderer.set_look(Some(&look));
+    use greycard_render::export::Space;
+    let (mut color, mut apart) = (0.0f32, 0.0f32);
+    for space in [Space::Srgb, Space::DisplayP3, Space::Rec2020] {
+        let to_out = space.matrix();
+        renderer.set_output(to_out);
+        for curve in greycard_edit::DisplayCurve::ALL {
+            let edit = greycard_edit::Edit {
+                display_curve: curve,
+                ..Default::default()
+            };
+            let view = View {
+                center: (w as f32 / 2.0, h as f32 / 2.0),
+                plane: (w as f32, h as f32),
+                frame_size: (w as f32, h as f32),
+                ..View::with_look(&edit)
+            };
+            let target = renderer.render(w as u32, h as u32, &view).0;
+            let shown = renderer.read_back(&target).expect("read back");
+            let global = Baked::global(&edit, Source::SCENE);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) * 3;
+                    let px = [seen[i], seen[i + 1], seen[i + 2]];
+                    let cpu = greycard_render::finish::finish_pixel_with(
+                        px,
+                        &global,
+                        &[],
+                        0.0,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(&look),
+                        &to_out,
+                    );
+                    let gpu = shown.get_pixel(x as u32, y as u32);
+                    let gpu = [0, 1, 2].map(|k| f32::from(gpu[k]) / 255.0);
+                    let spread = |c: [f32; 3]| {
+                        c.iter().fold(f32::MIN, |a, v| a.max(*v))
+                            - c.iter().fold(f32::MAX, |a, v| a.min(*v))
+                    };
+                    color = color.max(spread(gpu)).max(spread(cpu));
+                    for k in 0..3 {
+                        apart = apart.max((cpu[k] - gpu[k]).abs());
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "a grey look: {:.2} levels of color at most, GPU {:.2} levels from the CPU",
+        color * 255.0,
+        apart * 255.0
+    );
+    // A level and a half: the read back rounds a grey whose channels
+    // differ by float error to eight bits each (1.00 measured on a
+    // 5070 Ti, 0.00 on lavapipe); a colored pixel is far past it.
+    assert!(
+        color <= 1.5 / 255.0 && apart <= 1.5 / 255.0,
+        "{color} {apart}"
+    );
+}
+
 /// The whites down, the white point and its roll over display white
 /// (issue 132): on the GPU it is the CPU's, at the slider's steps and
 /// past its limit as a picture's and its masks' add, under both display
