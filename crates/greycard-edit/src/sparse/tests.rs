@@ -215,7 +215,7 @@ fn each_removable(
             for (k, x) in o {
                 path.push(Step::Key(k.clone()));
                 if let Some(dv) = d.and_then(|d| d.get(k))
-                    && !(at.is_empty() && k == "version")
+                    && !(at.is_empty() && (k == "version" || k == "process"))
                 {
                     f(path, dv);
                 }
@@ -649,7 +649,7 @@ fn a_state_written_again_is_made_again_only_when_it_changed() {
 /// converted enum, in the files the edit is made from. Each is ruled in
 /// `sparse.rs` by its path ([`Defaults::element`], [`read_at`]) or is
 /// not an object written in a state.
-const SHAPES: &str = "\
+pub(super) const SHAPES: &str = "\
 brush.rs: done: Vec<Stroke>,
 brush.rs: pub points: Vec<Pos>,
 camera.rs: #[serde(default, from = \"Read\")] pub struct Camera
@@ -697,7 +697,7 @@ retouch.rs: pub source: Option<Pos>,
 sections.rs: #[serde(try_from = \"WhiteWire\", into = \"WhiteWire\")] pub enum WhiteBalance
 sections.rs: enum WhiteBalance: struct variant Custom
 sections.rs: enum WhiteBalance: struct variant Offset
-sections.rs: offset: Option<WhiteOffset>,
+sections.rs: pub(crate) offset: Option<WhiteOffset>,
 white.rs: #[serde(from = \"Wire\", into = \"Wire\")] pub enum LocalWhite
 white.rs: enum Base: struct variant Camera
 white.rs: enum LocalWhite: struct variant Absolute
@@ -1176,10 +1176,14 @@ fn each_struct_left_empty_reads_as_its_default_there() {
                 at = at.get_mut(k).unwrap();
             }
             *at = Value::Object(Map::new());
-            if p.is_empty()
-                && let Some(version) = d.get("version")
-            {
-                v["version"] = version.clone();
+            // `version` and `process` are always written, as `strip`
+            // has them.
+            if p.is_empty() {
+                for k in ["version", "process"] {
+                    if let Some(x) = d.get(k) {
+                        v[k] = x.clone();
+                    }
+                }
             }
             match serde_json::from_value::<T>(v) {
                 Ok(t) if full_value(&t) == *d => {}

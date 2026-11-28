@@ -1,0 +1,395 @@
+adjustments = []
+adjustments[].enabled = true
+adjustments[].id = 0
+adjustments[].look = {"color":{"enabled":true,"saturation":0.0,"vibrance":0.0},"curves":{"blue":[[0.0,0.0],[1.0,1.0]],"blue_yellow":[[0.0,0.5],[1.0,0.5]],"enabled":true,"green":[[0.0,0.0],[1.0,1.0]],"parametric":{"darks":0.0,"highlights":0.0,"lights":0.0,"shadows":0.0,"splits":[0.25,0.5,0.75]},"red":[[0.0,0.0],[1.0,1.0]],"red_green":[[0.0,0.5],[1.0,0.5]],"rgb":[[0.0,0.0],[1.0,1.0]]},"detail":{"clarity":0.0,"dehaze":0.0,"enabled":true,"output_sharpen":0.0,"output_sharpen_radius":null,"output_sharpen_threshold":null,"sharpen":0.0,"structure":0.0,"texture":0.0},"grading":{"balance":0.0,"enabled":true,"highlights":{"hue":0.0,"saturation":0.0},"midtones":{"hue":0.0,"saturation":0.0},"shadows":{"hue":0.0,"saturation":0.0}},"grain":{"amount":0.0,"enabled":true},"light":{"baseline":null,"enabled":true,"exposure":0.0,"tone":{"blacks":0.0,"contrast":1.0,"highlights":0.0,"midtones":0.0,"shadows":0.0,"whites":0.0}},"mixer":{"enabled":true,"hue":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"luminance":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"saturation":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]},"tint":{"amount":0.0,"enabled":true,"hue":0.0},"white_balance":{"mired":null,"mode":"off","temperature":null,"tint":null}}
+adjustments[].look.color = {"enabled":true,"saturation":0.0,"vibrance":0.0}
+adjustments[].look.color.enabled = true
+adjustments[].look.color.saturation = 0.0
+adjustments[].look.color.vibrance = 0.0
+adjustments[].look.curves = {"blue":[[0.0,0.0],[1.0,1.0]],"blue_yellow":[[0.0,0.5],[1.0,0.5]],"enabled":true,"green":[[0.0,0.0],[1.0,1.0]],"parametric":{"darks":0.0,"highlights":0.0,"lights":0.0,"shadows":0.0,"splits":[0.25,0.5,0.75]},"red":[[0.0,0.0],[1.0,1.0]],"red_green":[[0.0,0.5],[1.0,0.5]],"rgb":[[0.0,0.0],[1.0,1.0]]}
+adjustments[].look.curves.blue = [[0.0,0.0],[1.0,1.0]]
+adjustments[].look.curves.blue_yellow = [[0.0,0.5],[1.0,0.5]]
+adjustments[].look.curves.enabled = true
+adjustments[].look.curves.green = [[0.0,0.0],[1.0,1.0]]
+adjustments[].look.curves.parametric = {"darks":0.0,"highlights":0.0,"lights":0.0,"shadows":0.0,"splits":[0.25,0.5,0.75]}
+adjustments[].look.curves.parametric.darks = 0.0
+adjustments[].look.curves.parametric.highlights = 0.0
+adjustments[].look.curves.parametric.lights = 0.0
+adjustments[].look.curves.parametric.shadows = 0.0
+adjustments[].look.curves.parametric.splits = [0.25,0.5,0.75]
+adjustments[].look.curves.red = [[0.0,0.0],[1.0,1.0]]
+adjustments[].look.curves.red_green = [[0.0,0.5],[1.0,0.5]]
+adjustments[].look.curves.rgb = [[0.0,0.0],[1.0,1.0]]
+adjustments[].look.detail = {"clarity":0.0,"dehaze":0.0,"enabled":true,"output_sharpen":0.0,"output_sharpen_radius":null,"output_sharpen_threshold":null,"sharpen":0.0,"structure":0.0,"texture":0.0}
+adjustments[].look.detail.clarity = 0.0
+adjustments[].look.detail.dehaze = 0.0
+adjustments[].look.detail.enabled = true
+adjustments[].look.detail.output_sharpen = 0.0
+adjustments[].look.detail.output_sharpen_radius = null
+adjustments[].look.detail.output_sharpen_threshold = null
+adjustments[].look.detail.sharpen = 0.0
+adjustments[].look.detail.structure = 0.0
+adjustments[].look.detail.texture = 0.0
+adjustments[].look.grading = {"balance":0.0,"enabled":true,"highlights":{"hue":0.0,"saturation":0.0},"midtones":{"hue":0.0,"saturation":0.0},"shadows":{"hue":0.0,"saturation":0.0}}
+adjustments[].look.grading.balance = 0.0
+adjustments[].look.grading.enabled = true
+adjustments[].look.grading.highlights = {"hue":0.0,"saturation":0.0}
+adjustments[].look.grading.highlights.hue = 0.0
+adjustments[].look.grading.highlights.saturation = 0.0
+adjustments[].look.grading.midtones = {"hue":0.0,"saturation":0.0}
+adjustments[].look.grading.midtones.hue = 0.0
+adjustments[].look.grading.midtones.saturation = 0.0
+adjustments[].look.grading.shadows = {"hue":0.0,"saturation":0.0}
+adjustments[].look.grading.shadows.hue = 0.0
+adjustments[].look.grading.shadows.saturation = 0.0
+adjustments[].look.grain = {"amount":0.0,"enabled":true}
+adjustments[].look.grain.amount = 0.0
+adjustments[].look.grain.enabled = true
+adjustments[].look.light = {"baseline":null,"enabled":true,"exposure":0.0,"tone":{"blacks":0.0,"contrast":1.0,"highlights":0.0,"midtones":0.0,"shadows":0.0,"whites":0.0}}
+adjustments[].look.light.baseline = null
+adjustments[].look.light.enabled = true
+adjustments[].look.light.exposure = 0.0
+adjustments[].look.light.tone = {"blacks":0.0,"contrast":1.0,"highlights":0.0,"midtones":0.0,"shadows":0.0,"whites":0.0}
+adjustments[].look.light.tone.blacks = 0.0
+adjustments[].look.light.tone.contrast = 1.0
+adjustments[].look.light.tone.highlights = 0.0
+adjustments[].look.light.tone.midtones = 0.0
+adjustments[].look.light.tone.shadows = 0.0
+adjustments[].look.light.tone.whites = 0.0
+adjustments[].look.mixer = {"enabled":true,"hue":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"luminance":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"saturation":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}
+adjustments[].look.mixer.enabled = true
+adjustments[].look.mixer.hue = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+adjustments[].look.mixer.luminance = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+adjustments[].look.mixer.saturation = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+adjustments[].look.tint = {"amount":0.0,"enabled":true,"hue":0.0}
+adjustments[].look.tint.amount = 0.0
+adjustments[].look.tint.enabled = true
+adjustments[].look.tint.hue = 0.0
+adjustments[].look.white_balance = {"mired":null,"mode":"off","temperature":null,"tint":null}
+adjustments[].look.white_balance{absolute}.mired = null
+adjustments[].look.white_balance{absolute}.mode ~ "off"
+adjustments[].look.white_balance{absolute}.temperature = 5500.0
+adjustments[].look.white_balance{absolute}.tint = 0.0
+adjustments[].look.white_balance{kept_relative}.mired = 0.0
+adjustments[].look.white_balance{kept_relative}.mode ~ "off" | moves adjustments[].look.white_balance{kept_relative}.mired = null, adjustments[].look.white_balance{kept_relative}.temperature = 5500.0
+adjustments[].look.white_balance{kept_relative}.temperature = null
+adjustments[].look.white_balance{kept_relative}.tint = 0.0
+adjustments[].look.white_balance{off}.mired = null
+adjustments[].look.white_balance{off}.mode ~ "off"
+adjustments[].look.white_balance{off}.temperature = 5500.0 or null
+adjustments[].look.white_balance{off}.tint = 0.0 or null
+adjustments[].look.white_balance{relative}.mired = 0.0
+adjustments[].look.white_balance{relative}.mode ~ "off" | moves adjustments[].look.white_balance{relative}.mired = null, adjustments[].look.white_balance{relative}.temperature = 5500.0
+adjustments[].look.white_balance{relative}.temperature = null
+adjustments[].look.white_balance{relative}.tint = 0.0
+adjustments[].mask = {"components":[],"invert":false,"refine":0.0}
+adjustments[].mask.components = []
+adjustments[].mask.components[].enabled = true
+adjustments[].mask.components[].invert = false
+adjustments[].mask.components[].mode = "add"
+adjustments[].mask.components[].shape = {"from":[0.0,0.0],"kind":"linear","to":[0.0,1.0]}
+adjustments[].mask.components[].shape{background}.kind ~ (unread)
+adjustments[].mask.components[].shape{brush}.kind ~ (unread)
+adjustments[].mask.components[].shape{brush}.strokes ~ (unread)
+adjustments[].mask.components[].shape{brush}.strokes[].feather = 0.5
+adjustments[].mask.components[].shape{brush}.strokes[].flow = 1.0
+adjustments[].mask.components[].shape{brush}.strokes[].op = "add"
+adjustments[].mask.components[].shape{brush}.strokes[].points = []
+adjustments[].mask.components[].shape{brush}.strokes[].radius = 0.05
+adjustments[].mask.components[].shape{color}.chroma ~ (unread)
+adjustments[].mask.components[].shape{color}.chroma_feather ~ (unread)
+adjustments[].mask.components[].shape{color}.hue ~ (unread)
+adjustments[].mask.components[].shape{color}.hue_feather ~ (unread)
+adjustments[].mask.components[].shape{color}.kind ~ (unread)
+adjustments[].mask.components[].shape{color}.width ~ (unread)
+adjustments[].mask.components[].shape{landscape}.group ~ (unread)
+adjustments[].mask.components[].shape{landscape}.kind ~ (unread)
+adjustments[].mask.components[].shape{linear}.from ~ (unread)
+adjustments[].mask.components[].shape{linear}.kind ~ (unread)
+adjustments[].mask.components[].shape{linear}.to ~ (unread)
+adjustments[].mask.components[].shape{luminance}.high ~ (unread)
+adjustments[].mask.components[].shape{luminance}.high_feather ~ (unread)
+adjustments[].mask.components[].shape{luminance}.kind ~ (unread)
+adjustments[].mask.components[].shape{luminance}.low ~ (unread)
+adjustments[].mask.components[].shape{luminance}.low_feather ~ (unread)
+adjustments[].mask.components[].shape{object}.boxes ~ (unread)
+adjustments[].mask.components[].shape{object}.kind ~ (unread)
+adjustments[].mask.components[].shape{object}.picks ~ (unread)
+adjustments[].mask.components[].shape{object}.picks[].pos ~ (unread)
+adjustments[].mask.components[].shape{object}.picks[].positive ~ (unread)
+adjustments[].mask.components[].shape{part}.kind ~ (unread)
+adjustments[].mask.components[].shape{part}.person = null
+adjustments[].mask.components[].shape{part}.person.at ~ (unread)
+adjustments[].mask.components[].shape{part}.person.picture = null
+adjustments[].mask.components[].shape{part}.person.signature ~ (unread)
+adjustments[].mask.components[].shape{part}.person.signature.kind ~ (unread)
+adjustments[].mask.components[].shape{part}.person.signature.values ~ (unread)
+adjustments[].mask.components[].shape{part}.phrase ~ (unread)
+adjustments[].mask.components[].shape{part}.route ~ (unread)
+adjustments[].mask.components[].shape{radial}.angle ~ (unread)
+adjustments[].mask.components[].shape{radial}.center ~ (unread)
+adjustments[].mask.components[].shape{radial}.feather ~ (unread)
+adjustments[].mask.components[].shape{radial}.kind ~ (unread)
+adjustments[].mask.components[].shape{radial}.radius ~ (unread)
+adjustments[].mask.components[].shape{sky}.kind ~ (unread)
+adjustments[].mask.components[].shape{sky}.picks = []
+adjustments[].mask.components[].shape{sky}.picks[].pos ~ (unread)
+adjustments[].mask.components[].shape{sky}.picks[].positive ~ (unread)
+adjustments[].mask.components[].shape{subject}.kind ~ (unread)
+adjustments[].mask.invert = false
+adjustments[].mask.refine = 0.0
+adjustments[].name = ""
+adjustments[].opacity = 1.0
+bw = {"enabled":false,"strength":1.0,"weights":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}
+bw.enabled = false
+bw.strength = 1.0
+bw.weights = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+camera = {"look_table":false,"profile":"embedded","tone_curve":false}
+camera.look_table = false
+camera.profile = "embedded" | moves camera.tone_curve = false
+camera.tone_curve = false
+color = {"enabled":true,"saturation":0.0,"vibrance":0.0}
+color.enabled = true
+color.saturation = 0.0
+color.vibrance = 0.0
+curves = {"blue":[[0.0,0.0],[1.0,1.0]],"blue_yellow":[[0.0,0.5],[1.0,0.5]],"enabled":true,"green":[[0.0,0.0],[1.0,1.0]],"parametric":{"darks":0.0,"highlights":0.0,"lights":0.0,"shadows":0.0,"splits":[0.25,0.5,0.75]},"red":[[0.0,0.0],[1.0,1.0]],"red_green":[[0.0,0.5],[1.0,0.5]],"rgb":[[0.0,0.0],[1.0,1.0]]}
+curves.blue = [[0.0,0.0],[1.0,1.0]]
+curves.blue_yellow = [[0.0,0.5],[1.0,0.5]]
+curves.enabled = true
+curves.green = [[0.0,0.0],[1.0,1.0]]
+curves.parametric = {"darks":0.0,"highlights":0.0,"lights":0.0,"shadows":0.0,"splits":[0.25,0.5,0.75]}
+curves.parametric.darks = 0.0
+curves.parametric.highlights = 0.0
+curves.parametric.lights = 0.0
+curves.parametric.shadows = 0.0
+curves.parametric.splits = [0.25,0.5,0.75]
+curves.red = [[0.0,0.0],[1.0,1.0]]
+curves.red_green = [[0.0,0.5],[1.0,0.5]]
+curves.rgb = [[0.0,0.0],[1.0,1.0]]
+demosaic = "amaze-vng4"
+detail = {"clarity":0.0,"dehaze":0.0,"enabled":true,"output_sharpen":0.0,"output_sharpen_radius":null,"output_sharpen_threshold":null,"sharpen":0.0,"structure":0.0,"texture":0.0}
+detail.clarity = 0.0
+detail.dehaze = 0.0
+detail.enabled = true
+detail.output_sharpen = 0.0
+detail.output_sharpen_radius = null
+detail.output_sharpen_threshold = null
+detail.sharpen = 0.0
+detail.structure = 0.0
+detail.texture = 0.0
+display_curve = "channels"
+enum Aspect::Free = variant
+enum Aspect::Original = variant
+enum Aspect::Ratio {..} = variant
+enum Demosaic::Amaze = variant
+enum Demosaic::AmazeVng4 = variant
+enum Demosaic::Bilinear = variant
+enum Demosaic::Markesteijn1 = variant
+enum Demosaic::Markesteijn3 = variant
+enum Demosaic::Rcd = variant
+enum Demosaic::RcdVng4 = variant
+enum Demosaic::Vng4 = variant
+enum DisplayCurve::Agx = variant
+enum DisplayCurve::Channels = variant
+enum LandscapeGroup::Building = variant
+enum LandscapeGroup::Foliage = variant
+enum LandscapeGroup::Mountain = variant
+enum LandscapeGroup::Other(..) = variant
+enum LandscapeGroup::Water = variant
+enum Learned::Balanced = variant
+enum Learned::Best = variant
+enum Learned::Fast = variant
+enum Learned::Off = variant
+enum LensChoice::Database(..) = variant
+enum LensChoice::FromFile = variant
+enum LensChoice::Lcp(..) = variant
+enum LocalWhite::Absolute {..} = variant
+enum LocalWhite::Kept {..} = variant
+enum LocalWhite::KeptRelative {..} = variant
+enum LocalWhite::Off = variant
+enum LocalWhite::Relative {..} = variant
+enum LutChoice::Named(..) = variant
+enum LutChoice::None = variant
+enum ProfileChoice::Embedded = variant
+enum ProfileChoice::Named(..) = variant
+enum Route::Eye = variant
+enum Route::Mouth = variant
+enum Route::Other(..) = variant
+enum Route::Whole = variant
+enum Shape::Background = variant
+enum Shape::Brush {..} = variant
+enum Shape::Color {..} = variant
+enum Shape::Landscape {..} = variant
+enum Shape::Linear {..} = variant
+enum Shape::Luminance {..} = variant
+enum Shape::Object {..} = variant
+enum Shape::Part {..} = variant
+enum Shape::Radial {..} = variant
+enum Shape::Sky {..} = variant
+enum Shape::Subject = variant
+enum Shape::Unknown = variant
+enum WhiteBalance::AsShot = variant
+enum WhiteBalance::Custom {..} = variant
+enum WhiteBalance::Offset {..} = variant
+enum WhiteMode::AsShot = variant
+enum WhiteMode::Custom = variant
+enum WhiteMode::Unknown = variant
+enum brush::Op::Add = variant
+enum brush::Op::Erase = variant
+enum brush::Op::Lift = variant
+enum brush::Op::Subtract = variant
+enum grain::Kind::Cubic = variant
+enum grain::Kind::Tabular = variant
+enum mask::Mode::Add = variant
+enum mask::Mode::Intersect = variant
+enum mask::Mode::Subtract = variant
+enum retouch::Method::Clone = variant
+enum retouch::Method::Fill = variant
+enum retouch::Method::Heal = variant
+enum vignette::Place::Display = variant
+enum vignette::Place::Scene = variant
+enum vignette::Place::Unknown = variant
+enum white::Mode::Absolute = variant
+enum white::Mode::KeptRelative = variant
+enum white::Mode::Off = variant
+enum white::Mode::Relative = variant
+enum white::Mode::Unknown = variant
+frame_pending = false
+geometry = {"angle":0.0,"aspect":{"kind":"free"},"crop":null,"flip":false,"horizontal":0.0,"portrait":false,"turns":0,"vertical":0.0}
+geometry.angle = 0.0
+geometry.aspect = {"kind":"free"}
+geometry.aspect{free}.kind ~ (unread)
+geometry.aspect{original}.kind ~ (unread)
+geometry.aspect{ratio}.h ~ (unread)
+geometry.aspect{ratio}.kind ~ (unread)
+geometry.aspect{ratio}.w ~ (unread)
+geometry.crop = null
+geometry.crop.h = (gone) | moves geometry.crop = null
+geometry.crop.w = (gone) | moves geometry.crop = null
+geometry.crop.x = (gone) | moves geometry.crop = null
+geometry.crop.y = (gone) | moves geometry.crop = null
+geometry.flip = false
+geometry.horizontal = 0.0
+geometry.portrait = false
+geometry.turns = 0
+geometry.vertical = 0.0
+grading = {"balance":0.0,"enabled":true,"highlights":{"hue":0.0,"saturation":0.0},"midtones":{"hue":0.0,"saturation":0.0},"shadows":{"hue":0.0,"saturation":0.0}}
+grading.balance = 0.0
+grading.enabled = true
+grading.highlights = {"hue":0.0,"saturation":0.0}
+grading.highlights.hue = 0.0
+grading.highlights.saturation = 0.0
+grading.midtones = {"hue":0.0,"saturation":0.0}
+grading.midtones.hue = 0.0
+grading.midtones.saturation = 0.0
+grading.shadows = {"hue":0.0,"saturation":0.0}
+grading.shadows.hue = 0.0
+grading.shadows.saturation = 0.0
+grain = {"amount":0.0,"enabled":true,"kind":"cubic","size":0.5}
+grain.amount = 0.0
+grain.enabled = true
+grain.kind = "cubic"
+grain.size = 0.5
+highlight_fill = null
+lens = {"auto_scale":true,"ca_blue":0.0,"ca_red":0.0,"chosen":"from_file","chromatic_aberration":true,"defringe":false,"defringe_green_amount":1.0,"defringe_green_center":130.0,"defringe_green_width":120.0,"defringe_purple_amount":1.0,"defringe_purple_center":310.0,"defringe_purple_width":120.0,"defringe_radius":2.0,"defringe_threshold":13.0,"distortion":true,"enabled":true,"manual":0.0,"profile":true,"scale":1.0,"vignetting":true}
+lens.auto_scale = true
+lens.ca_blue = 0.0
+lens.ca_red = 0.0
+lens.chosen = "from_file"
+lens.chosen.database ~ (unread)
+lens.chosen.lcp ~ (unread)
+lens.chromatic_aberration = true
+lens.defringe = false
+lens.defringe_green_amount = 1.0
+lens.defringe_green_center = 130.0
+lens.defringe_green_width = 120.0
+lens.defringe_purple_amount = 1.0
+lens.defringe_purple_center = 310.0
+lens.defringe_purple_width = 120.0
+lens.defringe_radius = 2.0
+lens.defringe_threshold = 13.0
+lens.distortion = true
+lens.enabled = true
+lens.manual = 0.0
+lens.profile = true
+lens.scale = 1.0
+lens.vignetting = true
+light = {"baseline":null,"enabled":true,"exposure":0.0,"tone":{"blacks":0.0,"contrast":1.0,"highlights":0.0,"midtones":0.0,"shadows":0.0,"whites":0.0}}
+light.baseline = null
+light.enabled = true
+light.exposure = 0.0
+light.tone = {"blacks":0.0,"contrast":1.0,"highlights":0.0,"midtones":0.0,"shadows":0.0,"whites":0.0}
+light.tone.blacks = 0.0
+light.tone.contrast = 1.0
+light.tone.highlights = 0.0
+light.tone.midtones = 0.0
+light.tone.shadows = 0.0
+light.tone.whites = 0.0
+look = {"lut":"none","strength":1.0}
+look.lut = "none"
+look.strength = 1.0
+mixer = {"enabled":true,"hue":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"luminance":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"saturation":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}
+mixer.enabled = true
+mixer.hue = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+mixer.luminance = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+mixer.saturation = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+noise = {"enabled":true,"learned":"off","learned_chroma_strength":1.0,"learned_strength":1.0,"profiled":false,"strength":1.5}
+noise.enabled = true
+noise.learned = "off"
+noise.learned_chroma_strength = 1.0
+noise.learned_strength = 1.0
+noise.profiled = false
+noise.strength = 1.5
+output_sharpen = {"amount":0.0,"enabled":true,"radius":1.0,"threshold":0.01}
+output_sharpen.amount = 0.0
+output_sharpen.enabled = true
+output_sharpen.radius = 1.0
+output_sharpen.threshold = 0.01
+placed_under = 0
+process = 1
+retouch = {"enabled":true,"patches":[]}
+retouch.enabled = true
+retouch.patches = []
+retouch.patches[].fast = false
+retouch.patches[].feather = 0.3
+retouch.patches[].id = 0
+retouch.patches[].method = "heal"
+retouch.patches[].more = []
+retouch.patches[].more[].points = []
+retouch.patches[].more[].radius = 0.02
+retouch.patches[].opacity = 1.0
+retouch.patches[].points = []
+retouch.patches[].radius = 0.02
+retouch.patches[].remove = false
+retouch.patches[].seed = 0
+retouch.patches[].source = null
+sharpen = {"auto_radius":true,"auto_threshold":true,"enabled":true,"iterations":20,"radius":0.75,"threshold":0.1}
+sharpen.auto_radius = true
+sharpen.auto_threshold = true
+sharpen.enabled = true
+sharpen.iterations = 20
+sharpen.radius = 0.75
+sharpen.threshold = 0.1
+tint = {"amount":0.0,"enabled":true,"hue":0.0}
+tint.amount = 0.0
+tint.enabled = true
+tint.hue = 0.0
+version = 10
+vignette = {"amount":0.0,"enabled":true,"feather":0.5,"midpoint":0.5,"place":"scene","roundness":0.0}
+vignette.amount = 0.0
+vignette.enabled = true
+vignette.feather = 0.5
+vignette.midpoint = 0.5
+vignette.place = "scene"
+vignette.roundness = 0.0
+white_balance = {"mode":"as_shot","offset":null,"temperature":null,"tint":null}
+white_balance{as_shot}.mode ~ (unread)
+white_balance{as_shot}.offset = null
+white_balance{as_shot}.offset.mired = (gone) or 0.0 | moves white_balance{as_shot}.offset = null
+white_balance{as_shot}.offset.tint = (gone) or 0.0 | moves white_balance{as_shot}.offset = null
+white_balance{as_shot}.temperature = null
+white_balance{as_shot}.tint = null
+white_balance{custom}.mode ~ (unread)
+white_balance{custom}.offset = null
+white_balance{custom}.temperature ~ (unread)
+white_balance{custom}.tint ~ (unread)

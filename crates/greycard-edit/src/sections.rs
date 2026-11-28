@@ -252,19 +252,19 @@ pub enum WhiteBalance {
 
 /// How a [`WhiteBalance`] is written.
 #[derive(Serialize, Deserialize)]
-struct WhiteWire {
-    mode: WhiteMode,
+pub(crate) struct WhiteWire {
+    pub(crate) mode: WhiteMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    temperature: Option<f64>,
+    pub(crate) temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    tint: Option<f64>,
+    pub(crate) tint: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    offset: Option<WhiteOffset>,
+    pub(crate) offset: Option<WhiteOffset>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum WhiteMode {
+pub(crate) enum WhiteMode {
     AsShot,
     Custom,
     /// A mode a later build writes: As shot here.
@@ -274,11 +274,11 @@ enum WhiteMode {
 
 /// An offset as written, each field none when left out.
 #[derive(Serialize, Deserialize)]
-struct WhiteOffset {
+pub(crate) struct WhiteOffset {
     #[serde(default)]
-    mired: f64,
+    pub(crate) mired: f64,
     #[serde(default)]
-    tint: f64,
+    pub(crate) tint: f64,
 }
 
 impl TryFrom<WhiteWire> for WhiteBalance {

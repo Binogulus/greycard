@@ -508,4 +508,6 @@ fn has_dollar(v: &Value) -> bool {
 }
 
 #[cfg(test)]
+mod census;
+#[cfg(test)]
 mod tests;

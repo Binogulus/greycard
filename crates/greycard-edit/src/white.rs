@@ -84,20 +84,20 @@ pub enum LocalWhite {
 /// How a [`LocalWhite`] is written: the mode, and the light beside it,
 /// a temperature in kelvin or an offset in mired.
 #[derive(Serialize, Deserialize)]
-struct Wire {
+pub(crate) struct Wire {
     #[serde(default)]
-    mode: Mode,
+    pub(crate) mode: Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    temperature: Option<f64>,
+    pub(crate) temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    mired: Option<f64>,
+    pub(crate) mired: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    tint: Option<f64>,
+    pub(crate) tint: Option<f64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Mode {
+pub(crate) enum Mode {
     Absolute,
     Relative,
     #[default]
