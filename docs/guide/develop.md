@@ -25,8 +25,20 @@ pan and zoom straight away.
   goes back to where you were.
 - The **Fit** button at the panel's foot fits the picture; its chevron,
   or a right-click on it, offers Fit, 25%, 33%, 50%, 100%, 200%, and
-  400%; under them, **Full screen** (**F11**). Past 100%, each pixel
-  of the picture shows as a crisp block, as an export writes it.
+  400%; under them, **Full screen** (**F11**). Past 100% the picture
+  is magnified smoothly. To see each pixel as a crisp block, as an
+  export writes it, turn on **Settings > Editing > Show actual pixels
+  at 200% and above**: the blocks show at whole zooms (200%, 300%,
+  400%, and so on), and zooms in between, such as 250%, stay smooth,
+  since blocks there would come out uneven. While it is on, the mouse
+  wheel and **+** and **−** step through those whole zooms past 200%;
+  a pinch still zooms freely.
+- While the camera's preview stands in for a raw still developing, it
+  is never enlarged past its own pixels or the fit, whichever is
+  larger. A full-size camera JPEG stays at its own 100% even at 200%,
+  and a small one no larger than the fit. The developed picture then
+  arrives at the zoom you chose, with the spot you zoomed on where you
+  zoomed.
 - **Drag** to move the picture when you are zoomed in. With a tool in
   hand that draws on the picture (a repair, or a mask's shape waiting
   for its drag), hold **Space** and drag (**Shift** too, except with a

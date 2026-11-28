@@ -403,6 +403,22 @@ fn keep_rights(s: &mut settings::Settings, author: &str, copyright: &str) {
     s.shared.copyright = copyright.to_string();
 }
 
+/// Picture pixels past 100% as blocks or smooth: kept as flipped, and
+/// the view drawn again at once.
+pub(crate) fn actual_pixels_changed(st: &State, app: &App) {
+    let on = app.get_actual_pixels();
+    keep(st, |s| s.actual_pixels = on);
+    app.window().request_redraw();
+    tracing::info!(
+        "pixels past 100%: {}",
+        if on {
+            "blocks at whole zooms"
+        } else {
+            "smooth"
+        }
+    );
+}
+
 /// A raw's new edit with the lens section on or off: kept as flipped.
 pub(crate) fn lens_on_new_changed(st: &mut State, app: &App) {
     let on = app.get_lens_on_new();
@@ -1049,6 +1065,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             crate::panel::crop::start_chosen(&mut state.borrow_mut(), &app.get_crop_start());
+        });
+    }
+    // Picture pixels past 100% as blocks or smooth: kept as flipped.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_actual_pixels_changed(move || {
+            if let Some(app) = app_weak.upgrade() {
+                actual_pixels_changed(&state.borrow(), &app);
+            }
         });
     }
     // A raw's new edit with the lens section on or off: kept as

@@ -1088,6 +1088,36 @@ pub(crate) fn standing_in(st: &State) -> Option<usize> {
     Some(file)
 }
 
+/// The most a zoom draws the camera's picture standing in for a
+/// develop at, in the develop's pixels: where one of the camera
+/// picture's own pixels covers one physical pixel, the JPEG's 1:1.
+/// Drawn as the develop's footprint (`camera_stands_for`), a camera
+/// JPEG of 1620 px stands for a frame of 6000, and the develop's 100%
+/// would show it magnified 3.7 times, its JPEG blocks and none of the
+/// edit taken for the editor's rendering. Held here, it is drawn no
+/// bigger than its own pixels, about the same point of the picture,
+/// and the zoom chosen stays the develop's to land at. None while no
+/// camera picture stands in (the edit's picture is the frame's at its
+/// own scale), in Cull, where the camera's picture is the picture.
+pub(crate) fn stand_in_most(st: &State) -> Option<f32> {
+    if st.culling.cull.is_some() {
+        return None;
+    }
+    let file = standing_in(st)?;
+    let hold = st.culling.hold.as_ref()?;
+    // One frame alone: the pointer's zoom is one tile's
+    // (`viewport::effective_zoom`), and a compare's are not held.
+    if hold.compare > 1 {
+        return None;
+    }
+    let preview = hold.cache.best(file)?;
+    if preview.edited {
+        return None;
+    }
+    let drawn = camera_stands_for(st, file).unwrap_or(preview.source);
+    Some(preview.source.0 as f32 / drawn.0.max(1) as f32)
+}
+
 /// The zoom chosen on the open frame's own picture standing in, for
 /// the develop of `generation` that replaces it to take on
 /// (`viewport::frame_on_show`): a frame the user zoomed into while it
@@ -1169,7 +1199,10 @@ fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
         None => plane,
     };
     let shown = (shown.0.round() as u32, shown.1.round() as u32);
-    if !st.launch.zoom_stands {
+    // `--snapshot-placeholder` with `--zoom` keeps the zoom on the
+    // frame it steps to, for a capture of a stand-in zoomed in.
+    let captured = st.launch.snapshot_placeholder && st.develop.zoom > 0.0;
+    if !st.launch.zoom_stands && !captured {
         st.develop.zoom = 0.0;
     }
     st.develop.image_size = (0, 0);
@@ -1475,7 +1508,10 @@ fn lay_out_current(
 /// center are in the drawn picture's pixels, so 1:1 means 1:1 whichever
 /// copy is on the GPU; the shader works in the copy's, so the zoom
 /// grows by the copy's scale and the center shrinks by it. With the
-/// drawn size turned.
+/// drawn size turned. `how` holds the canvas, the actual pixels setting, and
+/// the most a zoom draws at (a camera picture standing in,
+/// `stand_in_most`), which a fit is not held to and which is always
+/// smooth.
 fn tile_view(
     copy: (u32, u32),
     drawn: (u32, u32),
@@ -1483,7 +1519,7 @@ fn tile_view(
     room: (u32, u32),
     zoom: f32,
     center: (f32, f32),
-    canvas: [f32; 3],
+    how: TileDraw,
 ) -> (View, (f32, f32)) {
     let (tw, th) = (copy.0 as f32, copy.1 as f32);
     let (fw, fh) = (drawn.0 as f32, drawn.1 as f32);
@@ -1492,24 +1528,28 @@ fn tile_view(
     // The camera's picture comes cut to the camera's frame
     // (`thumbs::cut_to_camera`), so it is drawn whole.
     let frame = geometry.frame(tw, th, None);
+    let fit = (room.0 as f32 / full.0)
+        .min(room.1 as f32 / full.1)
+        .min(1.0);
+    // Held to the stand-in's 1:1 or the fit, whichever is larger, as
+    // `viewport::drawn_zoom` holds the pointer's.
     let zoom = if zoom > 0.0 {
-        zoom
+        how.most.map_or(zoom, |most| zoom.min(most.max(fit)))
     } else {
-        (room.0 as f32 / full.0)
-            .min(room.1 as f32 / full.1)
-            .min(1.0)
+        fit
     };
     let view = View {
         zoom: zoom / scale,
         // A drawn pixel is `scale` of the copy's, so past 1:1 the
         // blocks are the drawn picture's pixels whatever copy stands.
         pixel: scale,
+        blocks: how.blocks,
         center: (center.0 * scale, center.1 * scale),
         matrix: geometry.matrix(),
         plane: geometry.plane_size(tw, th),
         frame_origin: frame.origin,
         frame_size: frame.size,
-        canvas,
+        canvas: how.canvas,
         ..View::blank()
     };
     (view, full)
@@ -1541,6 +1581,16 @@ fn plan_tiles(
 /// A tile's view, and the size its line names (`tile_views`).
 type TileView = (View, (u32, u32));
 
+/// How a loupe tile is drawn beside its zoom (`tile_view`): the
+/// canvas round it, the actual pixels switch in Settings, and
+/// the most a zoom on it draws at.
+#[derive(Clone, Copy, Debug, Default)]
+struct TileDraw {
+    canvas: [f32; 3],
+    blocks: bool,
+    most: Option<f32>,
+}
+
 /// The views of the loupe's tiles, one a row of `rows` in `rects`, for
 /// the pictures in hand (None for a tile with none): each fitted or at
 /// the zoom, turned as its frame is, the current frame `c` drawn as its
@@ -1561,6 +1611,11 @@ fn tile_views(
     // The camera's picture is named by its own size, though it is drawn
     // as the develop's; the edit's picture by the frame's.
     let edit_stands = stands_for(st, app, c).is_some();
+    // A picture standing in for a develop, the camera's or the
+    // edit's copy, is never drawn as blocks: they would not be the
+    // frame's pixels. In Cull the camera's picture is the picture.
+    let blocks = app.get_actual_pixels() && !holding;
+    let most = stand_in_most(st).filter(|_| holding);
     let Some(cull) = st.culling.cull.as_ref().or(st.culling.hold.as_ref()) else {
         return vec![None; rows.len()];
     };
@@ -1610,7 +1665,11 @@ fn tile_views(
                 room,
                 st.develop.zoom,
                 center,
-                canvas,
+                TileDraw {
+                    canvas,
+                    blocks,
+                    most: most.filter(|_| file == c),
+                },
             );
             // The size as shown, so the line follows the frame's turn
             // as the picture does.

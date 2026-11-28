@@ -129,8 +129,9 @@ struct Params {
     range_sample: [f32; 4],
     /// In x the taps a side the shader averages over a pixel
     /// (`minify::taps`), in y the factor the texture is reduced by,
-    /// in z past 1:1 a picture pixel's side in frame pixels, the
-    /// grid the shader snaps to, and 0 at 1:1 and below (`magnify`).
+    /// in z a picture pixel's side in frame pixels, the grid the
+    /// shader snaps to, where the view draws blocks, and 0 elsewhere,
+    /// the bilinear (`magnify::blocked`).
     minify: [f32; 4],
     /// In x the midtones (`Tone::midtones`): stops of shift by the
     /// guide plane's region, as the highlights and shadows are. In y
@@ -511,7 +512,7 @@ impl Renderer {
             minify: [
                 minify::taps_at_most(v.zoom, self.most_taps) as f32,
                 k as f32,
-                if magnify::magnified(v.zoom, v.pixel) {
+                if magnify::blocked(v.zoom, v.pixel, v.blocks) {
                     v.pixel
                 } else {
                     0.0
@@ -1055,6 +1056,7 @@ impl Renderer {
                     diff!(
                         zoom,
                         pixel,
+                        blocks,
                         center,
                         light,
                         mixer,

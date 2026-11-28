@@ -4788,3 +4788,146 @@ fn a_turned_point_is_the_shaders_turn() {
         }
     }
 }
+
+/// Past 100% the view is smooth by default, at 125% and at 200%. The
+/// Settings switch, flipped by its id, takes effect at once: with it
+/// on, 200% is drawn as blocks and 125% is still smooth, a picture
+/// pixel there being no whole number of physical pixels, at UI scales
+/// of 1, 1.25, and 2; and off again, smooth. Read off the pixels the
+/// renderer draws through the view the window builds
+/// (`startup::develop_view`), at the zoom the window settles on.
+#[test]
+fn the_actual_pixels_switch_draws_blocks_at_whole_zooms_only() {
+    use crate::panel::startup::{Drawn, develop_view};
+    use crate::render::Renderer;
+    let Some((device, queue)) = greycard_viewport::testing::device("the actual pixels switch")
+    else {
+        return;
+    };
+    // A checker with a ramp across, so every picture pixel differs
+    // from the next and from its own neighbors' blend.
+    let (w, h) = (64usize, 48usize);
+    let image = greycard_core::image::WorkingImage {
+        width: w,
+        height: h,
+        data: (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                let v = if (x + y) % 2 == 0 { 0.06 } else { 0.5 };
+                [v, v * 0.8 + 0.004 * x as f32, 0.05 + 0.006 * y as f32]
+            })
+            .collect(),
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&greycard_render::halves::Halves::from_image(&image, None));
+    let (tw, th) = (60u32, 40u32);
+    let center = (w as f32 / 2.0, h as f32 / 2.0);
+    // How many pixels of a draw at `zoom` differ from the one to their
+    // right in the same picture pixel: none for blocks.
+    let mut apart = |app: &App, zoom: f32| -> usize {
+        let edit = greycard_edit::Edit::default();
+        let view = develop_view(
+            app,
+            &edit,
+            Drawn {
+                zoom,
+                center,
+                target: None,
+                source: (w as f32, h as f32),
+                frame: edit.geometry.frame(w as f32, h as f32, None),
+                white: WhiteBase::IDENTITY.matrix,
+                locals: Vec::new(),
+                kind: crate::finish::Source::SCENE,
+                tone: None,
+                lag: 0,
+            },
+        );
+        let target = renderer.render(tw, th, &view).0;
+        let shot = renderer.read_back(&target).expect("read back");
+        let pixel_of = |x: u32| ((x as f32 + 0.5 - tw as f32 / 2.0) / zoom + center.0).floor();
+        (0..th)
+            .flat_map(|y| (0..tw - 1).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                pixel_of(x) == pixel_of(x + 1) && shot.get_pixel(x, y) != shot.get_pixel(x + 1, y)
+            })
+            .count()
+    };
+    for scale in [1.0f32, 1.25, 2.0] {
+        let (app, state, _worker) = hover_frame(scale);
+        assert_eq!(app.window().scale_factor(), scale);
+        let (vw, vh) = (
+            app.get_view_width().max(1) as u32,
+            app.get_view_height().max(1) as u32,
+        );
+        let (mx, my) = view_middle(&app);
+        let mut apart_at = |level: f32| {
+            app.invoke_zoom_to(level, mx, my);
+            let zoom = effective_zoom(&state.borrow(), vw, vh);
+            assert_eq!(zoom, level, "at {scale}");
+            apart(&app, zoom)
+        };
+        assert!(!app.get_actual_pixels(), "off by default");
+        assert!(apart_at(1.25) > 50, "125% at {scale}, by default");
+        assert!(apart_at(2.0) > 50, "200% at {scale}, by default");
+        app.invoke_settings_asked();
+        app.set_settings_category("Editing".into());
+        crate::testing::click_id(&app, "SettingsSheet::actual-pixels-toggle");
+        assert!(app.get_actual_pixels(), "on at {scale}");
+        assert_eq!(apart_at(2.0), 0, "200% at {scale}, on");
+        assert_eq!(apart_at(3.0), 0, "300% at {scale}, on");
+        assert!(apart_at(1.25) > 50, "125% at {scale}, on");
+        assert!(apart_at(2.5) > 50, "250% at {scale}, on");
+        crate::testing::click_id(&app, "SettingsSheet::actual-pixels-toggle");
+        assert!(!app.get_actual_pixels(), "off again at {scale}");
+        assert!(apart_at(2.0) > 50, "200% at {scale}, off again");
+    }
+}
+
+/// With the actual pixels switch on, the wheel's clicks past 200% go
+/// whole zoom to whole zoom, in and back out, and below 200% are the
+/// ordinary steps; a pinch stays free. Off, the wheel is as it was. At
+/// UI scales of 1, 1.25, and 2.
+#[test]
+fn the_wheel_steps_through_whole_zooms_with_the_switch_on() {
+    for scale in [1.0f32, 1.25, 2.0] {
+        let (app, state, _worker) = hover_frame(scale);
+        let (mx, my) = view_middle(&app);
+        let zoom = || state.borrow().develop.zoom;
+        let wheel = |factor: f32| {
+            app.invoke_zoom(factor, mx, my);
+            zoom()
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        app.invoke_zoom_to(1.6, mx, my);
+        let ins: Vec<f32> = (0..3).map(|_| wheel(1.25)).collect();
+        assert!(
+            near(ins[0], 2.0) && near(ins[1], 2.5),
+            "off at {scale}: {ins:?}"
+        );
+
+        app.set_actual_pixels(true);
+        app.invoke_zoom_to(1.28, mx, my);
+        let ins: Vec<f32> = (0..4).map(|_| wheel(1.25)).collect();
+        let outs: Vec<f32> = (0..4).map(|_| wheel(0.8)).collect();
+        for (got, want) in ins.iter().zip([1.6f32, 2.0, 3.0, 4.0]) {
+            assert!(near(*got, want), "in at {scale}: {ins:?}");
+        }
+        for (got, want) in outs.iter().zip([3.0f32, 2.0, 1.6, 1.28]) {
+            assert!(near(*got, want), "out at {scale}: {outs:?}");
+        }
+        // From a zoom between whole ones: the next whole one that way.
+        app.invoke_zoom_to(2.44, mx, my);
+        assert!(near(wheel(1.25), 3.0), "in from 244% at {scale}");
+        app.invoke_zoom_to(2.44, mx, my);
+        assert!(near(wheel(0.8), 2.0), "out from 244% at {scale}");
+        // From 100% in: no half-step under 200% past 160%.
+        app.invoke_zoom_to(1.0, mx, my);
+        let ladder: Vec<f32> = (0..5).map(|_| wheel(1.25)).collect();
+        for (got, want) in ladder.iter().zip([1.25f32, 1.5625, 2.0, 3.0, 4.0]) {
+            assert!(near(*got, want), "100% in at {scale}: {ladder:?}");
+        }
+        // A pinch is free.
+        app.invoke_zoom_to(2.0, mx, my);
+        assert!(near(wheel(1.3), 2.6), "a pinch at {scale}");
+    }
+}

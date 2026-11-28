@@ -165,6 +165,9 @@ export component SettingsSheet inherits Rectangle {
     in-out property <int> canvas-choice;
     in property <[string]> canvas-names;
     callback canvas-changed();
+    /// Picture pixels past 100% drawn as blocks, at whole zooms only.
+    in-out property <bool> actual-pixels;
+    callback actual-pixels-changed();
     /// The monitor's profile: as the panel's MONITOR section has it.
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
@@ -897,6 +900,11 @@ export component SettingsSheet inherits Rectangle {
                                         root.canvas-changed();
                                     }
                                 }
+                            }
+                            actual-pixels-toggle := Toggle {
+                                label: @tr("Show actual pixels at 200% and above");
+                                checked <=> root.actual-pixels;
+                                toggled => { root.actual-pixels-changed(); }
                             }
                             HorizontalLayout {
                                 spacing: Theme.space-2;

@@ -270,6 +270,30 @@ pub enum Job {
     Gpu,
 }
 
+impl Job {
+    /// What the job is, in a word or two for the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Job::Open { .. } => "an open",
+            Job::Develop { .. } => "a develop",
+            Job::DevelopAside { .. } => "the Original's develop",
+            Job::Fill { .. } => "a fill",
+            Job::Settle { .. } => "the whole sharpen",
+            Job::Thumbnail { .. } | Job::CachedThumbnail { .. } => "a thumbnail",
+            Job::ExportSet { .. } | Job::ExportFrame { .. } => "an export",
+            Job::Mask { .. } => "a mask",
+            Job::People => "finding people",
+            Job::Landscape => "the landscape masks",
+            Job::MaskPicture { .. } => "the refined masks' picture",
+            Job::Keep { .. } => "a save",
+            Job::MasksFor(_) => "another frame's masks",
+            Job::PersonOn(_) => "a person on another frame",
+            Job::Fetch { .. } | Job::FetchRuntime { .. } | Job::FetchLenses => "a download",
+            Job::Gpu => "the GPU's context",
+        }
+    }
+}
+
 /// A frame to look for a person on ([`Job::PersonOn`]).
 #[derive(Debug, Clone)]
 pub struct PersonJob {
@@ -790,6 +814,9 @@ struct Queue {
     remote_checks_by_test: (usize, Option<prefetch::RemoteFs>),
     /// The newest open or develop; an older one still queued is dropped.
     develop: Option<Job>,
+    /// What the worker's thread is on, by `Job::kind`, and since when:
+    /// none while it waits for work (`Worker::doing`).
+    doing: Option<(&'static str, std::time::Instant)>,
     /// What the window shows of the open frame (`Worker::set_seen`),
     /// which a develop's first round sharpens alone.
     seen: Option<Seen>,

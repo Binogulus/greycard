@@ -12,6 +12,7 @@ pub(crate) mod cull;
 pub(crate) mod curve;
 pub(crate) mod delete;
 pub(crate) mod deliver;
+pub(crate) mod develop_wait;
 pub(crate) mod edit;
 pub(crate) mod edit_in;
 pub(crate) mod export_queue;

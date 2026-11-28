@@ -1,6 +1,7 @@
-//! The view past 1:1 on the GPU: each picture pixel a block, as the
-//! CPU reference (`magnify`) draws it, and nothing changed at 1:1 and
-//! below.
+//! The view past 1:1 on the GPU with the blocks asked for: each
+//! picture pixel a block at a whole zoom, as the CPU reference
+//! (`magnify`) draws it, the bilinear at a fraction, and nothing
+//! changed at 1:1 and below.
 
 use super::*;
 use greycard_core::image::WorkingImage;
@@ -29,6 +30,8 @@ fn checker(w: usize, h: usize) -> WorkingImage {
 fn view_of(w: usize, h: usize, zoom: f32, center: (f32, f32)) -> View {
     let mut v = View::blank();
     v.zoom = zoom;
+    // The setting on: these are the blocks' own checks.
+    v.blocks = true;
     v.center = center;
     v.plane = (w as f32, h as f32);
     v.frame_size = (w as f32, h as f32);
@@ -115,7 +118,7 @@ fn a_checker_at_400_is_the_cpus_blocks() {
         for y in 0..th {
             for x in 0..tw {
                 let at = (x as f32 + 0.5, y as f32 + 0.5);
-                let want = magnify::drawn(&picture, at, zoom, 1.0, false, to_frame, |q| q);
+                let want = magnify::drawn(&picture, at, zoom, 1.0, true, false, to_frame, |q| q);
                 let want = want.map(|v| (v * 255.0).round() as u8);
                 let got = four.get_pixel(x, y);
                 assert_eq!(&got.0[..3], &want, "pan {pan}: {x},{y}");
@@ -240,16 +243,31 @@ fn picture_blocks(shot: &image::RgbaImage, v: &View, what: &str) -> usize {
         .count()
 }
 
-/// Past 1:1 at zooms that are no whole number, panned off the grid,
-/// the blocks are still one picture pixel each, one or two target
-/// pixels wide at 150%: the plain picture, a mask shown and alone,
-/// the output sharpen (whose blur is read at one pixel of the block),
-/// and grain. The plain picture's blocks are the 1:1 draw's pixels to
-/// the byte, and the sharpened ones near the sharpened 1:1 draw's: the
-/// blur is the same one, taken over blocks rather than pixels.
+/// How many pixels of `shot` differ from the pixel to their right in
+/// the same picture pixel: none for blocks, many for the bilinear.
+fn picture_runs(shot: &image::RgbaImage, v: &View) -> usize {
+    let size = shot.dimensions();
+    (0..size.1)
+        .flat_map(|y| (0..size.0 - 1).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            picture_pixel(v, size, x, y) == picture_pixel(v, size, x + 1, y)
+                && shot.get_pixel(x, y) != shot.get_pixel(x + 1, y)
+        })
+        .count()
+}
+
+/// Past 1:1 at whole zooms panned off the grid the blocks are one
+/// picture pixel each: the plain picture, a mask shown and alone, the
+/// output sharpen (whose blur is read at one pixel of the block), and
+/// grain. The plain picture's blocks are the 1:1 draw's pixels to the
+/// byte, and the sharpened ones near the sharpened 1:1 draw's: the
+/// blur is the same one, taken over blocks rather than pixels. At a
+/// zoom that is no whole number, 125%, 150%, 250%, and 333%, the
+/// setting draws no blocks, which would come out uneven: the draw is
+/// the bilinear's, to the byte as with the setting off.
 #[test]
-fn fractional_zooms_are_blocks_too() {
-    let Some((device, queue)) = device("the draw at 150%, 250%, and 333%") else {
+fn whole_zooms_are_blocks_and_fractions_smooth() {
+    let Some((device, queue)) = device("the draw at whole zooms and fractions") else {
         return;
     };
     let mut renderer = Renderer::new(&device, &queue);
@@ -299,7 +317,33 @@ fn fractional_zooms_are_blocks_too() {
         h as u32,
         &with(&one, "the output sharpen"),
     );
-    for (zoom, pan) in [(1.5f32, 0.37f32), (2.5, 0.29), (10.0 / 3.0, 0.61)] {
+    for (zoom, pan) in [
+        (1.25f32, 0.13f32),
+        (1.5, 0.37),
+        (2.5, 0.29),
+        (10.0 / 3.0, 0.61),
+    ] {
+        let (tw, th) = (
+            ((w as f32 - 2.0) * zoom) as u32,
+            ((h as f32 - 2.0) * zoom) as u32,
+        );
+        let base = view_of(w, h, zoom, (center.0 + pan, center.1 - pan));
+        let smooth = View {
+            blocks: false,
+            ..base.clone()
+        };
+        for what in ["the picture", "a mask shown", "the output sharpen", "grain"] {
+            let on = shot(&mut renderer, tw, th, &with(&base, what));
+            let off = shot(&mut renderer, tw, th, &with(&smooth, what));
+            assert!(on == off, "{what} at {zoom}: the setting drew blocks");
+            let runs = picture_runs(&on, &base);
+            assert!(
+                runs > 0,
+                "{what} at {zoom}: no pixel apart in a picture pixel"
+            );
+        }
+    }
+    for (zoom, pan) in [(2.0f32, 0.37f32), (3.0, 0.29), (4.0, 0.61)] {
         // The view inside the picture, a picture pixel in from its
         // edges, so every pixel is picture.
         let (tw, th) = (
@@ -321,8 +365,8 @@ fn fractional_zooms_are_blocks_too() {
             assert!(steps > 20, "{what}: {steps} steps");
             let against = match what.as_str() {
                 w if w.starts_with("the picture") => Some((&plain_one, 0u8)),
-                // 8 levels at 150% on lavapipe, where the blocks are
-                // one and two pixels wide under a blur of whole ones.
+                // Bounded as when blocks were drawn at fractions too:
+                // a blur of whole picture pixels over blocks.
                 w if w.starts_with("the output sharpen") => Some((&sharp_one, 12)),
                 _ => None,
             };
@@ -454,6 +498,7 @@ fn a_half_size_copy_at_200_is_the_pictures_blocks() {
     let view = View {
         zoom: 2.0 / scale,
         pixel: scale,
+        blocks: true,
         center: (cw as f32 / 2.0, ch as f32 / 2.0),
         plane: (cw as f32, ch as f32),
         frame_size: (cw as f32, ch as f32),

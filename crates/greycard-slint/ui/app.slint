@@ -2578,6 +2578,10 @@ export component App inherits Window {
     /// viewport take a denser scrim, so they read on it as on black.
     property <bool> canvas-light: root.canvas-colors[root.canvas-choice].to-hsv().value > 0.5;
     callback canvas-changed();
+    /// Picture pixels past 100% drawn as blocks, at whole zooms only;
+    /// off, the view past 100% is smooth.
+    in-out property <bool> actual-pixels: false;
+    callback actual-pixels-changed();
     /// A develop is on its way.
     in property <bool> busy;
     in property <bool> can-undo;
@@ -7142,6 +7146,8 @@ export component App inherits Window {
         canvas-choice <=> root.canvas-choice;
         canvas-names: root.canvas-names;
         canvas-changed => { root.canvas-changed(); }
+        actual-pixels <=> root.actual-pixels;
+        actual-pixels-changed => { root.actual-pixels-changed(); }
         display-profile <=> root.display-profile;
         display-monitor <=> root.display-monitor;
         display-file: root.display-file;
