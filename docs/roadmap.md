@@ -1274,6 +1274,43 @@ clears or a tester asks for it.
       the viewport runs its shader twin, which the parity test holds
       to the CPU; tiles at full size, with the CPU as the fallback and
       the reference (an outside review, 2026-11-02)
+- [ ] The worker's `run` given an `OpenFrame` that owns what is owed
+      to the frame on screen: `run` is 1,995 lines with three
+      hand-rolled state machines, and each deferred phase costs about
+      300 (an outside review, 2026-11-28)
+- [ ] `finish.rs` cut down: 7,902 lines, with a four-deep chain of
+      12-argument functions (an outside review, 2026-11-28)
+- [ ] A conflict save moved off the UI thread: a read of up to
+      256 MB, a parse, a folder listing, and a second synced write,
+      on exactly the slow share (an outside review, 2026-11-28)
+- [ ] A sidecar's kept copies shown and opened in the window; today
+      the cap of four removes the oldest with no word (an outside
+      review, 2026-11-28)
+- [ ] The highlight fill's trainer in the repository, since its
+      weights ship in every binary (§719), and the X-Trans trainers'
+      Python environment pinned (an outside review, 2026-11-28)
+- [ ] Draft translations marked in the language picker (an outside
+      review, 2026-11-28)
+- [ ] One memory policy: the shelf budget, the focus stack, the
+      denoiser's tiles, and the remove each size themselves, HDR and
+      panorama check no room, and unified memory is told from
+      discrete two ways (an outside review, 2026-11-28)
+- [ ] The process stamp decided before 1.0: any slider move stamps
+      the current process on a state, against "until its owner
+      updates it", and a stamp once written stays (an outside review,
+      2026-11-28)
+- [ ] The lens database's fetch given a timeout, a size cap, and a
+      hash (an outside review, 2026-11-28)
+- [ ] History's step labels are an English protocol under eleven
+      translations; a step named by a key (an outside review,
+      2026-11-28)
+- [ ] The three durable-write variants made one (an outside review,
+      2026-11-28)
+- [ ] Slint enums where the window passes strings and ints (an
+      outside review, 2026-11-28)
+- [ ] The engine's test-only seams (`by_test`, 246 of them) counted
+      down, and the viewport's 112 `Params` lanes given a layout
+      check (an outside review, 2026-11-28)
 - [ ] Samples below black kept through the demosaic: measured (§549),
       the clamp lifts the darkest 1% by 3% at ten stops under white
       on an ISO 1250 frame, under one raw unit, and dropping it would
