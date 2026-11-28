@@ -1788,6 +1788,14 @@ clears or a tester asks for it.
       the other left stale; a mark for each, or one file chosen for
       good. Both the owner's call (issue 229; the branch
       `issue-229-wide` and its review hold a first try)
+- [ ] A toned monochrome look (sepia, a split tone) passing a
+      saturated color's part outside sRGB with its color, as a grey
+      look did: told by its output varying little at one luminance;
+      a Fujifilm Sepia match is fitted as color and needs the fit's
+      side too (issue 232)
+- [ ] A Monochrome look fitted before 0.12.0 is a color table and is
+      never offered a refit: flagged in the Camera match sheet where
+      its group now reads as monochrome (issue 232)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
       sensor the a7R V's; upstream (issue 230, 2026-11-28)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as
