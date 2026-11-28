@@ -1790,10 +1790,11 @@ clears or a tester asks for it.
       darktable's (discussion 147, 2026-11-28)
 - [ ] The guide as a PDF with each release (discussion 59,
       2026-11-28)
-- [ ] Hasselblad 3FR and FFF files listed and opened: neither
-      extension is among the raws a folder shows, though rawler
-      decodes 3FR; check an X2D file, and Phocus's compressed FFF
-      apart (issue 222, 2026-11-28)
+- [ ] Hasselblad beyond the X2D 100C: FFF is not listed, since
+      rawler picks its decompressor by the body and not the file, and
+      a Flextight scan is an FFF too; the X2D II 100C and 907X are
+      listed and refused as unknown cameras; no XCD lens is in
+      lensfun. Upstream, with a sample of each (issue 222)
 - [ ] One camera, one name: a Sony's JPEG says SONY and its raw Sony,
       so the Camera chip lists the body twice; a camera JPEG's make
       and model through the same table as a raw's (issue 225,

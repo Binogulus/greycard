@@ -237,6 +237,49 @@ fn a_pentax_raw_is_a_frame_and_imports_with_its_companions() {
     greycard_render::testing::remove_dir_retry(&root);
 }
 
+/// A Hasselblad card: each `.3FR` is a frame that takes its JPEG and
+/// its XMP, and the import copies all three.
+#[test]
+fn a_hasselblad_raw_is_a_frame_and_imports_with_its_companions() {
+    let root = dir("scan-3fr");
+    let card = root.join("card/DCIM/100HBLAD");
+    let names = [
+        "B0000001.3FR",
+        "B0000001.JPG",
+        "B0000001.xmp",
+        "b0000002.3fr",
+    ];
+    for name in names {
+        write(&card.join(name), name.as_bytes());
+    }
+    let o = options(&root.join("card/DCIM"), &root.join("photos"));
+    let s = scan(&o.source).unwrap();
+    let at = |name: &str| card.join(name);
+    assert_eq!(
+        s.items,
+        vec![
+            Item {
+                file: at("B0000001.3FR"),
+                companions: vec![at("B0000001.JPG"), at("B0000001.xmp")],
+            },
+            Item {
+                file: at("b0000002.3fr"),
+                companions: vec![],
+            },
+        ]
+    );
+    assert!(s.left.is_empty(), "{:?}", s.left);
+    let r = go(&o);
+    assert_eq!(r.error, None);
+    assert_eq!((r.frames, r.files), (2, 4));
+    for name in names {
+        let got = std::fs::read(root.join("photos").join(name)).unwrap();
+        assert_eq!(got, name.as_bytes(), "{name}");
+    }
+    no_temporaries(&root);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// Every way an XMP is named finds its frame: the stem's raw for
 /// `X.xmp`, the raw it names whole in any case, the raw of a
 /// camera JPEG for darktable's `IMG.JPG.xmp`, a lone JPEG for its

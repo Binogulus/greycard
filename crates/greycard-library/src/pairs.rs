@@ -380,6 +380,36 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A Hasselblad `.3FR` takes its camera's JPEG as any raw does, in
+    /// either case and before a DNG of its stem, on disk as in a list.
+    #[test]
+    fn a_3fr_takes_its_jpeg() {
+        let paired = pair(paths(&["/s/B1.JPG", "/s/B1.3FR"]), false);
+        assert_eq!(paired.frames, paths(&["/s/B1.3FR"]));
+        assert_eq!(
+            paired.companions,
+            vec![(PathBuf::from("/s/B1.3FR"), paths(&["/s/B1.JPG"]))]
+        );
+        let lower = pair(paths(&["/s/b2.jpg", "/s/b2.3fr"]), false);
+        assert_eq!(lower.frames, paths(&["/s/b2.3fr"]));
+        let dng = pairs_in(&paths(&["/s/K.DNG", "/s/K.JPG", "/s/K.3FR"]));
+        assert_eq!(dng, vec![(2, 1)]);
+        let key = pair_key(b"/s", Path::new("B1.3FR"), "raw");
+        assert_eq!(key.as_deref(), Some(&b"/s\0b1"[..]));
+        assert_eq!(pair_key(b"/s", Path::new("b1.JPG"), "jpeg"), key);
+
+        let dir = crate::index::tests::scratch("pairs-3fr");
+        for name in ["P.3FR", "P.JPG", "P.3FR.gcd", "P.xmp"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(
+            companions_on_disk(&dir.join("P.3FR")),
+            vec![dir.join("P.JPG")]
+        );
+        assert_eq!(raw_on_disk(&dir.join("P.JPG")), Some(dir.join("P.3FR")));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn only_raws_and_jpegs_have_a_stem_to_pair_by() {
         assert_eq!(

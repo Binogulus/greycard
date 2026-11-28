@@ -374,10 +374,14 @@ pub fn mosaic_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Mosaic>>
 /// under another name: the single frame an Olympus or OM System body
 /// saves beside a High Res Shot's `.ORF`, which never takes its stem's
 /// short names or JPEG ([`always_yields`]). `pef` is Pentax's own
-/// raw. The order is the one a camera JPEG picks its raw by among raws
-/// of one stem (`greycard_library::pairs::raw_rank`).
-pub const RAW_EXTENSIONS: [&str; 10] = [
-    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "ori",
+/// raw, `3fr` Hasselblad's. Hasselblad's `fff`, which Phocus writes, is
+/// not taken: rawler's 3FR decoder reads it, but picks compressed or
+/// not by the body's table rather than by the file, and none has been
+/// seen. The order is the one a camera JPEG picks its raw by among raws
+/// of one stem
+/// (`greycard_library::pairs::raw_rank`).
+pub const RAW_EXTENSIONS: [&str; 11] = [
+    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "ori",
 ];
 
 /// Whether a file's name begins with a dot, as a hidden file's does:
@@ -730,6 +734,32 @@ mod tests {
         );
         assert_eq!(of("K1.PEF", &["K1.PEF", "K1.DNG"]), ShortNames::Shared);
         assert!(!super::is_raw_path(Path::new("/shoot/K1.PEF.xmp")));
+    }
+
+    /// Hasselblad's `.3FR` is a raw in any case and an ordinary one, as
+    /// a PEF is; a camera JPEG of its stem picks it before a DNG made
+    /// from it.
+    #[test]
+    fn a_3fr_is_a_raw_of_its_own() {
+        use super::{ShortNames, short_names};
+        for name in ["B0001.3FR", "b0001.3fr", "B0001.3Fr"] {
+            let p = Path::new("/shoot").join(name);
+            assert!(super::is_raw_path(&p), "{name}");
+            assert!(!super::always_yields(&p), "{name}");
+            assert!(!super::may_have_focus_point(&p), "{name}");
+            assert!(!super::may_have_camera_frame(&p), "{name}");
+            assert!(!super::may_have_headroom(&p), "{name}");
+            assert!(!super::may_be_dng(&p), "{name}");
+        }
+        let of = |raw: &str, names: &[&str]| short_names(Path::new(raw), names);
+        assert_eq!(
+            of("B1.3FR", &["B1.3FR", "B1.JPG", "B1.xmp"]),
+            ShortNames::Alone
+        );
+        assert_eq!(of("B1.3FR", &["B1.3FR", "B1.DNG"]), ShortNames::Shared);
+        assert!(!super::is_raw_path(Path::new("/shoot/B1.3FR.xmp")));
+        // Hasselblad's other extension is not taken: see the list.
+        assert!(!super::is_raw_path(Path::new("/shoot/B1.FFF")));
     }
 
     /// A merge of ours is told by its tag with no decode; a camera's

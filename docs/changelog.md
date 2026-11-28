@@ -44,6 +44,12 @@ design note behind it.
 
 ## 0.13.1
 
+### Develop
+
+- Hasselblad X2D 100C raws (`.3fr`) are listed and opened. A camera
+  JPEG rated alone in 0.13.0 becomes its raw's companion, its rating
+  kept on the JPEG and shown with **JPEGs apart** (issue 222).
+
 ### Fixes
 
 - With English first among the system's languages and another after

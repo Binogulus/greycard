@@ -64,7 +64,8 @@ complete, battle-tested editor.
 It opens what [rawler](https://github.com/dnglab/dnglab) decodes
 ([camera list](https://github.com/dnglab/dnglab/blob/main/SUPPORTED_CAMERAS.md)),
 and it's tested on Canon, Fujifilm GFX and X-Trans, Nikon, Sony,
-Panasonic, Olympus and OM System, Pentax, Leica, and Ricoh raws.
+Panasonic, Olympus and OM System, Pentax, Leica, Ricoh, and Hasselblad
+X2D 100C raws.
 
 ## Not there yet
 
