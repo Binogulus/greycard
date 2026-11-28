@@ -1796,6 +1796,21 @@ clears or a tester asks for it.
 - [ ] A Monochrome look fitted before 0.12.0 is a color table and is
       never offered a refit: flagged in the Camera match sheet where
       its group now reads as monochrome (issue 232)
+- [ ] A first pass over a share with Lightroom XMPs beside its raws
+      takes about a second a frame: the take is serial after a
+      parallel read, and reads the XMP four or five times and probes
+      the raw twice; take inside the read-ahead (issue 231)
+- [ ] A bare mount point told by its device (a network root whose
+      device is its parent's), not by an empty folder: a watcher's
+      or the window's folder pass under one still marks its frames
+      missing (issue 231)
+- [ ] **Read again**, in a root's menu, asks for a pass over it; a
+      slow share said in softer words than "isn't reachable"; a
+      second look before a root's tiles are dimmed (issue 231; the
+      words are the owner's)
+- [ ] The indexer's serve loop holds seven pieces of state for
+      passes put by, walks kept, and looks owed: one record a job
+      if a fourth lifecycle comes (issue 231's reviews)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
       sensor the a7R V's; upstream (issue 230, 2026-11-28)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as

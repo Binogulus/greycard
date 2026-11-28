@@ -229,3 +229,51 @@ pub fn patch_short_tag(path: &Path, tag: u16, values: &[u16]) -> usize {
     std::fs::write(path, b).unwrap();
     patched
 }
+
+/// A hand in a pass's reads over a network mount, for a test: called on
+/// the read's own thread before it asks the disk anything about a file
+/// (its read ahead, or a move's carry), for a path under the folder it
+/// was given. What it does there (sleep, wait on a flag) is how a test
+/// makes a share slow or asleep.
+pub type ReadHold = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// The holds, by the folder they are for: tests run side by side, each
+/// in its own folder.
+static HOLDS: std::sync::Mutex<Vec<(std::path::PathBuf, ReadHold)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The hold for `path`, if a test has one on a folder above it, called.
+pub(crate) fn held_read(path: &Path) {
+    let hold = HOLDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(dir, _)| path.starts_with(dir))
+        .map(|(_, h)| h.clone());
+    if let Some(hold) = hold {
+        hold(path);
+    }
+}
+
+/// `hold` on every read under `dir`, made canonical, until the result is
+/// dropped.
+pub fn hold_reads(dir: &Path, hold: ReadHold) -> HeldReads {
+    let dir = crate::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+    HOLDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((dir.clone(), hold));
+    HeldReads(dir)
+}
+
+/// A hold on the reads under a folder, taken off when dropped.
+pub struct HeldReads(std::path::PathBuf);
+
+impl Drop for HeldReads {
+    fn drop(&mut self) {
+        HOLDS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(d, _)| *d != self.0);
+    }
+}

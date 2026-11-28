@@ -29,6 +29,10 @@ design note behind it.
 
 ### Fixes
 
+- A root on a NAS that stops answering mid-pass is taken up where it
+  stopped when the share answers; it had landed as done with folders
+  unread, on Windows for good (issue 231,
+  [§767](https://github.com/jessolmstead/greycard/blob/master/docs/notes/767-a-share-that-stops-answering-mid-pass.md)).
 - A sidecar holding a very long history no longer takes seconds and
   hundreds of megabytes to read; history is held to its 50 steps at
   the read

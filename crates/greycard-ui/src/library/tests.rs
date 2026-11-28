@@ -35,6 +35,7 @@ fn the_window_pass_says_a_rename_it_completes() {
         dirs: vec![renamed.clone()],
         generation: 1,
         started: Instant::now(),
+        given_up: Vec::new(),
     };
     let said = std::cell::RefCell::new(None);
     let told = |t: Told| {
@@ -1607,6 +1608,7 @@ fn a_root_that_hangs_mid_walk_never_stops_the_other_roots_reports() {
             true
         }),
         wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&hang_under) && !let_go.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1760,6 +1762,7 @@ fn a_hung_share_below_a_local_root_holds_only_its_own_pass() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&held) && !let_go.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1834,6 +1837,7 @@ fn a_pass_over_a_tree_with_one_set_aside_in_it_waits() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&held) && !let_go.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1889,6 +1893,7 @@ fn a_launch_pass_set_aside_is_counted_once() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&hang_under) && !let_go.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -1944,6 +1949,7 @@ fn a_folder_pass_that_hangs_is_said_and_the_indexer_goes_on() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&hang_under) && !let_go.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -2250,4 +2256,685 @@ fn a_pass_ticking_moves_nothing_in_the_culling_section() {
     drop(flicks);
     drop(below);
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// The folders a test takes for a share: the lane reads under them as a
+/// network mount's reads, each under [`NETWORK_LIMIT`].
+static NETWORK: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The limit a test's share reads under: past the set-aside wait, as the
+/// editor's 20 s is past its 3 s, so a read asleep sets the pass aside
+/// first and stops it after.
+pub(super) const NETWORK_LIMIT: Duration = Duration::from_secs(4);
+
+pub(super) fn on_network(path: &Path) -> bool {
+    NETWORK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|d| path.starts_with(d))
+}
+
+/// A root on a share for a test: `days` dated folders of three frames
+/// each, read by the lane as a network mount until it is dropped.
+struct Share {
+    root: PathBuf,
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        NETWORK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d| *d != self.root);
+    }
+}
+
+fn share(dir: &Path, days: u16) -> Share {
+    let root = dir.join("nas");
+    for d in 0..days {
+        let day = root.join(format!("2024-05-{:02}", d + 1));
+        std::fs::create_dir_all(&day).unwrap();
+        for i in 0..3u16 {
+            write_frame(&day.join(format!("f{i}.tif")), &R5, d * 10 + i);
+        }
+    }
+    NETWORK.lock().unwrap().push(root.clone());
+    Share { root }
+}
+
+/// The share's day `d` (from 0), and its frame `i` in it.
+fn day_of(root: &Path, d: u16) -> PathBuf {
+    root.join(format!("2024-05-{:02}", d + 1))
+}
+
+/// Reads of `file` held while the flag returned is set.
+fn asleep_at(
+    root: &Path,
+    file: PathBuf,
+) -> (Arc<AtomicBool>, greycard_library::fixture::HeldReads) {
+    let asleep = Arc::new(AtomicBool::new(true));
+    let a = asleep.clone();
+    let held = greycard_library::fixture::hold_reads(
+        root,
+        Arc::new(move |p: &Path| {
+            while a.load(Ordering::SeqCst) && p == file {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }),
+    );
+    (asleep, held)
+}
+
+fn indexer_in(dir: &Path, guard: Guard) -> (Indexer, mpsc::Receiver<Told>) {
+    let (tx, rx) = mpsc::channel();
+    let indexer = Indexer::start_with(
+        dir.join("data").join("library.sqlite"),
+        move |told| {
+            let _ = tx.send(told);
+        },
+        guard,
+    )
+    .expect("the indexer starts");
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    (indexer, rx)
+}
+
+fn indexed_under(dir: &Path, root: &Path) -> usize {
+    let reader = Library::open_read_only(&dir.join("data").join("library.sqlite")).unwrap();
+    reader.count_under(root).unwrap()
+}
+
+/// Until a read under `root` has been given up on, every word told
+/// meanwhile checked by `meanwhile`.
+fn until_reads_out(rx: &mpsc::Receiver<Told>, root: &Path, meanwhile: &mut dyn FnMut(Told)) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while !greycard_library::reads_out(root) {
+        assert!(
+            Instant::now() < until,
+            "a read under {} given up on",
+            root.display()
+        );
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            meanwhile(t);
+        }
+    }
+}
+
+fn network_guard(answers: Box<dyn Fn(&Path) -> bool + Send>) -> Guard {
+    Guard {
+        answers,
+        wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        each_file: None,
+    }
+}
+
+/// A root on a share, a dozen dated folders under it, one file asleep
+/// past the read limit once, as a NAS whose disks spin up is. The pass is
+/// set aside and then stopped where it was; with no ask from anybody, it
+/// is taken up there once the read comes back, and every frame is indexed,
+/// each counted once. The first cut took every folder after the stall for
+/// one it could not read, landed a report of the part it had done, and
+/// read the rest at no time short of the next launch where no timer
+/// passes over shares (issue 231). The root is said not to answer once,
+/// though the pass is set aside and stopped more than once on the way.
+#[test]
+fn a_share_asleep_once_mid_walk_is_indexed_whole_when_it_answers() {
+    let dir = scratch("asleep-once");
+    let nas = share(&dir, 12);
+    let root = nas.root.clone();
+    let (asleep, _held) = asleep_at(&root, day_of(&root, 4).join("f1.tif"));
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.roots(vec![root.clone()]);
+    let mut said_first = 0;
+    let mut heard = |t: Told| match t {
+        Told::Skipped { first, .. } => said_first += usize::from(first),
+        Told::Background { .. } => panic!("landed asleep: {t:?}"),
+        _ => {}
+    };
+    until_reads_out(&rx, &root, &mut heard);
+    // Stopped where it was: nothing lands while the read is out.
+    let quiet_until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            heard(t);
+        }
+    }
+    let partway = indexed_under(&dir, &root);
+    assert!(partway < 36, "{partway} indexed while asleep");
+    // Awake: nothing asked, and the rest comes.
+    asleep.store(false, Ordering::SeqCst);
+    let landed = loop {
+        match rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the pass lands")
+        {
+            Told::Background {
+                path,
+                launch,
+                report,
+                error,
+                ..
+            } => break (path, launch, report, error),
+            t => heard(t),
+        }
+    };
+    let (path, launch, report, error) = landed;
+    assert_eq!(path, root);
+    assert!(!launch, "counted when it was set aside");
+    assert_eq!(error, None);
+    assert_eq!(report.added, 36, "each frame once: {report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(report.unreadable.is_empty(), "{report:?}");
+    assert_eq!(report.missing, 0, "{report:?}");
+    assert_eq!(said_first, 1, "said once");
+    assert_eq!(indexed_under(&dir, &root), 36);
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The share asleep at launch, its look answered from a cache, and the
+/// root's own read past the limit: the launch pass is put by, not
+/// dropped, and walks the root once the share answers. The first cut made
+/// the walk an error, and the root went unindexed until the next launch.
+#[test]
+fn a_share_asleep_at_its_first_read_is_walked_when_it_answers() {
+    let dir = scratch("asleep-first");
+    let nas = share(&dir, 3);
+    let root = nas.root.clone();
+    let (asleep, _held) = asleep_at(&root, root.clone());
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.roots(vec![root.clone()]);
+    until_reads_out(&rx, &root, &mut |t| {
+        assert!(
+            !matches!(t, Told::Background { .. }),
+            "landed asleep: {t:?}"
+        );
+    });
+    asleep.store(false, Ordering::SeqCst);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { report, error, .. } => {
+            assert_eq!(error, None);
+            assert_eq!(report.added, 9, "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(indexed_under(&dir, &root), 9);
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A watcher's change in a root whose pass is set aside is put by, not
+/// dropped, and passed over once that pass is back.
+#[test]
+fn a_change_behind_a_pass_set_aside_is_passed_over_after_it() {
+    let dir = scratch("behind-aside");
+    let released = Arc::new(AtomicBool::new(false));
+    let let_go = released.clone();
+    let hang_under = dir.join("a").join("day").join("y.tif");
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        each_file: Some(Arc::new(move |file: &Path| {
+            while file == hang_under && !let_go.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })),
+    };
+    let (a, _b, indexer, rx) = two_roots(&dir, guard);
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    indexer.roots(vec![a.clone()]);
+    wait_for(&rx, &|t| matches!(t, Told::Skipped { .. }));
+    let day = a.join("day");
+    write_frame(&day.join("z.tif"), &A7, 7);
+    indexer.asker().changes(vec![Change::Folder(day.clone())]);
+    match wait_for(&rx, &|t| matches!(t, Told::Skipped { .. })) {
+        Told::Skipped { path, first, .. } => assert!(path == day && !first),
+        other => panic!("{other:?}"),
+    }
+    released.store(true, Ordering::SeqCst);
+    let mut landed = Vec::new();
+    while landed.len() < 2 {
+        if let Told::Background { path, .. } =
+            wait_for(&rx, &|t| matches!(t, Told::Background { .. }))
+        {
+            landed.push(path);
+        }
+    }
+    assert_eq!(landed, vec![a.clone(), day], "the change after the pass");
+    assert_eq!(indexed_under(&dir, &a), 3);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A share that did not answer its look is looked at again after a while,
+/// and passed over once it answers; a local root that did not is not
+/// looked at again.
+#[test]
+fn a_share_that_did_not_answer_its_look_is_looked_at_again() {
+    let dir = scratch("look-again");
+    let nas = share(&dir, 1);
+    let root = nas.root.clone();
+    let local = dir.join("usb");
+    std::fs::create_dir_all(&local).unwrap();
+    let looks = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let seen = looks.clone();
+    let guard = Guard {
+        answers: Box::new(move |r| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(r.to_path_buf());
+            // Each answers its second look.
+            seen.iter().filter(|s| *s == r).count() > 1
+        }),
+        wait: SET_ASIDE_WAIT,
+        look_again: Duration::from_millis(300),
+        each_file: None,
+    };
+    let (indexer, rx) = indexer_in(&dir, guard);
+    indexer.roots(vec![root.clone(), local.clone()]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { path, report, .. } => {
+            assert_eq!(path, root);
+            assert_eq!(report.added, 3, "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    let looks = looks.lock().unwrap().clone();
+    assert_eq!(looks.iter().filter(|r| **r == root).count(), 2, "{looks:?}");
+    assert_eq!(
+        looks.iter().filter(|r| **r == local).count(),
+        1,
+        "{looks:?}"
+    );
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The window's own folder pass stopped by a read that went unanswered
+/// says what it wrote, and is taken up when the share answers while the
+/// window is still there.
+#[test]
+fn the_windows_folder_pass_on_a_share_asleep_is_taken_up_when_it_answers() {
+    let dir = scratch("window-asleep");
+    let nas = share(&dir, 1);
+    let root = nas.root.clone();
+    let day = day_of(&root, 0);
+    let (asleep, _held) = asleep_at(&root, day.join("f1.tif"));
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.folders(vec![day.clone()], 4);
+    let mut said = false;
+    until_reads_out(&rx, &root, &mut |t| {
+        said |= matches!(
+            t,
+            Told::Skipped {
+                generation: Some(4),
+                ..
+            }
+        );
+    });
+    assert!(indexed_under(&dir, &day) < 3);
+    asleep.store(false, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(30);
+    while indexed_under(&dir, &day) < 3 {
+        assert!(Instant::now() < until, "taken up");
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(50)) {
+            said |= matches!(
+                t,
+                Told::Skipped {
+                    generation: Some(4),
+                    ..
+                }
+            );
+        }
+    }
+    assert!(said, "the stop was said in the filter's line");
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root taken out of the library while its pass is set aside on its
+/// lane: the pass that comes back is dropped, not put by or taken up over
+/// the root gone, and the root added again is looked at and walked anew.
+#[test]
+fn a_root_taken_out_drops_its_pass_out_and_its_walk() {
+    let dir = scratch("taken-out");
+    let nas = share(&dir, 4);
+    let root = nas.root.clone();
+    let (asleep, _held) = asleep_at(&root, day_of(&root, 2).join("f1.tif"));
+    let looks = Arc::new(AtomicUsize::new(0));
+    let counted = looks.clone();
+    let (indexer, rx) = indexer_in(
+        &dir,
+        network_guard(Box::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            true
+        })),
+    );
+    indexer.roots(vec![root.clone()]);
+    // Set aside: out on its lane, as the root goes.
+    wait_for(&rx, &|t| matches!(t, Told::Skipped { .. }));
+    indexer.forget_pending_under(root.clone());
+    until_reads_out(&rx, &root, &mut |_| {});
+    asleep.store(false, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(30);
+    while greycard_library::reads_out(&root) {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let quiet_until = Instant::now() + Duration::from_millis(1000);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(!matches!(t, Told::Background { .. }), "taken up: {t:?}");
+        }
+    }
+    let partway = indexed_under(&dir, &root);
+    assert!(partway < 12, "{partway}");
+    let before = looks.load(Ordering::SeqCst);
+    indexer.roots(vec![root.clone()]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { report, .. } => {
+            assert_eq!(report.seen(), 12, "walked anew: {report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(looks.load(Ordering::SeqCst), before + 1, "looked at");
+    assert_eq!(indexed_under(&dir, &root), 12);
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root taken out, then a root above it added: a change under the one
+/// taken out is passed over, the root above covering it now.
+#[test]
+fn a_root_added_above_one_taken_out_takes_its_changes() {
+    let dir = scratch("readd-above");
+    let nas = dir.join("nas");
+    let photos = nas.join("photos");
+    let day = photos.join("day");
+    std::fs::create_dir_all(&day).unwrap();
+    write_frame(&day.join("x.tif"), &R5, 1);
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.forget_pending_under(photos.clone());
+    indexer.roots(vec![nas.clone()]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { path, .. } => assert_eq!(path, nas),
+        other => panic!("{other:?}"),
+    }
+    write_frame(&day.join("y.tif"), &R6, 2);
+    indexer.asker().changes(vec![Change::Folder(day.clone())]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { path, report, .. } => {
+            assert_eq!(path, day);
+            assert_eq!(report.added, 1, "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A timer's tick for a root taken out passes over nothing: it is not a
+/// root added again.
+#[test]
+fn a_tick_for_a_root_taken_out_passes_over_nothing() {
+    let dir = scratch("tick-removed");
+    let nas = share(&dir, 1);
+    let root = nas.root.clone();
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.forget_pending_under(root.clone());
+    indexer.asker().poll(vec![root.clone()]);
+    let quiet_until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(
+                !matches!(t, Told::Background { .. } | Told::Skipped { .. }),
+                "{t:?}"
+            );
+        }
+    }
+    assert_eq!(indexed_under(&dir, &root), 0);
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A share whose mount point goes while its walk is put by (macOS takes
+/// `/Volumes/NAS` away with the share): the walk is not taken up without
+/// a look, the look finds no root, and nothing under it is marked
+/// missing. The root is said not to answer, as one offline is.
+#[test]
+fn a_share_gone_with_its_mount_point_while_put_by_marks_nothing_missing() {
+    let dir = scratch("mount-gone");
+    let nas = share(&dir, 3);
+    let root = nas.root.clone();
+    let (asleep, _held) = asleep_at(&root, root.clone());
+    asleep.store(false, Ordering::SeqCst);
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|r: &Path| r.exists())));
+    indexer.roots(vec![root.clone()]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    assert_eq!(indexed_under(&dir, &root), 9);
+    // Asleep at the root's own read, then gone, mount point and all.
+    asleep.store(true, Ordering::SeqCst);
+    indexer.asker().poll(vec![root.clone()]);
+    until_reads_out(&rx, &root, &mut |_| {});
+    let away = dir.join("away");
+    std::fs::rename(&root, &away).unwrap();
+    asleep.store(false, Ordering::SeqCst);
+    match wait_for(&rx, &|t| {
+        matches!(t, Told::Background { .. })
+            || matches!(t, Told::Skipped { launch: false, path, .. } if *path == root)
+    }) {
+        Told::Skipped { .. } => {}
+        other => panic!("taken up without a look: {other:?}"),
+    }
+    let quiet_until = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(!matches!(t, Told::Background { .. }), "{t:?}");
+        }
+    }
+    std::fs::rename(&away, &root).unwrap();
+    assert_eq!(indexed_under(&dir, &root), 9, "nothing marked missing");
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The window's folder pass stopped once at a file, landed, and stopped
+/// there once again hours later is taken up again both times: a landing
+/// clears what was counted, so two spin-ups are two first stops.
+#[test]
+fn two_stops_at_one_file_apart_give_nothing_up() {
+    let dir = scratch("two-spin-ups");
+    let nas = share(&dir, 1);
+    let root = nas.root.clone();
+    let day = day_of(&root, 0);
+    let (asleep, _held) = asleep_at(&root, day.join("f1.tif"));
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    for generation in [4, 5] {
+        asleep.store(true, Ordering::SeqCst);
+        indexer.folders(vec![day.clone()], generation);
+        until_reads_out(&rx, &root, &mut |_| {});
+        asleep.store(false, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(Instant::now() < until, "pass {generation} taken up");
+            if let Ok(Told::Indexed {
+                generation: g,
+                report,
+                ..
+            }) = rx.recv_timeout(Duration::from_millis(50))
+                && g == generation
+                && report.seen() == 3
+                && report.errors.is_empty()
+                && indexed_under(&dir, &day) == 3
+            {
+                break;
+            }
+        }
+    }
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A file whose read outlasts the limit every time stops the window's
+/// folder pass twice and is then given up: the pass goes on past it and
+/// indexes the rest of the folder, never giving up the folder.
+#[test]
+fn a_file_that_never_answers_gives_up_the_file_not_the_folder() {
+    let dir = scratch("bad-file-window");
+    let nas = share(&dir, 1);
+    let root = nas.root.clone();
+    let day = day_of(&root, 0);
+    let bad = day.join("f1.tif");
+    let _held = greycard_library::fixture::hold_reads(
+        &root,
+        Arc::new(move |p: &Path| {
+            if p == bad {
+                std::thread::sleep(NETWORK_LIMIT + Duration::from_millis(300));
+            }
+        }),
+    );
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.folders(vec![day.clone()], 7);
+    let until = Instant::now() + Duration::from_secs(60);
+    while indexed_under(&dir, &day) < 2 {
+        assert!(Instant::now() < until, "the rest of the folder indexed");
+        let _ = rx.recv_timeout(Duration::from_millis(50));
+    }
+    assert!(
+        indexed_under(&dir, &day) == 2,
+        "the file given up, the rest read"
+    );
+    let until = Instant::now() + Duration::from_secs(10);
+    while greycard_library::reads_out(&root) {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The window's folder pass over a share's mount point, stopped, and the
+/// mount point gone before the read comes back: the pass is not taken up
+/// without a look, and the folder's frames are not marked missing.
+#[test]
+fn the_windows_pass_over_a_mount_point_gone_marks_nothing_missing() {
+    let dir = scratch("window-mount-gone");
+    let root = dir.join("nas");
+    std::fs::create_dir_all(&root).unwrap();
+    for i in 0..3u16 {
+        write_frame(&root.join(format!("f{i}.tif")), &R5, i);
+    }
+    NETWORK.lock().unwrap().push(root.clone());
+    let nas = Share { root: root.clone() };
+    let (asleep, _held) = asleep_at(&root, root.join("f1.tif"));
+    asleep.store(false, Ordering::SeqCst);
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|r: &Path| r.exists())));
+    indexer.folders(vec![root.clone()], 3);
+    wait_for(&rx, &|t| matches!(t, Told::Indexed { generation: 3, .. }));
+    assert_eq!(indexed_under(&dir, &root), 3);
+    // Changed, so the next pass reads them; asleep at the second.
+    for i in 0..3u16 {
+        write_frame(&root.join(format!("f{i}.tif")), &R5, 10 + i);
+    }
+    asleep.store(true, Ordering::SeqCst);
+    indexer.folders(vec![root.clone()], 4);
+    until_reads_out(&rx, &root, &mut |_| {});
+    let away = dir.join("away");
+    std::fs::rename(&root, &away).unwrap();
+    asleep.store(false, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(10);
+    while greycard_library::reads_out(&root) {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let quiet_until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(
+                !matches!(&t, Told::Indexed { report, .. } if report.missing > 0),
+                "{t:?}"
+            );
+        }
+    }
+    std::fs::rename(&away, &root).unwrap();
+    assert_eq!(indexed_under(&dir, &root), 3, "nothing marked missing");
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root offline in the window comes back when a pass over it lands,
+/// though the pass found nothing new to read the list again for.
+#[test]
+fn a_pass_that_lands_brings_its_root_back_online() {
+    use crate::testing::{state_for, window};
+    let dir = scratch("back-online");
+    let root = dir.join("archive");
+    std::fs::create_dir_all(root.join("day")).unwrap();
+    let app = window(0);
+    let (state, _worker) = state_for(&app, Vec::new());
+    let root = {
+        let mut st = state.borrow_mut();
+        st.views.library.roots.add(&root).unwrap();
+        let root = st.views.library.roots.list()[0].clone();
+        st.views.library.offline.insert(root.clone());
+        root
+    };
+    told(
+        &app,
+        Told::Background {
+            path: root.join("day"),
+            launch: false,
+            report: Report {
+                unchanged: 2,
+                ..Report::default()
+            },
+            seconds: 0.1,
+            error: None,
+        },
+    );
+    assert!(state.borrow().views.library.offline.is_empty());
+    drop(state);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A watcher's change over the whole root, come while the root's walk is
+/// put by, takes that walk up and finishes it; the tick put by for the
+/// same walk then has nothing to do and does not walk the root again.
+#[test]
+fn a_walk_finished_by_a_change_leaves_no_second_walk_behind() {
+    let dir = scratch("no-double-walk");
+    let nas = share(&dir, 4);
+    let root = nas.root.clone();
+    let (asleep, _held) = asleep_at(&root, day_of(&root, 2).join("f1.tif"));
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    indexer.roots(vec![root.clone()]);
+    until_reads_out(&rx, &root, &mut |_| {});
+    std::thread::sleep(Duration::from_millis(500));
+    indexer.asker().changes(vec![Change::Tree(root.clone())]);
+    std::thread::sleep(Duration::from_millis(300));
+    asleep.store(false, Ordering::SeqCst);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    assert_eq!(indexed_under(&dir, &root), 12);
+    let quiet_until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(!matches!(t, Told::Background { .. }), "walked again: {t:?}");
+        }
+    }
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
 }

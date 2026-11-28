@@ -15,9 +15,10 @@
 //! next pass asks again. The thread is left to it.
 //!
 //! Once one read has gone unanswered, the root is asked nothing new,
-//! by this pass or any after it, until that read comes back: the reads
-//! already out are waited for, each to its own limit, and the files
-//! after them are recorded as not asked. A sleeping NAS costs one
+//! by this pass or any after it, until that read comes back
+//! ([`reads_out`]): the reads already out are waited for, each to its
+//! own limit, and the pass stops where it was, to be taken up there
+//! once the read is back (`Report::unanswered`). A sleeping NAS costs one
 //! limit and the threads that were out, rather than a limit a file,
 //! and a share that answers the roots' look but hangs on its files
 //! strands no more threads pass after pass. The count of reads given
@@ -77,6 +78,21 @@ pub(crate) struct Network {
 /// The reads given up on that have not come back yet, by the folder
 /// the pass was over: a root, or a folder under one.
 static STUCK: Mutex<Vec<(PathBuf, Arc<AtomicUsize>)>> = Mutex::new(Vec::new());
+
+/// Whether a read given up on over a network mount, by a pass over
+/// `folder`, a folder above it, or one below it, is still out: what
+/// holds a pass there from asking anything ([`Far::stalled`]). A pass
+/// stopped for it ([`crate::Report::unanswered`]) is taken up again
+/// once this is false.
+pub fn reads_out(folder: &Path) -> bool {
+    STUCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(f, n)| {
+            (folder.starts_with(f) || f.starts_with(folder)) && n.load(Ordering::SeqCst) > 0
+        })
+}
 
 /// One pass's reads over a share. Cloned, it is the same pass: a read
 /// unanswered under one clone holds the others' new reads too.
@@ -210,13 +226,10 @@ impl Far {
                     .compare_exchange(RUNNING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
                     .is_ok()
                 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!(
-                            "no answer from the network mount in {} s",
-                            self.reads.limit.as_secs_f64()
-                        ),
-                    ));
+                    return Err(unanswered(format!(
+                        "no answer from the network mount in {} s",
+                        self.reads.limit.as_secs_f64()
+                    )));
                 }
                 // It answered as the limit passed.
                 self.stuck.fetch_sub(1, Ordering::SeqCst);
@@ -227,14 +240,36 @@ impl Far {
     }
 
     fn not_asked(&self) -> std::io::Error {
-        std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            format!(
-                "not read: an earlier read on the network mount has had no answer in {} s",
-                self.reads.limit.as_secs_f64()
-            ),
-        )
+        unanswered(format!(
+            "not read: an earlier read on the network mount has had no answer in {} s",
+            self.reads.limit.as_secs_f64()
+        ))
     }
+}
+
+/// The error of a read given up on, or not asked for one given up on:
+/// told from any other by its payload, so a pass decides it was stalled
+/// by the error it got, not by asking afterwards, when the read may have
+/// come back between the two. A share's own `ETIMEDOUT` is not one.
+#[derive(Debug)]
+struct Unanswered(String);
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+fn unanswered(said: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, Unanswered(said))
+}
+
+/// Whether `e` is a read over a network mount given up on at its limit,
+/// or one not asked because such a read is still out.
+pub(crate) fn is_unanswered(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<Unanswered>())
 }
 
 /// A read whose thread ended without an answer: it panicked.

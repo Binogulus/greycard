@@ -56,10 +56,10 @@ pub mod stacks;
 pub mod sync_note;
 pub mod thumbs;
 
-pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE};
+pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE, reads_out};
 pub use filter::{Facet, Filter, ParseError};
 pub use hash::hash_file;
-pub use index::{Progress, Rehash, Report, TreeWalk, is_indexed_path, read_meta};
+pub use index::{GIVE_UP_AFTER, Progress, Rehash, Report, TreeWalk, is_indexed_path, read_meta};
 pub use order::{Order, SortBy, SortKey};
 pub use roots::{BackupDefault, Change, Pairing, Roots, Watcher};
 pub use thumbs::{Thumb, Thumbs};

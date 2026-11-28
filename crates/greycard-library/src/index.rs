@@ -44,8 +44,9 @@
 //!
 //! A folder on a network mount ([`Library::set_network`]) has its
 //! first phase read ahead, a few files at once and each read under a
-//! limit (the `far` module): a file whose read does not answer is an
-//! error in the report and keeps its row as it was, for the next pass.
+//! limit (the `far` module): a read that does not answer stops the pass
+//! where it was ([`Report::unanswered`]), its row and those after it
+//! kept as they were, to be taken up there once the read is back.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -155,6 +156,16 @@ pub struct Report {
     /// it wrote is written, and nothing was marked missing, since the
     /// files it did not reach were not looked for.
     pub stopped: bool,
+    /// It stopped (`stopped` is set with it) because a read over a
+    /// network mount went unanswered past its limit: where, the file or
+    /// the folder. That file and those after it are not looked at, and
+    /// a tree's walk holds where it got to. Taken up again once the read
+    /// is back ([`crate::reads_out`]), it goes on from there; a walk
+    /// stopped twice running at one file or folder gives that one up
+    /// ([`GIVE_UP_AFTER`]). The first cut recorded every file and folder
+    /// after the stall as not read and finished, and a share whose disks
+    /// were waking was left indexed in part until some later pass came.
+    pub unanswered: Option<PathBuf>,
 }
 
 /// A file at a path the index knew, rewritten in place so its content
@@ -197,6 +208,9 @@ impl Report {
         self.sets.extend(other.sets);
         self.sets_stale.extend(other.sets_stale);
         self.stopped |= other.stopped;
+        if other.unanswered.is_some() {
+            self.unanswered = other.unanswered;
+        }
     }
 }
 
@@ -216,6 +230,9 @@ pub struct TreeWalk {
     /// mount below a local root): not gone into, and nothing in or
     /// under them marked or asked of the disk.
     left_out: Vec<PathBuf>,
+    /// The folders it was told to leave out, as told: filtered again
+    /// against the root once a walk begun unresolved has resolved it.
+    left_given: Vec<PathBuf>,
     report: Report,
     /// What a pass over the folder on top of `dirs` did before it
     /// stopped partway, to be counted with the pass that finishes it.
@@ -224,7 +241,27 @@ pub struct TreeWalk {
     /// one walk's, so a read gone unanswered in one folder holds the
     /// next folders' reads too.
     far: Option<Far>,
+    /// The root not made canonical yet: its own read went unanswered,
+    /// or was not asked for a read still out. Done by the first call
+    /// that finds the share answering.
+    unresolved: bool,
+    /// Whether a call has walked it: every later one is a take-up, which
+    /// on a share looks at the root again first.
+    begun: bool,
+    /// Where the walk last stopped for a read that went unanswered, and
+    /// how many times running it stopped there.
+    stalls: Option<(PathBuf, u32)>,
+    /// Files and folders given up on: each stopped the walk
+    /// [`GIVE_UP_AFTER`] times running, and is an error in the report,
+    /// left as it was, for the walk to go on past it.
+    given_up: Vec<PathBuf>,
 }
+
+/// How many times running a walk stops at one file or folder whose read
+/// goes unanswered before it gives that one up and goes on: a bad sector
+/// the server retries, or a file a tiered store keeps evicting, would
+/// otherwise hold the walk there for the session.
+pub const GIVE_UP_AFTER: u32 = 2;
 
 impl TreeWalk {
     /// The root, canonical.
@@ -237,6 +274,13 @@ impl TreeWalk {
     /// looked for on disk. For a network mount below a local root, which
     /// is passed over as its own.
     pub fn leaving_out(mut self, folders: &[PathBuf]) -> TreeWalk {
+        self.leave_out(folders);
+        self
+    }
+
+    /// [`TreeWalk::leaving_out`] in place.
+    fn leave_out(&mut self, folders: &[PathBuf]) {
+        self.left_given = folders.to_vec();
         self.left_out = folders
             .iter()
             .filter(|f| f.starts_with(&self.root) && **f != self.root)
@@ -255,7 +299,6 @@ impl TreeWalk {
         }
         self.dirs.retain(|d| !out(d));
         self.left_out = left_out;
-        self
     }
 
     fn leaves_out(&self, dir: &Path) -> bool {
@@ -267,6 +310,66 @@ impl TreeWalk {
             stopped: true,
             ..self.report.clone()
         }
+    }
+
+    /// Whether a read over the network mount it walks went unanswered
+    /// and is not back: the walk asks nothing until it is.
+    fn stalled(&self) -> bool {
+        self.far.as_ref().is_some_and(Far::stalled)
+    }
+
+    /// Stopped at `dir`, at the file or folder `at` whose read went
+    /// unanswered, to be taken up again there once it is back. Stopped
+    /// there [`GIVE_UP_AFTER`] times running, `at` is given up on.
+    fn unanswered(&mut self, dir: PathBuf, at: PathBuf) -> Report {
+        let times = match &self.stalls {
+            Some((last, n)) if *last == at => n + 1,
+            _ => 1,
+        };
+        if times >= GIVE_UP_AFTER {
+            log::warn!(
+                "{}: no answer from the network mount {times} times running; given up on, \
+                 left as it was",
+                at.display()
+            );
+            self.given_up.push(at.clone());
+            self.stalls = None;
+        } else {
+            self.stalls = Some((at.clone(), times));
+        }
+        self.waiting(dir, at)
+    }
+
+    /// Stopped at `dir` with nothing asked, a read still out: not
+    /// counted against anything.
+    fn waiting(&mut self, dir: PathBuf, at: PathBuf) -> Report {
+        self.dirs.push(dir);
+        Report {
+            unanswered: Some(at),
+            ..self.stopped()
+        }
+    }
+}
+
+/// `dir` made canonical, and whether it is there, under the network
+/// mount's limit when `far` says it is on one; none when that read went
+/// unanswered, or was not asked for one still out.
+fn resolve_far(far: Option<&Far>, dir: &Path) -> Result<Option<(PathBuf, bool)>> {
+    match far {
+        Some(f) if f.stalled() => Ok(None),
+        Some(f) => {
+            let asked = dir.to_path_buf();
+            match f.one(move || {
+                #[cfg(any(test, feature = "fixtures"))]
+                crate::fixture::held_read(&asked);
+                resolve_folder(&asked)
+            }) {
+                Ok(resolved) => resolved.map(Some),
+                Err(e) if crate::far::is_unanswered(&e) => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+        None => resolve_folder(dir).map(Some),
     }
 }
 
@@ -330,6 +433,30 @@ fn list_folder_marked(dir: &Path) -> std::io::Result<(Vec<PathBuf>, bool)> {
         .collect();
     files.sort();
     Ok((files, hidden))
+}
+
+/// Whether a folder is gone: not there, or something not a folder in
+/// its place. A read that failed otherwise is an error, which says
+/// nothing of whether it is there: the first cut took `is_dir`'s false
+/// for gone, and a share that answered with an error had a folder's rows
+/// marked missing.
+fn is_gone(dir: &Path) -> std::io::Result<bool> {
+    gone_of(std::fs::metadata(dir))
+}
+
+fn gone_of(meta: std::io::Result<std::fs::Metadata>) -> std::io::Result<bool> {
+    match meta {
+        Ok(m) => Ok(!m.is_dir()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(true)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether a folder has no entries at all, hidden ones included.
@@ -396,6 +523,16 @@ pub(crate) fn under_prefix(folder: &[u8]) -> Vec<u8> {
     prefix
 }
 
+/// A share's root found empty with rows under it when its walk is taken
+/// up: its mount point left bare, the share unmounted.
+fn bare_mount_point(root: &Path) -> Error {
+    Error::Io(std::io::Error::other(format!(
+        "{} is empty, with frames indexed under it: a mount point with nothing \
+         mounted; the walk is not taken up",
+        root.display()
+    )))
+}
+
 /// A folder that does not exist and that the index has nothing under
 /// is a name mistyped, not a folder deleted.
 fn no_such_folder(dir: &Path) -> Error {
@@ -457,8 +594,22 @@ impl Library {
         progress: &mut dyn FnMut(Progress<'_>),
         stop: &dyn Fn() -> bool,
     ) -> Result<Report> {
+        self.index_folder_giving_up(dir, progress, stop, &[])
+    }
+
+    /// [`Library::index_folder_until`] with the files in `given_up` not
+    /// read: each an error in the report, its row as it was. For a pass
+    /// over a folder on a share that stopped there [`GIVE_UP_AFTER`] times
+    /// running, as a walk gives a file up.
+    pub fn index_folder_giving_up(
+        &mut self,
+        dir: &Path,
+        progress: &mut dyn FnMut(Progress<'_>),
+        stop: &dyn Fn() -> bool,
+        given_up: &[PathBuf],
+    ) -> Result<Report> {
         let far = self.far_for(dir);
-        self.index_folder_far(dir, progress, stop, far.as_ref())
+        self.index_folder_far(dir, progress, stop, far.as_ref(), given_up)
     }
 
     /// [`Library::index_folder_until`] with its reads over a network
@@ -469,33 +620,50 @@ impl Library {
         progress: &mut dyn FnMut(Progress<'_>),
         stop: &dyn Fn() -> bool,
         far: Option<&Far>,
+        given_up: &[PathBuf],
     ) -> Result<Report> {
-        let (dir, exists) = match far {
-            Some(f) => {
-                let asked = dir.to_path_buf();
-                f.one(move || resolve_folder(&asked))??
-            }
-            None => resolve_folder(dir)?,
+        // A read of the folder itself that went unanswered: stopped
+        // before its first file, to be done again when the share answers.
+        let far_said = |e: &std::io::Error| far.is_some() && crate::far::is_unanswered(e);
+        let asked = dir.to_path_buf();
+        let unanswered = || Report {
+            stopped: true,
+            unanswered: Some(asked.clone()),
+            ..Report::default()
+        };
+        let Some((dir, exists)) = resolve_far(far, dir)? else {
+            return Ok(unanswered());
         };
         let folder = path_bytes(&dir);
         if !exists && !has_rows_under(self.conn_mut(), &folder)? {
             return Err(no_such_folder(&dir));
         }
         let (files, hidden) = if exists {
-            read_far(far, &dir, list_folder_marked)?
+            match read_far(far, &dir, list_folder_marked) {
+                Ok(listed) => listed,
+                Err(e) if far_said(&e) => return Ok(unanswered()),
+                Err(e) => return Err(e.into()),
+            }
         } else {
             (Vec::new(), false)
         };
-        if exists
-            && files.is_empty()
-            && read_far(far, &dir, is_empty_dir)?
-            && has_rows_under(self.conn_mut(), &folder)?
-        {
-            log::info!("{}: empty on disk, left as it was", dir.display());
-            return Ok(Report {
-                unavailable: vec![dir],
-                ..Report::default()
-            });
+        let empty = || match read_far(far, &dir, is_empty_dir) {
+            Ok(empty) => Ok(Some(empty)),
+            Err(e) if far_said(&e) => Ok(None),
+            Err(e) => Err(Error::from(e)),
+        };
+        if exists && files.is_empty() && has_rows_under(self.conn_mut(), &folder)? {
+            match empty()? {
+                None => return Ok(unanswered()),
+                Some(false) => {}
+                Some(true) => {
+                    log::info!("{}: empty on disk, left as it was", dir.display());
+                    return Ok(Report {
+                        unavailable: vec![dir],
+                        ..Report::default()
+                    });
+                }
+            }
         }
         let existing = rows_in_folder(self.conn_mut(), &folder)?;
         let live_before: HashSet<Vec<u8>> = existing
@@ -523,6 +691,7 @@ impl Library {
             stop,
             far,
             takes,
+            given_up,
         )?;
         // One half of a rename: this folder gone with its files, or
         // files come live in it.
@@ -625,16 +794,18 @@ impl Library {
     /// keys a second it could make no headway at all.
     pub fn tree_walk(&mut self, root: &Path) -> Result<TreeWalk> {
         let far = self.far_for(root);
-        let (root, exists) = match &far {
-            Some(f) => {
-                let asked = root.to_path_buf();
-                f.one(move || resolve_folder(&asked))??
+        // A root whose own read goes unanswered is a walk all the same,
+        // stopped before it begins: the first cut made it an error, and
+        // the pass was dropped where nothing passes over the share again.
+        let (root, exists, unresolved) = match resolve_far(far.as_ref(), root)? {
+            Some((root, exists)) => {
+                if !exists && !has_rows_under(self.conn_mut(), &path_bytes(&root))? {
+                    return Err(no_such_folder(&root));
+                }
+                (root, exists, false)
             }
-            None => resolve_folder(root)?,
+            None => (root.to_path_buf(), true, true),
         };
-        if !exists && !has_rows_under(self.conn_mut(), &path_bytes(&root))? {
-            return Err(no_such_folder(&root));
-        }
         Ok(TreeWalk {
             dirs: vec![root.clone()],
             root,
@@ -642,9 +813,14 @@ impl Library {
             visited: HashSet::new(),
             shielded: Vec::new(),
             left_out: Vec::new(),
+            left_given: Vec::new(),
             report: Report::default(),
             partial: None,
             far,
+            unresolved,
+            begun: unresolved,
+            stalls: None,
+            given_up: Vec::new(),
         })
     }
 
@@ -660,6 +836,57 @@ impl Library {
         progress: &mut dyn FnMut(Progress<'_>),
         stop: &dyn Fn() -> bool,
     ) -> Result<Report> {
+        let taken_up = std::mem::replace(&mut walk.begun, true);
+        if walk.unresolved {
+            let given = walk.root.clone();
+            let Some((root, exists)) = resolve_far(walk.far.as_ref(), &given)? else {
+                return Ok(Report {
+                    stopped: true,
+                    unanswered: Some(given),
+                    ..walk.report.clone()
+                });
+            };
+            // Not there, by a resolve made long after the walk was begun
+            // and with no look at the root: a share's mount point gone
+            // with the share (macOS takes `/Volumes/NAS` away), never a
+            // root deleted. An error, with nothing marked; a root that is
+            // truly gone is the next pass's to find, through its look.
+            if !exists {
+                return Err(no_such_folder(&root));
+            }
+            walk.unresolved = false;
+            walk.dirs = vec![root.clone()];
+            walk.root = root;
+            walk.exists = exists;
+            // What is left out, filtered against the root as it is now.
+            let given = std::mem::take(&mut walk.left_given);
+            walk.leave_out(&given);
+        } else if taken_up && walk.exists && walk.far.is_some() {
+            // Taken up again on a share, perhaps long after it stopped:
+            // its root looked at as a new walk's is, before anything under
+            // it is. Gone, or empty with rows under it (a mount point left
+            // bare by a share unmounted), it is an error and nothing is
+            // marked; the next pass's look finds what it is.
+            let root = walk.root.clone();
+            let unanswered = |walk: &TreeWalk| Report {
+                stopped: true,
+                unanswered: Some(root.clone()),
+                ..walk.report.clone()
+            };
+            match resolve_far(walk.far.as_ref(), &root)? {
+                None => return Ok(unanswered(walk)),
+                Some((_, false)) => return Err(no_such_folder(&root)),
+                Some((_, true)) => {}
+            }
+            match read_far(walk.far.as_ref(), &root, is_empty_dir) {
+                Ok(true) if has_rows_under(self.conn_mut(), &path_bytes(&root))? => {
+                    return Err(bare_mount_point(&root));
+                }
+                Ok(_) => {}
+                Err(e) if crate::far::is_unanswered(&e) => return Ok(unanswered(walk)),
+                Err(e) => return Err(e.into()),
+            }
+        }
         let root = walk.root.clone();
         let mut first = true;
         while let Some(dir) = walk.dirs.pop() {
@@ -670,14 +897,40 @@ impl Library {
                 return Ok(walk.stopped());
             }
             first = false;
+            // A share with a read out that did not answer is asked
+            // nothing: the walk waits here for it, rather than taking
+            // every folder after it for one that cannot be read.
+            if walk.stalled() {
+                return Ok(walk.waiting(dir.clone(), dir));
+            }
+            // A folder given up on is one that cannot be read.
+            if dir != root && walk.given_up.contains(&dir) {
+                walk.report.errors.push((
+                    dir.clone(),
+                    "no answer from the network mount; given up on".into(),
+                ));
+                walk.report.unreadable.push(dir.clone());
+                walk.visited.insert(path_bytes(&dir));
+                walk.shielded.push(under_prefix(&path_bytes(&dir)));
+                continue;
+            }
             // A folder under the root that cannot be read (no
             // permission, a mount gone bad) is said in the report and
             // left as it was, rows and all; the rest of the tree is
             // walked. The first cut let it end the pass, and a root
             // with one locked folder in it was never indexed past it.
             let far = walk.far.clone();
-            let one = match self.index_folder_far(&dir, progress, stop, far.as_ref()) {
+            let given_up = std::mem::take(&mut walk.given_up);
+            let one = self.index_folder_far(&dir, progress, stop, far.as_ref(), &given_up);
+            walk.given_up = given_up;
+            let one = match one {
                 Ok(one) => one,
+                // Its read went unanswered: not a folder that cannot be
+                // read, and the folders under it not ones the walk never
+                // reached. Done again when the share answers.
+                Err(Error::Io(e)) if far.is_some() && crate::far::is_unanswered(&e) => {
+                    return Ok(walk.unanswered(dir.clone(), dir));
+                }
                 Err(Error::Io(e)) if dir != root => {
                     log::warn!("{}: {e}; left as it was", dir.display());
                     walk.report.errors.push((dir.clone(), e.to_string()));
@@ -698,22 +951,46 @@ impl Library {
             }
             if one.stopped {
                 // Taken up again from this folder.
+                let unanswered = one.unanswered.take();
                 one.stopped = false;
                 walk.partial = Some(one);
-                walk.dirs.push(dir);
-                return Ok(walk.stopped());
+                return Ok(if let Some(at) = unanswered {
+                    walk.unanswered(dir, at)
+                } else {
+                    walk.dirs.push(dir);
+                    walk.stopped()
+                });
             }
 
+            // Its subfolders listed before its files are counted: a
+            // listing that goes unanswered has the folder done again,
+            // its files unchanged to the second look, when the share
+            // answers.
+            let listing = if walk.exists {
+                Some(read_far(walk.far.as_ref(), &dir, subfolders))
+            } else {
+                None
+            };
+            if far.is_some()
+                && listing
+                    .as_ref()
+                    .is_some_and(|l| l.as_ref().is_err_and(crate::far::is_unanswered))
+            {
+                walk.partial = Some(one);
+                return Ok(walk.unanswered(dir.clone(), dir));
+            }
+            // Read whole: whatever stopped the walk before is behind it.
+            walk.stalls = None;
             if !one.unavailable.is_empty() {
                 walk.shielded.push(under_prefix(&path_bytes(&dir)));
             }
             walk.report.add(one);
             walk.visited.insert(path_bytes(&dir));
-            if !walk.exists {
+            let Some(listing) = listing else {
                 continue;
-            }
+            };
             let mut under = Vec::new();
-            let listing = match read_far(walk.far.as_ref(), &dir, subfolders) {
+            let listing = match listing {
                 Ok(l) => l,
                 Err(e) if dir != root => {
                     walk.report.errors.push((dir.clone(), e.to_string()));
@@ -756,9 +1033,10 @@ impl Library {
             if walk.visited.contains(&folder)
                 || walk.leaves_out(&path_from_bytes(&folder))
                 || walk.shielded.iter().any(|s| folder.starts_with(s))
-                // A share that does not answer has not said it is gone.
-                || read_far(walk.far.as_ref(), &path_from_bytes(&folder), |d| Ok(d.is_dir()))
-                    .unwrap_or(true)
+                // A share that does not answer, or a read that failed,
+                // has not said it is gone.
+                || !read_far(walk.far.as_ref(), &path_from_bytes(&folder), is_gone)
+                    .unwrap_or(false)
             {
                 continue;
             }
@@ -810,6 +1088,7 @@ impl Library {
             &|| false,
             None,
             takes,
+            &[],
         )
     }
 
@@ -1233,8 +1512,8 @@ struct Ahead {
 }
 
 fn read_ahead(path: &Path, hint: Option<Hint>, looks: bool) -> Ahead {
-    #[cfg(test)]
-    tests::held_read(path);
+    #[cfg(any(test, feature = "fixtures"))]
+    crate::fixture::held_read(path);
     let stat = std::fs::metadata(path)
         .map(|m| (m.len(), mtime_of(&m)))
         .map_err(|e| e.to_string());
@@ -1297,6 +1576,7 @@ fn index_paths(
     stop: &dyn Fn() -> bool,
     far: Option<&Far>,
     takes: Option<Placement>,
+    given_up: &[PathBuf],
 ) -> Result<Report> {
     let looks = takes.is_some();
     let mut report = Report::default();
@@ -1318,6 +1598,7 @@ fn index_paths(
     let mut ahead = far.map(|f| {
         let items: Vec<(PathBuf, Option<Hint>)> = files
             .iter()
+            .filter(|p| !given_up.contains(p))
             .map(|p| (p.clone(), existing.get(&path_bytes(p)).map(Hint::of)))
             .collect();
         let read: Arc<dyn Fn((PathBuf, Option<Hint>)) -> Ahead + Send + Sync> =
@@ -1326,6 +1607,12 @@ fn index_paths(
     });
     let mut since = Instant::now();
     let mut listings = Listings::default();
+    // A read over the share that went unanswered, and is not back: the
+    // pass stops at the file it was on, as it stops for `stop`, and is
+    // done again from there when the share answers. A read that failed
+    // otherwise is the file's error, as on a local disk.
+    let far_said = |e: &std::io::Error| far.is_some() && crate::far::is_unanswered(e);
+    let mut unanswered: Option<PathBuf> = None;
     for (done, path) in files.iter().enumerate() {
         progress(Progress {
             done,
@@ -1339,9 +1626,23 @@ fn index_paths(
                 + report.styled,
         });
         let key = path_bytes(path);
+        // Given up on by the walk: an error, its row as it was, and not
+        // asked again (nor read ahead).
+        if given_up.contains(path) {
+            existing.remove(&key);
+            report.errors.push((
+                path.clone(),
+                "no answer from the network mount; given up on".into(),
+            ));
+            continue;
+        }
         let mut early = match ahead.as_mut().and_then(Iterator::next) {
             None => None,
             Some(Ok(a)) => Some(a),
+            Some(Err(e)) if far_said(&e) => {
+                unanswered = Some(path.clone());
+                break;
+            }
             Some(Err(e)) => {
                 // Not answered: its row is kept as it is, not marked
                 // missing, and the next pass asks again.
@@ -1434,7 +1735,11 @@ fn index_paths(
                 // file gone or a folder empty, it would make a move a
                 // copy, and the next pass would find the copy current.
                 // The file is left to the next pass, which asks again.
-                if let Some(e) = disk.unanswered.take() {
+                if let Some((e, far_said)) = disk.unanswered.take() {
+                    if far_said {
+                        unanswered = Some(path.clone());
+                        break;
+                    }
                     report.errors.push((path.clone(), e));
                     continue;
                 }
@@ -1444,8 +1749,8 @@ fn index_paths(
                         Some(f) => {
                             let mut held = std::mem::take(&mut listings);
                             let carry = f.one(move || {
-                                #[cfg(test)]
-                                tests::held_read(&old);
+                                #[cfg(any(test, feature = "fixtures"))]
+                                crate::fixture::held_read(&old);
                                 let carried = carry_sidecar(&old, &new, &mut held);
                                 (carried, held)
                             });
@@ -1458,6 +1763,10 @@ fn index_paths(
                                 // would be left at the old path for good:
                                 // the next pass finds the move again and
                                 // carries what is still to carry.
+                                Err(e) if far_said(&e) => {
+                                    unanswered = Some(path.clone());
+                                    break;
+                                }
                                 Err(e) => {
                                     report.errors.push((path.clone(), e.to_string()));
                                     continue;
@@ -1489,6 +1798,10 @@ fn index_paths(
                         let p = path.clone();
                         match f.one(move || read(&p)) {
                             Ok(got) => got,
+                            Err(e) if far_said(&e) => {
+                                unanswered = Some(path.clone());
+                                break;
+                            }
                             Err(e) => {
                                 report.errors.push((path.clone(), e.to_string()));
                                 continue;
@@ -1537,7 +1850,16 @@ fn index_paths(
             let taken = match far {
                 Some(f) => {
                     let p = path.clone();
-                    f.one(move || take(&p)).ok().flatten()
+                    match f.one(move || take(&p)) {
+                        Ok(taken) => taken,
+                        // Not written with the row's word that its XMP
+                        // was looked at, or it would never be taken.
+                        Err(e) if far_said(&e) => {
+                            unanswered = Some(path.clone());
+                            break;
+                        }
+                        Err(_) => None,
+                    }
                 }
                 None => take(path),
             };
@@ -1580,6 +1902,12 @@ fn index_paths(
         &mut existing,
         &mut report,
     )?;
+    if let Some(at) = unanswered {
+        // Nothing marked missing: the files after it were not looked for.
+        report.stopped = true;
+        report.unanswered = Some(at);
+        return Ok(report);
+    }
     // What was not on disk. By id and path both: another writer may
     // have moved the row on since the folder's rows were read. A hidden
     // file's row, from before the listing passed over them, was never
@@ -1935,7 +2263,9 @@ struct Disk<'a> {
     far: Option<&'a Far>,
     /// A network mount's read that did not answer, while the file in
     /// hand was looked for as a move: the file is left to the next pass.
-    unanswered: Option<String>,
+    /// With it, whether it was a read given up on at the limit (or not
+    /// asked for one), which stops the pass.
+    unanswered: Option<(String, bool)>,
 }
 
 impl Disk<'_> {
@@ -1955,7 +2285,8 @@ impl Disk<'_> {
                     // Taken for there, which claims no move; the caller
                     // drops the file for this pass.
                     Err(e) => {
-                        self.unanswered.get_or_insert(e.to_string());
+                        let far_said = crate::far::is_unanswered(&e);
+                        self.unanswered.get_or_insert((e.to_string(), far_said));
                         true
                     }
                 }
@@ -1978,7 +2309,8 @@ impl Disk<'_> {
                 // Not kept for the pass: the caller drops the file, and
                 // the next file asks again.
                 Err(e) => {
-                    self.unanswered.get_or_insert(e.to_string());
+                    let far_said = crate::far::is_unanswered(&e);
+                    self.unanswered.get_or_insert((e.to_string(), far_said));
                     return false;
                 }
             },
@@ -3084,45 +3416,10 @@ pub(crate) mod tests {
         |_| {}
     }
 
-    /// A read ahead's hand for a test: called on the read's thread
-    /// before it asks the disk anything, for a path under its folder.
-    type Hold = Arc<dyn Fn(&Path) + Send + Sync>;
-
-    /// The holds, by the folder they are for: tests run side by side,
-    /// each in its own folder.
-    static HOLDS: std::sync::Mutex<Vec<(PathBuf, Hold)>> = std::sync::Mutex::new(Vec::new());
-
-    pub(super) fn held_read(path: &Path) {
-        let hold = HOLDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|(dir, _)| path.starts_with(dir))
-            .map(|(_, h)| h.clone());
-        if let Some(hold) = hold {
-            hold(path);
-        }
-    }
-
-    /// `hold` on every read ahead under `dir` until the result is dropped.
-    struct Holding(PathBuf);
-
-    fn hold(dir: &Path, hold: Hold) -> Holding {
-        let dir = canonical(dir).unwrap();
-        HOLDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((dir.clone(), hold));
-        Holding(dir)
-    }
-
-    impl Drop for Holding {
-        fn drop(&mut self) {
-            HOLDS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|(d, _)| *d != self.0);
-        }
+    /// `hold` on every read ahead under `dir` until the result is dropped
+    /// ([`crate::fixture::hold_reads`]).
+    fn hold(dir: &Path, hold: crate::fixture::ReadHold) -> crate::fixture::HeldReads {
+        crate::fixture::hold_reads(dir, hold)
     }
 
     /// A library that reads everything under `dir` as a network mount.
@@ -3241,10 +3538,8 @@ pub(crate) mod tests {
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.moved, 0, "{report:?}");
         assert_eq!(report.carried, 0, "{report:?}");
-        assert!(
-            report.errors.iter().any(|(p, _)| p.ends_with("moved.tif")),
-            "{report:?}"
-        );
+        // Stopped at the move, to be done again when the share answers.
+        assert!(report.unanswered.is_some(), "{report:?}");
         assert!(lib.by_path(&moved).unwrap().is_none(), "no copy's row");
         assert!(lib.by_path(&r5).unwrap().is_some(), "the old row kept");
         assert!(Sidecar::find(&r5).is_some(), "the sidecar where it was");
@@ -3262,11 +3557,13 @@ pub(crate) mod tests {
     }
 
     /// A read over a network mount that does not answer within the limit
-    /// is an error in the report, and the pass finishes: the file's row
-    /// is kept as it was, not marked missing, and the next pass, the
-    /// share awake, reads it.
+    /// stops the pass there, as a stop between batches does: the files
+    /// before it are written, its row and the rows after it are kept as
+    /// they were, nothing marked missing, and the pass taken up again once
+    /// the read is back reads the rest. The first cut recorded the rest as
+    /// not read and finished, and nothing but some later pass read them.
     #[test]
-    fn a_read_that_stalls_past_the_limit_is_an_error_and_the_pass_finishes() {
+    fn a_read_that_stalls_past_the_limit_stops_the_pass_until_it_answers() {
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
         let dir = scratch("net-stall");
         let (_, r6, a7) = shoot(&dir);
@@ -3288,37 +3585,430 @@ pub(crate) mod tests {
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert!(
             started.elapsed() < Duration::from_secs(5),
-            "the pass went on"
+            "the pass did not wait past the limit"
         );
+        // a7 and r5 before it, in name order; r6 did not answer.
+        assert!(report.stopped && report.unanswered.is_some(), "{report:?}");
         assert_eq!(report.added, 2, "{report:?}");
-        assert_eq!(report.errors.len(), 1, "{report:?}");
-        assert_eq!(report.errors[0].0, r6);
+        assert!(report.errors.is_empty(), "{report:?}");
         assert!(lib.by_path(&r6).unwrap().is_none());
-        // Awake: the next pass reads it.
+        assert!(crate::reads_out(&dir));
+        // Awake: the read comes back, and the pass taken up reads it.
         asleep.store(false, SeqCst);
         settled(&dir);
+        assert!(!crate::reads_out(&dir));
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.added, 1, "{report:?}");
-        assert!(report.errors.is_empty(), "{report:?}");
+        assert!(!report.stopped && report.errors.is_empty(), "{report:?}");
         // Changed on disk and asleep again, the first file read: its
-        // row is kept, neither changed nor missing. The file already
-        // out beside it is read; the one after is not asked, and its
-        // row is kept too.
+        // row is kept, neither changed nor missing, and so are the rows
+        // after it, which are not asked.
         write_frame(&a7, &A7, 9);
         *stalled.lock().unwrap() = canonical(&a7).unwrap();
         asleep.store(true, SeqCst);
         let before = lib.by_path(&a7).unwrap().unwrap();
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert!(report.unanswered.is_some(), "{report:?}");
         assert_eq!(report.missing, 0, "{report:?}");
         assert_eq!(report.changed, 0, "{report:?}");
-        assert_eq!(report.unchanged, 1, "{report:?}");
-        let errors: Vec<&str> = report.errors.iter().map(|(_, e)| e.as_str()).collect();
-        assert_eq!(errors.len(), 2, "{report:?}");
-        assert!(errors[0].starts_with("no answer"), "{errors:?}");
-        assert!(errors[1].starts_with("not read"), "{errors:?}");
         assert_eq!(lib.by_path(&a7).unwrap().unwrap(), before);
         assert!(!lib.by_path(&r6).unwrap().unwrap().missing);
         asleep.store(false, SeqCst);
+        settled(&dir);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(report.changed, 1, "{report:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A tree on a share with many folders, one file deep in it asleep
+    /// past the limit once: the walk stops there and holds its place, the
+    /// folders after it neither read nor counted unreadable nor marked
+    /// missing, and taken up again once the read is back it indexes every
+    /// folder, the one it stopped in with its files counted once. The
+    /// first cut took every folder after the stall for one that could not
+    /// be read and finished, the tree left indexed in part (issue 231).
+    #[test]
+    fn a_walk_over_a_share_that_stalls_once_goes_on_where_it_was() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let root = scratch("net-tree");
+        let days: Vec<PathBuf> = (0..12).map(|d| root.join(format!("day{d:02}"))).collect();
+        for (d, day) in days.iter().enumerate() {
+            std::fs::create_dir_all(day.join("picks")).unwrap();
+            for i in 0..3 {
+                write_frame(&day.join(format!("f{i}.tif")), &R5, (d * 10 + i) as u16);
+            }
+            write_frame(&day.join("picks").join("p.tif"), &R6, d as u16);
+        }
+        let asleep_file = canonical(&days[4].join("f1.tif")).unwrap();
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        let asleep = Arc::new(AtomicBool::new(true));
+        let a = asleep.clone();
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == asleep_file {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        let first = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(first.stopped && first.unanswered.is_some(), "{first:?}");
+        assert!(first.unreadable.is_empty(), "{first:?}");
+        assert!(first.errors.is_empty(), "{first:?}");
+        assert_eq!(first.missing, 0, "{first:?}");
+        let rows = |lib: &Library| {
+            days.iter()
+                .flat_map(|d| {
+                    [
+                        d.join("f0.tif"),
+                        d.join("f1.tif"),
+                        d.join("f2.tif"),
+                        d.join("picks").join("p.tif"),
+                    ]
+                })
+                .filter(|p| lib.by_path(p).unwrap().is_some())
+                .count()
+        };
+        let partway = rows(&lib);
+        assert!(partway < 48, "{partway} rows");
+        // Asked again while the read is still out, it asks nothing.
+        let again = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(again.unanswered.is_some(), "{again:?}");
+        assert_eq!(rows(&lib), partway);
+        // The share answers: the walk goes on from where it stopped.
+        asleep.store(false, SeqCst);
+        settled(&root);
+        let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(!done.stopped && done.unanswered.is_none(), "{done:?}");
+        assert!(
+            done.errors.is_empty() && done.unreadable.is_empty(),
+            "{done:?}"
+        );
+        assert_eq!(rows(&lib), 48);
+        assert_eq!(done.added, 48, "each file counted once: {done:?}");
+        assert_eq!(done.unchanged, 0, "{done:?}");
+        assert_eq!(done.missing, 0, "{done:?}");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A file whose read outlasts the limit every time (a bad sector the
+    /// server retries) stops the walk at it [`GIVE_UP_AFTER`] times
+    /// running and is then given up on: an error, its row left as it
+    /// was, and the walk goes on past it to the end.
+    #[test]
+    fn a_file_that_never_answers_in_time_is_given_up_and_the_walk_goes_on() {
+        let root = scratch("net-bad-sector");
+        let days: Vec<PathBuf> = (0..3).map(|d| root.join(format!("day{d}"))).collect();
+        for (d, day) in days.iter().enumerate() {
+            std::fs::create_dir_all(day).unwrap();
+            for i in 0..3 {
+                write_frame(&day.join(format!("f{i}.tif")), &R5, (d * 10 + i) as u16);
+            }
+        }
+        let bad = canonical(&days[1].join("f1.tif")).unwrap();
+        let limit = Duration::from_secs(2);
+        let mut lib = over_network(&root, limit, 2);
+        let b = bad.clone();
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                if p == b {
+                    std::thread::sleep(limit + Duration::from_millis(300));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        for time in 1..=GIVE_UP_AFTER {
+            let r = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+            assert_eq!(
+                r.unanswered.as_deref(),
+                Some(bad.as_path()),
+                "{time}: {r:?}"
+            );
+            settled(&root);
+        }
+        let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(!done.stopped && done.unanswered.is_none(), "{done:?}");
+        assert_eq!(done.added, 8, "{done:?}");
+        assert_eq!(done.errors.len(), 1, "{done:?}");
+        assert_eq!(done.errors[0].0, bad);
+        assert_eq!(done.missing, 0, "{done:?}");
+        assert!(lib.by_path(&bad).unwrap().is_none());
+        settled(&root);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A walk begun while a read on its share is still out, and one whose
+    /// root's own read goes past the limit, is a walk stopped before it
+    /// began, not an error: taken up once the share answers, it indexes
+    /// the tree. The first cut failed it, and the pass was dropped.
+    #[test]
+    fn a_walk_whose_first_read_goes_unanswered_is_begun_when_it_answers() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let root = scratch("net-root-asleep");
+        let day = root.join("day");
+        std::fs::create_dir_all(&day).unwrap();
+        for i in 0..3 {
+            write_frame(&day.join(format!("f{i}.tif")), &R5, i);
+        }
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, asleep_at) = (asleep.clone(), canonical(&root).unwrap());
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == asleep_at {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        // The root's own read past the limit.
+        let mut walk = lib.tree_walk(&root).unwrap();
+        assert!(crate::reads_out(&root));
+        // Begun while that read is out: asked nothing.
+        let mut second = lib.tree_walk(&root).unwrap();
+        let r = lib
+            .walk_until(&mut second, &mut quiet(), &|| false)
+            .unwrap();
+        assert!(r.stopped && r.unanswered.is_some(), "{r:?}");
+        let r = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(r.stopped && r.unanswered.is_some(), "{r:?}");
+        asleep.store(false, SeqCst);
+        settled(&root);
+        let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(!done.stopped, "{done:?}");
+        assert_eq!(done.added, 3, "{done:?}");
+        let again = lib
+            .walk_until(&mut second, &mut quiet(), &|| false)
+            .unwrap();
+        assert!(!again.stopped, "{again:?}");
+        assert_eq!(again.unchanged, 3, "{again:?}");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A walk begun unresolved whose root is not there when the share
+    /// answers (its mount point taken away with it) is an error, and
+    /// marks nothing missing: not the root's frames, nor any folder's.
+    #[test]
+    fn a_walk_whose_root_went_while_it_waited_marks_nothing_missing() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch("net-root-went");
+        let root = dir.join("nas");
+        for d in ["", "day1", "day2"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            write_frame(&root.join(d).join("f.tif"), &R5, d.len() as u16);
+        }
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        assert_eq!(lib.index_tree(&root, &mut quiet()).unwrap().added, 3);
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, asleep_at) = (asleep.clone(), root.clone());
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == asleep_at {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        // The share goes, and its mount point with it; its parent stays.
+        let away = dir.join("away");
+        std::fs::rename(&root, &away).unwrap();
+        asleep.store(false, SeqCst);
+        settled(&root);
+        assert!(lib.walk_until(&mut walk, &mut quiet(), &|| false).is_err());
+        for d in ["", "day1", "day2"] {
+            let row = lib.by_path(&root.join(d).join("f.tif")).unwrap().unwrap();
+            assert!(!row.missing, "{d}");
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A walk on a share stopped among its root's own files, its root
+    /// gone (the mount point with the share) before it is taken up: an
+    /// error, and nothing marked missing.
+    #[test]
+    fn a_walk_stopped_in_its_root_that_went_marks_nothing_missing() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch("net-root-went-mid");
+        let root = dir.join("nas");
+        std::fs::create_dir_all(root.join("day")).unwrap();
+        for i in 0..3 {
+            write_frame(&root.join(format!("f{i}.tif")), &R5, i);
+        }
+        write_frame(&root.join("day").join("g.tif"), &R6, 9);
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        assert_eq!(lib.index_tree(&root, &mut quiet()).unwrap().added, 4);
+        // Changed, so the next pass reads them again.
+        for i in 0..3 {
+            write_frame(&root.join(format!("f{i}.tif")), &R5, 10 + i);
+        }
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, asleep_at) = (asleep.clone(), root.join("f1.tif"));
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == asleep_at {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        let r = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(r.unanswered.is_some(), "{r:?}");
+        std::fs::rename(&root, dir.join("away")).unwrap();
+        asleep.store(false, SeqCst);
+        settled(&root);
+        assert!(lib.walk_until(&mut walk, &mut quiet(), &|| false).is_err());
+        for f in ["f0.tif", "f1.tif", "f2.tif"] {
+            assert!(!lib.by_path(&root.join(f)).unwrap().unwrap().missing, "{f}");
+        }
+        assert!(
+            !lib.by_path(&root.join("day").join("g.tif"))
+                .unwrap()
+                .unwrap()
+                .missing
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A walk on a share stopped in a folder under its root, the share
+    /// unmounted before it is taken up and its mount point left a bare,
+    /// empty folder: the take-up looks at the root, finds it empty with
+    /// rows under it, and is an error; nothing is marked missing. Found by
+    /// review: the folders queued resolved as gone with their parent
+    /// there, and six frames of eight were marked missing.
+    #[test]
+    fn a_walk_taken_up_over_a_bare_mount_point_marks_nothing_missing() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch("net-bare-mount");
+        let root = dir.join("nas");
+        let days: Vec<PathBuf> = (0..4).map(|d| root.join(format!("day{d}"))).collect();
+        for (d, day) in days.iter().enumerate() {
+            std::fs::create_dir_all(day).unwrap();
+            for i in 0..2 {
+                write_frame(&day.join(format!("f{i}.tif")), &R5, (d * 10 + i) as u16);
+            }
+        }
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        assert_eq!(lib.index_tree(&root, &mut quiet()).unwrap().added, 8);
+        for i in 0..2 {
+            write_frame(&days[1].join(format!("f{i}.tif")), &R5, 50 + i);
+        }
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, at) = (asleep.clone(), canonical(&days[1].join("f1.tif")).unwrap());
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == at {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        let r = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(r.unanswered.is_some(), "{r:?}");
+        // The share unmounted: its mount point left a bare local folder.
+        std::fs::rename(&root, dir.join("away")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        asleep.store(false, SeqCst);
+        settled(&root);
+        assert!(lib.walk_until(&mut walk, &mut quiet(), &|| false).is_err());
+        let missing: Vec<PathBuf> = days
+            .iter()
+            .flat_map(|d| [d.join("f0.tif"), d.join("f1.tif")])
+            .filter(|p| lib.by_path(p).unwrap().is_some_and(|r| r.missing))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder pass on a share over a folder deleted from a parent that
+    /// holds something marks its frames missing.
+    #[test]
+    fn a_folder_pass_on_a_share_marks_a_folder_deleted_missing() {
+        let dir = scratch("net-folder-gone");
+        let root = dir.join("nas");
+        let (day, other) = (root.join("day"), root.join("other"));
+        for (d, f) in [(&day, "f.tif"), (&other, "g.tif")] {
+            std::fs::create_dir_all(d).unwrap();
+            write_frame(&d.join(f), &R5, f.len() as u16);
+        }
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        assert_eq!(lib.index_tree(&root, &mut quiet()).unwrap().added, 2);
+        std::fs::rename(&other, dir.join("kept")).unwrap();
+        let r = lib.index_folder(&other, &mut quiet()).unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        assert!(!lib.by_path(&day.join("f.tif")).unwrap().unwrap().missing);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A walk begun unresolved, given its root by a path not yet
+    /// canonical, leaves out what it is told once it has resolved it.
+    #[test]
+    fn a_walk_begun_unresolved_leaves_out_what_it_is_told() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch("net-unresolved-left-out");
+        let root = dir.join("nas");
+        let mount = root.join("mnt");
+        std::fs::create_dir_all(dir.join("x")).unwrap();
+        std::fs::create_dir_all(root.join("day")).unwrap();
+        std::fs::create_dir_all(mount.join("day")).unwrap();
+        write_frame(&root.join("day").join("f.tif"), &R5, 1);
+        write_frame(&mount.join("day").join("g.tif"), &R6, 2);
+        let given = dir.join("x").join("..").join("nas");
+        let mut lib = over_network(&dir, Duration::from_secs(2), 2);
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, asleep_at) = (asleep.clone(), given.clone());
+        let _holding = hold(
+            &dir,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == asleep_at {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib
+            .tree_walk(&given)
+            .unwrap()
+            .leaving_out(std::slice::from_ref(&mount));
+        asleep.store(false, SeqCst);
+        settled(&dir);
+        let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert_eq!(done.added, 1, "{done:?}");
+        assert!(
+            lib.by_path(&root.join("day").join("f.tif"))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            lib.by_path(&mount.join("day").join("g.tif"))
+                .unwrap()
+                .is_none()
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The gone sweep marks a folder's rows missing only for a folder
+    /// that is not there (or a file in its place), never for a read that
+    /// failed otherwise.
+    #[test]
+    fn a_folder_is_gone_only_when_it_is_not_there() {
+        use std::io::{Error, ErrorKind};
+        let dir = scratch("gone-of");
+        assert!(!is_gone(&dir).unwrap());
+        assert!(is_gone(&dir.join("not-here")).unwrap());
+        write_frame(&dir.join("f.tif"), &R5, 1);
+        assert!(is_gone(&dir.join("f.tif")).unwrap(), "a file in its place");
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::TimedOut,
+            ErrorKind::Other,
+        ] {
+            assert!(gone_of(Err(Error::from(kind))).is_err(), "{kind:?}");
+        }
+        assert!(gone_of(Err(Error::from(ErrorKind::NotFound))).unwrap());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -3389,6 +4079,7 @@ pub(crate) mod tests {
                 &|| false,
                 far.as_ref(),
                 None,
+                &[],
             )
             .unwrap();
             let took = started.elapsed();
@@ -3410,6 +4101,7 @@ pub(crate) mod tests {
                 &|| false,
                 far.as_ref(),
                 None,
+                &[],
             )
             .unwrap();
             let again = again.elapsed();

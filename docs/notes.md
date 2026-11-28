@@ -778,3 +778,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§764. The checked save, after a review](notes/764-the-checked-save-after-a-review.md) (2026-11-28)
 - [§765. Past 1:1, smooth again, and a stand-in at its own size](notes/765-past-one-to-one-smooth-again.md) (2026-11-28)
 - [§766. A grey look, past its cube](notes/766-a-grey-look-past-its-cube.md) (2026-11-28)
+- [§767. A share that stops answering, mid-pass](notes/767-a-share-that-stops-answering-mid-pass.md) (2026-11-28)
