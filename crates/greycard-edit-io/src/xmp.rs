@@ -1131,9 +1131,11 @@ pub fn long_path(frame: &Path) -> PathBuf {
 
 /// The two names that could be this frame's, and whether the short
 /// one is its own. `IMG.CR3.xmp` is always this frame's; `IMG.xmp`
-/// is only when nothing else in the folder answers to `IMG`, since a
-/// raw and a JPEG of one shot would otherwise be handed one sidecar
-/// between them and each would write over the other. What a frame
+/// is only when no other picture in the folder answers to `IMG`
+/// ([`stem_sharers`]), since a raw and a JPEG of one shot would
+/// otherwise be handed one sidecar between them and each would write
+/// over the other. Another program's sidecar or a note of the stem
+/// (`IMG.on1`, `IMG.pp3`, `IMG.txt`) is no picture. What a frame
 /// owns is what it reads and writes, and what it takes with it when
 /// it moves.
 ///
@@ -1154,9 +1156,9 @@ fn owned(frame: &Path, making: bool) -> (PathBuf, Option<PathBuf>) {
 enum Short {
     /// Not there, and nothing about to be made: the folder unread.
     Unasked,
-    /// The frame's own: nothing else in the folder has its stem.
+    /// The frame's own: no other picture in the folder has its stem.
     Ours(PathBuf),
-    /// Other files have the stem; they are named.
+    /// Other pictures have the stem; they are named.
     Shared(PathBuf, Vec<PathBuf>),
     /// The frame is a raw that does not own its stem's short names
     /// (`greycard_core::decode::short_names`: an `.ORI`, always, or a
@@ -1276,7 +1278,7 @@ pub fn beside(frame: &Path) -> Beside {
 /// (a raw and its camera's JPEGs, as the pairs have it), and the file
 /// is a culling tool's ([`culled_only`]). Two raws of one stem share
 /// nothing, since either could be the one the rating was for, and any
-/// other file of the stem (a `.THM`, a `.WAV`, a TIFF) refuses too,
+/// other picture of the stem (a TIFF, a `.PSD`, a clip) refuses too,
 /// which costs a read and never a write.
 fn culled_for(frame: &Path, short: PathBuf, others: &[PathBuf]) -> Option<Shared> {
     let jpeg = |p: &PathBuf| {
@@ -1370,9 +1372,45 @@ pub fn write_path(frame: &Path, create: bool) -> Option<PathBuf> {
     Some(short.unwrap_or(long))
 }
 
-/// The other files in the folder with this frame's stem, compared
-/// without case as the pairs compare them: the raw-plus-JPEG pair,
-/// and nothing else, since a sidecar of ours is not a picture. None
+/// The extensions of the pictures and clips greycard does not list as
+/// frames whose own program may keep its XMP under the short name, as
+/// Lightroom and Bridge keep a raw's: raws of kinds the decoder does not
+/// take, the layered and newer still formats, and the clips a camera or a
+/// phone saves beside a still of one name (a Live Photo's `.MOV`). Beside
+/// one of them the short name may be that file's, so it is never a
+/// frame's alone. A kind missing here costs that: `IMG.xmp` read and
+/// written as the frame's when it is the other file's. A kind that is
+/// also a frame's is answered as one, and its entry here is idle.
+const OTHER_PICTURES: &[&str] = &[
+    // Raws.
+    "3fr", "ari", "arq", "bay", "braw", "cap", "crw", "cs1", "dcr", "dcs", "drf", "eip", "erf",
+    "fff", "gpr", "iiq", "k25", "kdc", "mdc", "mef", "mos", "mrw", "nrw", "obm", "ptx", "pxn",
+    "r3d", "raw", "rwl", "rwz", "sr2", "srf", "srw", "x3f", // Stills.
+    "psd", "psb", "heic", "heif", "hif", "avif", "jxl", "webp", "gif", "bmp", "jp2", "j2k", "jpe",
+    "exr", "hdr", "mpo", // Clips.
+    "mov", "mp4", "m4v", "avi", "mts", "m2ts", "mxf", "mpg", "mpeg", "3gp", "3g2", "wmv", "mkv",
+    "webm", "crm", "insv", "insp",
+];
+
+/// Whether a file beside a frame, of its stem, shares the stem's short
+/// XMP with it: a frame (`greycard_core::decode::is_frame_path`, the
+/// library's own test of what it lists) or one of [`OTHER_PICTURES`].
+/// Anything else is no picture: another program's sidecar (an `.on1`, a
+/// `.pp3`, a `.dop`), a note, a camera's `.THM` or `.WAV`, a file with
+/// no extension.
+pub fn shares_short_xmp(entry: &Path) -> bool {
+    greycard_core::decode::is_frame_path(entry)
+        || entry
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| OTHER_PICTURES.contains(&x.to_ascii_lowercase().as_str()))
+}
+
+/// The other pictures in the folder with this frame's stem, compared
+/// without case as the pairs compare them ([`shares_short_xmp`]): the
+/// raw-plus-JPEG pair, a raw and its edit in another kind, and nothing
+/// that is not a picture, so a sidecar of ours or another program's
+/// leaves the short name the frame's. None
 /// for a raw that does not own its stem's short names among what is
 /// there (`greycard_core::decode::owns_short_names`: an `.ORF` gone
 /// from beside its `.ORI`; a `.RAF` beside its `.DNG`; an `.ORI` is
@@ -1389,18 +1427,14 @@ fn stem_sharers(frame: &Path) -> Option<Vec<PathBuf>> {
         return Some(Vec::new());
     };
     let stem = stem.to_string_lossy().to_lowercase();
-    // The stem's files but sidecars, the frame's own name among them.
+    // The stem's pictures, the frame's own name among them.
     let mut same: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| PathBuf::from(e.file_name()))
         .filter(|entry| {
-            let sidecar = entry
-                .extension()
-                .and_then(|x| x.to_str())
-                .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "xmp" | "gcd" | "tmp"));
-            !sidecar
+            (entry.as_os_str() == name || shares_short_xmp(entry))
                 && entry
                     .file_stem()
                     .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem)
@@ -2721,6 +2755,235 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// Another program's sidecar of a raw, by the short name: a rating,
+    /// a keyword, and a develop of its own.
+    const THEIRS: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmp:Rating="5"
+    crs:Exposure2012="+0.50">
+   <dc:subject><rdf:Bag><rdf:li>harbor</rdf:li></rdf:Bag></dc:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+    /// A raw and `others` beside it in a fresh folder, with [`THEIRS`]
+    /// by the short name.
+    fn raw_beside(name: &str, others: &[&str]) -> (PathBuf, PathBuf) {
+        let dir = tempdir(name);
+        let raw = dir.join("IMG_0001.CR3");
+        std::fs::write(&raw, b"raw").unwrap();
+        for other in others {
+            std::fs::write(dir.join(other), b"theirs").unwrap();
+        }
+        std::fs::write(short_path(&raw), THEIRS).unwrap();
+        (dir, raw)
+    }
+
+    /// Issue 229: another program's sidecar, a note, or a file with no
+    /// extension, of the frame's stem in any case, is no picture: the
+    /// short XMP stays the frame's to read and to write, and no long
+    /// one is made beside it.
+    #[test]
+    fn a_file_of_the_stem_that_is_no_picture_leaves_the_short_xmp_the_frames() {
+        let others = [
+            "IMG_0001.on1",
+            "img_0001.PP3",
+            "Img_0001.Dop",
+            "IMG_0001.TXT",
+            "img_0001",
+        ];
+        for (i, other) in others.into_iter().enumerate() {
+            let (dir, raw) = raw_beside(&format!("no-picture-{i}"), &[other]);
+            assert_eq!(path_of(&raw), Some(short_path(&raw)), "{other}");
+            assert_eq!(paths_of(&raw), [short_path(&raw)], "{other}");
+            let mut sidecar = greycard_edit::Sidecar::default();
+            assert!(adopt(&raw, &mut sidecar, || None).meta, "{other}");
+            assert_eq!(sidecar.meta.rating, 5, "{other}");
+            assert_eq!(sidecar.meta.keywords, ["harbor"], "{other}");
+            // A rating given here goes into it, and no long name is made.
+            sidecar.meta.rating = 2;
+            save(&raw, &sidecar.meta, None).unwrap();
+            let now = std::fs::read_to_string(short_path(&raw)).unwrap();
+            assert_eq!(meta_of(&now).rating, 2, "{other}");
+            assert!(now.contains(r#"crs:Exposure2012="+0.50""#), "{other}");
+            assert!(!long_path(&raw).exists(), "{other}");
+            // A frame with no XMP yet makes the short one.
+            std::fs::remove_file(short_path(&raw)).unwrap();
+            assert_eq!(write_path(&raw, true), Some(short_path(&raw)), "{other}");
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A picture of the stem shares the short XMP whether greycard opens
+    /// its kind or not: a raw the decoder does not take, a layered edit,
+    /// newer still formats, and clips, as well as the frames it lists.
+    #[test]
+    fn a_picture_of_the_stem_shares_the_short_xmp_whether_greycard_opens_it_or_not() {
+        let others = [
+            "IMG_0001.3FR",
+            "img_0001.psd",
+            "IMG_0001.Heic",
+            "IMG_0001.MPO",
+            "IMG_0001.MOV",
+            "img_0001.mpg",
+            "IMG_0001.MKV",
+            "IMG_0001.3gp",
+            "IMG_0001.insv",
+            "IMG_0001.jpg",
+            "IMG_0001.TIF",
+        ];
+        for (i, other) in others.into_iter().enumerate() {
+            let (dir, raw) = raw_beside(&format!("picture-{i}"), &[other]);
+            assert_eq!(path_of(&raw), None, "{other}");
+            assert_eq!(write_path(&raw, true), Some(long_path(&raw)), "{other}");
+            let mut sidecar = greycard_edit::Sidecar::default();
+            assert!(!adopt(&raw, &mut sidecar, || None).moved(), "{other}");
+            save(&raw, &full(), None).unwrap();
+            assert_eq!(std::fs::read_to_string(short_path(&raw)).unwrap(), THEIRS);
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A kind in both lists, a frame's and [`OTHER_PICTURES`] (as `3fr`
+    /// will be once the decoder takes it), is answered as either list
+    /// alone answers it: every raw kind but the `.ORI` (which never owns
+    /// the short names) and every picture kind beside a CR3 leaves the
+    /// short XMP the CR3's no more than an other picture does.
+    #[test]
+    fn a_kind_in_both_lists_is_answered_as_one() {
+        let frames = greycard_core::decode::RAW_EXTENSIONS
+            .into_iter()
+            .chain(greycard_core::picture::EXTENSIONS)
+            .filter(|x| *x != "ori" && *x != "cr3");
+        for (i, kind) in frames.chain(OTHER_PICTURES.iter().copied()).enumerate() {
+            let other = format!("IMG_0001.{kind}");
+            assert!(shares_short_xmp(Path::new(&other)), "{kind}");
+            let (dir, raw) = raw_beside(&format!("both-lists-{i}"), &[&other]);
+            assert_eq!(path_of(&raw), None, "{kind}");
+            assert_eq!(write_path(&raw, true), Some(long_path(&raw)), "{kind}");
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// The reporter's first case, Write XMP sidecars off: `IMG.xmp`
+    /// beside `IMG.on1`, never read by 0.13.0, and a `.gcd` with a rating
+    /// given there and no mark. The XMP has never been taken, so its
+    /// fields are laid over the `.gcd`'s, as any XMP first met is: its
+    /// rating replaces the one given in 0.13.0, and its keyword arrives.
+    #[test]
+    fn a_short_xmp_0_13_0_skipped_is_laid_over_a_rating_given_there() {
+        let (dir, raw) = raw_beside("skipped-off", &["IMG_0001.on1"]);
+        let mut sidecar = greycard_edit::Sidecar {
+            meta: Meta {
+                rating: 2,
+                ..Meta::default()
+            },
+            ..Default::default()
+        };
+        assert!(adopt(&raw, &mut sidecar, || None).meta);
+        assert_eq!(sidecar.meta.rating, 5);
+        assert_eq!(sidecar.meta.keywords, ["harbor"]);
+        assert_eq!(
+            sidecar.xmp.as_ref().map(|m| m.file.as_str()),
+            Some("IMG_0001.xmp")
+        );
+        // Rated again here, it stays: the XMP is marked now.
+        sidecar.meta.rating = 2;
+        assert!(!adopt(&raw, &mut sidecar, || None).moved());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The reporter's second case, Write XMP sidecars on: 0.13.0 wrote a
+    /// marked `IMG.CR3.xmp` and left `IMG.xmp` stale. Both are now the
+    /// frame's (what moves, deletes, and archive copies take), and the
+    /// newer is the one read and the one written: the long one, so the
+    /// short one never gets a rating given here, and its keyword is
+    /// never read. Rated in the other program since, the short one is the
+    /// newer, is taken, and is written from then on.
+    #[test]
+    fn a_long_xmp_0_13_0_wrote_beside_the_stale_short_one_is_the_newer_and_alone_read() {
+        let (dir, raw) = raw_beside("both-on", &["IMG_0001.on1"]);
+        let (short, long) = (short_path(&raw), long_path(&raw));
+        touch(&short, 1_000_000_000);
+        let three = Meta {
+            rating: 3,
+            ..Meta::default()
+        };
+        std::fs::write(&long, fresh(&three, None)).unwrap();
+        touch(&long, 1_500_000_000);
+        let mut sidecar = greycard_edit::Sidecar {
+            meta: three.clone(),
+            xmp: Some(Adopted::of(&long, fresh(&three, None).as_bytes())),
+            ..Default::default()
+        };
+        assert_eq!(paths_of(&raw), [long.clone(), short.clone()]);
+        assert_eq!(path_of(&raw), Some(long.clone()));
+        assert!(!adopt(&raw, &mut sidecar, || None).moved());
+        assert!(
+            sidecar.meta.keywords.is_empty(),
+            "the short one is not read"
+        );
+        sidecar.meta.rating = 4;
+        sidecar.xmp = save(&raw, &sidecar.meta, None).unwrap();
+        assert_eq!(meta_of(&std::fs::read_to_string(&long).unwrap()).rating, 4);
+        assert_eq!(
+            std::fs::read_to_string(&short).unwrap(),
+            THEIRS,
+            "never written"
+        );
+        // Rated 1 in the other program: the short one is the newer.
+        std::fs::write(
+            &short,
+            THEIRS.replace(r#"xmp:Rating="5""#, r#"xmp:Rating="1""#),
+        )
+        .unwrap();
+        touch(&short, 3_000_000_000);
+        assert!(adopt(&raw, &mut sidecar, || None).meta);
+        assert_eq!(sidecar.meta.rating, 1);
+        assert_eq!(sidecar.meta.keywords, ["harbor"]);
+        assert_eq!(write_path(&raw, true), Some(short.clone()));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The second case brought together by hand: the long `IMG.CR3.xmp`
+    /// removed. The short one is then the frame's only XMP, and unmarked
+    /// (the mark names the long one), so the next read lays it over:
+    /// its stale rating replaces the one given here, its keyword
+    /// arrives, and from the next save on it is the one written, keeping
+    /// the other program's develop. Nothing makes the long one again.
+    #[test]
+    fn removing_the_long_xmp_by_hand_hands_the_frame_to_the_short_one() {
+        let (dir, raw) = raw_beside("long-removed", &["IMG_0001.on1"]);
+        let (short, long) = (short_path(&raw), long_path(&raw));
+        touch(&short, 1_000_000_000);
+        let three = Meta {
+            rating: 3,
+            ..Meta::default()
+        };
+        std::fs::write(&long, fresh(&three, None)).unwrap();
+        let mut sidecar = greycard_edit::Sidecar {
+            meta: three.clone(),
+            xmp: Some(Adopted::of(&long, fresh(&three, None).as_bytes())),
+            ..Default::default()
+        };
+        std::fs::remove_file(&long).unwrap();
+        assert!(adopt(&raw, &mut sidecar, || None).meta);
+        assert_eq!(sidecar.meta.rating, 5, "the stale rating, laid over");
+        assert_eq!(sidecar.meta.keywords, ["harbor"]);
+        sidecar.meta.rating = 3;
+        sidecar.xmp = save(&raw, &sidecar.meta, None).unwrap();
+        let now = std::fs::read_to_string(&short).unwrap();
+        assert_eq!(meta_of(&now).rating, 3);
+        assert!(now.contains("crs:Exposure2012"));
+        assert!(!long.exists());
+        assert!(!adopt(&raw, &mut sidecar, || None).moved());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A culling tool's packet: a rating, a label, and its bookkeeping.
     fn culled(extra: &str) -> String {
         format!(
@@ -2963,9 +3226,12 @@ mod tests {
         std::fs::write(&bare, culled("")).unwrap();
         std::fs::write(dir.join("IMG_0001.DNG"), b"raw").unwrap();
         assert_eq!(shared_of(&raw), None);
-        // Nor any other file of the stem.
+        // Nor any other picture of the stem; a file that is no picture
+        // (a camera's `.THM`) is not one of the pair.
         std::fs::remove_file(dir.join("IMG_0001.DNG")).unwrap();
         std::fs::write(dir.join("IMG_0001.THM"), b"thumb").unwrap();
+        assert_eq!(shared_of(&raw), Some(bare.clone()));
+        std::fs::write(dir.join("IMG_0001.TIF"), b"tiff").unwrap();
         assert_eq!(shared_of(&raw), None);
         greycard_core::testing::remove_dir_retry(&dir);
     }

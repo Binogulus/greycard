@@ -1008,6 +1008,34 @@ fn a_jpegs_short_xmp_in_the_rejects_folder_keeps_the_frame_whole() {
     greycard_render::testing::remove_dir_retry(&dir);
 }
 
+/// Issue 229: another program's sidecar of the stem (`E.on1`, `e.TXT`)
+/// is no picture, here or in the rejects folder: the frame's short XMP
+/// goes with it, out and back, and the sidecars stay where they are.
+#[test]
+fn another_programs_sidecar_of_the_stem_lets_the_short_xmp_move() {
+    let (dir, rejects) = shoot_with_rejects("on1-xmp");
+    let meta = greycard_edit::meta::Meta {
+        flag: greycard_edit::meta::Flag::Reject,
+        ..Default::default()
+    };
+    let e = dir.join("E.CR3");
+    rejected_frame(&e, greycard_edit::Placement::Beside);
+    std::fs::write(dir.join("E.xmp"), greycard_edit_io::xmp::fresh(&meta, None)).unwrap();
+    std::fs::write(dir.join("E.on1"), b"theirs").unwrap();
+    std::fs::write(rejects.join("e.TXT"), b"a note").unwrap();
+    assert_eq!(greycard_edit_io::xmp::paths_of(&e), vec![dir.join("E.xmp")]);
+    let moved = move_rejects(std::slice::from_ref(&e), &[0]).unwrap();
+    assert_eq!(moved.files, vec![0], "{:?}", moved.skipped);
+    assert!(rejects.join("E.CR3").exists() && rejects.join("E.xmp").exists());
+    assert!(!dir.join("E.xmp").exists() && dir.join("E.on1").exists());
+    let back = rejects.join("E.CR3");
+    let moved = move_back(std::slice::from_ref(&back), &[0], false);
+    assert_eq!(moved.files, vec![0], "{:?}", moved.skipped);
+    assert!(e.exists() && dir.join("E.xmp").exists());
+    assert!(rejects.join("e.TXT").exists());
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
 /// A raw and the camera's JPEG of one shot, each with its `.gcd`,
 /// and one short XMP between them, both chosen: the three move
 /// together, out and back, in either order, the one that goes

@@ -297,9 +297,7 @@ struct Row {
 /// ([`greycard_core::decode::is_hidden`]), such as macOS's `._NAME`
 /// resource fork beside a raw on a share.
 pub fn is_indexed_path(path: &Path) -> bool {
-    !greycard_core::decode::is_hidden(path)
-        && (greycard_core::decode::is_raw_path(path)
-            || greycard_core::picture::is_picture_path(path))
+    !greycard_core::decode::is_hidden(path) && greycard_core::decode::is_frame_path(path)
 }
 
 /// The files of one folder, sorted, not descending.
@@ -8386,6 +8384,45 @@ pub(crate) mod tests {
         // The `.gcd` has no mark, so the XMP is taken over it, as the
         // editor would take it on opening.
         assert_eq!(row(&lib, &only).meta.rating, 5);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 229: a frame a build before the fix indexed beside another
+    /// program's sidecar of its stem, its short XMP passed over, so the
+    /// row's hash is the `.gcd`'s alone. The next pass finds the XMP, reads
+    /// the row again with nothing done, and takes the XMP as the editor
+    /// does one it never met: laid over the `.gcd`'s meta.
+    #[test]
+    fn a_frame_whose_short_xmp_an_earlier_build_passed_over_is_read_again() {
+        use greycard_edit_io::xmp;
+        let dir = scratch("issue-229");
+        let frame = dir.join("a.tif");
+        write_frame(&frame, &R6, 1);
+        let mut s = Sidecar::default();
+        s.meta.rating = 2;
+        s.save(&frame).unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let row = |lib: &Library, p: &Path| lib.by_path(p).unwrap().unwrap();
+        assert_eq!(row(&lib, &frame).meta.rating, 2);
+        // The row as such a build left it, then the fix: the XMP was
+        // there all along, and is seen now.
+        std::fs::write(dir.join("a.on1"), b"theirs").unwrap();
+        let theirs = Meta {
+            rating: 5,
+            keywords: vec!["Harbor".into()],
+            ..Meta::default()
+        };
+        std::fs::write(xmp::short_path(&frame), xmp::fresh(&theirs, None)).unwrap();
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(report.meta_refreshed, 1, "{report:?}");
+        let e = row(&lib, &frame);
+        assert_eq!(
+            (e.meta.rating, &e.meta.keywords[..]),
+            (5, &["Harbor".to_string()][..])
+        );
+        // Reading wrote nothing.
+        assert!(!xmp::long_path(&frame).exists());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

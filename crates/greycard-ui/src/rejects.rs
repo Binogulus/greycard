@@ -162,8 +162,10 @@ pub fn above_rejects(raw: &Path) -> Option<PathBuf> {
 /// `xmp` (`IMG.xmp`), by its name: a picture there of that stem, the
 /// camera's `IMG.JPG` beside a raw, which the XMP is then that file's
 /// or nobody's. Stems are matched without regard to case, as the disks
-/// of two of the three platforms match them, and sidecars of ours and
-/// files part-written (`.tmp`) are no picture. A folder that cannot be
+/// of two of the three platforms match them, and only a picture answers
+/// ([`greycard_edit_io::xmp::shares_short_xmp`]): a sidecar of ours or
+/// another program's, a note, or a file part-written (`.tmp`) is none.
+/// A folder that cannot be
 /// read is taken to hold one. Only the short name has this question:
 /// a `.gcd` and the long XMP name (`IMG.CR3.xmp`) carry their raw's
 /// whole name, and no other file answers to it.
@@ -203,14 +205,11 @@ fn stem_owner(xmp: &Path, dir: &Path, arrived: &[PathBuf], raw: &Path) -> Option
         if owns && greycard_core::decode::is_raw_path(path) {
             return None;
         }
-        let ours = path
-            .extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "xmp" | "gcd" | "tmp"));
         let same = path
             .file_stem()
             .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem);
-        (same && !ours).then(|| name.to_string_lossy().into_owned())
+        (same && greycard_edit_io::xmp::shares_short_xmp(path))
+            .then(|| name.to_string_lossy().into_owned())
     })
 }
 

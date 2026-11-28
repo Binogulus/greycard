@@ -57,6 +57,10 @@ design note behind it.
   stayed empty under its sliders until the frame was opened again.
 - Zooming in while a Clarity, Dehaze, or Detail move finishes no
   longer leaves the rest of the picture unsharpened for a moment.
+- A raw's `IMG.xmp` is read and written again when another program's
+  sidecar shares its name (`.on1`, `.pp3`, `.dop`); such frames take
+  the XMP's rating on the next pass, over one given in 0.13.0
+  (issue 229).
 - A History row's preview no longer stays up, holding every slider
   still, after another frame is opened from the keyboard.
 

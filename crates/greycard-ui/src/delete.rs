@@ -307,8 +307,9 @@ impl Folders {
 /// The short XMP (`IMG.xmp`) a raw and its JPEGs share, when it is
 /// there, the raw owns its stem's short names among what is in the
 /// folder (`greycard_core::decode::owns_short_names`: alone, or an
-/// `.ORF` there beside its `.ORI`), and nothing else of its stem is
-/// there but raws it owns them over: the pair's, which goes where the
+/// `.ORF` there beside its `.ORI`), and no other picture of its stem
+/// ([`greycard_edit_io::xmp::shares_short_xmp`]) is there but raws it
+/// owns them over: the pair's, which goes where the
 /// pair goes, though it is neither file's alone
 /// ([`greycard_edit_io::xmp::paths_of`]).
 pub fn shared_xmp(raw: &Path, companions: &[PathBuf], folders: &mut Folders) -> Option<PathBuf> {
@@ -324,14 +325,10 @@ pub fn shared_xmp(raw: &Path, companions: &[PathBuf], folders: &mut Folders) -> 
     }
     let others = names.iter().any(|name| {
         let p = raw.with_file_name(name);
-        let ours = p
-            .extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "xmp" | "gcd" | "tmp"));
         let same = p
             .file_stem()
             .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem);
-        same && !ours
+        same && greycard_edit_io::xmp::shares_short_xmp(&p)
             && p != raw
             && !companions.contains(&p)
             && !greycard_core::decode::is_raw_path(&p)
@@ -833,6 +830,27 @@ mod tests {
         let p = plan(&both, &both, &ok, false);
         assert_eq!(p.frames.len(), 2);
         assert_eq!(p.companions(), 0);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// Issue 229: another program's sidecar of the stem (`P.on1`) is no
+    /// picture. A raw's short XMP beside one goes with the raw, and so
+    /// does the one a raw and its JPEG share; the `.on1` stays.
+    #[test]
+    fn another_programs_sidecar_of_the_stem_leaves_the_short_xmp_with_the_raw() {
+        let dir = scratch("on1");
+        for name in [
+            "P.CR3", "P.xmp", "P.on1", "Q.CR3", "Q.JPG", "Q.xmp", "Q.on1",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let ok = allowed(std::slice::from_ref(&dir));
+        let p = plan(&[dir.join("P.CR3"), dir.join("Q.CR3")], &[], &ok, false);
+        assert!(p.refused.is_empty(), "{:?}", p.refused);
+        assert_eq!(p.frames[0].sidecars, [dir.join("P.xmp")]);
+        assert_eq!(p.frames[1].sidecars, [dir.join("Q.xmp")]);
+        delete(&p, How::Permanent, &ok, never);
+        assert_eq!(all(&dir), ["P.on1", "Q.on1"]);
         greycard_render::testing::remove_dir_retry(&dir);
     }
 
