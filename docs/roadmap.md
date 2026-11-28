@@ -1775,6 +1775,12 @@ clears or a tester asks for it.
       `{date:FMT}`, for the import's Name and the export's, so files
       from several cameras sort by time in a file manager (issue 223,
       2026-11-28)
+- [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
+      sensor the a7R V's; upstream (issue 230, 2026-11-28)
+- [ ] A color harmonizer: hues pulled toward a chosen harmony, as
+      darktable's (discussion 147, 2026-11-28)
+- [ ] The guide as a PDF with each release (discussion 59,
+      2026-11-28)
 - [ ] Hasselblad 3FR and FFF files listed and opened: neither
       extension is among the raws a folder shows, though rawler
       decodes 3FR; check an X2D file, and Phocus's compressed FFF
