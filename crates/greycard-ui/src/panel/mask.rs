@@ -554,6 +554,7 @@ pub(crate) fn learned_for(st: &mut State, file: &Path) {
         st.develop.learned.clear();
         st.develop.asked.clear();
         st.develop.masks_failed.clear();
+        tries_afresh(st);
         st.develop.fill_engines.clear();
         st.develop.learned_of = Some(file.to_path_buf());
     }
@@ -577,7 +578,58 @@ pub(crate) fn learned_anew(st: &mut State, version: Option<Arc<str>>) {
     st.develop.quiet.clear();
     st.develop.asked.clear();
     st.develop.masks_failed.clear();
+    tries_afresh(st);
     st.develop.learned_version = Some(version);
+}
+
+/// The learned masks are all asked for afresh (another open, a model or
+/// the runtime fetched, a turn): their failures are said again, and
+/// each has its tries again.
+pub(crate) fn tries_afresh(st: &mut State) {
+    st.develop.mask_tries.clear();
+    st.develop.retries.clear();
+}
+
+/// Whether the ask for `shape` at `key` is a try again of one that
+/// failed: said in the log only.
+pub(crate) fn is_retry(st: &State, key: Key, shape: &Shape) -> bool {
+    st.develop.retries.get(&key) == Some(shape)
+}
+
+/// How many times in one open of its frame a learned mask whose run
+/// failed is asked for again.
+pub(crate) const MASK_TRIES: u8 = 3;
+
+/// A develop of the open frame landed: the learned masks whose runs
+/// failed on it are asked for again (by the next `ask_for`), since what
+/// failed them may have passed: nothing developed yet, the card short
+/// of the model, or a model's error. Each at most [`MASK_TRIES`] times
+/// an open, so one that can never be made is not run at every develop;
+/// each try is logged with the failure it follows.
+pub(crate) fn failed_ask_again(st: &mut State) {
+    let file = st.develop.learned_of.clone();
+    let mut again: Vec<Key> = st
+        .develop
+        .masks_failed
+        .iter()
+        .filter(|(key, (shape, of))| *of == file && st.develop.asked.get(key) == Some(shape))
+        .map(|(key, _)| *key)
+        .collect();
+    again.sort();
+    for key in again {
+        let (tries, why) = st.develop.mask_tries.entry(key).or_default();
+        if *tries >= MASK_TRIES {
+            continue;
+        }
+        *tries += 1;
+        tracing::info!(
+            "mask: asking again for the mask at {key:?} after a develop landed, try {tries} of {MASK_TRIES}; it failed: {why}"
+        );
+        if let Some((shape, _)) = st.develop.masks_failed.remove(&key) {
+            st.develop.retries.insert(key, shape);
+        }
+        st.develop.asked.remove(&key);
+    }
 }
 
 /// The status line while the first Whole person of a session loads the
@@ -622,7 +674,8 @@ pub(crate) fn mask_sent(st: &mut State, key: Key, shape: &Shape) {
         .learned
         .get(&key)
         .is_some_and(|(s, _)| s == shape);
-    if st.develop.reasks.remove(&key) && held {
+    let retry = is_retry(st, key, shape);
+    if (st.develop.reasks.remove(&key) && held) || retry {
         st.develop.quiet.insert(key);
     } else {
         st.develop.quiet.remove(&key);
@@ -703,8 +756,12 @@ pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
             ) {
                 continue;
             }
+            // A try again of one that failed says nothing until it
+            // is made (the log has it).
+            let retry = is_retry(st, key, &shape);
             if let Shape::Part { route, .. } = &shape
                 && crate::ai::parts_on_cpu()
+                && !retry
             {
                 app.set_status(crate::ai::part_on_cpu(route).into());
             }
@@ -724,6 +781,7 @@ pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
             // store loads it, some seconds: said.
             if crate::ai::takes_subject_edge(&shape) {
                 if !st.sheets.edge_loaded
+                    && !retry
                     && (have(&greycard_ai::SUBJECT) || have(&greycard_ai::SUBJECT_WEBGPU))
                 {
                     app.set_status(edge_loading().into());

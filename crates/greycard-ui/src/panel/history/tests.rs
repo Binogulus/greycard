@@ -2283,3 +2283,24 @@ fn clear_history_is_not_offered_on_a_read_only_sidecar() {
     choose_clear(&app, 0);
     assert_eq!(state.borrow().sidecars[0].history.len(), 1);
 }
+
+/// A history row's preview is the frame's it was hovered on: another
+/// frame opened under a still pointer (whose row says nothing of its
+/// hover going) is drawn under its own panel, not the row's state,
+/// which would leave every slider seeming dead.
+#[test]
+fn a_rows_preview_ends_when_another_frame_opens() {
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    app.invoke_select(0);
+    for ev in [0.3, 0.6] {
+        app.set_exposure(ev);
+        save(&app, &state);
+    }
+    app.invoke_history_hovered(1);
+    assert!(state.borrow().develop.peek.is_some(), "a row's preview");
+    app.invoke_select(1);
+    let st = state.borrow();
+    assert!(st.develop.peek.is_none(), "the last frame's");
+    assert!(st.develop.status_kept.is_none() && st.develop.view_kept.is_none());
+}

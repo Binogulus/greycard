@@ -813,8 +813,11 @@ pub(super) fn run(
             _ => None,
         };
         // The texture goes before a develop makes the next, so the two are
-        // never held at once.
-        if matches!(job, Job::Fill { .. } | Job::Settle { .. })
+        // never held at once. Not before a settle: the window holds the
+        // first round's picture until the settle's lands, and a settle
+        // that gives way to a zoom in needs it for the zoom's round to
+        // keep outside its tiles (§753); the settle's delivery replaces it.
+        if matches!(job, Job::Fill { .. })
             || (replaces && matches!(job, Job::Open { .. } | Job::Develop { .. }))
         {
             shown = None;
@@ -1242,7 +1245,7 @@ pub(super) fn run(
                 })
             }
             // As a fill round's: the first round's texture on screen,
-            // which `shown` let go of.
+            // should `shown` have let go of it.
             (Job::Settle { generation }, _, Some(due)) if due.generation == *generation => {
                 Some(Job::Develop {
                     edit: due.edit.clone(),
@@ -1676,19 +1679,21 @@ pub(super) fn run(
                         {
                             super::seen::keep_outside(ctx, from, onto, quick);
                         }
-                        shown =
-                            ShownTexture::of(&due.edit, turn, &outcome, base.as_ref()).map(|s| {
-                                ShownTexture {
+                        // One that failed leaves the picture on screen,
+                        // and its develop in hand, as a failed settle does.
+                        if matches!(outcome, Outcome::Developed { .. }) {
+                            shown = ShownTexture::of(&due.edit, turn, &outcome, base.as_ref()).map(
+                                |s| ShownTexture {
                                     quick: round.quick.is_some(),
                                     ..s
-                                }
-                            });
+                                },
+                            );
+                            developed = Some(generation);
+                        }
                         whole_due = round
                             .quick
                             .filter(|_| matches!(outcome, Outcome::Developed { .. }))
                             .map(|quick| WholeDue { quick, ..due });
-                        developed =
-                            matches!(outcome, Outcome::Developed { .. }).then_some(generation);
                         deliver(outcome);
                         return;
                     }
@@ -1711,19 +1716,39 @@ pub(super) fn run(
                     #[cfg(test)]
                     SETTLE_COUNTS.add(0);
                     let mut round = Round::settle();
-                    let (outcome, _) = develop_round(
-                        f,
-                        &due.edit,
-                        turn,
-                        generation,
-                        &mut base,
-                        &mut ai,
-                        (cache.as_ref(), lenses.as_deref()),
-                        &mut gpu,
-                        &deliver,
-                        &mut round,
-                        hold,
-                    );
+                    #[cfg(test)]
+                    let fails = {
+                        let mut q = lock.lock().expect("worker queue");
+                        let asked = q.settle_fails_by_test.take();
+                        let fails = asked.is_some();
+                        q.mask_picture = asked.or(q.mask_picture.take());
+                        fails
+                    };
+                    #[cfg(not(test))]
+                    let fails = false;
+                    let (outcome, _) = if fails {
+                        (
+                            Outcome::Failed {
+                                generation,
+                                message: "a test's settle".into(),
+                            },
+                            None,
+                        )
+                    } else {
+                        develop_round(
+                            f,
+                            &due.edit,
+                            turn,
+                            generation,
+                            &mut base,
+                            &mut ai,
+                            (cache.as_ref(), lenses.as_deref()),
+                            &mut gpu,
+                            &deliver,
+                            &mut round,
+                            hold,
+                        )
+                    };
                     // Given way: to a newer develop, which takes its
                     // place, or to a view that needs more iterations,
                     // which the settle's next go sharpens first.
@@ -1733,8 +1758,18 @@ pub(super) fn run(
                         whole_due = Some(due);
                         return;
                     }
-                    shown = ShownTexture::of(&due.edit, turn, &outcome, base.as_ref());
-                    developed = matches!(outcome, Outcome::Developed { .. }).then_some(generation);
+                    // A settle that failed leaves the first round of its
+                    // generation on screen and its base as it was: that
+                    // round's texture is still the one shown, and the
+                    // refined masks' picture is still asked of it.
+                    if matches!(outcome, Outcome::Developed { .. }) {
+                        shown = ShownTexture::of(&due.edit, turn, &outcome, base.as_ref());
+                        developed = Some(generation);
+                    } else {
+                        tracing::warn!(
+                            "the settle of develop {generation} failed; its first round stays"
+                        );
+                    }
                     deliver(outcome);
                 }
             }

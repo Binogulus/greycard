@@ -325,6 +325,14 @@ pub(crate) struct Develop {
     /// and again, but count as answered for a capture's wait, which
     /// would otherwise wait on them for ever.
     pub(crate) masks_failed: HashMap<Key, (Shape, Option<PathBuf>)>,
+    /// How many times each learned mask that failed was asked for again
+    /// in this open of its frame (`panel::mask::failed_ask_again`), and
+    /// the words of its last failure, for the log.
+    pub(crate) mask_tries: HashMap<Key, (u8, String)>,
+    /// The learned masks asked for again by `failed_ask_again` and not
+    /// yet answered, with the shape asked: their asks and answers are
+    /// the log's, and say nothing on the status line or in the overlay.
+    pub(crate) retries: HashMap<Key, Shape>,
     /// The file `learned` and `asked` are of: the one last sent to the
     /// worker to open (`panel::mask::learned_for`).
     pub(crate) learned_of: Option<PathBuf>,

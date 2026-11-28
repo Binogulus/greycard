@@ -23,9 +23,6 @@ design note behind it.
 - An open frame takes less of the GPU's memory: about 400 MB less at
   102 megapixels, and 1.2 GB less with Clarity and Dehaze on
   ([§758](https://github.com/jessolmstead/greycard/blob/master/docs/notes/758-a-picture-on-the-device-as-three-planes.md)).
-- With no usable GPU, the AI features hold far less memory: an export
-  batch rests at 1.7 GB between frames where it held 13 GB
-  ([§761](https://github.com/jessolmstead/greycard/blob/master/docs/notes/761-an-export-batch-timed-and-the-cpu-arena.md)).
 - An export batch is 6 to 15% quicker: each frame's file is written
   while the next frame develops
   ([§762](https://github.com/jessolmstead/greycard/blob/master/docs/notes/762-an-exports-file-written-beside-the-next-develop.md)).
@@ -36,9 +33,6 @@ design note behind it.
   hundreds of megabytes to read; history is held to its 50 steps at
   the read
   ([§757](https://github.com/jessolmstead/greycard/blob/master/docs/notes/757-history-capped-at-the-read-and-the-join-checked.md)).
-- With English first among the system's languages and another after
-  it, the window follows the system in English, not the other language
-  (issue 226).
 - A float TIFF holding a NaN or an infinite sample no longer shows
   black in the window, spreading to the pixels beside it, where the
   export showed color
@@ -47,6 +41,24 @@ design note behind it.
   first, and an untouched picture's version is no longer joined onto
   its original
   ([§757](https://github.com/jessolmstead/greycard/blob/master/docs/notes/757-history-capped-at-the-read-and-the-join-checked.md)).
+
+## 0.13.1
+
+### Fixes
+
+- With English first among the system's languages and another after
+  it, the window follows the system in English, not the other language
+  (issue 226).
+- With no usable GPU, the AI features hold far less memory: an export
+  batch rests at 1.7 GB between frames where it held 13 GB
+  ([§761](https://github.com/jessolmstead/greycard/blob/master/docs/notes/761-an-export-batch-timed-and-the-cpu-arena.md)).
+- An AI mask whose run failed, for memory or for being asked too
+  soon, is tried again when the picture is next developed; it had
+  stayed empty under its sliders until the frame was opened again.
+- Zooming in while a Clarity, Dehaze, or Detail move finishes no
+  longer leaves the rest of the picture unsharpened for a moment.
+- A History row's preview no longer stays up, holding every slider
+  still, after another frame is opened from the keyboard.
 
 ## 0.13.0, 2026-11-27
 
