@@ -68,6 +68,10 @@ pub struct Settings {
     /// Whether the fitted picture has a mat, a band of the canvas
     /// around it. Off by default.
     pub mat: bool,
+    /// Whether the viewport past 100% draws each picture pixel as a
+    /// block, at whole zooms only (`magnify::blocked`); off by
+    /// default, when it is smooth. Written as the switch is flipped.
+    pub actual_pixels: bool,
     /// The panel's sections folded away, by the names the panel
     /// keeps them under.
     pub collapsed: Vec<String>,
@@ -803,6 +807,7 @@ impl Default for Settings {
             display_monitor: String::new(),
             canvas_color: crate::render::CANVAS_NAMES[0].into(),
             mat: false,
+            actual_pixels: false,
             collapsed: Vec::new(),
             section_orders: Default::default(),
             shares: Default::default(),
@@ -1296,6 +1301,24 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// The actual pixels switch round-trips through the file, and a file from
+    /// before it reads off, the view smooth past 100%.
+    #[test]
+    fn the_actual_pixels_switch_round_trips() {
+        let dir = crate::testing::scratch_dir("settings-blocks");
+        let file = dir.join("settings.json");
+        let mine = Settings {
+            actual_pixels: true,
+            ..Settings::default()
+        };
+        mine.save_to(&file);
+        assert!(Settings::load_from(&file).actual_pixels);
+        assert!(!Settings::default().actual_pixels);
+        let read: Settings = serde_json::from_str(r#"{"ui_scale": 150}"#).unwrap();
+        assert!(!read.actual_pixels);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A good file changed keeps every field it held.
     #[test]
     fn a_change_keeps_the_rest_of_a_good_file() {
@@ -1399,6 +1422,7 @@ mod tests {
             display_monitor: "PA279CRV".into(),
             canvas_color: "Mid grey".into(),
             mat: true,
+            actual_pixels: true,
             collapsed: vec!["grain".into(), "demosaic".into()],
             section_orders: Default::default(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),

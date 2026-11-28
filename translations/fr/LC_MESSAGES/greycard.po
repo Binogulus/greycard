@@ -3043,6 +3043,10 @@ msgstr ""
 "réanalysés."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Show actual pixels at 200% and above"
+msgstr "Afficher les pixels réels à partir de 200 %"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Lens corrections on new edits"
 msgstr "Corrections de l'objectif sur les nouveaux développements"
 

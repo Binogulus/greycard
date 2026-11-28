@@ -1910,12 +1910,15 @@ fn the_output_sharpen_on_the_gpu_is_the_cpus() {
 /// past the window drawn as the window is), and on to the output.
 /// `whole`: masks whole over the frame, whose shares (at radii of their
 /// own or the picture's) set every pixel's terms alike; each term's
-/// blur is its own radius's, the margin the widest's. `None` where the
-/// target shows the canvas.
+/// blur is its own radius's, the margin the widest's. `blocks`: the
+/// setting, past 1:1 drawing picture pixels as blocks. `None` where
+/// the target shows the canvas.
+#[allow(clippy::too_many_arguments)]
 fn osharp_view_on_the_cpu(
     seen: &WorkingImage,
     global: &Baked,
     whole: &[greycard_render::finish::Local],
+    blocks: bool,
     zoom: usize,
     center: (f32, f32),
     (vw, vh): (usize, usize),
@@ -1964,10 +1967,10 @@ fn osharp_view_on_the_cpu(
             (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy
         })
     };
-    // Past 1:1 a pixel reads at the center of the picture pixel under
-    // it, and the sharpen's blur at the center of the margined pixel
-    // that center is in (`magnify`); a pixel's own, at and below.
-    let past = magnify::magnified(z, 1.0);
+    // Drawn as blocks a pixel reads at the center of the picture pixel
+    // under it, and the sharpen's blur at the center of the margined
+    // pixel that center is in (`magnify`); otherwise a pixel's own.
+    let past = magnify::blocked(z, 1.0, blocks);
     let read_at = |at: (f32, f32)| if past { magnify::snap(at, 1.0) } else { at };
     let blur_at = |x: usize, y: usize| {
         if !past {
@@ -2150,47 +2153,60 @@ fn the_output_sharpen_holds_at_the_windows_edge_at_any_zoom() {
         edit.output_sharpen.amount = 1.5;
         edit.output_sharpen.radius = radius;
         let global = Baked::global(&edit, Source::SCENE);
-        let view = View {
-            zoom: zoom as f32,
-            center,
-            plane: (w as f32, h as f32),
-            frame_size: (w as f32, h as f32),
-            locals: masks.clone(),
-            ..View::with_look(&edit)
-        };
-        let shown = {
-            let target = renderer.render(vw as u32, vh as u32, &view).0;
-            renderer.read_back(&target).expect("read back")
-        };
-        let cpu = osharp_view_on_the_cpu(&seen, &global, &masks, zoom, center, (vw, vh), &to_out);
-        let (mut border, mut interior, mut picture) = (0.0f32, 0.0f32, 0usize);
-        for y in 0..vh {
-            for x in 0..vw {
-                let Some(c) = cpu[y * vw + x] else { continue };
-                picture += 1;
-                let g = shown.get_pixel(x as u32, y as u32);
-                let d = (0..3)
-                    .map(|k| (c[k] - f32::from(g[k]) / 255.0).abs())
-                    .fold(0.0f32, f32::max);
-                if x < 3 || y < 3 || x >= vw - 3 || y >= vh - 3 {
-                    border = border.max(d);
-                } else {
-                    interior = interior.max(d);
+        for blocks in [false, true] {
+            let view = View {
+                zoom: zoom as f32,
+                blocks,
+                center,
+                plane: (w as f32, h as f32),
+                frame_size: (w as f32, h as f32),
+                locals: masks.clone(),
+                ..View::with_look(&edit)
+            };
+            let shown = {
+                let target = renderer.render(vw as u32, vh as u32, &view).0;
+                renderer.read_back(&target).expect("read back")
+            };
+            let cpu = osharp_view_on_the_cpu(
+                &seen,
+                &global,
+                &masks,
+                blocks,
+                zoom,
+                center,
+                (vw, vh),
+                &to_out,
+            );
+            let (mut border, mut interior, mut picture) = (0.0f32, 0.0f32, 0usize);
+            for y in 0..vh {
+                for x in 0..vw {
+                    let Some(c) = cpu[y * vw + x] else { continue };
+                    picture += 1;
+                    let g = shown.get_pixel(x as u32, y as u32);
+                    let d = (0..3)
+                        .map(|k| (c[k] - f32::from(g[k]) / 255.0).abs())
+                        .fold(0.0f32, f32::max);
+                    if x < 3 || y < 3 || x >= vw - 3 || y >= vh - 3 {
+                        border = border.max(d);
+                    } else {
+                        interior = interior.max(d);
+                    }
                 }
             }
+            eprintln!(
+                "zoom {zoom}, blocks {blocks}, radius {radius}, shift {shift}, {} masks at own \
+             radii: border worst {:.2} levels, interior worst {:.2} levels, {picture} pixels \
+             of picture",
+                masks.len(),
+                border * 255.0,
+                interior * 255.0
+            );
+            assert!(picture > vw * vh / 2, "the picture is on show");
+            assert!(
+                border < 1.0 / 255.0 && interior < 1.0 / 255.0,
+                "zoom {zoom}, blocks {blocks}: border {border}, interior {interior}"
+            );
         }
-        eprintln!(
-            "zoom {zoom}, radius {radius}, shift {shift}, {} masks at own radii: border \
-             worst {:.2} levels, interior worst {:.2} levels, {picture} pixels of picture",
-            masks.len(),
-            border * 255.0,
-            interior * 255.0
-        );
-        assert!(picture > vw * vh / 2, "the picture is on show");
-        assert!(
-            border < 1.0 / 255.0 && interior < 1.0 / 255.0,
-            "zoom {zoom}: border {border}, interior {interior}"
-        );
     }
 }
 
@@ -3175,7 +3191,15 @@ fn a_masks_output_sharpen_holds_past_one_turned_and_panned() {
             none > 100 && all > 100,
             "{at}: the ramp in view, {none} and {all}"
         );
-        let outside = |x: u32, y: u32| weight.get_pixel(x, y)[0] == 0;
+        // Outside: no weight at the pixel or beside it. A pixel the
+        // read-back rounds to none can hold a weight under half a
+        // level, enough to tip a level of the sharpen, on the band
+        // between; the blocks once hid it, a block a weight.
+        let outside = |x: u32, y: u32| {
+            (x.saturating_sub(1)..=(x + 1).min(vw - 1)).all(|i| {
+                (y.saturating_sub(1)..=(y + 1).min(vh - 1)).all(|j| weight.get_pixel(i, j)[0] == 0)
+            })
+        };
         let inside = |x: u32, y: u32| weight.get_pixel(x, y)[0] == 255;
         let plain = draw(&mut renderer, 0.0, &[(&ramp, 0.0)], None);
         let added = draw(&mut renderer, 0.0, &[(&ramp, 1.0)], None);
@@ -8092,9 +8116,9 @@ fn texture_map(
             (x - target.0 as f32 / 2.0) / v.zoom + v.center.0,
             (y - target.1 as f32 / 2.0) / v.zoom + v.center.1,
         );
-        // Past 1:1, the center of the picture pixel there, and with
-        // nothing resampled, of the source pixel that falls in.
-        let past = magnify::magnified(v.zoom, v.pixel);
+        // Drawn as blocks, the center of the picture pixel there, and
+        // with nothing resampled, of the source pixel that falls in.
+        let past = magnify::blocked(v.zoom, v.pixel, v.blocks);
         let q = if past { magnify::snap(q, v.pixel) } else { q };
         let r0 = (
             v.frame_origin.0 + q.0 - v.plane.0 / 2.0,
@@ -8214,8 +8238,10 @@ fn per_pixel_look() -> View {
 }
 
 /// At 1:1 and above the view is the single bilinear tap at the
-/// pixel's center, past 1:1 the center of the picture pixel there
-/// (`magnify`), against the reference's one tap there: straight at
+/// pixel's center, by default at 125% and 200% too, and with the
+/// blocks asked for at 200% the center of the picture pixel there but
+/// at 125% still the pixel's own (`magnify::blocked`), against the
+/// reference's one tap there: straight at
 /// 1:1, where the tap lands on a texel's center and the two are the
 /// same bytes, and at 1:1 and at 2 turned between pixels. Turned, a
 /// card's sampler weighs the tap with 8-bit sub-texel precision, so
@@ -8231,15 +8257,21 @@ fn at_1_to_1_and_above_the_view_is_the_single_tap() {
     let (w, h) = (image.width as f32, image.height as f32);
     let look = per_pixel_look();
     let mut renderer = Renderer::new(&device, &queue);
-    for (zoom, turn, target) in [
-        (1.0f32, 0.0f32, (480u32, 320u32)),
-        (1.0, 0.1, (400, 260)),
-        (2.0, 0.2, (400, 260)),
+    for (zoom, turn, blocks, target) in [
+        (1.0f32, 0.0f32, false, (480u32, 320u32)),
+        (1.0, 0.1, false, (400, 260)),
+        (1.25, 0.0, false, (400, 260)),
+        (2.0, 0.0, false, (400, 260)),
+        (2.0, 0.2, false, (400, 260)),
+        (1.25, 0.0, true, (400, 260)),
+        (2.0, 0.0, true, (400, 260)),
+        (2.0, 0.2, true, (400, 260)),
     ] {
         assert_eq!(minify::taps(zoom), 1);
         let (s, c) = turn.sin_cos();
         let view = View {
             zoom,
+            blocks,
             center: (w / 2.0, h / 2.0),
             plane: (w, h),
             frame_size: (w, h),
@@ -8248,22 +8280,20 @@ fn at_1_to_1_and_above_the_view_is_the_single_tap() {
         };
         let (worst, mean, _, pixels) =
             against_reference(&mut renderer, &image, &view, &look, target);
+        let what = format!("{zoom}, turned {turn}, blocks {blocks}");
         eprintln!(
-            "one tap at {zoom}, turned {turn}: at most {worst} levels from the reference, \
+            "one tap at {what}: at most {worst} levels from the reference, \
              {mean:.3} on average, over {pixels} pixels"
         );
         assert!(
             pixels > (target.0 * target.1 / 2) as usize,
             "too few pixels inside"
         );
-        if turn == 0.0 {
-            assert_eq!(worst, 0, "straight at 1:1 the tap is not the texel");
+        if turn == 0.0 && zoom == 1.0 {
+            assert_eq!(worst, 0, "{what}: the tap is not the texel");
         }
-        assert!(worst <= 16, "{worst} levels off at {zoom}, turned {turn}");
-        assert!(
-            mean < 0.3,
-            "{mean} levels off on average at {zoom}, turned {turn}"
-        );
+        assert!(worst <= 16, "{worst} levels off at {what}");
+        assert!(mean < 0.3, "{mean} levels off on average at {what}");
     }
 }
 

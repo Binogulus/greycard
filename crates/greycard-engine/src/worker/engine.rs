@@ -253,7 +253,8 @@ pub(super) fn run(
         fill_redo = None;
         let job = {
             let mut q = lock.lock().expect("worker queue");
-            loop {
+            let job = loop {
+                q.doing = None;
                 // The editor is leaving: the engine's GPU context and
                 // everything it holds are dropped here, on the thread
                 // that made them, before the process goes.
@@ -480,6 +481,7 @@ pub(super) fn run(
                             .as_ref()
                             .map(|w| (w.round, prefetch::keep(w, left_path.as_deref())))
                             .unwrap_or_default();
+                        q.doing = Some(("a neighbor's prefetch", Instant::now()));
                         drop(q);
                         let generation = landed;
                         // A neighbor whose edit the window does not hold:
@@ -612,7 +614,9 @@ pub(super) fn run(
                     Some(left) => cv.wait_timeout(q, left).expect("worker queue").0,
                     None => cv.wait(q).expect("worker queue"),
                 };
-            }
+            };
+            q.doing = Some((job.kind(), Instant::now()));
+            job
         };
         // No caller hands over both; a device waiting beside a context
         // would be dropped unseen.

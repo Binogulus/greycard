@@ -1369,14 +1369,73 @@ pub(crate) fn zoom_label(zoom: f32) -> slint::SharedString {
 /// [`zoom::effective`] for the state: the zoom it holds, the cell
 /// the compare view gives, the mat on one frame alone, and the size
 /// of the picture on the GPU.
+///
+/// A zoom on the camera's picture standing in is the zoom it is drawn
+/// at (`drawn_zoom`), so the pointer's arithmetic (the pan, a click on
+/// the picture) is of what is on screen.
 pub(crate) fn effective_zoom(st: &State, vw: u32, vh: u32) -> f32 {
+    drawn_zoom(st, chosen_zoom(st, vw, vh), vw, vh)
+}
+
+/// The zoom chosen, as `effective_zoom` but never held: what the
+/// develop lands at, and what a zoom about the cursor steps from.
+pub(crate) fn chosen_zoom(st: &State, vw: u32, vh: u32) -> f32 {
+    zoom::effective(
+        st.develop.zoom,
+        zoom_cell(st, vw, vh),
+        st.develop.image_size,
+    )
+}
+
+/// The view's cell, matted on one frame alone.
+fn zoom_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
     let cell = view_cell(st, vw, vh);
-    let cell = if st.develop.mat && compared(st) <= 1 {
+    if st.develop.mat && compared(st) <= 1 {
         zoom::matted(cell)
     } else {
         cell
-    };
-    zoom::effective(st.develop.zoom, cell, st.develop.image_size)
+    }
+}
+
+/// `zoom` as drawn: while the camera's picture stands in for the
+/// develop, held to its own 1:1 (`cull::stand_in_most`) or the fit,
+/// whichever is larger, so a zoom in never draws it smaller than the
+/// fit; as it is otherwise, and below that.
+pub(crate) fn drawn_zoom(st: &State, zoom: f32, vw: u32, vh: u32) -> f32 {
+    match crate::panel::cull::stand_in_most(st) {
+        Some(most) if st.develop.zoom > 0.0 => {
+            let fit = zoom::effective(0.0, zoom_cell(st, vw, vh), st.develop.image_size);
+            zoom.min(most.max(fit))
+        }
+        _ => zoom,
+    }
+}
+
+/// A wheel's step from `zoom` by `factor` (1.25 in, 0.8 out) with the
+/// actual pixels switch on: a step in past 160% goes to the next whole
+/// zoom (2, 3, 4, ...), where the picture's pixels are drawn, and a
+/// step out from past 200% to the whole zoom below; up to 160% and
+/// out from 200%, the ordinary step. A zoom a hair off a whole one
+/// counts as it.
+pub(crate) fn whole_step(zoom: f32, factor: f32) -> f32 {
+    const NEAR: f32 = 1e-3;
+    let next = zoom * factor;
+    if factor > 1.0 && zoom >= 2.0 - NEAR {
+        (zoom + NEAR).floor() + 1.0
+    } else if factor > 1.0 && next > 1.6 + NEAR {
+        2.0
+    } else if factor < 1.0 && zoom > 2.0 + NEAR {
+        ((zoom - NEAR).ceil() - 1.0).max(2.0)
+    } else {
+        next
+    }
+}
+
+/// Whether a zoom's factor is a wheel's click or a key's step, which
+/// the actual pixels switch takes through whole zooms; anything else
+/// is a pinch's, free.
+fn a_step(factor: f32) -> bool {
+    (factor - 1.25).abs() < 1e-4 || (factor - 0.8).abs() < 1e-4
 }
 
 /// How many frames the compare view is showing, 1 for none.
@@ -2033,8 +2092,26 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.get_view_width().max(1) as u32,
                 app.get_view_height().max(1) as u32,
             );
-            let old = effective_zoom(&st, vw, vh);
-            let new = (old * factor).clamp(0.02, 16.0);
+            // A camera picture standing in may be drawn under the level
+            // chosen (`drawn_zoom`). In, the step and the anchor are the
+            // level chosen's, the develop's, so the place converges and
+            // the point first aimed at lands under the cursor; out, they
+            // are what is drawn, so the first click out shows. Either
+            // way the anchor is the zoom stepped from, as for a picture
+            // drawn at the level chosen.
+            let chosen = chosen_zoom(&st, vw, vh);
+            let level = if factor < 1.0 {
+                chosen.min(effective_zoom(&st, vw, vh))
+            } else {
+                chosen
+            };
+            let old = level;
+            let new = if a_step(factor) && app.get_actual_pixels() {
+                whole_step(level, factor)
+            } else {
+                level * factor
+            }
+            .clamp(0.02, 16.0);
             // The image pixel under the cursor stays under the cursor,
             // in the compare view the one in the tile it is over: as
             // many tiles as the frame drew.
@@ -2075,6 +2152,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.get_view_width().max(1) as u32,
                     app.get_view_height().max(1) as u32,
                 );
+                // The point under the cursor on screen goes under it at
+                // the level chosen, which a stand-in is drawn under.
                 let old = effective_zoom(&st, vw, vh);
                 let (px, py) = (x * scale - vw as f32 / 2.0, y * scale - vh as f32 / 2.0);
                 st.develop.center.0 += px / old - px / level;

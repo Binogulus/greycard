@@ -2993,6 +2993,10 @@ msgid "Shares can't be watched, so they're rescanned."
 msgstr "共享文件夹无法监视，因此会定期重新扫描。"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Show actual pixels at 200% and above"
+msgstr "在 200% 及以上显示实际像素"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Lens corrections on new edits"
 msgstr "新编辑默认开启镜头校正"
 

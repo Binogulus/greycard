@@ -3037,6 +3037,10 @@ msgstr ""
 "Las carpetas compartidas no se pueden vigilar, así que se vuelven a examinar."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Show actual pixels at 200% and above"
+msgstr "Mostrar píxeles reales a partir del 200 %"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Lens corrections on new edits"
 msgstr "Correcciones de lente en ediciones nuevas"
 

@@ -639,6 +639,22 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// What the worker's thread is on, in words for the log, and for
+    /// how long; and the open or develop waiting in its slot, not yet
+    /// taken, by its generation. For a develop that is slow to land:
+    /// one still in the slot waits behind what the thread is on.
+    pub fn doing(&self) -> (Option<(&'static str, std::time::Duration)>, Option<u64>) {
+        let q = self.queue.0.lock().expect("worker queue");
+        let doing = q.doing.map(|(what, since)| (what, since.elapsed()));
+        let waiting = q.develop.as_ref().and_then(|job| match job {
+            Job::Open { generation, .. }
+            | Job::Develop { generation, .. }
+            | Job::DevelopAside { generation, .. } => Some(*generation),
+            _ => None,
+        });
+        (doing, waiting)
+    }
+
     /// The open or develop waiting in the slot, for a window's test: its
     /// kind, its generation, and the file it names.
     #[cfg(any(test, feature = "testing"))]

@@ -8,16 +8,23 @@
 //! one color a picture pixel, a square block, as the export has them
 //! a pixel. At 1:1 and below nothing changes.
 //!
+//! The blocks are the user's choice, off by default: off, the view
+//! past 1:1 is the bilinear at each target pixel's own center, as
+//! below it. On, they are drawn only at a whole zoom, where every
+//! picture pixel covers the same whole number of target pixels: at
+//! 125% a snap would make blocks of one, one, one and two, a beat
+//! that reads as broken, so a fraction stays smooth ([`blocked`]).
+//!
 //! The snap is of the position, not a nearest sampler, because the
 //! texture is not always the picture at its own size: one reduced to
 //! fit the device holds a box of pixels a texel, and the loupe's copy
 //! standing in for a picture can be smaller than it. Either way the
 //! blocks are the picture's pixels, read from what is on hand.
 //!
-//! The decision is the window's: `zoom` is target pixels, which are
+//! The zoom is the window's: `zoom` is target pixels, which are
 //! physical pixels, per frame pixel, so 100% is one picture pixel a
-//! physical pixel at any UI scale. The rest is the shader's
-//! reference, for the tests.
+//! physical pixel at any UI scale, and a whole zoom is whole in
+//! physical pixels. The rest is the shader's reference, for the tests.
 
 /// What a product a hair over one still counts as one. The loupe
 /// divides its zoom by its copy's scale and the view multiplies it
@@ -33,6 +40,26 @@ const SLACK: f32 = 1e-5;
 /// a number.
 pub fn magnified(zoom: f32, pixel: f32) -> bool {
     zoom * pixel > 1.0 + SLACK
+}
+
+/// How far from a whole number of target pixels a picture pixel may
+/// be and still count as one: over 8,000 target pixels at 200% the
+/// blocks drift less than half a pixel, and the loupe's divide and
+/// multiply back (`tile_view`) is a few parts in ten million off.
+const WHOLE: f32 = 1e-4;
+
+/// Whether a picture pixel at `zoom` and `pixel` covers a whole
+/// number of target pixels, two or more, within [`WHOLE`].
+pub fn whole_zoom(zoom: f32, pixel: f32) -> bool {
+    let n = zoom * pixel;
+    n >= 2.0 - WHOLE && (n - n.round()).abs() <= WHOLE
+}
+
+/// Whether the view draws its picture pixels as blocks: `asked` (the
+/// setting, `View::blocks`), past 1:1, and at a whole zoom. Anything
+/// else is the bilinear.
+pub fn blocked(zoom: f32, pixel: f32, asked: bool) -> bool {
+    asked && magnified(zoom, pixel) && whole_zoom(zoom, pixel)
 }
 
 /// The center of the picture pixel holding frame position `q`, the
@@ -54,23 +81,25 @@ pub fn whole(at: (f32, f32), side: f32) -> (f32, f32) {
 
 /// The picture under the target pixel centered at `at` for a view
 /// whose map from a target position to a source one is `to_source`
-/// through `to_frame` (the frame position first): past 1:1 the
-/// bilinear at the center of the picture pixel there, and where the
+/// through `to_frame` (the frame position first): where the view is
+/// [`blocked`] the bilinear at the center of the picture pixel there, and where the
 /// view does not `resample`, at the center of the source pixel that
 /// center falls in ([`whole`]); below it the bilinear at the target
 /// pixel's own center, as the view has always read it.
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn drawn(
     image: &greycard_core::image::WorkingImage,
     at: (f32, f32),
     zoom: f32,
     pixel: f32,
+    asked: bool,
     resamples: bool,
     to_frame: impl Fn((f32, f32)) -> (f32, f32),
     to_source: impl Fn((f32, f32)) -> (f32, f32),
 ) -> [f32; 3] {
     let q = to_frame(at);
-    if !magnified(zoom, pixel) {
+    if !blocked(zoom, pixel, asked) {
         return super::minify::bilinear(image, to_source(q));
     }
     let s = to_source(snap(q, pixel));
@@ -102,6 +131,29 @@ mod tests {
         }
         assert!(!magnified(f32::NAN, 1.0));
         assert!(!magnified(0.0, 1.0));
+    }
+
+    /// Blocks only where asked, past 1:1, and at a whole zoom: 200%,
+    /// 300%, and 400% of a picture pixel, the loupe's divide and
+    /// multiply back among them; never at 125% or 150%, nor where
+    /// the setting is off.
+    #[test]
+    fn blocks_are_drawn_only_when_asked_and_at_a_whole_zoom() {
+        for zoom in [2.0f32, 3.0, 4.0, 2.00005] {
+            assert!(blocked(zoom, 1.0, true), "{zoom}");
+            assert!(!blocked(zoom, 1.0, false), "{zoom} off");
+        }
+        for zoom in [0.5f32, 1.0, 1.25, 1.5, 1.5625, 2.01, 2.5, 10.0 / 3.0] {
+            assert!(!blocked(zoom, 1.0, true), "{zoom}");
+        }
+        assert!(blocked(4.0, 0.5, true), "a half copy at 200%");
+        assert!(!blocked(2.0, 0.5, true), "a half copy at 100%");
+        for (copy, drawn) in [(1620.0f32, 6000.0f32), (2048.0, 8256.0), (1365.0, 4000.0)] {
+            let scale = copy / drawn;
+            assert!(blocked(2.0 / scale, scale, true), "{copy} of {drawn}");
+            assert!(!blocked(1.25 / scale, scale, true), "{copy} of {drawn}");
+        }
+        assert!(!blocked(f32::NAN, 1.0, true));
     }
 
     #[test]
@@ -137,7 +189,7 @@ mod tests {
         for ty in 0..h * 4 {
             for tx in 0..w * 4 {
                 let at = (tx as f32 + 0.5, ty as f32 + 0.5);
-                let got = drawn(&image, at, zoom, 1.0, false, to_frame, |q| q);
+                let got = drawn(&image, at, zoom, 1.0, true, false, to_frame, |q| q);
                 assert_eq!(got, image.pixel(tx / 4, ty / 4), "{tx},{ty}");
             }
         }
@@ -145,12 +197,22 @@ mod tests {
         // half the picture: blocks of two at 400% of the picture.
         let half = |(x, y): (f32, f32)| (x / 8.0, y / 8.0);
         for tx in 0..w * 8 {
-            let a = drawn(&image, (tx as f32 + 0.5, 0.5), 8.0, 0.5, false, half, |q| q);
+            let a = drawn(
+                &image,
+                (tx as f32 + 0.5, 0.5),
+                8.0,
+                0.5,
+                true,
+                false,
+                half,
+                |q| q,
+            );
             let b = drawn(
                 &image,
                 ((tx / 4 * 4) as f32 + 0.5, 0.5),
                 8.0,
                 0.5,
+                true,
                 false,
                 half,
                 |q| q,
@@ -158,7 +220,7 @@ mod tests {
             assert_eq!(a, b, "{tx}");
         }
         let one = |(x, y): (f32, f32)| (x + 0.5, y);
-        let got = drawn(&image, (1.5, 1.5), 1.0, 1.0, false, one, |q| q);
+        let got = drawn(&image, (1.5, 1.5), 1.0, 1.0, true, false, one, |q| q);
         let (a, b) = (image.pixel(1, 1), image.pixel(2, 1));
         assert!((got[0] - (a[0] + b[0]) / 2.0).abs() < 1e-6, "{got:?}");
     }

@@ -568,6 +568,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     crate::panel::crop::overlay::show(&app, &remembered);
     app.set_one_section(remembered.one_section);
     app.set_filter_bar(remembered.filter_bar);
+    app.set_actual_pixels(remembered.actual_pixels);
     app.set_camera_profiles_all(remembered.profiles_all_cameras);
     if remembered.curve_mode == PARAMETRIC {
         app.set_curve_mode(PARAMETRIC.into());
@@ -1593,60 +1594,22 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         renderer,
                     );
                     renderer.set_look(look.as_ref());
-                    // The look's fields from `with_look`, the one place
-                    // they are read from an edit, named one by one with
-                    // every other field, so that a field added to `View`
-                    // is a compile error here rather than blank's value.
-                    let View {
-                        light,
-                        mixer,
-                        color,
-                        bw,
-                        tint,
-                        curves,
-                        display_curve,
-                        vignette,
-                        grain,
-                        output_sharpen,
-                        ..
-                    } = View::with_look(&edit);
-                    let view = View {
-                        zoom,
-                        // The view is in the develop's own pixels.
-                        pixel: 1.0,
-                        center: st.develop.center,
-                        light,
-                        mixer,
-                        color,
-                        bw,
-                        tint,
-                        curves,
-                        vignette,
-                        grain,
-                        output_sharpen,
-                        matrix: edit.geometry.matrix(),
-                        persp: edit.geometry.perspective(sw, sh),
-                        plane: edit.geometry.plane_size(sw, sh),
-                        cubic: edit.geometry.resamples(),
-                        frame_origin: frame.origin,
-                        frame_size: frame.size,
-                        white,
-                        locals,
-                        warn: render::Warn {
-                            shadows: app.get_warn_shadows(),
-                            highlights: app.get_warn_highlights(),
+                    let view = develop_view(
+                        &app,
+                        &edit,
+                        Drawn {
+                            zoom,
+                            center: st.develop.center,
+                            target: st.develop.target,
+                            source: (sw, sh),
+                            frame,
+                            white,
+                            locals,
+                            kind,
+                            tone,
+                            lag,
                         },
-                        peaking: peaking_of(&app),
-                        show_mask: crate::panel::mask::shown_mask(&app, st.develop.target),
-                        show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
-                        mask_alone: false,
-                        weigh_by: None,
-                        canvas: render::canvas_rgb(app.get_canvas_choice()),
-                        source: kind,
-                        display_curve,
-                        profile_tone: tone,
-                        source_turn: lag,
-                    };
+                    );
                     // The navigator's rectangle: what the view shows of
                     // the frame, as fractions of it.
                     {
@@ -2573,6 +2536,7 @@ fn merged(
         start_folder,
         start_view,
         filter_bar,
+        actual_pixels,
         grid_wheel,
         folder_tree_subfolders,
         profiles_all_cameras,
@@ -2643,6 +2607,7 @@ fn merged(
     settings.start_folder = start_folder;
     settings.start_view = start_view;
     settings.filter_bar = filter_bar;
+    settings.actual_pixels = actual_pixels;
     settings.grid_wheel = grid_wheel;
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.profiles_all_cameras = profiles_all_cameras;
@@ -2762,6 +2727,7 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
         };
         choices.write(&app, &st, false);
         keep_last_file(&mut st, &app);
+        crate::panel::develop_wait::tick(&st, &app);
     });
     timer
 }
@@ -2782,6 +2748,84 @@ pub(crate) fn show_overlays(app: &App, clipping: bool, remembered: &settings::Se
     app.set_warn_shadows(clipping || remembered.warn_shadows);
     app.set_warn_highlights(clipping || remembered.warn_highlights);
     app.set_peaking(remembered.peaking);
+}
+
+/// What the frame loop hands [`develop_view`] beside the window and
+/// the edit: the zoom drawn, the view's center, the adjustment
+/// chosen, the develop's size and the frame on show, the white, the
+/// baked masks, the picture's kind, the profile's tone, and the
+/// quarter turns the develop lags by.
+pub(crate) struct Drawn {
+    pub(crate) zoom: f32,
+    pub(crate) center: (f32, f32),
+    pub(crate) target: Option<usize>,
+    pub(crate) source: (f32, f32),
+    pub(crate) frame: greycard_edit::geometry::Frame,
+    pub(crate) white: [[f32; 3]; 3],
+    pub(crate) locals: Vec<crate::finish::Local>,
+    pub(crate) kind: crate::finish::Source,
+    pub(crate) tone: Option<greycard_render::profile_tone::ProfileTone>,
+    pub(crate) lag: u8,
+}
+
+/// The view the develop is drawn through: the look's fields from
+/// `with_look`, the one place they are read from an edit, named one
+/// by one with every other field, so that a field added to `View` is
+/// a compile error here rather than blank's value; the overlays and
+/// the canvas as the window has them; and the actual pixels switch.
+pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
+    let View {
+        light,
+        mixer,
+        color,
+        bw,
+        tint,
+        curves,
+        display_curve,
+        vignette,
+        grain,
+        output_sharpen,
+        ..
+    } = View::with_look(edit);
+    let (sw, sh) = d.source;
+    View {
+        zoom: d.zoom,
+        // The view is in the develop's own pixels.
+        pixel: 1.0,
+        blocks: app.get_actual_pixels(),
+        center: d.center,
+        light,
+        mixer,
+        color,
+        bw,
+        tint,
+        curves,
+        vignette,
+        grain,
+        output_sharpen,
+        matrix: edit.geometry.matrix(),
+        persp: edit.geometry.perspective(sw, sh),
+        plane: edit.geometry.plane_size(sw, sh),
+        cubic: edit.geometry.resamples(),
+        frame_origin: d.frame.origin,
+        frame_size: d.frame.size,
+        white: d.white,
+        locals: d.locals,
+        warn: render::Warn {
+            shadows: app.get_warn_shadows(),
+            highlights: app.get_warn_highlights(),
+        },
+        peaking: peaking_of(app),
+        show_mask: crate::panel::mask::shown_mask(app, d.target),
+        show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
+        mask_alone: false,
+        weigh_by: None,
+        canvas: render::canvas_rgb(app.get_canvas_choice()),
+        source: d.kind,
+        display_curve,
+        profile_tone: d.tone,
+        source_turn: d.lag,
+    }
 }
 
 /// Focus peaking's paint, the theme's, when it is on.
@@ -2840,6 +2884,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         canvas_color: render::canvas_name(app.get_canvas_choice()).to_string(),
         // The state's, put in by `take_state_choices`.
         mat: false,
+        // Written as the switch is flipped; the caller keeps the file's.
+        actual_pixels: false,
         collapsed: read_folds(app),
         section_orders: crate::panel::order::read(app),
         shares: crate::panel::shares::read(app),

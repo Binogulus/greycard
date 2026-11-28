@@ -52,6 +52,13 @@ design note behind it.
 
 ### Develop
 
+- Past 100% the picture is smooth again, as in 0.12. **Show actual
+  pixels at 200% and above**, in Settings, draws them as blocks at
+  200%, 300%, and 400%
+  ([§765](https://github.com/jessolmstead/greycard/blob/master/docs/notes/765-past-one-to-one-smooth-again.md)).
+- The camera's picture standing in while a raw develops is no longer
+  enlarged past its own pixels, where it showed as blocks at 100%
+  ([§765](https://github.com/jessolmstead/greycard/blob/master/docs/notes/765-past-one-to-one-smooth-again.md)).
 - Hasselblad X2D 100C raws (`.3fr`) are listed and opened. A camera
   JPEG rated alone in 0.13.0 becomes its raw's companion, its rating
   kept on the JPEG and shown with **JPEGs apart** (issue 222).

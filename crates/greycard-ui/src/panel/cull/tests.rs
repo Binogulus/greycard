@@ -1639,9 +1639,10 @@ fn lay_out_stand_in(app: &App, state: &Rc<Shared>) {
 }
 
 /// The tile `draw_cull` draws a small camera picture standing in
-/// with (`tile_views`) covers on screen what the develop will,
-/// fitted and at 1:1: it is drawn as the develop's size, not its
-/// own.
+/// with (`tile_views`) covers on screen what the develop will when
+/// fitted: it is drawn as the develop's size, not its own. At the
+/// develop's 1:1 it is held to its own pixels or the fit, whichever
+/// is larger (`stand_in_most`).
 #[test]
 fn the_stand_ins_tile_covers_what_the_develop_will() {
     let (app, state, _worker) = developed_window(4, Some("small-tile"));
@@ -1665,7 +1666,9 @@ fn the_stand_ins_tile_covers_what_the_develop_will() {
         view.zoom * 8.0
     };
     assert!((on_screen(0.0) - 1000.0).abs() < 0.5, "fitted");
-    assert!((on_screen(1.0) - 5912.0).abs() < 0.5, "1:1");
+    // At 1:1 it is held to its own pixels or the fit, whichever is
+    // larger (`stand_in_most`): here the fit, never smaller.
+    assert!((on_screen(1.0) - 1000.0).abs() < 0.5, "1:1, the fit");
 }
 
 /// A camera JPEG far smaller than its raw (a merge's DNG carries
@@ -6515,7 +6518,7 @@ fn the_loupes_1_to_1_is_the_pictures_whatever_copy_stands() {
                 (1500, 1000),
                 zoom,
                 (3000.0, 2000.0),
-                [0.0; 3],
+                TileDraw::default(),
             );
             assert_eq!(view.pixel, scale, "{copy:?}");
             assert_eq!(
@@ -6758,6 +6761,236 @@ fn the_frames_own_turn_in_the_loupe_at_fit_stays_fitted_in_the_middle() {
                 (full.0 / 2.0, full.1 / 2.0),
                 "{compare} up, {q}"
             );
+        }
+    }
+}
+
+/// Frame 1 of a developed window at UI `scale`, its camera JPEG of
+/// `jpeg` standing in for a develop of `frame`, laid out in the
+/// editor with no mat and the actual pixels switch on: the window, the
+/// state, the worker, and the view's size in physical pixels.
+fn standing(
+    dir: &str,
+    scale: f32,
+    jpeg: (u32, u32),
+    frame: (u32, u32),
+) -> (App, Rc<Shared>, Rc<Worker>, (u32, u32)) {
+    let (app, state, worker) = developed_window(4, Some(dir));
+    if scale != 1.0 {
+        app.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+    }
+    app.set_actual_pixels(true);
+    app.invoke_select(1);
+    open_said(&app, &state, 1, frame);
+    focus_frame(&mut state.borrow_mut(), 1, jpeg, None);
+    state.borrow_mut().develop.mat = false;
+    lay_out_stand_in(&app, &state);
+    assert_eq!(state.borrow().develop.image_size, frame, "{dir}");
+    let view = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    (app, state, worker, view)
+}
+
+/// The stand-in's width on screen in physical pixels as `draw_cull`
+/// draws it (the copy on the GPU is 8 wide, `focus_frame`), checked
+/// against the pointer's zoom (`effective_zoom`) and drawn smooth.
+fn stand_in_width(app: &App, state: &Rc<Shared>, (vw, vh): (u32, u32)) -> f32 {
+    let mut st = state.borrow_mut();
+    let current = lay_out_current(&mut st, app, 1, true);
+    let rows = cull::row_of_shown(&st.views.shown, 1)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let planned = tile_views(&st, app, 1, current, &rows, &[(0, 0, vw, vh)], [0.0; 3]);
+    let (view, _) = planned[0].clone().expect("a tile");
+    assert!(!view.blocks, "a stand-in is never blocks");
+    let wide = view.zoom * 8.0;
+    let pointer =
+        crate::panel::viewport::effective_zoom(&st, vw, vh) * st.develop.image_size.0 as f32;
+    assert!(
+        (pointer - wide).abs() < 0.5,
+        "the pointer's zoom is what is drawn: {pointer} and {wide}"
+    );
+    wide
+}
+
+/// A camera JPEG standing in for a develop is never drawn past its
+/// own 1:1 or the fit, whichever is larger, and never smaller than
+/// the fit for a zoom in: a double-click at the fit, and the wheel in
+/// from it, for a 1024 px and a 1620 px JPEG on 24 and 61 MP frames,
+/// at UI scales of 1 and 2. A zoom below the fit draws as it always
+/// did, and the double-click back goes to the fit.
+#[test]
+fn zooming_in_on_a_stand_in_never_draws_it_smaller_than_the_fit() {
+    for (jpeg, frame) in [
+        ((1024, 683), (6000, 4000)),
+        ((1620, 1080), (6000, 4000)),
+        ((1024, 683), (9504, 6336)),
+        ((1620, 1080), (9504, 6336)),
+    ] {
+        for scale in [1.0f32, 2.0] {
+            let what = format!("{jpeg:?} on {frame:?} at {scale}");
+            let dir = format!("grow-{}-{}-{scale}", jpeg.0, frame.0);
+            let (app, state, _worker, view) = standing(&dir, scale, jpeg, frame);
+            let width = || stand_in_width(&app, &state, view);
+            let fit = width();
+            let own = jpeg.0 as f32;
+            let most = own.max(fit);
+            let (mx, my) = (view.0 as f32 / scale / 2.0, view.1 as f32 / scale / 2.0);
+            app.invoke_toggle_zoom(mx, my);
+            assert_eq!(state.borrow().develop.zoom, 1.0, "{what}: 1:1 chosen");
+            let one = width();
+            assert!(
+                (one - most).abs() < 0.5,
+                "{what}: 1:1 drawn {one}, not {most}"
+            );
+            app.invoke_toggle_zoom(mx, my);
+            assert_eq!(state.borrow().develop.zoom, 0.0, "{what}: back to fit");
+            assert!((width() - fit).abs() < 0.5, "{what}: the fit again");
+            let mut last = fit;
+            for click in 0..3 {
+                app.invoke_zoom(1.25, mx, my);
+                let now = width();
+                assert!(
+                    now >= last - 0.5,
+                    "{what}: wheel click {click}: {now} after {last}"
+                );
+                assert!(
+                    now <= most + 0.5,
+                    "{what}: wheel click {click}: {now} past {most}"
+                );
+                last = now;
+            }
+            app.invoke_zoom_to(0.25 * fit / frame.0 as f32, mx, my);
+            let below = width();
+            assert!(
+                (below - 0.25 * fit).abs() < 0.5,
+                "{what}: below the fit, as asked: {below}"
+            );
+        }
+    }
+}
+
+/// The point under the cursor on a camera picture standing in, at the
+/// fit, is still under the cursor when the develop lands at the zoom
+/// a double-click or a wheel click chose there, at UI scales of 1 and
+/// 2: the zoom anchors at the level chosen, as 0.13.0 did, and the
+/// stand-in is drawn held about that place meanwhile.
+#[test]
+fn the_point_clicked_on_a_stand_in_is_under_the_cursor_when_the_develop_lands() {
+    for scale in [1.0f32, 2.0] {
+        for how in ["double-click", "wheel"] {
+            let what = format!("{how} at {scale}");
+            let dir = format!("anchor-{how}-{scale}");
+            let frame = (6000, 4000);
+            let (app, state, _worker, view) = standing(&dir, scale, (1620, 1080), frame);
+            let (vw, vh) = view;
+            // Off the middle, on the picture.
+            let (dx, dy) = (0.3 * vw as f32, 0.1 * vh as f32);
+            let (x, y) = (
+                (vw as f32 / 2.0 + dx) / scale,
+                (vh as f32 / 2.0 + dy) / scale,
+            );
+            let under = |st: &State| {
+                let z = crate::panel::viewport::effective_zoom(st, vw, vh);
+                (st.develop.center.0 + dx / z, st.develop.center.1 + dy / z)
+            };
+            let before = under(&state.borrow());
+            match how {
+                "double-click" => app.invoke_toggle_zoom(x, y),
+                _ => app.invoke_zoom(1.25, x, y),
+            }
+            let chosen = state.borrow().develop.zoom;
+            assert!(chosen > 0.0, "{what}");
+            land_and_lay_out(&app, &state, frame);
+            let st = state.borrow();
+            assert!(
+                (st.develop.zoom - chosen).abs() < 1e-5 * chosen,
+                "{what}: the level chosen, {} not {chosen}",
+                st.develop.zoom
+            );
+            let after = under(&st);
+            assert!(
+                (after.0 - before.0).abs() < 1.0 && (after.1 - before.1).abs() < 1.0,
+                "{what}: {after:?} under the cursor, not {before:?}"
+            );
+        }
+    }
+}
+
+/// The wheel over a camera picture standing in, off the middle, for a
+/// small JPEG (held under the level chosen) and a full-size one, at UI
+/// scales of 1 and 2. Six clicks in keep the view's center on the
+/// frame, and the point first aimed at is under the cursor when the
+/// develop lands. Six in and three out keep it on the frame too; the
+/// first click out from a held picture shrinks what is drawn, and the
+/// point under the cursor just before the develop lands is under it
+/// after. The wheel once walked the picture off the frame here.
+#[test]
+fn the_wheel_over_a_stand_in_keeps_its_aim() {
+    let frame = (6000u32, 4000u32);
+    for jpeg in [(1620u32, 1080u32), (6000, 4000)] {
+        for scale in [1.0f32, 2.0] {
+            for outs in [0usize, 3] {
+                let what = format!("{jpeg:?} at {scale}, {outs} out");
+                let dir = format!("aim-{}-{scale}-{outs}", jpeg.0);
+                let (app, state, _worker, view) = standing(&dir, scale, jpeg, frame);
+                let (vw, vh) = view;
+                let (dx, dy) = (0.3 * vw as f32, 0.1 * vh as f32);
+                let (x, y) = (
+                    (vw as f32 / 2.0 + dx) / scale,
+                    (vh as f32 / 2.0 + dy) / scale,
+                );
+                let under = |st: &State| {
+                    let z = crate::panel::viewport::effective_zoom(st, vw, vh);
+                    (st.develop.center.0 + dx / z, st.develop.center.1 + dy / z)
+                };
+                let on_frame = |what: &str| {
+                    let c = state.borrow().develop.center;
+                    assert!(
+                        (0.0..=frame.0 as f32).contains(&c.0)
+                            && (0.0..=frame.1 as f32).contains(&c.1),
+                        "{what}: the center {c:?} is off the frame"
+                    );
+                };
+                let aimed = under(&state.borrow());
+                for click in 0..6 {
+                    app.invoke_zoom(1.25, x, y);
+                    on_frame(&format!("{what}, in {click}"));
+                }
+                let held =
+                    stand_in_width(&app, &state, view) < 6000.0 * state.borrow().develop.zoom - 0.5;
+                for click in 0..outs {
+                    let before = stand_in_width(&app, &state, view);
+                    app.invoke_zoom(0.8, x, y);
+                    on_frame(&format!("{what}, out {click}"));
+                    if click == 0 && held {
+                        let after = stand_in_width(&app, &state, view);
+                        assert!(
+                            after < before - 0.5,
+                            "{what}: the first click out shows, {before} to {after}"
+                        );
+                    }
+                }
+                if jpeg.0 < frame.0 {
+                    assert!(held || outs == 0, "{what}: held under the level chosen");
+                }
+                let want = if outs == 0 {
+                    aimed
+                } else {
+                    under(&state.borrow())
+                };
+                land_and_lay_out(&app, &state, frame);
+                let got = under(&state.borrow());
+                assert!(
+                    (got.0 - want.0).abs() < 1.0 && (got.1 - want.1).abs() < 1.0,
+                    "{what}: {got:?} under the cursor, not {want:?}"
+                );
+            }
         }
     }
 }

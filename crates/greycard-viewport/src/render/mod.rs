@@ -110,6 +110,10 @@ pub struct View {
     /// these the view draws each as a block (`magnify`); 0 for a draw
     /// that reads between pixels at any zoom (the scopes' analysis).
     pub pixel: f32,
+    /// The setting that draws picture pixels as blocks past 1:1, at a
+    /// whole zoom only (`magnify::blocked`); off, the view past 1:1 is
+    /// the bilinear, as below it.
+    pub blocks: bool,
     pub center: (f32, f32),
     pub light: Light,
     pub mixer: Mixer,
@@ -218,6 +222,7 @@ impl View {
         View {
             zoom: 1.0,
             pixel: 1.0,
+            blocks: false,
             center: (0.0, 0.0),
             light: Light::default(),
             mixer: Mixer::default(),

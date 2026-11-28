@@ -776,3 +776,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§762. An export's file, written beside the next develop](notes/762-an-exports-file-written-beside-the-next-develop.md) (2026-11-28)
 - [§763. Schema 10's fields, counted](notes/763-schema-10s-fields-counted.md) (2026-11-28)
 - [§764. The checked save, after a review](notes/764-the-checked-save-after-a-review.md) (2026-11-28)
+- [§765. Past 1:1, smooth again, and a stand-in at its own size](notes/765-past-one-to-one-smooth-again.md) (2026-11-28)
