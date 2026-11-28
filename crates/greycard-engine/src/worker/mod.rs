@@ -47,6 +47,7 @@ mod shelf;
 #[cfg(test)]
 mod tests;
 mod thumbs;
+mod writer;
 
 #[cfg(test)]
 use self::decode::open;
@@ -871,6 +872,10 @@ struct Queue {
     /// dropped, as a test has them (`Ai::free_memory_by_test`).
     #[cfg(test)]
     free_by_test: Option<(u64, u64)>,
+    /// The machine's free memory as an export's hand-off reads it, as a
+    /// test has it (`writer::room_beside`): none to read the machine's.
+    #[cfg(test)]
+    export_free_by_test: Option<Option<u64>>,
     /// What the worker's other models give back each time the card is
     /// given back across them, as a test has it.
     #[cfg(test)]

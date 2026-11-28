@@ -1,6 +1,7 @@
-//! The export queue: a set of frames written one at a time on the
+//! The export queue: a set of frames developed one at a time on the
 //! worker, behind whatever develop is running, each under its own
-//! edit and all under one sheet.
+//! edit and all under one sheet, and each written while the next is
+//! developed (`worker::writer`).
 //!
 //! The set is shared between the window, which holds it to cancel it
 //! and to say how far it has got, and the worker, which takes its
@@ -183,20 +184,6 @@ impl Set {
     pub fn is_last(&self, index: usize) -> bool {
         index + 1 >= self.total
     }
-}
-
-/// Run frame `index` of `set` through `work` unless the set has been
-/// canceled, record what came of it, and say whether the set is done:
-/// the worker's step for a frame taken off the queue, with the engine
-/// behind `work`.
-pub fn step(set: &Set, index: usize, name: &str, work: impl FnOnce() -> Done) -> (Done, bool) {
-    let done = if set.is_canceled() {
-        Done::Canceled
-    } else {
-        work()
-    };
-    set.record(name, &done);
-    (done, set.is_last(index))
 }
 
 /// A frame of a set as the set's lines name it: the file's name, or for
@@ -469,6 +456,20 @@ pub fn finished_line(tally: &Tally, total: usize, place: &str, seconds: f64) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frame `index` of `set` run through `work` unless the set has been
+    /// canceled, what came of it recorded, and whether the set is done:
+    /// what the worker does of a frame taken off the queue, with the
+    /// engine behind `work` (`worker::writer`).
+    fn step(set: &Set, index: usize, name: &str, work: impl FnOnce() -> Done) -> (Done, bool) {
+        let done = if set.is_canceled() {
+            Done::Canceled
+        } else {
+            work()
+        };
+        set.record(name, &done);
+        (done, set.is_last(index))
+    }
 
     fn set(total: usize) -> Set {
         Set::new(

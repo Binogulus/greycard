@@ -26,6 +26,9 @@ design note behind it.
 - With no usable GPU, the AI features hold far less memory: an export
   batch rests at 1.7 GB between frames where it held 13 GB
   ([§761](https://github.com/jessolmstead/greycard/blob/master/docs/notes/761-an-export-batch-timed-and-the-cpu-arena.md)).
+- An export batch is 6 to 15% quicker: each frame's file is written
+  while the next frame develops
+  ([§762](https://github.com/jessolmstead/greycard/blob/master/docs/notes/762-an-exports-file-written-beside-the-next-develop.md)).
 
 ### Fixes
 

@@ -1736,9 +1736,6 @@ clears or a tester asks for it.
       (discussion 59, 2026-11-09). Asked for again as the stand-in
       for darktable's tone equalizer, with more bands than Light's
       three (reddit, 2026-11-23)
-- [ ] An export's finish and encode run while the next frame
-      develops, on a writer thread: a third of a batch's time on a GPU
-      (§761)
 - [ ] A learned denoiser's answer the same fresh and from its disk
       cache: the cache's 16-bit store rounds it, so a first develop
       and a later one differ by up to 6 levels of 255 in the shadows;

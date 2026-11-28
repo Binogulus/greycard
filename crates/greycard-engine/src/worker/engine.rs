@@ -5,6 +5,20 @@ use super::prefetch::{self, Due, Fetched};
 use super::shelf::{FileKey, Shelf};
 use super::*;
 
+/// What came of a set's frame on the worker: what to say of it, or its
+/// file to write, and what to say once it is written.
+enum Made {
+    Done(crate::queue::Done),
+    Write {
+        unwritten: Box<super::export::Unwritten>,
+        path: PathBuf,
+        /// When the frame was begun, for the seconds it took.
+        start: Instant,
+        note: Option<String>,
+        left_out: Vec<String>,
+    },
+}
+
 /// What a develop left out of what its edit asked for, in words for a
 /// log line: a learned denoiser or a fill whose model is not in the
 /// store, or that could not run. An export writes the picture without
@@ -207,6 +221,10 @@ pub(super) fn run(
     // sets again.
     #[cfg(test)]
     let mut free_by_test_at: Option<u64> = None;
+    // Where a set's frames are written, the frame after it developed
+    // meanwhile; dropped first as the worker goes, its last frame
+    // written and said.
+    let mut writer = super::writer::Writer::default();
     loop {
         let mut device = None;
         let mut built = None;
@@ -879,173 +897,180 @@ pub(super) fn run(
             // learned blend seeded from the ISO when it was still to
             // be, as a first open would have seeded it.
             let mut rendered = frame.edit.clone();
-            let (done, finished) =
-                crate::queue::step(&set, index, &crate::queue::label(&frame), || {
-                    // The name the policy chose, which the status line says:
-                    // the one written, not the one asked for.
-                    let resolved = crate::queue::resolve(&set, &frame);
-                    deliver(Outcome::SetFrameStarted {
-                        set: set.clone(),
-                        index,
-                        name: file_label(resolved.path().unwrap_or(&frame.out)),
-                    });
-                    // Short after its tries, the frame is tried once more
-                    // with the card given back across the worker's models:
-                    // the editor's own may hold what this frame wants.
-                    let mut tried_again = false;
-                    let held = loop {
-                        // A mask short of the card falls to the CPU only
-                        // once the card was given back and the frame tried
-                        // again, or in a set whose frame before met a short.
-                        let fall = tried_again || failed_sets.contains(&set);
-                        ai.set_cpu_fallback(fall);
-                        // A removal at 1024 falls to 512 likewise.
-                        ai.set_fill_fallback(fall);
-                        if let Some(o) = set_ai.as_mut() {
-                            o.set_cpu_fallback(fall);
-                            o.set_fill_fallback(fall);
-                        }
-                        // As the window's jobs: a removal, a mask, or the
-                        // learned denoiser short of the card has the engine
-                        // let go of what a develop makes again.
-                        let release = gpu.as_ref().map(card_release);
-                        #[cfg(test)]
-                        let release =
-                            release.or_else(|| fills_release_by_test.clone().map(|r| r.release()));
-                        #[cfg(test)]
-                        if fills_release_by_test.is_some() && free_by_test_at.is_some() {
-                            ai.free_memory_by_test = free_by_test_at;
-                        }
-                        ai.set_card_release(release);
-                        let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let note = resolved.note();
-                            let Some(path) = resolved.path().map(std::path::Path::to_path_buf)
-                            else {
-                                return crate::queue::Done::Skipped {
-                                    path: frame.out.clone(),
-                                };
-                            };
-                            // A subfolder is made as its first frame goes in; a
-                            // chosen folder is there, and one that is not (a
-                            // drive gone) is never made on the disk under it.
-                            if set.sub.is_some()
-                                && let Some(dir) = path.parent()
-                                && let Err(e) = std::fs::create_dir_all(dir)
-                            {
-                                return crate::queue::Done::Failed {
-                                    message: format!("making {}: {e}", dir.display()),
-                                };
-                            }
-                            let start = Instant::now();
-                            // The frame on screen is the open file: walked from
-                            // what the window's walks kept, which it leaves as
-                            // they were. Any other is opened and developed on
-                            // the side, and the open file's state is left as
-                            // it was.
-                            let written = if opened_path.as_deref() == Some(frame.source.as_path())
-                            {
-                                let edit = seeded(&frame.edit, frame.seed_blend, input.as_ref());
-                                rendered = edit.clone();
-                                export_open(
-                                    &edit,
-                                    frame.turn % 4,
-                                    input.as_ref(),
-                                    base.as_ref(),
-                                    // Its fills are said under the generation
-                                    // no develop has, as a set frame's are.
-                                    &mut WorkerModels::new(&mut ai, cache.as_ref(), &deliver, 0),
-                                    lenses.as_deref(),
-                                    &mut gpu,
-                                    Written {
-                                        settings: &set.settings,
-                                        path: &path,
-                                        source: opened_path.as_deref(),
-                                        metadata: metadata.as_deref(),
-                                        time_shift: frame.time_shift,
-                                    },
-                                )
-                            } else {
-                                // The editor's People model, lent for the
-                                // frame rather than a second one loaded.
-                                let other = set_ai.get_or_insert_with(Ai::new);
-                                other.set_patience(Some(patience.clone()));
-                                other.set_cpu_fallback(fall);
-                                other.set_fill_fallback(fall);
-                                other.set_card_release(gpu.as_ref().map(card_release));
-                                ai.lend_parts(other);
-                                let written = export_other(
-                                    &frame,
-                                    other,
-                                    cache.as_ref(),
-                                    lenses.as_deref(),
-                                    &mut gpu,
-                                    &deliver,
-                                    &set.settings,
-                                    &path,
-                                );
-                                other.lend_parts(&mut ai);
-                                written.map(|(edit, left_out)| {
-                                    rendered = edit;
-                                    left_out
-                                })
-                            };
-                            match written {
-                                Ok(left_out) => crate::queue::Done::Exported {
-                                    path,
-                                    seconds: start.elapsed().as_secs_f64(),
-                                    note,
-                                    left_out,
-                                },
-                                Err(message) => crate::queue::Done::Failed { message },
-                            }
-                        }));
-                        ai.set_card_release(None);
-                        if let Some(o) = set_ai.as_mut() {
-                            o.set_card_release(None);
-                        }
-                        let short =
-                            ai.short_failed() || set_ai.as_ref().is_some_and(Ai::short_failed);
-                        if !tried_again
-                            && !failed_sets.contains(&set)
-                            && short
-                            && matches!(held, Ok(crate::queue::Done::Failed { .. }))
-                        {
-                            let gave = give_back(
-                                &mut ai,
-                                [&mut people_ai, &mut set_ai, &mut masks_ai],
-                                true,
-                                lock,
-                            );
-                            // Tried again too where nothing was given back
-                            // but a removal at 1024 was refused: in the
-                            // frame tried again it runs at 512 where 1024
-                            // is still short. Not for a canceled set.
-                            let large = ai.card_given_back()
-                                | set_ai.as_mut().is_some_and(Ai::card_given_back);
-                            if gave || (large && !set.is_canceled()) {
-                                tried_again = true;
-                                retried = true;
-                                ai.retry_patiently();
-                                if let Some(o) = set_ai.as_mut() {
-                                    o.retry_patiently();
-                                }
-                                tracing::info!("the card given back; the frame tried again");
-                                continue;
-                            }
-                        }
-                        break held;
-                    };
-                    held.unwrap_or_else(|payload| {
-                        panicked = true;
-                        lost_seen |= says_lost(&panic_message(payload.as_ref()));
-                        crate::queue::Done::Failed {
-                            message: format!(
-                                "the worker panicked: {}",
-                                panic_message(payload.as_ref())
-                            ),
-                        }
-                    })
+            let label = crate::queue::label(&frame);
+            let finished = set.is_last(index);
+            let mut work = || {
+                // The name the policy chose, which the status line says:
+                // the one written, not the one asked for; taken once a
+                // set before this one has its files on the disk.
+                writer.wait_for_names(&set);
+                let resolved = crate::queue::resolve(&set, &frame);
+                deliver(Outcome::SetFrameStarted {
+                    set: set.clone(),
+                    index,
+                    name: file_label(resolved.path().unwrap_or(&frame.out)),
                 });
+                // Short after its tries, the frame is tried once more
+                // with the card given back across the worker's models:
+                // the editor's own may hold what this frame wants.
+                let mut tried_again = false;
+                let held = loop {
+                    // A mask short of the card falls to the CPU only
+                    // once the card was given back and the frame tried
+                    // again, or in a set whose frame before met a short.
+                    let fall = tried_again || failed_sets.contains(&set);
+                    ai.set_cpu_fallback(fall);
+                    // A removal at 1024 falls to 512 likewise.
+                    ai.set_fill_fallback(fall);
+                    if let Some(o) = set_ai.as_mut() {
+                        o.set_cpu_fallback(fall);
+                        o.set_fill_fallback(fall);
+                    }
+                    // As the window's jobs: a removal, a mask, or the
+                    // learned denoiser short of the card has the engine
+                    // let go of what a develop makes again.
+                    let release = gpu.as_ref().map(card_release);
+                    #[cfg(test)]
+                    let release =
+                        release.or_else(|| fills_release_by_test.clone().map(|r| r.release()));
+                    #[cfg(test)]
+                    if fills_release_by_test.is_some() && free_by_test_at.is_some() {
+                        ai.free_memory_by_test = free_by_test_at;
+                    }
+                    ai.set_card_release(release);
+                    let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let note = resolved.note();
+                        let Some(path) = resolved.path().map(std::path::Path::to_path_buf) else {
+                            return Made::Done(crate::queue::Done::Skipped {
+                                path: frame.out.clone(),
+                            });
+                        };
+                        // A subfolder is made as its first frame goes in; a
+                        // chosen folder is there, and one that is not (a
+                        // drive gone) is never made on the disk under it.
+                        if set.sub.is_some()
+                            && let Some(dir) = path.parent()
+                            && let Err(e) = std::fs::create_dir_all(dir)
+                        {
+                            return Made::Done(crate::queue::Done::Failed {
+                                message: format!("making {}: {e}", dir.display()),
+                            });
+                        }
+                        let start = Instant::now();
+                        // The frame on screen is the open file: walked from
+                        // what the window's walks kept, which it leaves as
+                        // they were. Any other is opened and developed on
+                        // the side, and the open file's state is left as
+                        // it was.
+                        let written = if opened_path.as_deref() == Some(frame.source.as_path()) {
+                            let edit = seeded(&frame.edit, frame.seed_blend, input.as_ref());
+                            rendered = edit.clone();
+                            export_open(
+                                &edit,
+                                frame.turn % 4,
+                                input.as_ref(),
+                                base.as_ref(),
+                                // Its fills are said under the generation
+                                // no develop has, as a set frame's are.
+                                &mut WorkerModels::new(&mut ai, cache.as_ref(), &deliver, 0),
+                                lenses.as_deref(),
+                                &mut gpu,
+                                Written {
+                                    settings: set.settings.clone(),
+                                    path: path.clone(),
+                                    source: opened_path.clone(),
+                                    metadata: metadata.clone(),
+                                    time_shift: frame.time_shift,
+                                },
+                            )
+                        } else {
+                            // The editor's People model, lent for the
+                            // frame rather than a second one loaded.
+                            let other = set_ai.get_or_insert_with(Ai::new);
+                            other.set_patience(Some(patience.clone()));
+                            other.set_cpu_fallback(fall);
+                            other.set_fill_fallback(fall);
+                            other.set_card_release(gpu.as_ref().map(card_release));
+                            ai.lend_parts(other);
+                            let written = export_other(
+                                &frame,
+                                other,
+                                cache.as_ref(),
+                                lenses.as_deref(),
+                                &mut gpu,
+                                &deliver,
+                                &set.settings,
+                                &path,
+                            );
+                            other.lend_parts(&mut ai);
+                            written.map(|(edit, unwritten, left_out)| {
+                                rendered = edit;
+                                (unwritten, left_out)
+                            })
+                        };
+                        match written {
+                            Ok((unwritten, left_out)) => Made::Write {
+                                unwritten: Box::new(unwritten),
+                                path,
+                                start,
+                                note,
+                                left_out,
+                            },
+                            Err(message) => Made::Done(crate::queue::Done::Failed { message }),
+                        }
+                    }));
+                    ai.set_card_release(None);
+                    if let Some(o) = set_ai.as_mut() {
+                        o.set_card_release(None);
+                    }
+                    let short = ai.short_failed() || set_ai.as_ref().is_some_and(Ai::short_failed);
+                    if !tried_again
+                        && !failed_sets.contains(&set)
+                        && short
+                        && matches!(held, Ok(Made::Done(crate::queue::Done::Failed { .. })))
+                    {
+                        let gave = give_back(
+                            &mut ai,
+                            [&mut people_ai, &mut set_ai, &mut masks_ai],
+                            true,
+                            lock,
+                        );
+                        // Tried again too where nothing was given back
+                        // but a removal at 1024 was refused: in the
+                        // frame tried again it runs at 512 where 1024
+                        // is still short. Not for a canceled set.
+                        let large =
+                            ai.card_given_back() | set_ai.as_mut().is_some_and(Ai::card_given_back);
+                        if gave || (large && !set.is_canceled()) {
+                            tried_again = true;
+                            retried = true;
+                            ai.retry_patiently();
+                            if let Some(o) = set_ai.as_mut() {
+                                o.retry_patiently();
+                            }
+                            tracing::info!("the card given back; the frame tried again");
+                            continue;
+                        }
+                    }
+                    break held;
+                };
+                held.unwrap_or_else(|payload| {
+                    panicked = true;
+                    lost_seen |= says_lost(&panic_message(payload.as_ref()));
+                    Made::Done(crate::queue::Done::Failed {
+                        message: format!(
+                            "the worker panicked: {}",
+                            panic_message(payload.as_ref())
+                        ),
+                    })
+                })
+            };
+            // A frame not begun when the set was canceled is passed over.
+            let made = if set.is_canceled() {
+                Made::Done(crate::queue::Done::Canceled)
+            } else {
+                work()
+            };
             // A device the export's walk let go is gone for the open
             // frame too, as after a prefetch.
             if gpu.is_none()
@@ -1091,14 +1116,6 @@ pub(super) fn run(
                 ai.forget(opened_path.clone());
                 set_ai = None;
             }
-            deliver(Outcome::SetFrameDone {
-                set: set.clone(),
-                index,
-                source: frame.source,
-                edit: rendered,
-                version: frame.version.map(|v| v.id),
-                done,
-            });
             // A frame whose fills ran a model gives the card back
             // before the next frame loads its denoiser.
             give_back(
@@ -1110,8 +1127,64 @@ pub(super) fn run(
             if finished {
                 // The set's own models go with it.
                 set_ai = None;
-                let tally = set.tally();
-                deliver(Outcome::SetDone { set, tally });
+            }
+            let owed = super::writer::Owed {
+                set,
+                index,
+                label,
+                source: frame.source,
+                edit: rendered,
+                version: frame.version.map(|v| v.id),
+            };
+            // The frame is said, and the set after its last, once its
+            // file is written: on the writer's thread while the next
+            // job runs, where the machine has room for the frame to
+            // wait beside it.
+            match made {
+                Made::Done(done) => writer.settle(owed, done, &deliver),
+                Made::Write {
+                    unwritten,
+                    path,
+                    start,
+                    note,
+                    left_out,
+                } => {
+                    let held = unwritten.held();
+                    let reserve = super::writer::reserve(
+                        unwritten.developed(),
+                        crate::memory::Gpu::of(gpu.as_ref()),
+                        crate::memory::Uses::of(&owed.edit),
+                    );
+                    // What the system read, never the whole memory
+                    // standing in for it.
+                    let available = greycard_ai::ram::measured_available();
+                    #[cfg(test)]
+                    let available = lock
+                        .lock()
+                        .expect("worker queue")
+                        .export_free_by_test
+                        .unwrap_or(available);
+                    let beside = super::writer::room_beside(available, held, reserve);
+                    if !beside {
+                        tracing::info!(
+                            "export: {} written before the next frame: {} MB free, {} MB wanted \
+                             for it and the next",
+                            owed.label,
+                            available.unwrap_or(0) >> 20,
+                            (held + reserve) >> 20
+                        );
+                    }
+                    let work: super::writer::Work = Box::new(move || match unwritten.write() {
+                        Ok(()) => crate::queue::Done::Exported {
+                            path,
+                            seconds: start.elapsed().as_secs_f64(),
+                            note,
+                            left_out,
+                        },
+                        Err(message) => crate::queue::Done::Failed { message },
+                    });
+                    writer.hand(owed, work, &deliver, beside);
+                }
             }
             continue;
         }

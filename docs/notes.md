@@ -773,3 +773,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§759. A picture's samples, let in finite](notes/759-a-pictures-samples-let-in-finite.md) (2026-11-28)
 - [§760. Clear history](notes/760-clear-history.md) (2026-11-28)
 - [§761. An export batch, timed, and the CPU's arena](notes/761-an-export-batch-timed-and-the-cpu-arena.md) (2026-11-28)
+- [§762. An export's file, written beside the next develop](notes/762-an-exports-file-written-beside-the-next-develop.md) (2026-11-28)

@@ -20,9 +20,14 @@ pub fn physical() -> Option<u64> {
 /// on Windows. [`physical`] where the system has no such reader or it
 /// fails.
 pub fn available() -> Option<u64> {
-    query_available()
-        .filter(|&bytes| bytes > 0)
-        .or_else(physical)
+    measured_available().or_else(physical)
+}
+
+/// [`available`] as the system read it, with no stand-in: `None` where
+/// it has no reader or the read failed, for a caller that must not take
+/// the whole of the memory for what is free.
+pub fn measured_available() -> Option<u64> {
+    query_available().filter(|&bytes| bytes > 0)
 }
 
 #[cfg(unix)]
@@ -140,6 +145,21 @@ mod tests {
             available > 0 && available <= physical,
             "{available} of {physical}"
         );
+    }
+
+    /// Where the system has a reader (Linux, the Mac, Windows) what it
+    /// read is what `available` says; elsewhere nothing is read and
+    /// `available` stands the whole memory in for it.
+    #[test]
+    fn what_is_free_is_measured_or_none() {
+        let measured = super::measured_available();
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            let read = measured.expect("the system says");
+            assert!(read <= super::physical().unwrap());
+        } else {
+            assert_eq!(measured, None);
+            assert_eq!(super::available(), super::physical());
+        }
     }
 
     /// `MemAvailable` read in kilobytes, wherever it sits in the file,

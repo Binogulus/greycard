@@ -3,16 +3,16 @@
 use super::*;
 use crate::walk::NoLearned;
 
-/// The open file written to `path` under `edit` at `turn`: walked
-/// through its stage list for the export from what the window's walks
-/// kept, `held`, and finished under the sheet's `settings`. The walk
-/// resumes from a copy of the window's points, sharing their pictures:
-/// what it keeps and lets go of in resuming is the copy's, so the
-/// window's points (on the device too) are as they were for its next
-/// develop. With `gpu` the export's device stages run there as the
+/// The open file to be written to `path` under `edit` at `turn`:
+/// walked through its stage list for the export from what the window's
+/// walks kept, `held`, and finished under the sheet's `settings`. The
+/// walk resumes from a copy of the window's points, sharing their
+/// pictures: what it keeps and lets go of in resuming is the copy's, so
+/// the window's points (on the device too) are as they were for its
+/// next develop. With `gpu` the export's device stages run there as the
 /// viewport's do, so the viewport's points serve it; without one it
-/// resumes only from a point the CPU made. What of the edit was left
-/// out.
+/// resumes only from a point the CPU made. The file to write, and what
+/// of the edit was left out.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn export_open(
     edit: &Edit,
@@ -22,15 +22,22 @@ pub(super) fn export_open(
     models: &mut WorkerModels<'_>,
     lenses: Option<&greycard_lens::Database>,
     gpu: &mut Option<greycard_gpu::Context>,
-    written: Written<'_>,
-) -> Result<Vec<String>, String> {
+    written: Written,
+) -> Result<(Unwritten, Vec<String>), String> {
     let Some(f) = input else {
         return Err("no file is open".into());
     };
     let (rendered, left_out) =
-        render_open(edit, turn, f, held, models, lenses, gpu, written.settings)?;
-    write_rendered(&rendered, edit, written, lens_named(f, edit, lenses))?;
-    Ok(left_out)
+        render_open(edit, turn, f, held, models, lenses, gpu, &written.settings)?;
+    let lens = lens_named(f, edit, lenses);
+    let unwritten = Unwritten {
+        rendered,
+        edit: edit.clone(),
+        written,
+        lens,
+        developed: crate::memory::pixels(&f.walked().facts(turn)),
+    };
+    Ok((unwritten, left_out))
 }
 
 /// [`export_open`]'s pixels, with what of the edit was left out.
@@ -65,12 +72,74 @@ pub(super) fn render_open(
 /// Where and how an export's file is written: the sheet's `settings`,
 /// at `path`, with the source's EXIF from `metadata`, its capture times
 /// moved by the frame's `time_shift`.
-pub(super) struct Written<'a> {
-    pub settings: &'a greycard_render::export::Settings,
-    pub path: &'a std::path::Path,
-    pub source: Option<&'a std::path::Path>,
-    pub metadata: Option<&'a greycard_core::decode::RawMetadata>,
+pub(super) struct Written {
+    pub settings: greycard_render::export::Settings,
+    pub path: PathBuf,
+    pub source: Option<PathBuf>,
+    pub metadata: Option<Arc<greycard_core::decode::RawMetadata>>,
     pub time_shift: i64,
+}
+
+/// A frame's file, its pixels finished and not yet written: all of it
+/// its own, so it is written off the worker ([`super::writer`]). The
+/// finish stays on the worker: it runs on every core already, and
+/// moved beside the next develop it slowed that develop as much as it
+/// saved and held the frame's floats, not its bytes (§761's batch,
+/// 2026-11-28).
+pub(super) struct Unwritten {
+    rendered: greycard_render::export::Rendered,
+    edit: Edit,
+    written: Written,
+    lens: Option<greycard_core::exif::LensName>,
+    /// The frame's own pixels, as developed ([`crate::memory::pixels`]),
+    /// whatever size it is written at.
+    developed: u64,
+}
+
+impl Unwritten {
+    /// The file encoded and written.
+    pub fn write(&self) -> Result<(), String> {
+        write_rendered(&self.rendered, &self.edit, &self.written, self.lens.clone())
+    }
+
+    /// The frame's own pixels, as developed: what the develop of a
+    /// frame like it is priced by.
+    pub fn developed(&self) -> u64 {
+        self.developed
+    }
+
+    /// The bytes it holds while it is written: its pixels, and the file
+    /// encoded in memory before it goes to the disk
+    /// ([`encoded_reckoning`]).
+    pub fn held(&self) -> u64 {
+        let pixels = match &self.rendered.pixels {
+            greycard_render::export::Pixels::Eight(p) => p.len() as u64,
+            greycard_render::export::Pixels::Sixteen(p) => 2 * p.len() as u64,
+        };
+        let settings = &self.written.settings;
+        let packet = settings.metadata != greycard_render::export::Metadata::None;
+        pixels.saturating_add(encoded_reckoning(settings.format, pixels, packet))
+    }
+}
+
+/// What an encode of `pixels` bytes holds in memory beside them, at
+/// most, in `format`, `packet` when the file carries metadata
+/// ([`greycard_render::export::write`]): a TIFF and a WebP (lossless
+/// here) as large as the pixels; a PNG as large, compressed or not, and
+/// a JPEG half as large at the most, each twice over when its XMP packet
+/// is put in, which copies the file.
+pub(super) fn encoded_reckoning(
+    format: greycard_render::export::Format,
+    pixels: u64,
+    packet: bool,
+) -> u64 {
+    use greycard_render::export::Format;
+    let copies = if packet { 2 } else { 1 };
+    match format {
+        Format::Tiff | Format::WebP => pixels,
+        Format::Png => pixels.saturating_mul(copies),
+        Format::Jpeg => (pixels / 2).saturating_mul(copies),
+    }
 }
 
 /// The lens picked by hand that the export goes without, when it does
@@ -106,10 +175,11 @@ pub(super) fn seeded(edit: &Edit, seed: bool, input: Option<&Input>) -> Edit {
 }
 
 /// A frame of a set that is not the open file: opened, walked through
-/// its stage list for the export ([`walk_export`]), and written to
+/// its stage list for the export ([`walk_export`]), and finished for
 /// `path`, the open file's base and learned pair left as they were for
-/// the next develop. The edit it was written under, and what of it
-/// was left out. With `gpu`, its device stages run there.
+/// the next develop. The edit it is written under, the file to write,
+/// and what of the edit was left out. With `gpu`, its device stages run
+/// there.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn export_other(
     frame: &crate::queue::Frame,
@@ -120,12 +190,13 @@ pub(super) fn export_other(
     deliver: &Deliver,
     settings: &greycard_render::export::Settings,
     path: &std::path::Path,
-) -> Result<(Edit, Vec<String>), String> {
+) -> Result<(Edit, Unwritten, Vec<String>), String> {
     let (input, metadata) = timed_open(&frame.source).map_err(|e| format!("{e:#}"))?;
     let edit = seeded(&frame.edit, frame.seed_blend, Some(&input));
     ai.forget(Some(frame.source.clone()));
     let lens_words = lens_left_out(&input, &edit, lenses);
     let lens = lens_named(&input, &edit, lenses);
+    let developed = crate::memory::pixels(&input.walked().facts(frame.turn % 4));
     let (rendered, mut left_out) = walk_export(
         input,
         &edit,
@@ -138,19 +209,20 @@ pub(super) fn export_other(
         settings,
     )?;
     left_out.extend(lens_words);
-    write_rendered(
-        &rendered,
-        &edit,
-        Written {
-            settings,
-            path,
-            source: Some(&frame.source),
-            metadata: Some(&metadata),
+    let unwritten = Unwritten {
+        rendered,
+        edit: edit.clone(),
+        written: Written {
+            settings: settings.clone(),
+            path: path.to_path_buf(),
+            source: Some(frame.source.clone()),
+            metadata: Some(Arc::new(metadata)),
             time_shift: frame.time_shift,
         },
         lens,
-    )?;
-    Ok((edit, left_out))
+        developed,
+    };
+    Ok((edit, unwritten, left_out))
 }
 
 /// `input` walked under `edit` at `turn` through its stage list for
@@ -331,10 +403,10 @@ pub(super) fn walk_for_export(
 fn write_rendered(
     rendered: &greycard_render::export::Rendered,
     edit: &Edit,
-    written: Written<'_>,
+    written: &Written,
     lens: Option<greycard_core::exif::LensName>,
 ) -> Result<(), String> {
-    let shifted = written.metadata.map(|m| {
+    let shifted = written.metadata.as_deref().map(|m| {
         let mut m = greycard_core::exif::with_capture_shifted(m, written.time_shift);
         if let Some(lens) = &lens {
             greycard_core::exif::name_lens(&mut m, lens);
@@ -344,6 +416,7 @@ fn write_rendered(
     let origin = greycard_render::export::Origin {
         source_name: written
             .source
+            .as_deref()
             .and_then(|s| s.file_name())
             .map(|n| n.to_string_lossy().into_owned()),
         edit: Some(edit.to_json()),
@@ -353,7 +426,7 @@ fn write_rendered(
         rendered,
         // The sheet's words in the file's XMP as the frame was made.
         &written.settings.for_edit(edit),
-        written.path,
+        &written.path,
         shifted.as_ref(),
         &origin,
     )
@@ -369,6 +442,65 @@ fn write_rendered(
 mod tests {
     use super::*;
     use greycard_core::exif::LensName;
+
+    /// A frame waiting on the writer holds its pixels and its file
+    /// encoded in memory: a 16-bit TIFF twice its pixels' bytes, a PNG
+    /// with its packet three times, a JPEG with its packet twice; and it
+    /// is priced by the frame it was developed from, not the size it is
+    /// written at.
+    #[test]
+    fn a_frame_on_the_writer_holds_its_pixels_and_its_encoded_file() {
+        use greycard_render::export::{Format, Metadata, Pixels, Rendered, Settings};
+        let unwritten = |format, metadata, pixels| Unwritten {
+            rendered: Rendered {
+                width: 100,
+                height: 50,
+                pixels,
+            },
+            edit: Edit::default(),
+            written: Written {
+                settings: Settings {
+                    format,
+                    metadata,
+                    ..Settings::default()
+                },
+                path: PathBuf::from("out"),
+                source: None,
+                metadata: None,
+                time_shift: 0,
+            },
+            lens: None,
+            developed: 61_000_000,
+        };
+        let eight = || Pixels::Eight(vec![0; 15_000]);
+        let tiff = unwritten(
+            Format::Tiff,
+            Metadata::All,
+            Pixels::Sixteen(vec![0; 15_000]),
+        );
+        assert_eq!(tiff.held(), 2 * 30_000);
+        assert_eq!(tiff.developed(), 61_000_000);
+        assert_eq!(
+            unwritten(Format::Png, Metadata::All, eight()).held(),
+            3 * 15_000
+        );
+        assert_eq!(
+            unwritten(Format::Png, Metadata::None, eight()).held(),
+            2 * 15_000
+        );
+        assert_eq!(
+            unwritten(Format::Jpeg, Metadata::All, eight()).held(),
+            2 * 15_000
+        );
+        assert_eq!(
+            unwritten(Format::Jpeg, Metadata::None, eight()).held(),
+            15_000 + 7_500
+        );
+        assert_eq!(
+            unwritten(Format::WebP, Metadata::All, eight()).held(),
+            2 * 15_000
+        );
+    }
 
     /// An export of a source naming no lens carries the lens picked;
     /// one whose source names its lens carries the source's.
@@ -396,11 +528,11 @@ mod tests {
             write_rendered(
                 &rendered,
                 &Edit::default(),
-                Written {
-                    settings: &settings,
-                    path: &path,
+                &Written {
+                    settings: settings.clone(),
+                    path: path.clone(),
                     source: None,
-                    metadata: Some(&metadata),
+                    metadata: Some(Arc::new(metadata)),
                     time_shift: 0,
                 },
                 Some(picked.clone()),

@@ -845,6 +845,15 @@ impl Worker {
         }
     }
 
+    /// The machine's free memory as an export's hand-off reads it,
+    /// `free` (none: the system will not say), as a test has it.
+    #[cfg(test)]
+    pub(super) fn export_free_by_test(&self, free: Option<u64>) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").export_free_by_test = Some(free);
+        cv.notify_one();
+    }
+
     /// The card as a test has it: `free` bytes free, `freed` more once
     /// the fills' sessions are dropped, and `elsewhere` more each time
     /// the card is given back across the worker's models.

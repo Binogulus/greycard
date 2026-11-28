@@ -2155,6 +2155,84 @@ mod tests {
         );
     }
 
+    /// A set's files, each written while the next frame develops, are
+    /// the files each frame exported alone writes, to the byte but the
+    /// moment of writing: in every format, the frames of other sizes and
+    /// edits, the run counting all of them written.
+    #[test]
+    fn a_set_written_beside_its_develops_writes_each_frame_s_own_file() {
+        let scratch = Scratch::new("overlap");
+        let sizes = [(160, 120), (200, 132), (120, 90), (176, 120)];
+        let sources: Vec<PathBuf> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(w, h))| {
+                let source = scratch.0.join(format!("frame{i}.dng"));
+                dng(&source, w, h);
+                source
+            })
+            .collect();
+        let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        // With the metadata the moment of writing is in every file; a
+        // PNG's chunks carry it in their checksums too, so its files are
+        // compared without any, to the byte.
+        let formats = [
+            export::Format::Jpeg,
+            export::Format::Tiff,
+            export::Format::Png,
+            export::Format::WebP,
+        ];
+        for (format, metadata) in formats.into_iter().map(|f| (f, "None")).chain(
+            formats
+                .into_iter()
+                .filter(|f| *f != export::Format::Png)
+                .map(|f| (f, "All")),
+        ) {
+            let mut remembered = Shared::default();
+            remembered.export.format = format.name().into();
+            remembered.export.metadata = metadata.into();
+            let into = scratch.folder(&format!("set-{}-{metadata}", format.extension()));
+            let req = Request {
+                overrides: Overrides {
+                    exposure: Some(0.3),
+                    ..Overrides::default()
+                },
+                no_sidecars: true,
+                ..to(&refs, &into)
+            };
+            let planned = plan(&req, &remembered, None, None).unwrap();
+            assert_eq!(planned.settings.format, format);
+            let outs: Vec<PathBuf> = planned.frames.iter().map(|f| f.out.clone()).collect();
+            let finished = run(planned, lent());
+            assert!(finished.succeeded(), "{}", finished.line);
+            assert_eq!(finished.tally.exported, sources.len(), "{format:?}");
+            for (i, (source, set_file)) in sources.iter().zip(&outs).enumerate() {
+                let alone = scratch
+                    .0
+                    .join(format!("alone{i}-{metadata}.{}", format.extension()));
+                let one = Request {
+                    overrides: req.overrides,
+                    no_sidecars: true,
+                    ..to(&[source], &alone)
+                };
+                let planned = plan(&one, &remembered, None, None).unwrap();
+                assert!(run(planned, lent()).succeeded());
+                let (a, b) = (
+                    std::fs::read(&alone).unwrap(),
+                    std::fs::read(set_file).unwrap(),
+                );
+                if metadata == "None" {
+                    assert!(a == b, "{format:?} frame {i}: bytes differ");
+                } else {
+                    assert!(
+                        differ_only_in_dates(&a, &b),
+                        "{format:?} frame {i}: bytes differ outside the dates"
+                    );
+                }
+            }
+        }
+    }
+
     /// The exit code: 0 when every frame went as its edit asked, 2 when
     /// every frame went but some without something their edit asked
     /// for, 1 when one did not go.
