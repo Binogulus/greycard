@@ -1280,6 +1280,8 @@ clears or a tester asks for it.
       300 (an outside review, 2026-11-28)
 - [ ] `finish.rs` cut down: 7,902 lines, with a four-deep chain of
       12-argument functions (an outside review, 2026-11-28)
+- [ ] An export written to a temporary name and renamed: a quit
+      during a slow write leaves a cut-off file under the final name
 - [ ] A conflict save moved off the UI thread: a read of up to
       256 MB, a parse, a folder listing, and a second synced write,
       on exactly the slow share (an outside review, 2026-11-28)
