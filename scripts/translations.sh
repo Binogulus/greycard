@@ -79,14 +79,17 @@ POT
 msgcat --use-first --sort-by-file -o "$work/strings.pot" \
     "$work/slint.pot" "$work/lib.pot" "$work/bin.pot" \
     $( [ -s "$work/more.pot" ] && echo "$work/more.pot" )
-msgcat --use-first -o translations/greycard.pot "$work/header.pot" "$work/strings.pot"
+msgcat --use-first --add-location=file -o translations/greycard.pot "$work/header.pot" "$work/strings.pot"
 
+# References name the file and not the line (--add-location=file), so
+# an edit that only moves strings rewrites no catalog.
+#
 # Each language: new strings added untranslated, gone ones kept as
 # obsolete (#~) for the translator, and a changed one marked fuzzy,
 # which the builds leave in English until it is checked.
 for po in translations/*/LC_MESSAGES/greycard.po; do
     [ -f "$po" ] || continue
-    msgmerge --quiet --update --backup=none "$po" translations/greycard.pot
+    msgmerge --quiet --update --backup=none --add-location=file "$po" translations/greycard.pot
     echo "$po: $(msgfmt --statistics -o /dev/null "$po" 2>&1)"
 done
 
