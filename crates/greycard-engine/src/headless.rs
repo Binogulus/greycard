@@ -2533,14 +2533,7 @@ mod tests {
             eprintln!("set GREYCARD_SAMPLES to a folder of raws");
             return;
         };
-        let raw = |p: &Path| {
-            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                [
-                    "cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "ori", "rw2", "pef",
-                ]
-                .contains(&e.to_ascii_lowercase().as_str())
-            })
-        };
+        let raw = greycard_core::decode::is_raw_path;
         let mut frames: Vec<PathBuf> = std::fs::read_dir(&dir)
             .expect("read GREYCARD_SAMPLES")
             .filter_map(|e| e.ok().map(|e| e.path()))

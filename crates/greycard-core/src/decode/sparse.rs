@@ -384,6 +384,81 @@ fn tiff<R: Read + Seek>(
     Ok(Some(walked))
 }
 
+/// Where IFD0's one strip lies, as `(offset, length)`, from its
+/// `StripOffsets` and `StripByteCounts` (each one SHORT or LONG): a
+/// 3FR's preview, the JPEG the camera keeps there. None for anything
+/// but a classic TIFF (a BigTIFF's offsets are eight bytes), and for
+/// one whose IFD0 has no single strip, or none that lies past the
+/// header and inside the file.
+pub(crate) fn ifd0_strip<R: Read + Seek>(
+    sparse: &mut Sparse<R>,
+) -> std::io::Result<Option<(u64, u64)>> {
+    let Ok(header) = sparse.piece(0, 8).map(<[u8]>::to_vec) else {
+        return Ok(None);
+    };
+    let little = match &header[..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return Ok(None),
+    };
+    let u16_of = |b: &[u8]| {
+        let b = [b[0], b[1]];
+        if little {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        }
+    };
+    let u32_of = |b: &[u8]| {
+        let b = [b[0], b[1], b[2], b[3]];
+        u64::from(if little {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        })
+    };
+    if u16_of(&header[2..4]) != 42 {
+        return Ok(None);
+    }
+    let at = u32_of(&header[4..8]);
+    let Ok(count) = sparse.piece(at, 2).map(u16_of) else {
+        return Ok(None);
+    };
+    let count = u64::from(count);
+    if count == 0 || count > MAX_ENTRIES {
+        return Ok(None);
+    }
+    let Ok(entries) = sparse.piece(at + 2, count * 12).map(<[u8]>::to_vec) else {
+        return Ok(None);
+    };
+    let (mut offset, mut length) = (None, None);
+    for entry in entries.as_chunks::<12>().0 {
+        let (tag, kind, n) = (
+            u16_of(&entry[0..2]),
+            u16_of(&entry[2..4]),
+            u32_of(&entry[4..8]),
+        );
+        let value = match (kind, n) {
+            (3, 1) => u64::from(u16_of(&entry[8..10])),
+            (4, 1) => u32_of(&entry[8..12]),
+            _ => continue,
+        };
+        match tag {
+            0x0111 => offset = Some(value),
+            0x0117 => length = Some(value),
+            _ => {}
+        }
+    }
+    Ok(match (offset, length) {
+        (Some(at), Some(n))
+            if at >= 8 && n > 0 && at.checked_add(n).is_some_and(|end| end <= sparse.len) =>
+        {
+            Some((at, n))
+        }
+        _ => None,
+    })
+}
+
 /// The bytes a TIFF type's value takes, by its number.
 fn type_size(kind: u16) -> Option<u64> {
     Some(match kind {
@@ -568,5 +643,44 @@ mod tests {
         let mut sparse = Sparse::new(Cursor::new(file.clone()), file.len() as u64).unwrap();
         assert!(fetch_metadata(&mut sparse).unwrap());
         assert_eq!(sparse.into_parts().1, HEAD);
+    }
+
+    /// IFD0's one strip is found in a classic TIFF where it lies past
+    /// the header and inside the file; a strip in the header, one past
+    /// the end, a BigTIFF, or another format's magic is none.
+    #[test]
+    fn ifd0s_strip_lies_past_the_header_of_a_classic_tiff() {
+        // IFD0 at 8 with StripOffsets and StripByteCounts as LONGs.
+        let file = |magic: u16, at: u32, n: u32| {
+            let mut f = b"II".to_vec();
+            f.extend(magic.to_le_bytes());
+            f.extend(8u32.to_le_bytes());
+            f.extend(2u16.to_le_bytes());
+            for (tag, v) in [(0x0111u16, at), (0x0117, n)] {
+                f.extend(tag.to_le_bytes());
+                f.extend(4u16.to_le_bytes());
+                f.extend(1u32.to_le_bytes());
+                f.extend(v.to_le_bytes());
+            }
+            f.extend(0u32.to_le_bytes());
+            f.resize(200, 7);
+            f
+        };
+        let strip = |f: Vec<u8>| {
+            let len = f.len() as u64;
+            let mut sparse = Sparse::new(Cursor::new(f), len).unwrap();
+            let got = ifd0_strip(&mut sparse).unwrap();
+            (got, sparse.into_parts().1)
+        };
+        assert_eq!(strip(file(42, 100, 50)).0, Some((100, 50)));
+        for at in [0, 4, 7] {
+            assert_eq!(strip(file(42, at, 50)).0, None, "{at}");
+        }
+        assert_eq!(strip(file(42, 8, 50)).0, Some((8, 50)));
+        assert_eq!(strip(file(42, 190, 11)).0, None);
+        // A BigTIFF, and an RW2's magic.
+        for magic in [43, 0x55] {
+            assert_eq!(strip(file(magic, 100, 50)).0, None, "{magic}");
+        }
     }
 }

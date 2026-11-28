@@ -40,7 +40,7 @@ fn decoder_error(e: ::rawler::RawlerError) -> Error {
     else {
         return Error::Decode(e.to_string());
     };
-    let camera = format!("{} {}", make.trim(), model.trim());
+    let camera = camera_of(make, model);
     let camera = camera.trim();
     if camera.is_empty() {
         return Error::Unsupported(
@@ -54,6 +54,26 @@ fn decoder_error(e: ::rawler::RawlerError) -> Error {
     };
     Error::Unsupported(format!("{camera}{mode}: {what}"))
 }
+
+/// A camera as an error names it: the make and the model, or the model
+/// alone where it already begins with the make ("Hasselblad X2D II
+/// 100C", not "Hasselblad Hasselblad X2D II 100C").
+fn camera_of(make: &str, model: &str) -> String {
+    let (make, model) = (make.trim(), model.trim());
+    let says_make = !make.is_empty()
+        && model
+            .get(..make.len())
+            .is_some_and(|m| m.eq_ignore_ascii_case(make));
+    if says_make {
+        model.to_string()
+    } else {
+        format!("{make} {model}")
+    }
+}
+
+/// What rawler says of a body its table of cameras lacks, told by the
+/// make and model alone.
+const UNKNOWN_CAMERA: &str = "Unknown camera";
 
 /// The decoder's cameras, each model as the file's EXIF spells it
 /// beside the name the index gives it, read once from rawler's table
@@ -919,7 +939,9 @@ fn dng_preview_of(
 /// The bytes of the file at `path` its preview is read from, in a
 /// buffer of its length, the gap zeroed, and how many were read; `None`
 /// for a format read whole. A CR3's are its ends as [`cr3_ends`] reads
-/// them and the preview's sample, a RAF's its head through its JPEG.
+/// them and the preview's sample, a RAF's its head through its JPEG,
+/// a 3FR's its directories ([`super::sparse::fetch_metadata`]) and the
+/// JPEG in IFD0's strip: 3 MB of a 100-megapixel body's 213 MB.
 fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Vec<u8>, u64)>> {
     let ext = path
         .extension()
@@ -957,6 +979,19 @@ fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Vec<u8>, u64)>> {
                 return Ok(None);
             };
             read_ends_of(&mut file, len, end, 0)
+        }
+        Some("3fr") => {
+            let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
+                return Ok(None);
+            };
+            if !super::sparse::fetch_metadata(&mut sparse)? {
+                return Ok(None);
+            }
+            let Some((at, size)) = super::sparse::ifd0_strip(&mut sparse)? else {
+                return Ok(None);
+            };
+            sparse.fetch(at, size)?;
+            Ok(Some(sparse.into_parts()))
         }
         _ => Ok(None),
     }
@@ -4758,6 +4793,297 @@ mod tests {
         let p = cfa_pattern(&cfa).unwrap();
         assert_eq!(p, CfaPattern::rggb());
     }
+
+    /// A 3FR's sensor in [`tfr_like`], its crop, and the levels an RGGB
+    /// site holds inside the crop over the black (4096 outside it).
+    const TFR_SENSOR: (u32, u32) = (512, 384);
+    const TFR_CROP: [u16; 4] = [8, 6, 496, 372];
+    const TFR_RGGB: [u16; 4] = [16000, 24000, 24000, 8000];
+
+    /// A TIFF laid out as a Hasselblad X2D 100C's 3FR is, built in
+    /// code: IFD0 the camera's JPEG (`preview` by its size, a strip at
+    /// the file's end) with the make, model, orientation, and as-shot
+    /// neutral; its SubIFD the raw (16-bit, uncompressed, little-endian,
+    /// black 4096 as a RATIONAL, white 65535, the default crop); an Exif
+    /// IFD with the exposure and the lens.
+    fn tfr_like(preview: (u32, u32), orientation: u16) -> Vec<u8> {
+        tfr_like_of("Hasselblad X2D 100C", preview, orientation)
+    }
+
+    /// [`tfr_like`] of the body `model` names, as its Model and
+    /// UniqueCameraModel say it.
+    fn tfr_like_of(model: &str, preview: (u32, u32), orientation: u16) -> Vec<u8> {
+        type Entry = (u16, u16, u32, Vec<u8>);
+        let short = |tag, v: &[u16]| -> Entry {
+            (
+                tag,
+                3,
+                v.len() as u32,
+                v.iter().flat_map(|n| n.to_le_bytes()).collect(),
+            )
+        };
+        let long = |tag, v: u32| -> Entry { (tag, 4, 1, v.to_le_bytes().to_vec()) };
+        let ascii = |tag, s: &str| -> Entry {
+            let mut b = s.as_bytes().to_vec();
+            b.push(0);
+            (tag, 2, b.len() as u32, b)
+        };
+        let rational = |tag, typ, v: &[(u32, u32)]| -> Entry {
+            let b = v
+                .iter()
+                .flat_map(|(n, d)| n.to_le_bytes().into_iter().chain(d.to_le_bytes()))
+                .collect();
+            (tag, typ, v.len() as u32, b)
+        };
+        let ifd_len = |e: &[Entry]| {
+            2 + 12 * e.len()
+                + 4
+                + e.iter()
+                    .map(|e| e.3.len())
+                    .filter(|&n| n > 4)
+                    .sum::<usize>()
+        };
+        let ifd_at = |entries: &[Entry], at: usize| {
+            let mut data_at = at + 2 + 12 * entries.len() + 4;
+            let mut out = (entries.len() as u16).to_le_bytes().to_vec();
+            let mut data: Vec<u8> = Vec::new();
+            for (tag, typ, count, bytes) in entries {
+                out.extend(tag.to_le_bytes());
+                out.extend(typ.to_le_bytes());
+                out.extend(count.to_le_bytes());
+                if bytes.len() <= 4 {
+                    let mut inline = bytes.clone();
+                    inline.resize(4, 0);
+                    out.extend(inline);
+                } else {
+                    out.extend((data_at as u32).to_le_bytes());
+                    data_at += bytes.len();
+                    data.extend(bytes);
+                }
+            }
+            out.extend(0u32.to_le_bytes());
+            out.extend(data);
+            out
+        };
+        let jpeg = super::super::pef::testing::jpeg(preview.0, preview.1);
+        let (w, h) = TFR_SENSOR;
+        let raw_len = w * h * 2;
+        // Placeholders first, for the IFDs' sizes; the offsets after.
+        let ifd0 = |sub: u32, exif: u32, jpeg_at: u32| {
+            vec![
+                long(0x00fe, 1),
+                short(0x0100, &[preview.0 as u16]),
+                short(0x0101, &[preview.1 as u16]),
+                short(0x0102, &[8, 8, 8]),
+                short(0x0103, &[7]),
+                short(0x0106, &[6]),
+                ascii(0x010f, "Hasselblad"),
+                ascii(0x0110, model),
+                long(0x0111, jpeg_at),
+                short(0x0112, &[orientation]),
+                short(0x0115, &[3]),
+                long(0x0116, preview.1),
+                long(0x0117, jpeg.len() as u32),
+                long(0x014a, sub),
+                long(0x8769, exif),
+                ascii(0xc614, model),
+                rational(
+                    0xc628,
+                    5,
+                    &[(65536, 172486), (65536, 65536), (65536, 106282)],
+                ),
+            ]
+        };
+        let raw_ifd = |raw_at: u32| {
+            vec![
+                long(0x00fe, 0),
+                short(0x0100, &[w as u16]),
+                short(0x0101, &[h as u16]),
+                short(0x0102, &[16]),
+                short(0x0103, &[1]),
+                short(0x0106, &[32803]),
+                long(0x0111, raw_at),
+                short(0x0115, &[1]),
+                long(0x0116, h),
+                long(0x0117, raw_len),
+                rational(0xc61a, 5, &[(4096, 1)]),
+                short(0xc61d, &[65535]),
+                short(0xc61f, &TFR_CROP[..2]),
+                short(0xc620, &TFR_CROP[2..]),
+            ]
+        };
+        let exif = vec![
+            rational(0x829a, 5, &[(1, 125)]),
+            rational(0x829d, 5, &[(68, 10)]),
+            short(0x8827, &[800]),
+            rational(0x920a, 5, &[(75, 1)]),
+            ascii(0xa433, "Hasselblad"),
+            ascii(0xa434, "XCD 75P"),
+        ];
+        let sub_at = 8 + ifd_len(&ifd0(0, 0, 0));
+        let exif_at = sub_at + ifd_len(&raw_ifd(0));
+        let raw_at = (exif_at + ifd_len(&exif)).next_multiple_of(16);
+        let jpeg_at = raw_at + raw_len as usize;
+        let mut out = b"II*\0".to_vec();
+        out.extend(8u32.to_le_bytes());
+        out.extend(ifd_at(
+            &ifd0(sub_at as u32, exif_at as u32, jpeg_at as u32),
+            8,
+        ));
+        assert_eq!(out.len(), sub_at);
+        out.extend(ifd_at(&raw_ifd(raw_at as u32), sub_at));
+        assert_eq!(out.len(), exif_at);
+        out.extend(ifd_at(&exif, exif_at));
+        out.resize(raw_at, 0);
+        let [x0, y0, cw, ch] = TFR_CROP.map(u32::from);
+        for y in 0..h {
+            for x in 0..w {
+                let inside = (x0..x0 + cw).contains(&x) && (y0..y0 + ch).contains(&y);
+                let site = TFR_RGGB[(y % 2 * 2 + x % 2) as usize];
+                let v = 4096 + if inside { site } else { 0 };
+                out.extend(v.to_le_bytes());
+            }
+        }
+        assert_eq!(out.len(), jpeg_at);
+        out.extend(jpeg);
+        out
+    }
+
+    /// A Hasselblad 3FR decodes on rawler's 3FR decoder with its levels,
+    /// its mosaic in phase, its default crop, its as-shot white, and its
+    /// lens and exposure: the X2D 100C's layout, built in code.
+    #[test]
+    fn a_3fr_decodes_with_its_levels_mosaic_crop_and_white() {
+        let bytes = tfr_like((64, 48), 1);
+        let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+        assert_eq!(
+            (frame.make.as_str(), frame.model.as_str()),
+            ("Hasselblad", "X2D 100C")
+        );
+        assert_eq!((frame.width, frame.height), (512, 384));
+        assert_eq!(frame.layout, SensorLayout::Cfa(CfaPattern::rggb()));
+        assert_eq!(frame.levels.black.values, [4096.0]);
+        assert_eq!(frame.levels.white.values, [65535.0]);
+        let crop = frame.crop.unwrap();
+        assert_eq!((crop.x, crop.y, crop.width, crop.height), (8, 6, 496, 372));
+        assert_eq!(frame.orientation, Orientation::Normal);
+        let Samples::U16(s) = &frame.samples else {
+            panic!("16-bit samples");
+        };
+        // The crop's first 2x2 is R, G, G, B, and the border is black.
+        let at = |x: usize, y: usize| s[y * 512 + x];
+        assert_eq!(
+            [at(8, 6), at(9, 6), at(8, 7), at(9, 7)],
+            TFR_RGGB.map(|v| 4096 + v)
+        );
+        assert_eq!((at(0, 0), at(511, 383)), (4096, 4096));
+        let gains = frame.as_shot_coefficients.unwrap();
+        for (got, want) in gains
+            .iter()
+            .zip([172486.0 / 65536.0, 1.0, 106282.0 / 65536.0])
+        {
+            assert!((got - want).abs() < 1e-3, "{gains:?}");
+        }
+        assert!(!frame.calibrations.is_empty());
+        assert_eq!(frame.shot.lens_model.as_deref(), Some("XCD 75P"));
+        assert_eq!(frame.shot.iso, Some(800));
+    }
+
+    /// A 3FR's preview, the JPEG in IFD0's strip at the file's end, is
+    /// read with its directories and not the samples between, and is
+    /// the one the whole file gives, in its orientation.
+    #[test]
+    fn a_3frs_preview_is_read_without_its_samples() {
+        let dir = Scratch::new("3fr-preview");
+        for orientation in [1u16, 6] {
+            let bytes = tfr_like((80, 60), orientation);
+            let path = dir.0.join(format!("B{orientation}.3FR"));
+            std::fs::write(&path, &bytes).unwrap();
+            let (preview, read) = preview_counted(&path, PreviewSize::Largest).unwrap();
+            let (image, o) = preview.unwrap();
+            assert_eq!(image.dimensions(), (80, 60));
+            let want = Orientation::from_exif(orientation).unwrap();
+            assert_eq!(o, want);
+            let len = bytes.len() as u64;
+            assert!(read < len / 2, "{read} of {len}");
+            let whole = preview_source(&read_whole(&path).unwrap().0, true, PreviewSize::Largest)
+                .unwrap()
+                .unwrap();
+            assert_eq!((whole.0.dimensions(), whole.1), ((80, 60), want));
+        }
+        // A strip that runs past the end is no preview from the ends,
+        // and the whole file is read for one.
+        let mut bytes = tfr_like((80, 60), 1);
+        let cut = bytes.len() - 100;
+        bytes.truncate(cut);
+        let path = dir.0.join("CUT.3FR");
+        std::fs::write(&path, &bytes).unwrap();
+        let (_, read) = preview_counted(&path, PreviewSize::Largest).unwrap();
+        assert!(read >= bytes.len() as u64, "{read}");
+    }
+
+    /// The index reads a 3FR's camera, lens, and exposure from its
+    /// directories alone.
+    #[test]
+    fn a_3frs_index_read_skips_its_samples() {
+        let dir = Scratch::new("3fr-index");
+        let bytes = tfr_like((80, 60), 1);
+        let path = dir.0.join("B.3FR");
+        std::fs::write(&path, &bytes).unwrap();
+        let ((probe, mosaic, _, _), read) = index_read_counted(&path).unwrap();
+        assert_eq!(
+            (probe.make.as_str(), probe.model.as_str()),
+            ("Hasselblad", "X2D 100C")
+        );
+        assert_eq!(probe.lens_model.as_deref(), Some("XCD 75P"));
+        assert_eq!(probe.iso, Some(800));
+        assert_eq!(mosaic, MosaicRead::Mosaic(crate::raw::Mosaic::Bayer));
+        assert!(read < bytes.len() as u64 / 2, "{read} of {}", bytes.len());
+    }
+
+    /// A body the decoder's table lacks is told by its make and model,
+    /// which the directories hold: its row comes from them, its mosaic
+    /// unknown, and its samples are never read; its preview still comes
+    /// from its directories and strip. Its decode fails as unsupported,
+    /// the camera named once.
+    #[test]
+    fn an_unknown_hasselblad_is_indexed_without_its_samples() {
+        let dir = Scratch::new("3fr-unknown");
+        let bytes = tfr_like_of("Hasselblad X2D II 100C", (80, 60), 1);
+        let path = dir.0.join("B.3FR");
+        std::fs::write(&path, &bytes).unwrap();
+        let len = bytes.len() as u64;
+        let ((probe, mosaic, _, _), read) = index_read_counted(&path).unwrap();
+        assert_eq!(probe.make, "Hasselblad");
+        assert!(probe.model.contains("X2D II 100C"), "{}", probe.model);
+        assert_eq!(probe.lens_model.as_deref(), Some("XCD 75P"));
+        assert_eq!(mosaic, MosaicRead::Unknown);
+        assert!(read < len / 2, "{read} of {len}");
+        let (preview, read) = preview_counted(&path, PreviewSize::Largest).unwrap();
+        assert_eq!(preview.unwrap().0.dimensions(), (80, 60));
+        assert!(read < len / 2, "{read} of {len}");
+        let Err(Error::Unsupported(why)) = RawlerDecoder.decode_bytes(&bytes) else {
+            panic!("an unknown body decodes");
+        };
+        assert_eq!(why, "Hasselblad X2D II 100C: Unknown camera");
+    }
+
+    /// An error names the camera by its make and model, the make once
+    /// where the model already says it, in any case.
+    #[test]
+    fn an_error_names_the_make_once() {
+        assert_eq!(
+            camera_of("Hasselblad", "Hasselblad X2D II 100C"),
+            "Hasselblad X2D II 100C"
+        );
+        assert_eq!(camera_of(" Canon ", "canon EOS R5 "), "canon EOS R5");
+        assert_eq!(
+            camera_of("NIKON CORPORATION", "NIKON Z 8"),
+            "NIKON CORPORATION NIKON Z 8"
+        );
+        assert_eq!(camera_of("SONY", "ILCE-7M4"), "SONY ILCE-7M4");
+        assert_eq!(camera_of("", "X"), " X");
+    }
 }
 
 /// What a file says about itself, read without decoding the samples:
@@ -5073,9 +5399,10 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     if pieces && !whole {
         match guarded(|| None, || probe_and_mosaic_source(&source, path)) {
             Ok((probe, Ok(m))) => return Ok(((probe, m, style, frame), tried)),
-            // Told by the compression tag, which the pieces hold: the
-            // whole file would end the same way.
-            Ok((probe, Err(e))) if e.contains(NIKON_HE) => {
+            // Told by the compression tag, or by a make and model the
+            // decoder's table lacks, which the pieces hold: the whole
+            // file would end the same way.
+            Ok((probe, Err(e))) if e.contains(NIKON_HE) || e.ends_with(UNKNOWN_CAMERA) => {
                 log::warn!("{}: its mosaic: {e}", path.display());
                 return Ok(((probe, MosaicRead::Unknown, style, frame), tried));
             }
