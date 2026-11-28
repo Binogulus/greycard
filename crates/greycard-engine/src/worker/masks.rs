@@ -43,7 +43,7 @@ pub(super) fn look_left_out(edit: &Edit) -> Option<String> {
     let greycard_edit::look::LutChoice::Named(name) = &edit.look_lut.lut else {
         return None;
     };
-    let missed = crate::reduced::look_missing(edit, &greycard_edit_io::Stores::user());
+    let missed = crate::reduced::look_missing(edit, &crate::stages::stores());
     missed.then(|| {
         let why = if greycard_edit_io::looks::is_there(&edit.look_lut) {
             greycard_edit::look::mismatch(

@@ -610,6 +610,17 @@ impl Edited {
             ),
             None => greycard_edit_io::key::develop_key(edit, lenses.as_deref()),
         };
+        Self::framed(key, edit, path, camera)
+    }
+
+    /// An edit's develop key `key` on the file at `path` as its pictures
+    /// are kept: the file's decode and the camera's frame taken in.
+    pub(crate) fn framed(
+        key: u64,
+        edit: &Edit,
+        path: &Path,
+        camera: Option<greycard_core::raw::CameraFrame>,
+    ) -> u64 {
         let key = greycard_edit::key::decode_key(key, path);
         greycard_edit::key::framed_key(
             key,

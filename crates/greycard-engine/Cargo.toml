@@ -52,6 +52,8 @@ tracing.workspace = true
 dunce = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The key before the look's reading changed, a test's alone.
+greycard-edit = { path = "../greycard-edit", features = ["testing"] }
 dunce.workspace = true
 # The made-up brackets the merge's tests write.
 greycard-core = { path = "../greycard-core", features = ["testing"] }

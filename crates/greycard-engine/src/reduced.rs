@@ -1511,4 +1511,70 @@ mod tests {
         assert!(edited.all_kept(&hash, fitted));
         crate::testing::remove_dir_retry(&dir);
     }
+
+    /// Issue 232: the pictures kept of a frame with a look, under the key
+    /// 0.13.0 gave it, are stale under the key the look's new reading
+    /// ([`greycard_edit::key::LOOK_READ`]) gives, so the frame is made
+    /// again; a frame with no look keeps the key it had.
+    #[test]
+    fn a_frame_with_a_look_is_made_again_under_the_new_reading() {
+        let dir = scratch("look-read");
+        let (looks, profiles) = (dir.join("looks"), dir.join("profiles"));
+        std::fs::create_dir_all(&looks).unwrap();
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(
+            looks.join("Mono.cube"),
+            "LUT_3D_SIZE 2\n0 0 0\n0.3 0.3 0.3\n0.6 0.6 0.6\n0.9 0.9 0.9\n\
+             0.1 0.1 0.1\n0.4 0.4 0.4\n0.7 0.7 0.7\n1 1 1\n",
+        )
+        .unwrap();
+        let mut edit = Edit::for_picture();
+        edit.look_lut.lut = greycard_edit::look::LutChoice::Named("Mono".into());
+        let (frame, edited) = frame(&dir, "look.png", &edit, None);
+        edited.set_dirs(looks.clone(), profiles.clone());
+        let path = dir.join("look.png");
+        let before = |edit: &Edit| {
+            let read = greycard_edit_io::key::read_in(edit, Some(&looks), Some(&profiles));
+            Edited::framed(
+                edit.develop_key_before_look_read(&read, edited.lenses().as_deref()),
+                edit,
+                &path,
+                crate::edited_pictures::camera_of(&path),
+            )
+        };
+        // 0.13.0's pictures, kept under its key.
+        let old = before(&edit);
+        let hash = greycard_library::hash_file(&path).unwrap();
+        let big = greycard_library::thumbs::Thumb {
+            width: 600,
+            height: 400,
+            rgb: vec![12; 600 * 400 * 3],
+        };
+        let made = crate::edited_pictures::Made {
+            thumbs: crate::made::MADE
+                .iter()
+                .map(|&size| (size, crate::edited_pictures::shrunk(&big, size)))
+                .collect(),
+            big,
+        };
+        assert!(edited.store_reduced(&hash, old, &made).unwrap().is_some());
+        edited.settle_key(&frame, &hash, old, None);
+        assert!(edited.all_kept(&hash, old));
+        let now = edited.key_of(&path, &edit);
+        assert_ne!(now, old, "another key");
+        assert!(!edited.all_kept(&hash, now), "stale under it");
+        let reducer = Reducer::with_ai(Ai::for_test_on_disk(greycard_ai::Store::at(
+            dir.join("models"),
+        )));
+        // The index's keys were made under another reading
+        // (`keys_made_under` names it), so they are settled again and
+        // the row gives the frame its new key: made again.
+        edited.note_all([(frame.clone(), true, None, Some(now))]);
+        assert!(reducer.wants(&edited, &frame), "made again");
+        // No look: the key it had.
+        let mut plain = edit.clone();
+        plain.look_lut.lut = greycard_edit::look::LutChoice::None;
+        assert_eq!(edited.key_of(&path, &plain), before(&plain));
+        crate::testing::remove_dir_retry(&dir);
+    }
 }

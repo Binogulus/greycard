@@ -1018,21 +1018,44 @@ pub struct Look {
     pub strength: f32,
     to_lut: [[f32; 3]; 3],
     from_lut: [[f32; 3]; 3],
+    grey: bool,
 }
+
+/// How far apart a node's channels may be, encoded, for the table to
+/// be a grey one ([`Look::is_grey`]): under one level of eight bits,
+/// so a black-and-white table desaturated in another space, its
+/// channels a fraction of a 10-bit step apart, is grey, and a toned
+/// one (a sepia's few levels at mid-grey) is not. What lies inside
+/// the cube is still the table's own output, whole.
+const GREY_NODE: f32 = 1.0 / 255.0;
 
 impl Look {
     /// A look from a table and a strength. The matrices are solved
-    /// once, here.
+    /// once, here, and whether the table is a grey one.
     pub fn new(lut: Arc<Lut3d>, strength: f32) -> Result<Self> {
         let space = lut.primaries.space();
         let to_lut = matrix(&WORKING_SPACE, &space)?;
         let from_lut = matrix(&space, &WORKING_SPACE)?;
+        let grey = lut
+            .data
+            .iter()
+            .all(|v| (v[0] - v[1]).abs() <= GREY_NODE && (v[1] - v[2]).abs() <= GREY_NODE);
         Ok(Look {
             lut,
             strength: strength.clamp(0.0, 1.0),
             to_lut,
             from_lut,
+            grey,
         })
+    }
+
+    /// Every node of the table is a grey, R = G = B: a monochrome
+    /// look, a camera match fitted on a Monochrome style among them.
+    /// Such a table gives no color to anything it reads, and a reader
+    /// that keeps what lies outside the table's cube keeps only its
+    /// lightness.
+    pub fn is_grey(&self) -> bool {
+        self.grey
     }
 
     /// The working space to the table's primaries, linear, rows.

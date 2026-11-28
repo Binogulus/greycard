@@ -151,7 +151,8 @@ struct Params {
     // view with no look is given.
     look: vec4<f32>,
     // The input value its first and last nodes stand for, per
-    // channel: a `.cube`'s DOMAIN_MIN and DOMAIN_MAX.
+    // channel: a `.cube`'s DOMAIN_MIN and DOMAIN_MAX. In look_min.w 1
+    // for a grey table (`lut::Look::is_grey`), 0 otherwise.
     look_min: vec4<f32>,
     look_max: vec4<f32>,
     // The working space to the table's primaries, linear, rows, and
@@ -2781,5 +2782,13 @@ fn look_kept(c: vec3<f32>) -> vec3<f32> {
         g = clamp(gamut_unclamped(cube, top), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     let o = look_decode(look_sample(look_encode(g)));
-    return c + p.look.x * (unlut * o - unlut * g);
+    let back = unlut * o;
+    let base = unlut * g;
+    if (p.look_min.w > 0.5) {
+        // A grey table: what lies outside its cube keeps its lightness
+        // and none of its color (`lut::Look::is_grey`).
+        let y = dot(WORKING_LUMA, c - base);
+        return c + p.look.x * (back + vec3<f32>(y) - c);
+    }
+    return c + p.look.x * (back - base);
 }

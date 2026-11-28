@@ -891,6 +891,78 @@ fn the_look_table_inside_its_gamut_is_todays() {
     assert!((look.at(out)[2] - out[2]).abs() > 1e-3);
 }
 
+/// A grey table read at its cube gives a grey for every color, inside
+/// its gamut and out, at full strength, a neutral past white keeping
+/// its level; inside the gamut it is `Look::at`'s to rounding, at any
+/// strength (issue 232: outside, a saturated blue kept its color).
+#[test]
+fn a_grey_table_at_its_cube_gives_no_color() {
+    let mut lut = greycard_core::Lut3d::identity(17);
+    for v in lut.data.iter_mut() {
+        let l = (0.3 * v[0] + 0.6 * v[1] + 0.1 * v[2]).powf(1.1);
+        *v = [l; 3];
+    }
+    let table = std::sync::Arc::new(lut);
+    let look = greycard_core::lut::Look::new(table.clone(), 1.0).unwrap();
+    assert!(look.is_grey());
+    let half = greycard_core::lut::Look::new(table, 0.6).unwrap();
+    let mut outside = 0;
+    for c in colors(20_000, 3.0, 0.1) {
+        let o = look_kept(&look, c);
+        assert!(
+            (o[0] - o[1]).abs() < 1e-5 && (o[1] - o[2]).abs() < 1e-5,
+            "{c:?}: {o:?}"
+        );
+        let r = apply3(look.to_lut(), c);
+        if r.iter().all(|v| (0.0..=1.0).contains(v)) {
+            let (a, b) = (half.at(c), look_kept(&half, c));
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-5), "{c:?}");
+        } else {
+            outside += 1;
+        }
+    }
+    assert!(outside > 5000);
+    let blue = look_kept(&look, [0.02, 0.02, 0.9]);
+    assert!((blue[0] - blue[2]).abs() < 1e-5, "{blue:?}");
+    // A neutral past white keeps what is over the cube.
+    let bright = look_kept(&look, [3.0; 3]);
+    assert!(bright.iter().all(|v| (v - 3.0).abs() < 1e-4), "{bright:?}");
+    // A color table is not a grey one.
+    assert!(
+        !greycard_core::lut::Look::new(std::sync::Arc::new(greycard_core::Lut3d::identity(2)), 1.0)
+            .unwrap()
+            .is_grey()
+    );
+}
+
+/// A black-and-white table desaturated elsewhere, its channels 2e-4
+/// apart (a fraction of a 10-bit step), reads as grey and gives an
+/// out-of-cube blue no color; a sepia, a few levels apart at mid-grey,
+/// is a toned table and does not read as grey.
+#[test]
+fn a_nearly_grey_table_is_grey_and_a_sepia_is_not() {
+    let table = |f: &dyn Fn(f32) -> [f32; 3]| {
+        let mut lut = greycard_core::Lut3d::identity(17);
+        for v in lut.data.iter_mut() {
+            *v = f(0.3 * v[0] + 0.6 * v[1] + 0.1 * v[2]);
+        }
+        greycard_core::lut::Look::new(std::sync::Arc::new(lut), 1.0).unwrap()
+    };
+    let near = table(&|l| [l + 2e-4, l, (l - 2e-4).max(0.0)]);
+    assert!(near.is_grey());
+    for c in [[0.02, 0.02, 0.9], [0.03, 0.06, 0.5], [0.9, 0.02, 0.01]] {
+        let o = look_kept(&near, c);
+        let spread =
+            o.iter().fold(f32::MIN, |a, v| a.max(*v)) - o.iter().fold(f32::MAX, |a, v| a.min(*v));
+        assert!(spread < 1e-3, "{c:?}: {o:?}");
+    }
+    let sepia = table(&|l| {
+        let s = 4.0 * l * (1.0 - l);
+        [l + 0.02 * s, l, l - 0.03 * s]
+    });
+    assert!(!sepia.is_grey());
+}
+
 /// A profile's curve's result, brought to the working cube's lower
 /// faces: nothing inside moves, and what is under zero comes to zero at
 /// its lightness and hue, within CUBE_L and CUBE_H degrees.

@@ -179,7 +179,9 @@ impl Renderer {
                 let row = |m: &[[f32; 3]; 3]| m.map(|r| [r[0], r[1], r[2], 0.0]);
                 self.look.params = [look.strength, table.size as f32, which, gamma];
                 let pad = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
-                self.look.min = pad(table.domain_min);
+                let mut min = pad(table.domain_min);
+                min[3] = if look.is_grey() { 1.0 } else { 0.0 };
+                self.look.min = min;
                 self.look.max = pad(table.domain_max);
                 self.look.to_lut = row(look.to_lut());
                 self.look.from_lut = row(look.from_lut());

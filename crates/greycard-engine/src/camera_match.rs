@@ -1770,6 +1770,102 @@ mod tests {
 
     const CH: DisplayCurve = DisplayCurve::Channels;
 
+    /// A camera match fitted on a monochrome set and written as the
+    /// editor writes one: a shoot of muted colors and skin, its camera
+    /// side the camera's grey.
+    fn monochrome_match() -> greycard_core::lut::Look {
+        use greycard_match::color::{decode3, srgb_encode};
+        let mut state = 0x6a09_e667_u32;
+        let mut unit = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let x: Vec<[f32; 3]> = (0..6000)
+            .map(|i| {
+                let c = [unit(), unit(), unit()].map(|v| 0.05 + 0.9 * v);
+                let g = (c[0] + c[1] + c[2]) / 3.0;
+                if i % 2 == 0 {
+                    let t = 0.15 + 0.8 * c[0];
+                    [t, t * (0.80 + 0.06 * c[1]), t * (0.68 + 0.08 * c[2])]
+                } else {
+                    c.map(|v| g + 0.2 * (v - g))
+                }
+            })
+            .collect();
+        let y: Vec<[f32; 3]> = x
+            .iter()
+            .map(|c| {
+                let lin = decode3(*c);
+                let e =
+                    srgb_encode((0.45 * lin[0] + 0.45 * lin[1] + 0.10 * lin[2]).clamp(0.0, 1.0));
+                [e - 0.3 * e * (1.0 - e) * (1.0 - 2.0 * e); 3]
+            })
+            .collect();
+        let model = Model::fit(&x, &y, Default::default());
+        assert!(model.monochrome);
+        let text = greycard_match::cube::cube_text(&model, "Monochrome", &[]);
+        let table = greycard_core::lut::Lut3d::from_cube(&text).expect("the fitted table");
+        greycard_core::lut::Look::new(std::sync::Arc::new(table), 1.0).unwrap()
+    }
+
+    /// Issue 232: a look fitted for a monochrome style leaves no color
+    /// on any input. A saturated blue past sRGB (a coat in daylight, in
+    /// the working space) and lights past white, under every display
+    /// curve, into sRGB, P3, and Rec.2020. Read at its cube
+    /// (`gamut::look_kept`), the part of a color outside the table's
+    /// gamut kept its chroma, and the blue came out blue.
+    #[test]
+    fn a_monochrome_match_leaves_no_color() {
+        use greycard_render::finish::{Baked, Source, finish_pixel_with};
+        let look = monochrome_match();
+        let mut colors = vec![[0.03, 0.06, 0.5], [0.02, 0.02, 0.9], [8.0, 6.0, 12.0]];
+        for i in 0..600 {
+            let h = i as f32 * 0.618_034 * std::f32::consts::TAU;
+            let level = 0.01 * 2f32.powf((i % 12) as f32);
+            let s = 0.5 + 0.5 * ((i * 7) % 11) as f32 / 10.0;
+            let c = [h, h - 2.094, h + 2.094].map(|a| 0.5 + 0.5 * s * a.cos());
+            colors.push(c.map(|v| v * level));
+        }
+        let mut worst = (0.0f32, [0.0f32; 3], String::new());
+        for curve in DisplayCurve::ALL {
+            let edit = greycard_edit::Edit {
+                display_curve: curve,
+                ..Default::default()
+            };
+            let global = Baked::global(&edit, Source::SCENE);
+            for space in [
+                greycard_render::export::Space::Srgb,
+                greycard_render::export::Space::DisplayP3,
+                greycard_render::export::Space::Rec2020,
+            ] {
+                let m = space.matrix();
+                for px in &colors {
+                    let o = finish_pixel_with(
+                        *px,
+                        &global,
+                        &[],
+                        0.0,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(&look),
+                        &m,
+                    );
+                    let spread = o.iter().fold(f32::MIN, |a, v| a.max(*v))
+                        - o.iter().fold(f32::MAX, |a, v| a.min(*v));
+                    if spread > worst.0 {
+                        worst = (spread, *px, format!("{curve:?} {space:?} {o:?}"));
+                    }
+                }
+            }
+        }
+        eprintln!("a monochrome match's most color: {worst:?}");
+        assert!(worst.0 * 255.0 < 0.25, "{worst:?}");
+    }
+
     fn frame(folder: &str, day: usize, fixed: bool) -> Frame {
         Frame {
             path: PathBuf::from(format!("/shots/{folder}/{day:03}.CR3")),

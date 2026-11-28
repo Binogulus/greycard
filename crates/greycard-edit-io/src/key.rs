@@ -9,8 +9,9 @@ use std::time::SystemTime;
 
 use greycard_edit::camera::ProfileChoice;
 use greycard_edit::key::{
-    ASPECT_FRAME, DEVELOP_RECIPE, HIGHLIGHT_FILL, LANDSCAPE_PIPELINE, LINEAR_RAMP, MIDTONES_SHAPE,
-    OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read, SHARPEN_GUIDE, SKY_PIPELINE, WHITES_SHAPE,
+    ASPECT_FRAME, DEVELOP_RECIPE, HIGHLIGHT_FILL, LANDSCAPE_PIPELINE, LINEAR_RAMP, LOOK_READ,
+    MIDTONES_SHAPE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read, SHARPEN_GUIDE, SKY_PIPELINE,
+    WHITES_SHAPE,
 };
 use greycard_edit::look::LutChoice;
 use greycard_edit::{Edit, LensChoice};
@@ -33,7 +34,13 @@ pub fn develop_key_in(
     profiles: Option<&Path>,
     lenses: Option<&str>,
 ) -> u64 {
-    let read: Vec<Read> = files_read(edit, looks, profiles)
+    edit.develop_key_with(&read_in(edit, looks, profiles), lenses)
+}
+
+/// The files `edit`'s develop reads by name from the look and profile
+/// directories, as its key takes them in.
+pub fn read_in(edit: &Edit, looks: Option<&Path>, profiles: Option<&Path>) -> Vec<Read> {
+    files_read(edit, looks, profiles)
         .into_iter()
         .map(|path| Read {
             name: path
@@ -42,8 +49,7 @@ pub fn develop_key_in(
                 .unwrap_or_default(),
             contents: contents(&path),
         })
-        .collect();
-    edit.develop_key_with(&read, lenses)
+        .collect()
 }
 
 /// What the develop of `edit` reads outside the sidecar, with the
@@ -113,7 +119,8 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// linear gradient's ramp ([`LINEAR_RAMP`]), an aspect's framing with
 /// no crop stored ([`ASPECT_FRAME`]), the output sharpen's radius
 /// ([`OUTPUT_SHARPEN`]), the highlight fill's
-/// implementation ([`HIGHLIGHT_FILL`]), the saturation table's version
+/// implementation ([`HIGHLIGHT_FILL`]), how a look table is read
+/// ([`LOOK_READ`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
 /// ([`greycard_core::decode::DNG_DECODE`]), the lens
 /// database's name as the caller gives
@@ -173,7 +180,7 @@ pub fn keys_made_under_in(
     format!(
         "recipe {DEVELOP_RECIPE}; masks {SKY_PIPELINE} {LANDSCAPE_PIPELINE} {PART_PIPELINE} \
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
-         {ASPECT_FRAME}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; {}; {}; \
+         {ASPECT_FRAME}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; {LOOK_READ}; {}; {}; \
          lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
@@ -302,6 +309,7 @@ mod tests {
             ASPECT_FRAME,
             OUTPUT_SHARPEN,
             HIGHLIGHT_FILL,
+            LOOK_READ,
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
         ] {
