@@ -1307,6 +1307,8 @@ clears or a tester asks for it.
       the current process on a state, against "until its owner
       updates it", and a stamp once written stays (an outside review,
       2026-11-28)
+- [ ] A fuzz target that reaches the decode and its sparse readers;
+      none under `fuzz/` does (a review, 2026-11-28)
 - [ ] The lens database's fetch given a timeout, a size cap, and a
       hash (an outside review, 2026-11-28)
 - [ ] History's step labels are an English protocol under eleven
