@@ -1010,7 +1010,9 @@ fn write_copy(write: &Write, target: &Copy, index: &Path, beat: &Beat, again: bo
                 Compared::Behind(Side::Other) => ours,
                 Compared::SameEdit | Compared::Diverged => {
                     let mut joined = join(&ours, theirs);
-                    if let Err(e) = joined.save_in(&write.frame, write.placement) {
+                    // Unchecked: the join of the file read just above
+                    // with the copy, as the archive write is (§244).
+                    if let Err(e) = joined.save_unchecked(&write.frame, write.placement) {
                         return note(lib.as_mut(), &format!("the join not saved here: {e}"));
                     }
                     joined

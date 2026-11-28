@@ -983,7 +983,7 @@ pub(crate) mod tests {
         for f in &files {
             let mut s = greycard_edit::Sidecar::default();
             s.record(exposed(0.25));
-            s.save_in(f, Placement::Beside).expect("written");
+            s.save_unchecked(f, Placement::Beside).expect("written");
         }
         let app = window(count);
         let (state, _worker) = state_for(&app, files.clone());
@@ -1027,7 +1027,7 @@ pub(crate) mod tests {
         let mut stamp = greycard_edit::sync::Stamp::now();
         stamp.at -= 60;
         other
-            .save_in_stamped(raw, Placement::of(raw), &stamp)
+            .save_unchecked_stamped(raw, Placement::of(raw), &stamp)
             .expect("written");
     }
 
@@ -1316,7 +1316,7 @@ pub(crate) mod tests {
         grain.grain.amount = 0.4;
         other.record(grain);
         other.meta.rating = 4;
-        other.save_in(&raw, Placement::Beside).unwrap();
+        other.save_unchecked(&raw, Placement::Beside).unwrap();
         retry(&mut st);
         assert_eq!(app.get_sync_note(), "");
         let back = greycard_edit::Sidecar::load_as_file(&raw).unwrap().unwrap();
@@ -1587,7 +1587,7 @@ pub(crate) mod tests {
         std::fs::remove_file(&path).unwrap();
         let mut other = greycard_edit::Sidecar::default();
         other.record(exposed(-1.0));
-        other.save_in(&files[0], Placement::Beside).unwrap();
+        other.save_unchecked(&files[0], Placement::Beside).unwrap();
         crate::panel::saves::tests::HOLD.set(true);
         crate::panel::saves::save(&mut st, &[0]);
         crate::panel::saves::tests::HOLD.set(false);

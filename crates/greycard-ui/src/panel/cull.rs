@@ -2951,8 +2951,11 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
             {
                 tracing::warn!("{}: xmp not written: {e}", file_name(&path));
             }
-            match sidecar.save_in(&path, placement) {
-                Ok(()) => {
+            // Checked (§233): read just above, so a save another writer
+            // made since is joined, or kept beside the frame, and never
+            // lost.
+            match sidecar.save_checked(&path, placement, &greycard_edit::sync::Stamp::now()) {
+                Ok(_) => {
                     if let Some(indexer) = &st.views.index {
                         indexer.file(path.clone());
                     }

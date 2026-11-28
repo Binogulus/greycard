@@ -569,7 +569,9 @@ impl Merge {
                         .expect("a merge's edit is made, never a waiting copy"),
                     ..Sidecar::default()
                 };
-                match sidecar.save_in(&out, self.placement) {
+                // Unchecked: the first sidecar of a file the merge has
+                // just made, which nothing else has written for.
+                match sidecar.save_unchecked(&out, self.placement) {
                     Ok(()) => None,
                     // Held in memory as a session without sidecars
                     // holds it, and saved from the window once the

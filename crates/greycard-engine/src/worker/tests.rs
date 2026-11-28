@@ -8851,7 +8851,7 @@ fn write_sidecar(raw: &std::path::Path, edit: Edit, turn: u8) {
         ..greycard_edit::Sidecar::default()
     };
     sidecar
-        .save_in(raw, greycard_edit::Placement::Beside)
+        .save_unchecked(raw, greycard_edit::Placement::Beside)
         .expect("the sidecar written");
 }
 
@@ -9065,7 +9065,7 @@ fn a_virtual_copy_s_line_is_the_one_read_first() {
         .expect("the version")
         .record(warm.clone());
     sidecar
-        .save_in(b, greycard_edit::Placement::Beside)
+        .save_unchecked(b, greycard_edit::Placement::Beside)
         .expect("written");
 
     let read = |version: Option<&str>| match peek(&read_first_at(b, version, Side::Next), &|| false)
@@ -9290,7 +9290,7 @@ fn a_line_never_developed_is_read_first_with_its_seed_to_come() {
         .expect("the version")
         .record(white_at(6500.0));
     sidecar
-        .save_in(b, greycard_edit::Placement::Beside)
+        .save_unchecked(b, greycard_edit::Placement::Beside)
         .expect("written");
     let read = |version: Option<&str>| match peek(&read_first_at(b, version, Side::Next), &|| false)
     {

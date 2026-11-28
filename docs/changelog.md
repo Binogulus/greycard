@@ -33,6 +33,12 @@ design note behind it.
   hundreds of megabytes to read; history is held to its 50 steps at
   the read
   ([§757](https://github.com/jessolmstead/greycard/blob/master/docs/notes/757-history-capped-at-the-read-and-the-join-checked.md)).
+- An orientation an XMP asks for is no longer lost when two windows
+  or computers save the frame before it can be measured
+  ([§764](https://github.com/jessolmstead/greycard/blob/master/docs/notes/764-the-checked-save-after-a-review.md)).
+- A command-line export of a frame open in the window no longer sets
+  the window's next save aside as a conflict
+  ([§764](https://github.com/jessolmstead/greycard/blob/master/docs/notes/764-the-checked-save-after-a-review.md)).
 - A float TIFF holding a NaN or an infinite sample no longer shows
   black in the window, spreading to the pixels beside it, where the
   export showed color

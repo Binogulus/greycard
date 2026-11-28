@@ -198,7 +198,7 @@ fn an_export_runs_with_no_display_and_its_exit_code_says_how_it_went() {
         sidecar.record(e);
     }
     sidecar
-        .save_in(&masked, greycard_edit::Placement::Beside)
+        .save_unchecked(&masked, greycard_edit::Placement::Beside)
         .unwrap();
     let without = home.0.join("without.jpg");
     let ran = editor(
@@ -227,7 +227,7 @@ fn an_export_runs_with_no_display_and_its_exit_code_says_how_it_went() {
     e.camera.profile = greycard_edit::camera::ProfileChoice::Named("Camera/Gone".into());
     sidecar.record(e);
     sidecar
-        .save_in(&profiled, greycard_edit::Placement::Beside)
+        .save_unchecked(&profiled, greycard_edit::Placement::Beside)
         .unwrap();
     let unprofiled = home.0.join("unprofiled.jpg");
     let ran = editor(
@@ -258,7 +258,7 @@ fn an_export_runs_with_no_display_and_its_exit_code_says_how_it_went() {
     e.camera.profile = greycard_edit::camera::ProfileChoice::Named("Garbage".into());
     sidecar.record(e);
     sidecar
-        .save_in(&profiled, greycard_edit::Placement::Beside)
+        .save_unchecked(&profiled, greycard_edit::Placement::Beside)
         .unwrap();
     let unread = home.0.join("unread.jpg");
     let ran = editor(
@@ -376,7 +376,7 @@ fn without_onnx_runtime_the_editor_runs_and_says_why() {
         sidecar.record(e);
     }
     sidecar
-        .save_in(&masked, greycard_edit::Placement::Beside)
+        .save_unchecked(&masked, greycard_edit::Placement::Beside)
         .unwrap();
     let without = home.0.join("without.jpg");
     let ran = editor_with(

@@ -648,7 +648,7 @@ mod tests {
             greycard_edit_io::xmp::fresh(&s.meta, None),
         )
         .unwrap();
-        s.save_in(&files[1], Placement::Folder).unwrap();
+        s.save_unchecked(&files[1], Placement::Folder).unwrap();
         std::fs::write(dir.join("D.xmp"), b"shared").unwrap();
         std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
         files

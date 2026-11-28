@@ -1291,6 +1291,10 @@ clears or a tester asks for it.
 - [ ] A conflict save moved off the UI thread: a read of up to
       256 MB, a parse, a folder listing, and a second synced write,
       on exactly the slow share (an outside review, 2026-11-28)
+- [ ] Three copies joined in some orders leave a turn owed that
+      another order clears: the meta join keeps the newer copy's
+      stamp where both hold one value, and loses where a turn came
+      from (§764; 2 walks in 400)
 - [ ] A sidecar's kept copies shown and opened in the window; today
       the cap of four removes the oldest with no word (an outside
       review, 2026-11-28)

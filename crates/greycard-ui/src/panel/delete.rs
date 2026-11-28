@@ -1217,7 +1217,8 @@ pub(crate) mod tests {
         write_frame(&y, &A7, 10);
         let mut s = Sidecar::default();
         s.meta.flag = meta::Flag::Reject;
-        s.save_in(&x, greycard_edit::Placement::Folder).unwrap();
+        s.save_unchecked(&x, greycard_edit::Placement::Folder)
+            .unwrap();
         s.save(&y).unwrap();
         let app = window(files.len());
         let (state, worker) = opened(&app, files.clone());

@@ -160,7 +160,7 @@ fn an_export_s_exit_code_says_how_it_went() {
         sidecar.record(e);
     }
     sidecar
-        .save_in(&masked, greycard_edit::Placement::Beside)
+        .save_unchecked(&masked, greycard_edit::Placement::Beside)
         .unwrap();
     let without = home.0.join("without.jpg");
     let ran = export(&home.0, &[masked.as_os_str(), without.as_os_str()]);
@@ -189,7 +189,7 @@ fn an_export_s_exit_code_says_how_it_went() {
     e.camera.profile = greycard_edit::camera::ProfileChoice::Named("Garbage".into());
     sidecar.record(e);
     sidecar
-        .save_in(&profiled, greycard_edit::Placement::Beside)
+        .save_unchecked(&profiled, greycard_edit::Placement::Beside)
         .unwrap();
     let unread = home.0.join("unread.jpg");
     let ran = export(&home.0, &[profiled.as_os_str(), unread.as_os_str()]);
@@ -306,7 +306,7 @@ fn without_onnx_runtime_an_export_runs_and_says_why() {
         sidecar.record(e);
     }
     sidecar
-        .save_in(&masked, greycard_edit::Placement::Beside)
+        .save_unchecked(&masked, greycard_edit::Placement::Beside)
         .unwrap();
     let without = home.0.join("without.jpg");
     let ran = export_with(&home.0, &[masked.as_os_str(), without.as_os_str()], &env);

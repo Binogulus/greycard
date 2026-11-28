@@ -1337,10 +1337,12 @@ fn a_first_undo_under_an_override_records_nothing_and_keeps_the_redo() {
 }
 
 /// A frame never opened, exported in a set: the worker seeds its
-/// learned blend from the ISO, as a first open would, and the
-/// sidecar its export creates carries that seed as the frame's
-/// current state, not a step; the next load reads it back as the
-/// seed, not the plain default.
+/// learned blend from the ISO, as a first open would. The frame the
+/// window lists takes that seed as its current state, not a step, the
+/// record on it, and the next load reads it back as the seed. The one
+/// it does not list keeps its file a frame nobody developed, the
+/// export its last alone (no state, so a window developing the frame
+/// meanwhile joins it), and its next load seeds it as an open does.
 #[test]
 fn an_export_of_a_frame_never_opened_keeps_its_iso_seed() {
     let seed = greycard_edit::Noise::blend_for_iso(Some(200));
@@ -1383,17 +1385,22 @@ fn an_export_of_a_frame_never_opened_keeps_its_iso_seed() {
         );
     }
     assert!(!crate::rows::wants_seed(&state.borrow(), 0), "taken");
-    // Both on disk, the one the window had and the one it had not:
-    // the seed as current, no step, the record on it.
-    for raw in [&listed, &gone] {
-        let back = Sidecar::load_as_file(raw).unwrap().unwrap();
-        assert_eq!(*back.current(), rendered, "{}", raw.display());
-        assert!(back.history.is_empty());
-        assert_eq!(back.current_exports.len(), 1);
-        let (loaded, seed_again) = crate::panel::browser::load_sidecar(raw, true);
-        assert_eq!(loaded.current().noise.learned_strength, seed);
-        assert!(!seed_again, "seeded already");
-    }
+    // The one the window had: the seed as current, no step, the
+    // record on it.
+    let back = Sidecar::load_as_file(&listed).unwrap().unwrap();
+    assert_eq!(*back.current(), rendered);
+    assert!(back.history.is_empty());
+    assert_eq!(back.current_exports.len(), 1);
+    let (loaded, seed_again) = crate::panel::browser::load_sidecar(&listed, true);
+    assert_eq!(loaded.current().noise.learned_strength, seed);
+    assert!(!seed_again, "seeded already");
+    // The one it had not: no state, the export its last.
+    let back = Sidecar::load_as_file(&gone).unwrap().unwrap();
+    assert!(!back.line.recorded(), "no state");
+    assert!(back.current_exports.is_empty());
+    assert!(back.line.last_export.is_some());
+    let (_, seed_again) = crate::panel::browser::load_sidecar(&gone, true);
+    assert!(seed_again, "seeded at its open");
     crate::testing::remove_dir_retry(&dir);
 }
 

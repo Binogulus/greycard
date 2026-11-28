@@ -23,7 +23,7 @@ fn saved(name: &str) -> (PathBuf, PathBuf, Sidecar) {
     let raw = dir.join("IMG_0001.CR3");
     let mut s = Sidecar::default();
     s.record(exposed(0.25));
-    s.save_in_stamped(&raw, Placement::Beside, &stamp(100))
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
         .unwrap();
     let read = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
     (dir, raw, read)
@@ -70,7 +70,9 @@ pub(super) fn other_saves(
 ) -> Sidecar {
     let mut other = Sidecar::load_as_file(raw).unwrap().unwrap();
     change(&mut other);
-    other.save_in_stamped(raw, placement, &stamp(at)).unwrap();
+    other
+        .save_unchecked_stamped(raw, placement, &stamp(at))
+        .unwrap();
     other
 }
 
@@ -327,7 +329,7 @@ fn a_file_made_since_a_read_that_found_none() {
         other.record(exposed(-1.0));
         other.meta.rating = 5;
         other
-            .save_in_stamped(&raw, Placement::Beside, &stamp(150))
+            .save_unchecked_stamped(&raw, Placement::Beside, &stamp(150))
             .unwrap();
         if ours {
             s.record(exposed(0.5));
@@ -473,7 +475,7 @@ fn a_known_file_of_another_name_is_not_read() {
     let mut stranger = Sidecar::default();
     stranger.record(exposed(2.0));
     stranger
-        .save_in_stamped(&raw, Placement::Beside, &stamp(150))
+        .save_unchecked_stamped(&raw, Placement::Beside, &stamp(150))
         .unwrap();
     let theirs = std::fs::read(Sidecar::path_for(&raw)).unwrap();
     s.record(exposed(0.5));
@@ -541,7 +543,7 @@ fn a_fresh_start_takes_a_file_made_meanwhile() {
         }
         let mut o = Sidecar::default();
         preset(&mut o);
-        o.save_in_stamped(&raw, Placement::Beside, &stamp(150))
+        o.save_unchecked_stamped(&raw, Placement::Beside, &stamp(150))
             .unwrap();
         let checked = s.save_checked(&raw, Placement::Beside, &later()).unwrap();
         let want = if rated {
@@ -627,7 +629,7 @@ fn a_turn_elsewhere_is_taken_or_kept_whole() {
         s.record(cropped_at(0.25));
         s.record(cropped_at(0.5));
         s.take_snapshot("snap", 1);
-        s.save_in_stamped(&raw, Placement::Beside, &stamp(100))
+        s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
             .unwrap();
         let mut s = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
         let theirs = other_saves(&raw, Placement::Beside, 150, |o| {
@@ -668,7 +670,7 @@ fn a_turn_here_and_a_rating_there_join_the_meta() {
     let raw = dir.join("IMG_0001.CR3");
     let mut s = Sidecar::default();
     s.record(cropped_at(0.25));
-    s.save_in_stamped(&raw, Placement::Beside, &stamp(100))
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
         .unwrap();
     let mut s = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
     other_saves(&raw, Placement::Beside, 150, |o| o.meta.rating = 5);
@@ -729,7 +731,7 @@ fn a_write_right_after_ours_is_not_taken_for_ours() {
         let raw = path.with_extension("");
         let mut o = Sidecar::load_as_file(&raw).unwrap().unwrap();
         o.record(exposed(9.0));
-        o.save_in_stamped(&raw, Placement::Beside, &stamp(150))
+        o.save_unchecked_stamped(&raw, Placement::Beside, &stamp(150))
             .unwrap();
     }));
     let first = s.save_checked(&raw, Placement::Beside, &stamp(140));
@@ -860,6 +862,18 @@ fn the_lines_print_reads_the_lines_alone() {
     meta.set_aside
         .push("00112233445566778899aabbccddeeff".into());
     assert_eq!(print(&meta), base);
+    // Export records, on the current state, on one in the history, and
+    // on a version's: no state changes for them.
+    let mut export = s.clone();
+    let (shown, first) = (export.current().clone(), export.history[0].edit.clone());
+    assert!(export.record_export(&shown, exported("a.jpg", 1)));
+    assert!(export.record_export(&first, exported("b.jpg", 2)));
+    let v = export.versions[0].id.clone();
+    let mut line = export.line_mut(Some(&v)).unwrap();
+    let theirs = line.current().clone();
+    assert!(line.record_export(&theirs, exported("c.jpg", 3)));
+    assert_ne!(export.to_json(), s.to_json());
+    assert_eq!(print(&export), base, "export records");
     let mut label = s.clone();
     label.record_as(
         exposed(0.5),
@@ -1200,4 +1214,219 @@ fn an_unchanged_window_over_an_old_shape_keeps_rather_than_takes() {
     );
     assert!(kept_read(&raw)[0].current.grain.amount == 0.4);
     greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// An XMP's mark as an adoption leaves it.
+fn mark() -> xmp::Adopted {
+    xmp::Adopted {
+        file: "IMG_0001.xmp".into(),
+        len: 10,
+        hash: "abc".into(),
+    }
+}
+
+/// A turn an XMP left owed goes with the XMP's mark through a joined
+/// save, whichever side took it: there with a rating, the lines changed
+/// here; here with a rating, or alone, while a preset was laid there.
+/// Lost, the mark says the packet taken and its turn is never made.
+#[test]
+fn an_owed_turn_goes_with_its_mark_through_a_joined_save() {
+    let adopt = |s: &mut Sidecar, rating: u8| {
+        s.xmp = Some(mark());
+        s.turn_owed = Some(1);
+        s.meta.rating = rating;
+    };
+    for case in ["there", "here", "here alone"] {
+        let (dir, raw, mut s) = saved(&format!("checked-owed-{}", case.replace(' ', "-")));
+        if case == "there" {
+            other_saves(&raw, Placement::Beside, 150, |o| adopt(o, 4));
+            s.record(exposed(0.5));
+        } else {
+            adopt(&mut s, if case == "here" { 4 } else { 0 });
+            other_saves(&raw, Placement::Beside, 150, preset);
+        }
+        let checked = s.save_checked(&raw, Placement::Beside, &later());
+        assert_eq!(checked.unwrap(), Checked::Joined, "{case}");
+        let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        for (what, sc) in [("memory", &s), ("file", &file)] {
+            assert_eq!(sc.xmp, Some(mark()), "{case}: {what}");
+            assert_eq!((sc.turn, sc.turn_owed), (0, Some(1)), "{case}: {what}");
+        }
+        assert!(kept_beside(&Sidecar::path_for(&raw)).is_empty(), "{case}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// A turn owed here that another window made, then turned on by hand,
+/// under the same mark: its turn is the word, and the owed one is not
+/// made over it at the next read.
+#[test]
+fn a_turn_made_elsewhere_is_owed_no_more() {
+    let (dir, raw, mut s) = saved("checked-owed-made");
+    s.xmp = Some(mark());
+    s.turn_owed = Some(1);
+    s.save_checked(&raw, Placement::Beside, &stamp(120))
+        .unwrap();
+    other_saves(&raw, Placement::Beside, 150, |o| {
+        assert_eq!(o.make_owed_turn(|_| None), Some(1));
+        o.turn_by(1, None).unwrap();
+    });
+    s.meta.rating = 3;
+    let checked = s.save_checked(&raw, Placement::Beside, &later());
+    assert_eq!(checked.unwrap(), Checked::Joined);
+    let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    for (what, sc) in [("memory", &s), ("file", &file)] {
+        assert_eq!((sc.turn, sc.turn_owed), (2, None), "{what}");
+        assert_eq!(
+            (sc.meta.rating, sc.xmp.clone()),
+            (3, Some(mark())),
+            "{what}"
+        );
+    }
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// An export record, by the file it went to.
+fn exported(file: &str, at: u64) -> crate::Exported {
+    crate::Exported {
+        file: file.into(),
+        preset: None,
+        at,
+    }
+}
+
+/// The export records on the original's states, oldest first.
+fn records(s: &Sidecar) -> Vec<Vec<String>> {
+    sync::exports_of(&s.line)
+        .map(|r| r.iter().map(|e| e.file.clone()).collect())
+        .collect()
+}
+
+/// An export noted by another writer (the command line's export of a
+/// frame the window has open) while a slider moved here, the reverse,
+/// and both: an export changes no state, so the record joins the other's
+/// file or ours, and nothing is kept aside.
+#[test]
+fn an_export_record_joins_rather_than_keeps() {
+    for case in ["there", "here", "both"] {
+        let (dir, raw, mut s) = saved(&format!("checked-export-{case}"));
+        let shown = s.current().clone();
+        match case {
+            "there" => {
+                other_saves(&raw, Placement::Beside, 150, |o| {
+                    assert!(o.record_export(&shown, exported("there.jpg", 150)));
+                });
+                s.record(exposed(0.5));
+            }
+            "here" => {
+                assert!(s.record_export(&shown, exported("here.jpg", 140)));
+                other_saves(&raw, Placement::Beside, 150, preset);
+            }
+            _ => {
+                other_saves(&raw, Placement::Beside, 150, |o| {
+                    assert!(o.record_export(&shown, exported("there.jpg", 150)));
+                });
+                assert!(s.record_export(&shown, exported("here.jpg", 140)));
+            }
+        }
+        let checked = s.save_checked(&raw, Placement::Beside, &later());
+        assert_eq!(checked.unwrap(), Checked::Joined, "{case}");
+        let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        let (want, latest): (&[&str], _) = match case {
+            "there" => (&["there.jpg"], "there.jpg"),
+            "here" => (&["here.jpg"], "here.jpg"),
+            _ => (&["here.jpg", "there.jpg"], "there.jpg"),
+        };
+        for (what, sc) in [("memory", &s), ("file", &file)] {
+            // On the state exported, and nowhere else.
+            let mut on: Vec<String> = sc
+                .history
+                .iter()
+                .map(|h| (&h.edit, &h.exports))
+                .chain([(&sc.current, &sc.current_exports)])
+                .filter(|(e, _)| **e == shown)
+                .flat_map(|(_, r)| r.iter().map(|e| e.file.clone()))
+                .collect();
+            on.sort();
+            assert_eq!(on, want, "{case}: {what}");
+            assert_eq!(records(sc).concat().len(), want.len(), "{case}: {what}");
+            let last = sc.line.last_export.as_ref().map(|e| e.file.as_str());
+            assert_eq!(last, Some(latest), "{case}: {what}");
+        }
+        if case == "here" {
+            assert_eq!(s.current.grain.amount, 0.4, "the preset taken");
+        }
+        assert!(kept_beside(&Sidecar::path_for(&raw)).is_empty(), "{case}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// Two writers each note an export of one state, then save in turn with
+/// nothing new: after the two joins the two hold the records in one
+/// order, and from then on each save writes its own, joining nothing.
+#[test]
+fn two_writers_records_settle_in_one_order() {
+    let (dir, raw, mut a) = saved("checked-export-order");
+    let mut b = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
+    let shown = a.current().clone();
+    assert!(a.record_export(&shown, exported("a.jpg", 200)));
+    assert!(b.record_export(&shown, exported("b.jpg", 200)));
+    let mut outcomes = Vec::new();
+    for k in 0..6u64 {
+        let w = if k % 2 == 0 { &mut a } else { &mut b };
+        outcomes.push(
+            w.save_checked(&raw, Placement::Beside, &stamp(300 + k))
+                .unwrap(),
+        );
+    }
+    use Checked::{Joined, Written};
+    assert_eq!(
+        outcomes,
+        [Written, Joined, Joined, Written, Written, Written]
+    );
+    let json = |s: &Sidecar| serde_json::to_string(&s.current_exports).unwrap();
+    assert_eq!(json(&a), json(&b));
+    let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    assert_eq!(json(&file), json(&a));
+    assert_eq!(file.current_exports.len(), 2);
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// [`NOT_LINES`] is what the save's join carries and what goes with it:
+/// every key a sidecar with all of it set writes from its meta part,
+/// with the shape and the marks of files kept aside, and nothing else.
+///
+/// [`NOT_LINES`]: super::checked::NOT_LINES
+#[test]
+fn not_lines_names_what_the_join_carries() {
+    use std::collections::BTreeSet;
+    let mut s = Sidecar::default();
+    s.record(exposed(0.25));
+    s.meta.rating = 3;
+    s.turn = 1;
+    s.shape = Measured::new(1, 1.5);
+    s.xmp = Some(mark());
+    s.xmp_shared = Some(xmp::Culled {
+        rating: Some(2),
+        label: None,
+    });
+    s.turn_owed = Some(2);
+    s.lightroom.rating = Some(3);
+    s.absorbed.push("0123".into());
+    s.set_aside.push("4567".into());
+    s.advance(&stamp(100));
+    let keys = |s: &Sidecar| -> BTreeSet<String> {
+        let v: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+        v.as_object().unwrap().keys().cloned().collect()
+    };
+    let not_lines: BTreeSet<String> = super::checked::NOT_LINES
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    let all = keys(&s);
+    assert!(not_lines.is_subset(&all), "every one written: {all:?}");
+    let mut carried = keys(&super::checked::meta_part(&s));
+    carried.retain(|k| k != "floors" && k != "history");
+    carried.extend(["shape".to_string(), "set_aside".to_string()]);
+    assert_eq!(carried, not_lines);
 }

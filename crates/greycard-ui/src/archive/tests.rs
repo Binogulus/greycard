@@ -23,7 +23,7 @@ fn rate(frame: &Path, stars: u8, times: u32, placement: Placement) {
         .unwrap_or_default();
     s.meta.rating = stars;
     for _ in 0..times {
-        s.save_in(frame, placement).unwrap();
+        s.save_unchecked(frame, placement).unwrap();
     }
 }
 
@@ -352,7 +352,7 @@ fn a_pair_edited_on_both_sides_is_joined_by_back_up_and_the_same_to_bring_back()
         theirs.meta.rating = 4;
         theirs.meta.label = greycard_edit::meta::Label::Blue;
         theirs
-            .save_in_stamped(
+            .save_unchecked_stamped(
                 &there.join("b.tif"),
                 Placement::Beside,
                 &greycard_edit::sync::Stamp {
@@ -435,7 +435,7 @@ fn a_pair_edited_on_both_sides_is_joined_by_back_up_and_the_same_to_bring_back()
             .unwrap();
         theirs.meta.label = greycard_edit::meta::Label::Red;
         theirs
-            .save_in_stamped(
+            .save_unchecked_stamped(
                 &there.join("b.tif"),
                 Placement::Beside,
                 &greycard_edit::sync::Stamp {
@@ -483,7 +483,7 @@ fn a_save_between_the_plan_and_the_run_is_kept() {
             .unwrap();
         theirs.meta.label = greycard_edit::meta::Label::Blue;
         theirs
-            .save_in_stamped(
+            .save_unchecked_stamped(
                 &there.join("b.tif"),
                 Placement::Beside,
                 &greycard_edit::sync::Stamp {

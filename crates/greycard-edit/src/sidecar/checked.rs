@@ -135,9 +135,14 @@ impl Bytes {
 /// The fields of a sidecar's file that are not its lines: the meta and
 /// what goes with it, the turn and the frame's shape written beside it.
 /// Every other field is the lines' (the states, the snapshots, the
-/// export records, the versions), a field this build does not know
-/// among them.
-const NOT_LINES: [&str; 12] = [
+/// versions), a field this build does not know among them; but not the
+/// export records, on a line or a state ([`EXPORTS`]), which say what
+/// went out of a state and change none. The join of a save
+/// ([`take_meta`]) carries every one of these but the shape, which
+/// [`Sidecar::take_shape`] carries, and the marks of files kept aside,
+/// which are each copy's own: [`meta_part`] names every field, so a new
+/// one is placed there and here on purpose.
+pub(crate) const NOT_LINES: [&str; 12] = [
     "meta",
     "meta_at",
     "turn",
@@ -152,25 +157,118 @@ const NOT_LINES: [&str; 12] = [
     "set_aside",
 ];
 
+/// The keys of a line's export records: the current state's and the
+/// line's last, on the file's own line (at the top of the file) and on
+/// a version's; and a state's own, `exported` again, in its history.
+const EXPORTS: [&str; 2] = ["exported", "last_export"];
+
+/// Which object of a sidecar's file the walk of [`lines_print`] is in.
+#[derive(Clone, Copy)]
+enum Within {
+    /// The file: the meta, and the original's line flattened into it.
+    File,
+    /// A version's line.
+    Line,
+    /// A state in a line's history.
+    Step,
+    /// A version.
+    Version,
+    /// Anything else, hashed whole.
+    Other,
+}
+
+impl Within {
+    /// What the value of `key` in this object is to the print: none of
+    /// it (the meta, the export records), an object or a list of them
+    /// to walk, or hashed whole.
+    fn part(self, key: &[u8]) -> Option<Within> {
+        let is = |names: &[&str]| names.iter().any(|n| n.as_bytes() == key);
+        match self {
+            Within::File if is(&NOT_LINES) => None,
+            Within::File | Within::Line if is(&EXPORTS) => None,
+            Within::File | Within::Line if is(&["history"]) => Some(Within::Step),
+            Within::File if is(&["versions"]) => Some(Within::Version),
+            Within::Step if is(&EXPORTS[..1]) => None,
+            Within::Version if is(&["line"]) => Some(Within::Line),
+            _ => Some(Within::Other),
+        }
+    }
+}
+
 /// The hash of a sidecar file's lines, as its bytes spell them: every
-/// top-level field but [`NOT_LINES`], key and value byte for byte, in
-/// the order written. One pass over the bytes, nothing parsed. Two
-/// files with the same print hold the same lines; a file this build
-/// would write differently for the same lines (an older build's) has
-/// another print, which only ever sends a save to keep the other's
-/// file. None when the bytes are not one JSON object.
+/// field but [`NOT_LINES`] and the export records ([`EXPORTS`]), key and
+/// value byte for byte, in the order written. One pass over the bytes,
+/// nothing parsed. Two files with the same print hold the same lines; a
+/// file this build would write differently for the same lines (an older
+/// build's) has another print, which only ever sends a save to keep the
+/// other's file. None when the bytes are not one JSON object.
 pub(crate) fn lines_print(bytes: &[u8]) -> Option<blake3::Hash> {
     let mut h = blake3::Hasher::new();
-    let ws = |b: &u8| b.is_ascii_whitespace();
-    let mut i = bytes.iter().position(|b| !ws(b))?;
+    let i = skip_ws(bytes, 0)?;
     if bytes[i] != b'{' {
         return None;
     }
-    i += 1;
+    walk_object(bytes, i, Within::File, &mut h)?;
+    Some(h.finalize())
+}
+
+/// The first byte at or after `i` that is not whitespace.
+fn skip_ws(bytes: &[u8], i: usize) -> Option<usize> {
+    Some(
+        i + bytes
+            .get(i..)?
+            .iter()
+            .position(|b| !b.is_ascii_whitespace())?,
+    )
+}
+
+/// The value at `i` (whitespace before it allowed) into `h` as `within`
+/// says, to the end of the value: the end.
+fn walk_value(bytes: &[u8], i: usize, within: Within, h: &mut blake3::Hasher) -> Option<usize> {
+    let start = skip_ws(bytes, i)?;
+    match (within, bytes[start]) {
+        (Within::Other, _) => {}
+        (_, b'{') => return walk_object(bytes, start, within, h),
+        (_, b'[') => return walk_list(bytes, start, within, h),
+        _ => {}
+    }
+    let end = start + value_len(&bytes[start..])?;
+    h.update(&bytes[start..end]);
+    Some(end)
+}
+
+/// The list at `i`, each of its items walked as `within`: past its `]`.
+fn walk_list(bytes: &[u8], i: usize, within: Within, h: &mut blake3::Hasher) -> Option<usize> {
+    h.update(b"[");
+    let mut i = i + 1;
     loop {
-        i += bytes[i..].iter().position(|b| !ws(b))?;
+        i = skip_ws(bytes, i)?;
         match bytes[i] {
-            b'}' => return Some(h.finalize()),
+            b']' => {
+                h.update(b"]");
+                return Some(i + 1);
+            }
+            b',' => {
+                h.update(b",");
+                i += 1;
+            }
+            _ => i = walk_value(bytes, i, within, h)?,
+        }
+    }
+}
+
+/// The object at `i`, `within` it, each field's key and value into `h`
+/// but those [`Within::part`] leaves out: past its `}`.
+fn walk_object(bytes: &[u8], i: usize, within: Within, h: &mut blake3::Hasher) -> Option<usize> {
+    h.update(b"{");
+    let mut i = i + 1;
+    loop {
+        i = skip_ws(bytes, i)?;
+        match bytes[i] {
+            b'}' => {
+                h.update(b"}");
+                return Some(i + 1);
+            }
             b',' => {
                 i += 1;
                 continue;
@@ -180,13 +278,19 @@ pub(crate) fn lines_print(bytes: &[u8]) -> Option<blake3::Hash> {
         }
         let key_end = i + 1 + string_len(&bytes[i + 1..])?;
         let key = &bytes[i + 1..key_end];
-        let value_start = key_end + 1 + bytes[key_end + 1..].iter().position(|&b| b == b':')? + 1;
-        let value_end = value_start + value_len(&bytes[value_start..])?;
-        if !NOT_LINES.iter().any(|n| n.as_bytes() == key) {
-            h.update(&bytes[i..value_end]);
-            h.update(b"\n");
+        let colon = key_end + 1 + bytes[key_end + 1..].iter().position(|&b| b == b':')?;
+        match within.part(key) {
+            Some(part) => {
+                h.update(&bytes[i..=key_end]);
+                h.update(b":");
+                i = walk_value(bytes, colon + 1, part, h)?;
+                h.update(b"\n");
+            }
+            None => {
+                let start = skip_ws(bytes, colon + 1)?;
+                i = start + value_len(&bytes[start..])?;
+            }
         }
-        i = value_end;
     }
 }
 
@@ -298,11 +402,33 @@ impl Sidecar {
         lines_print(self.to_json().as_bytes())
     }
 
-    /// The hash of the meta and the turn.
+    /// The hash of what a save's join carries that is not the lineage
+    /// ([`meta_part`]): the meta and the turn, the marks of what was
+    /// taken from other files with the turn an XMP left owed, and the
+    /// export records of every line, each by where it stands. Where it
+    /// stands is enough: it is only compared between two copies with
+    /// the same lines.
     fn facts_hash(&self) -> blake3::Hash {
+        fn put(h: &mut blake3::Hasher, v: &impl serde::Serialize) {
+            serde_json::to_writer(&mut *h, v).expect("a sidecar serializes");
+            h.update(b"\n");
+        }
         let mut h = blake3::Hasher::new();
-        serde_json::to_writer(&mut h, &self.meta).expect("the meta serializes");
-        h.update(&[self.turn]);
+        put(&mut h, &self.meta);
+        put(&mut h, &self.turn);
+        put(&mut h, &self.xmp);
+        put(&mut h, &self.xmp_shared);
+        put(&mut h, &self.turn_owed);
+        put(&mut h, &self.lightroom);
+        for line in self.lines() {
+            put(&mut h, &line.last_export);
+            for (at, records) in sync::exports_of(line).enumerate() {
+                if !records.is_empty() {
+                    put(&mut h, &(at, records));
+                }
+            }
+            h.update(b"--\n");
+        }
         h.finalize()
     }
 
@@ -361,7 +487,7 @@ impl Sidecar {
             && std::fs::read(path).is_ok_and(|bytes| Bytes::of(&bytes) == known)
     }
 
-    /// [`Self::save_in_stamped`] that first asks the disk
+    /// [`Self::save_unchecked_stamped`] that first asks the disk
     /// ([`Self::changed_on_disk`]: a stat or two, nothing read while the
     /// file is the one this sidecar knows). When another writer saved the
     /// frame's sidecar since (a second window or machine on a shared
@@ -668,41 +794,151 @@ fn went_on_from(disk: &Sidecar, known: &str) -> bool {
     (!disk.revisions.is_empty() && disk.knows(known)) || disk.set_aside.iter().any(|r| r == known)
 }
 
+/// Of `s`, what a save's join carries ([`take_meta`]): every field of
+/// [`NOT_LINES`] but the shape and the marks of files kept aside, and
+/// the file's time, which a copy from before revisions dates its meta
+/// by. Every field is named, so one added later is placed here, and in
+/// [`NOT_LINES`], on purpose.
+pub(crate) fn meta_part(s: &Sidecar) -> Sidecar {
+    let Sidecar {
+        meta,
+        meta_at,
+        turn,
+        xmp,
+        xmp_shared,
+        // Owed by the XMP whose mark is kept, so the two go together.
+        turn_owed,
+        lightroom,
+        saved,
+        revisions,
+        absorbed,
+        modified,
+        // The lines', put together by take_exports, never by a join here.
+        line: _,
+        versions: _,
+        removed: _,
+        original_at: _,
+        // The frame's, whichever copy says it (`Sidecar::take_shape`).
+        shape: _,
+        // Each copy's own: the files it kept aside.
+        set_aside: _,
+        // Notes about this copy in memory, not the file's.
+        newer: _,
+        baseline: _,
+        on_disk: _,
+        as_revised: _,
+        start: _,
+    } = s;
+    Sidecar {
+        meta: meta.clone(),
+        meta_at: meta_at.clone(),
+        turn: *turn,
+        xmp: xmp.clone(),
+        xmp_shared: xmp_shared.clone(),
+        turn_owed: *turn_owed,
+        lightroom: lightroom.clone(),
+        saved: *saved,
+        revisions: revisions.clone(),
+        absorbed: absorbed.clone(),
+        modified: *modified,
+        ..Sidecar::default()
+    }
+}
+
 /// `kept` with its meta joined with `other`'s, field by field by the
 /// revision and time that set each ([`sync::join`] of the two with their
 /// lines left out, so nothing of the lines is put together): the meta,
-/// the turn, their times, the lineage and the marks of what was taken
-/// from other files (the XMPs, a Lightroom import). Its baseline is the
-/// joined meta, so the save that follows stamps nothing the join did
-/// not. False, and `kept` as it was, when the join would change its
-/// turn: its states are turned for the turn it has.
+/// the turn, their times, the lineage, the marks of what was taken from
+/// other files (the XMPs, a Lightroom import) with the turn an XMP left
+/// owed, which goes with its mark; and `other`'s export records added to
+/// `kept`'s states ([`take_exports`]). Its baseline is the joined meta,
+/// so the save that follows stamps nothing the join did not. False, and
+/// `kept` as it was, when the join would change its turn: its states are
+/// turned for the turn it has. A turn owed is no turn made: it is made
+/// at a later read, which turns the states with it
+/// ([`Sidecar::make_owed_turn`]), so it is taken whatever it is.
 fn take_meta(kept: &mut Sidecar, other: &Sidecar) -> bool {
-    let meta_of = |s: &Sidecar| Sidecar {
-        meta: s.meta.clone(),
-        turn: s.turn,
-        meta_at: s.meta_at.clone(),
-        revisions: s.revisions.clone(),
-        absorbed: s.absorbed.clone(),
-        modified: s.modified,
-        saved: s.saved,
-        xmp: s.xmp.clone(),
-        xmp_shared: s.xmp_shared.clone(),
-        lightroom: s.lightroom.clone(),
-        ..Sidecar::default()
-    };
-    let joined = sync::join(&meta_of(kept), &meta_of(other));
+    let joined = sync::join(&meta_part(kept), &meta_part(other));
     if joined.turn != kept.turn {
         return false;
     }
-    kept.meta = joined.meta;
-    kept.meta_at = joined.meta_at;
-    kept.revisions = joined.revisions;
-    kept.absorbed = joined.absorbed;
-    kept.xmp = joined.xmp;
-    kept.xmp_shared = joined.xmp_shared;
-    kept.lightroom = joined.lightroom;
+    let Sidecar {
+        meta,
+        meta_at,
+        turn: _,
+        xmp,
+        xmp_shared,
+        turn_owed,
+        lightroom,
+        revisions,
+        absorbed,
+        // The count of the copy kept, which its save takes on.
+        saved: _,
+        modified: _,
+        line: _,
+        versions: _,
+        removed: _,
+        original_at: _,
+        shape: _,
+        set_aside: _,
+        newer: _,
+        baseline: _,
+        on_disk: _,
+        as_revised: _,
+        start: _,
+    } = joined;
+    kept.meta = meta;
+    kept.meta_at = meta_at;
+    kept.revisions = revisions;
+    kept.absorbed = absorbed;
+    kept.xmp = xmp;
+    kept.xmp_shared = xmp_shared;
+    kept.turn_owed = turn_owed;
+    kept.lightroom = lightroom;
+    take_exports(kept, other);
     kept.baseline = Some(kept.facts());
     true
+}
+
+/// `other`'s export records on `kept`'s states, each line's by its id:
+/// on the state with the record's state's id, else on the first with its
+/// edit, as a join hands the records of a state that went; and the
+/// later last export of the two. A record whose state `kept` holds
+/// neither way is said in the log, and goes.
+fn take_exports(kept: &mut Sidecar, other: &Sidecar) {
+    let ids: Vec<Option<String>> = std::iter::once(None)
+        .chain(other.versions.iter().map(|v| Some(v.id.clone())))
+        .collect();
+    for id in ids {
+        let (Some(theirs), Some(mut ours)) =
+            (other.line(id.as_deref()), kept.line_mut(id.as_deref()))
+        else {
+            continue;
+        };
+        if let Some(last) = &theirs.last_export
+            && ours.last_export.as_ref().is_none_or(|l| l.at <= last.at)
+        {
+            ours.last_export = Some(last.clone());
+        }
+        // A line nobody developed has no ids: its records go by the edit.
+        let their_ids = sync::state_ids(theirs);
+        let edits = theirs
+            .history
+            .iter()
+            .map(|s| &s.edit)
+            .chain([&theirs.current]);
+        for (k, (records, edit)) in sync::exports_of(theirs).zip(edits).enumerate() {
+            if records.is_empty() {
+                continue;
+            }
+            if !ours.take_records(their_ids.get(k).map(String::as_str), edit, records) {
+                log::info!(
+                    "{} export record(s) on a state this copy no longer holds, not kept",
+                    records.len()
+                );
+            }
+        }
+    }
 }
 
 /// What reading a changed sidecar gave.

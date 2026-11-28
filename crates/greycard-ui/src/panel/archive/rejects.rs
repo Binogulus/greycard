@@ -1107,8 +1107,10 @@ mod tests {
         copy(&rejects.join("b.tif"), &there.join("b.tif"));
         let mut s = Sidecar::default();
         s.meta.rating = 1;
-        s.save_in(&there.join("a.tif"), Placement::Beside).unwrap();
-        s.save_in(&there.join("b.tif"), Placement::Folder).unwrap();
+        s.save_unchecked(&there.join("a.tif"), Placement::Beside)
+            .unwrap();
+        s.save_unchecked(&there.join("b.tif"), Placement::Folder)
+            .unwrap();
         let db = dir.join("library.sqlite");
         index(&db, &[&local, &nas]);
         let app = window(files.len());

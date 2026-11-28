@@ -31,6 +31,8 @@ use crate::{Edit, Exported, HISTORY, Line, Sidecar, Snapshot, Step, Version};
 mod clear_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod join_check;
+#[cfg(test)]
+mod owed_tests;
 
 /// The parent id of a history's first state: a hash of nothing.
 pub const ZERO_ID: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -470,7 +472,7 @@ fn lacks_nothing(a: &Line, b: &Line) -> bool {
 }
 
 /// The export records of every state, oldest first, the current last.
-fn exports_of(line: &Line) -> impl Iterator<Item = &[Exported]> {
+pub(crate) fn exports_of(line: &Line) -> impl Iterator<Item = &[Exported]> {
     line.history
         .iter()
         .map(|s| s.exports.as_slice())
@@ -544,7 +546,9 @@ thread_local! {
 /// copy's renamed "<name> (on <host>)"; the export records by state id.
 /// A snapshot taken off on one copy and still on the other comes
 /// back, since the file does not say it was taken off: a join keeps
-/// rather than loses. The XMP mark is the newer's. The revision lists
+/// rather than loses. The XMP mark is the newer's, and the turn it left
+/// owed with it, unless the other copy made that turn or turned over it
+/// under the same mark and its turn is the joined one. The revision lists
 /// are put together, each hash once, by time, and both copies' latest
 /// revisions are absorbed ([`Sidecar::absorbed`]), so that a copy left
 /// stale reads as behind the join however many saves follow, rather
@@ -589,17 +593,23 @@ pub fn join(local: &Sidecar, other: &Sidecar) -> Sidecar {
     let seen = older.revisions.last().is_some_and(|r| newer.knows(&r.hash));
 
     // Lines by their ids, each placed once (§724).
-    let (line, versions) = join_lines(&newer, &older, host.as_deref(), seen);
+    let (mut line, mut versions) = join_lines(&newer, &older, host.as_deref(), seen);
+    // Each state's records in one order, however the two were put
+    // together, as a checked save's join puts them (`Line::take_records`).
+    for l in std::iter::once(&mut line).chain(versions.iter_mut().map(|v| &mut v.line)) {
+        l.history
+            .iter_mut()
+            .for_each(|s| sort_records(&mut s.exports));
+        l.redo.iter_mut().for_each(|s| sort_records(&mut s.exports));
+        sort_records(&mut l.current_exports);
+    }
     let mut joined = Sidecar {
         line,
         xmp: newer.xmp.clone().or(older.xmp.clone()),
         xmp_shared: newer.xmp_shared.clone().or(older.xmp_shared.clone()),
-        // Owed by the packet whose mark is kept, as the mark is.
-        turn_owed: if newer.xmp.is_some() {
-            newer.turn_owed
-        } else {
-            older.turn_owed
-        },
+        // Owed by the packet whose mark is kept, decided with the turn
+        // below.
+        turn_owed: None,
         // What a Lightroom import laid, the newer copy's first, field by
         // field; a field is Lightroom's only while the joined meta still
         // holds the value laid, so the older's record can only say less.
@@ -655,6 +665,58 @@ pub fn join(local: &Sidecar, other: &Sidecar) -> Sidecar {
     );
     joined.meta = facts.meta;
     joined.turn = facts.turn;
+    // A turn owed that the other copy took off under the same mark: it
+    // made the turn, or turned over it, and its turn is the word, the
+    // owed one not made over it. Taking an owed turn off stamps the turn
+    // even when the turn comes back where it was (`Sidecar::turn_by`),
+    // so the copy that did carries a turn set since, and one that took
+    // the packet and could not read the turn (nothing owed, nothing
+    // turned) carries none: there the owed turn stays, as it does
+    // against a file from before this stamp. Of two turns set since,
+    // the later word decides: the one that went on from the other's, or
+    // failing that the later time; turned by hand and then the packet
+    // taken, the owed turn goes with the hand.
+    // Under one mark the owed turn is whichever copy owes it (the
+    // newer's when both do); under two, the kept mark's.
+    let owed_by_newer = if newer.xmp == older.xmp {
+        newer.turn_owed.is_some() || older.turn_owed.is_none()
+    } else {
+        newer.xmp.is_some()
+    };
+    joined.turn_owed = if owed_by_newer {
+        newer.turn_owed
+    } else {
+        older.turn_owed
+    };
+    let ((owing, owing_times, owing_knows), (made, made_times, made_knows)) = if owed_by_newer {
+        (
+            (&newer, &newer_times, &newer_knows),
+            (&older, &older_times, &older_knows),
+        )
+    } else {
+        (
+            (&older, &older_times, &older_knows),
+            (&newer, &newer_times, &newer_knows),
+        )
+    };
+    let (by_made, by_owing) = (&made_times.turn, &owing_times.turn);
+    let made_is_later = by_made != by_owing
+        && !by_made.rev.is_empty()
+        && if !by_owing.rev.is_empty() && made_knows.contains(&by_owing.rev.as_str()) {
+            true
+        } else if owing_knows.contains(&by_made.rev.as_str()) {
+            false
+        } else {
+            by_made.at > by_owing.at
+        };
+    if joined.turn_owed.is_some()
+        && made.turn_owed.is_none()
+        && made.xmp == owing.xmp
+        && joined.turn % 4 == made.turn % 4
+        && made_is_later
+    {
+        joined.turn_owed = None;
+    }
     joined.meta_at = meta_at;
     joined.baseline = Some(joined.facts());
     // Every state shown under the joined turn, from where it was
@@ -1118,6 +1180,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
                     twin.exports.push(e);
                 }
             }
+            sort_records(&mut twin.exports);
         }
     }
     // Whether `child` was made from `parent`, as its written parent
@@ -1605,6 +1668,13 @@ fn newer_of(local: &Sidecar, other: &Sidecar) -> Side {
     }
 }
 
+/// A state's export records by time, then file and preset: one order
+/// whichever copy took whose, so two writers' files come to the same
+/// bytes, and a save with nothing new joins nothing.
+fn sort_records(records: &mut [Exported]) {
+    records.sort_by(|a, b| (a.at, &a.file, &a.preset).cmp(&(b.at, &b.file, &b.preset)));
+}
+
 /// A sidecar's states oldest first, the current one last, as steps.
 fn states_of(sidecar: &Line) -> Vec<Step> {
     let mut states = sidecar.history.clone();
@@ -1829,6 +1899,41 @@ impl Line {
         }
     }
 
+    /// `records`, from another copy's state `id` whose edit is `edit`,
+    /// on the state here with that id, else on the first with that edit
+    /// ([`Self::hand_records`]), each once, all by time and then file:
+    /// false when there is neither.
+    pub(crate) fn take_records(
+        &mut self,
+        id: Option<&str>,
+        edit: &Edit,
+        records: &[Exported],
+    ) -> bool {
+        let at = id.and_then(|id| state_ids(self).iter().position(|s| s == id));
+        let history = self.history.len();
+        let exports = match at {
+            Some(k) if k < history => &mut self.history[k].exports,
+            Some(_) => &mut self.current_exports,
+            None => match self
+                .history
+                .iter_mut()
+                .map(|h| (&h.edit, &mut h.exports))
+                .chain(std::iter::once((&self.current, &mut self.current_exports)))
+                .find(|(e, _)| **e == *edit)
+            {
+                Some((_, exports)) => exports,
+                None => return false,
+            },
+        };
+        for e in records {
+            if !exports.contains(e) {
+                exports.push(e.clone());
+            }
+        }
+        sort_records(exports);
+        true
+    }
+
     /// The records of a state that went, to the first state here with
     /// its edit when there is one.
     fn hand_records(&mut self, records: Vec<Exported>, edit: &Edit) {
@@ -1844,6 +1949,7 @@ impl Line {
                     exports.push(e);
                 }
             }
+            sort_records(exports);
         }
     }
 }
@@ -3355,7 +3461,7 @@ mod tests {
     /// A frame's sidecar saved at `at` on `host`, beside the frame.
     fn save(sidecar: &mut Sidecar, raw: &Path, at: u64, host: &str) {
         sidecar
-            .save_in_stamped(raw, Placement::Beside, &stamp(at, host))
+            .save_unchecked_stamped(raw, Placement::Beside, &stamp(at, host))
             .unwrap();
     }
 
@@ -4099,12 +4205,12 @@ mod tests {
         save(&mut b, &archive, 300, "laptop");
         let j = join(&a, &b);
         // The shared state, third of the history, has both machines'
-        // records, the same one once; the desk's own state keeps its
-        // own; the reconciled current has none of its own.
+        // records, the same one once, by time; the desk's own state
+        // keeps its own; the reconciled current has none of its own.
         let files = |e: &[Exported]| e.iter().map(|e| e.file.clone()).collect::<Vec<_>>();
         assert_eq!(
             files(&j.history[2].exports),
-            ["/out/laptop.jpg", "/out/desk.jpg"]
+            ["/out/desk.jpg", "/out/laptop.jpg"]
         );
         assert_eq!(files(&j.history[3].exports), ["/out/desk2.jpg"]);
         assert!(j.current_exports.is_empty());

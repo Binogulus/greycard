@@ -398,7 +398,7 @@ fn the_sheet_renames_a_look_and_everything_of_the_folder_that_names_it() {
         e.look_lut = named("Mono");
         on_disk.record(e.clone());
         on_disk
-            .save_in(&files[3], greycard_edit::Placement::Folder)
+            .save_unchecked(&files[3], greycard_edit::Placement::Folder)
             .unwrap();
         assert_eq!(st.window.placement, greycard_edit::Placement::Beside);
         st.from_row[3].read = false;

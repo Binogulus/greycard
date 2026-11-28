@@ -1171,7 +1171,7 @@ mod tests {
             sidecar.record(e);
         }
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let out = scratch.0.join("headless.jpg");
         let req = Request {
@@ -1280,7 +1280,7 @@ mod tests {
             sidecar.record(e);
         }
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let out = scratch.0.join("out.png");
         let remembered = Shared::default();
@@ -1347,7 +1347,7 @@ mod tests {
                 sidecar.record(e);
             }
             sidecar
-                .save_in(source, greycard_edit::Placement::Beside)
+                .save_unchecked(source, greycard_edit::Placement::Beside)
                 .unwrap();
         };
         let unedited = export(&gfx, "gfx.tif");
@@ -1409,7 +1409,7 @@ mod tests {
             ..Edit::default()
         });
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let out = scratch.0.join("out");
         std::fs::create_dir_all(&out).unwrap();
@@ -2090,7 +2090,7 @@ mod tests {
         };
         sidecar.meta.set_time_shift(300);
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let out = scratch.0.join("out.jpg");
         let req = Request {
@@ -2131,7 +2131,7 @@ mod tests {
             sidecar.record(e);
         }
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let xmp = scratch.0.join("frame.xmp");
         let export = |xmp_sidecars: bool, out: &Path| {
@@ -2271,7 +2271,7 @@ mod tests {
             sidecar.record(e);
         }
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let xmp = scratch.0.join("frame.xmp");
         let export = |out: &Path| {
@@ -2339,7 +2339,7 @@ mod tests {
                 sidecar.record(e);
             }
             sidecar
-                .save_in(&source, greycard_edit::Placement::Beside)
+                .save_unchecked(&source, greycard_edit::Placement::Beside)
                 .unwrap();
             let out = scratch.0.join(out);
             let finished = run(
@@ -2371,7 +2371,7 @@ mod tests {
         let steps = sidecar.history.len();
         let id = sidecar.new_version(None, Some("Warm")).unwrap();
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let mut bright = Edit::default();
         bright.light.exposure = 1.1;
@@ -2768,7 +2768,7 @@ mod tests {
             sidecar.record(e);
         }
         sidecar
-            .save_in(&source, greycard_edit::Placement::Beside)
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let out = scratch.0.join("headless.tif");
         let req = to(&[&source], &out);

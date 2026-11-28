@@ -3068,7 +3068,7 @@ pub(crate) mod tests {
         let mut s = Sidecar::default();
         s.meta.rating = 2;
         s.meta.label = Label::Red;
-        s.save_in(&r6, Placement::Folder).unwrap();
+        s.save_unchecked(&r6, Placement::Folder).unwrap();
         (r5, r6, a7)
     }
 

@@ -28,7 +28,7 @@ fn exposed(stops: f32) -> Edit {
 }
 
 fn save(s: &mut Sidecar, raw: &Path, at: u64, host: &str) {
-    s.save_in_stamped(
+    s.save_unchecked_stamped(
         raw,
         Placement::Beside,
         &Stamp {

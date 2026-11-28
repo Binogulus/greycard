@@ -815,8 +815,10 @@ fn import_frame(file: &Path, options: &Options, stems: &mut RawStems) -> Option<
             None => Placement::of(file),
             Some(in_folder) => crate::lightroom_catalog::placement_for(file, in_folder),
         };
-        match sidecar.save_in(file, placement) {
-            Ok(()) => Fate::Wrote,
+        // Checked (§233): read just before, so a save another writer made
+        // since is joined or kept, never written over.
+        match sidecar.save_checked(file, placement, &greycard_edit::sync::Stamp::now()) {
+            Ok(_) => Fate::Wrote,
             Err(e) => Fate::Failed(e.to_string()),
         }
     } else {

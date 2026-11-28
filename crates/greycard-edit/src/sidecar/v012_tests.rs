@@ -285,9 +285,9 @@ fn two_machines_converting_one_file_agree_and_join_to_it() {
     for (name, _) in FILES {
         let [mut a, mut b] = [opened(&dirs[0], name), opened(&dirs[1], name)];
         assert_eq!(a.to_json(), b.to_json(), "{name}: read differently");
-        a.save_in_stamped(&frame(&dirs[0], name), Placement::Beside, &stamp("one", 10))
+        a.save_unchecked_stamped(&frame(&dirs[0], name), Placement::Beside, &stamp("one", 10))
             .unwrap();
-        b.save_in_stamped(&frame(&dirs[1], name), Placement::Beside, &stamp("two", 20))
+        b.save_unchecked_stamped(&frame(&dirs[1], name), Placement::Beside, &stamp("two", 20))
             .unwrap();
         let [a, b] = [opened(&dirs[0], name), opened(&dirs[1], name)];
         let but_revisions = |s: &Sidecar| {
@@ -321,7 +321,7 @@ fn a_converted_file_reads_back_as_written() {
     for (name, _) in FILES {
         let mut s = opened(&dir, name);
         let raw = frame(&dir, name);
-        s.save_in_stamped(&raw, Placement::Beside, &stamp("one", 10))
+        s.save_unchecked_stamped(&raw, Placement::Beside, &stamp("one", 10))
             .unwrap();
         let written = std::fs::read_to_string(Sidecar::path_for(&raw)).unwrap();
         assert_eq!(s.to_json(), written, "{name}");

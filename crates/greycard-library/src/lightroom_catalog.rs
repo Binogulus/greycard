@@ -1731,7 +1731,11 @@ fn write_frame(
         return Ok((None, made));
     }
     let placement = placement_for(raw, in_folder);
-    sidecar.save_in(raw, placement).map_err(|e| e.to_string())?;
+    // Checked (§233): read just before, so a save another writer made
+    // since is joined or kept, never written over.
+    sidecar
+        .save_checked(raw, placement, &greycard_edit::sync::Stamp::now())
+        .map_err(|e| e.to_string())?;
     Ok((Some(placement), made))
 }
 
@@ -4150,7 +4154,8 @@ pub(crate) mod tests {
                 raw.display()
             );
             assert!((s.current().light.exposure + 2.0).abs() < 1e-6);
-            s.save_in_stamped(raw, Placement::Beside, &at(60)).unwrap();
+            s.save_unchecked_stamped(raw, Placement::Beside, &at(60))
+                .unwrap();
             Sidecar::load_as_file(raw).unwrap().unwrap()
         };
         let first_of = |what: &str| {
@@ -4183,7 +4188,7 @@ pub(crate) mod tests {
         ours.meta.rating = 1;
         ours.meta.set_keywords(vec!["Mine".into()]);
         ours.meta.set_title("My own title");
-        ours.save_in_stamped(&first, Placement::Beside, &at(0))
+        ours.save_unchecked_stamped(&first, Placement::Beside, &at(0))
             .unwrap();
         let ours = Sidecar::load_as_file(&first).unwrap().unwrap();
         let taken = taken_over(&first, Some(&ours));
@@ -4214,7 +4219,7 @@ pub(crate) mod tests {
         let mut unrated = taken_over(&first, None);
         unrated.meta.rating = 0;
         unrated
-            .save_in_stamped(&first, Placement::Beside, &at(120))
+            .save_unchecked_stamped(&first, Placement::Beside, &at(120))
             .unwrap();
         assert!(lightroom_only(
             &Sidecar::load_as_file(&first).unwrap().unwrap()
@@ -4228,7 +4233,7 @@ pub(crate) mod tests {
         let mut rated = taken_over(&first, None);
         rated.meta.rating = 5;
         rated
-            .save_in_stamped(&first, Placement::Beside, &at(120))
+            .save_unchecked_stamped(&first, Placement::Beside, &at(120))
             .unwrap();
         assert_eq!(imported(&s, &first).meta.rating, 5);
         greycard_core::testing::remove_dir_retry(&s.dir);
@@ -4240,7 +4245,7 @@ pub(crate) mod tests {
         edit.light.exposure = 0.3;
         assert!(stepped.record(edit));
         stepped
-            .save_in_stamped(&first, Placement::Beside, &at(120))
+            .save_unchecked_stamped(&first, Placement::Beside, &at(120))
             .unwrap();
         assert!(!lightroom_only(&stepped));
         let report = import(&s.catalog, &writing(&s)).unwrap();

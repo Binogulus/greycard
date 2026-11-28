@@ -185,7 +185,7 @@ pub struct Sidecar {
     )]
     pub lightroom: meta::Laid,
     /// How many times this sidecar, or the one it grew out of, has
-    /// been written: [`Self::save`] and [`Self::save_in`] increment
+    /// been written: [`Self::save_checked`] and [`Self::save_unchecked`] increment
     /// it before every write, by a saturating add so a field this
     /// large is never the one thing that fails a save. [`Self::find`]
     /// reads it from both copies when a frame has one in each place,
@@ -210,7 +210,7 @@ pub struct Sidecar {
     /// [`sync::REVISIONS`] of them: see [`sync::Revision`]. What tells
     /// two copies of one frame's sidecar apart when one has only
     /// undone, or only changed a rating, since neither makes a state
-    /// (§233). Each save makes one ([`Self::save_in`]); left out while
+    /// (§233). Each save makes one ([`Self::save_unchecked`]); left out while
     /// there are none, and read loosely, a line at a time.
     #[serde(
         default,
@@ -1243,7 +1243,9 @@ impl Sidecar {
         self.turn = (i32::from(self.turn) + quarters).rem_euclid(4) as u8;
         // A turn made, by hand or by an XMP, is the word on the turn: one
         // owed is not made over it at the next read.
-        self.turn_owed = None;
+        if self.turn_owed.take().is_some() {
+            self.owed_taken_off();
+        }
         self.show();
         Some(positions)
     }
@@ -1276,6 +1278,7 @@ impl Sidecar {
         let by = i32::from(owed % 4) - i32::from(self.turn % 4);
         if by == 0 {
             self.turn_owed = None;
+            self.owed_taken_off();
             self.as_read_knowing_the_shape();
             return Some(0);
         }
@@ -1283,6 +1286,17 @@ impl Sidecar {
         self.turn_owed = None;
         self.as_read_knowing_the_shape();
         Some(by)
+    }
+
+    /// An owed turn taken off: the next save stamps the turn as set,
+    /// even when it stands where it was read (made and turned back, or
+    /// owed where it stood), so a join tells this copy, which said the
+    /// turn, from one that took the packet and could not read its turn
+    /// (`sync::join`). Nothing written says it but the stamp: the
+    /// baseline's turn is put a whole turn round, which no file holds.
+    fn owed_taken_off(&mut self) {
+        let base = self.baseline.get_or_insert_with(meta::Facts::default);
+        base.turn = base.turn % 4 + 4;
     }
 
     /// Whether any state of any version has something a turn needs the
@@ -1336,14 +1350,23 @@ impl Sidecar {
         Ok(folder)
     }
 
-    /// Write the sidecar beside `raw`, whole, through a temporary file.
+    /// [`Self::save_unchecked`] beside `raw`: a test's, which writes a
+    /// frame's sidecar before anything reads it. A save of an edit
+    /// another writer may have saved over since is
+    /// [`Self::save_checked`].
+    #[cfg(any(test, feature = "testing"))]
     pub fn save(&mut self, raw: &Path) -> Result<()> {
-        self.save_in(raw, Placement::Beside)
+        self.save_unchecked(raw, Placement::Beside)
     }
 
     /// Write the sidecar where `placement` says, whole, through a
-    /// temporary file; the hidden folder made, and hidden, when it
-    /// is not there yet. A copy in the other place goes: what was
+    /// temporary file, without asking whether the file is still the one
+    /// this sidecar read or last wrote: whatever another writer saved
+    /// there since is gone. For a writer that knows none can have, or
+    /// whose own check stands in for it (§233's join of two copies, read
+    /// both just before), and says why where it calls this; every other
+    /// save is [`Self::save_checked`]. The hidden folder made, and
+    /// hidden, when it is not there yet. A copy in the other place goes: what was
     /// loaded was the newer of the two and what is written came from
     /// it, so the other is superseded either way, and a frame keeps
     /// one sidecar after a save. That is how a folder migrates when
@@ -1353,19 +1376,19 @@ impl Sidecar {
     /// [`Self::saved`] is incremented before the write, so the copy
     /// that lands is always the one [`Self::find`] will prefer over
     /// whatever it replaces. The save is stamped with this machine
-    /// and the time: see [`Self::save_in_stamped`].
-    pub fn save_in(&mut self, raw: &Path, placement: Placement) -> Result<()> {
-        self.save_in_stamped(raw, placement, &sync::Stamp::now())
+    /// and the time: see [`Self::save_unchecked_stamped`].
+    pub fn save_unchecked(&mut self, raw: &Path, placement: Placement) -> Result<()> {
+        self.save_unchecked_stamped(raw, placement, &sync::Stamp::now())
     }
 
-    /// [`Self::save_in`] as made at `stamp`'s time on `stamp`'s host:
+    /// [`Self::save_unchecked`] as made at `stamp`'s time on `stamp`'s host:
     /// every state has its id, the save is a revision
     /// ([`Self::revisions`]) of that time and host, and every field of
     /// the meta and the turn that differs from the file as read is
     /// stamped with the time and that revision ([`Self::meta_at`]), so
     /// the copy written can be told from the one it replaces and from
     /// a copy elsewhere (§233).
-    pub fn save_in_stamped(
+    pub fn save_unchecked_stamped(
         &mut self,
         raw: &Path,
         placement: Placement,
@@ -1396,7 +1419,7 @@ impl Sidecar {
 
     /// The copy in the place `placement` does not name removed, after a
     /// save to the one it does: superseded either way (see
-    /// [`Self::save_in`]). A failure is said and not returned.
+    /// [`Self::save_unchecked`]). A failure is said and not returned.
     ///
     /// A copy this build may not write over is kept whatever the save
     /// decided ([`must_keep`]): a newer build's, or one that will not
@@ -1441,7 +1464,7 @@ impl Sidecar {
     /// Write the sidecar as it is to `path`, through a temporary file
     /// beside it, with no new revision and nothing stamped: the same
     /// file again in another place, a copy of one frame on an archive
-    /// (§233). [`Self::save_in`] is the save; this is only the write.
+    /// (§233). [`Self::save_unchecked`] is the save; this is only the write.
     pub fn write_to(&self, path: &Path) -> Result<()> {
         self.write_text_to(path).map(drop)
     }
@@ -2196,7 +2219,7 @@ mod tests {
 
         // Saved under the folder: the folder is made, nothing lands
         // beside the raw, and a load finds it without being told.
-        sidecar.save_in(&raw, Placement::Folder).unwrap();
+        sidecar.save_unchecked(&raw, Placement::Folder).unwrap();
         let under = dir.join(SIDECAR_FOLDER).join("IMG_0001.CR3.gcd");
         assert!(under.exists(), "{}", under.display());
         assert!(!Sidecar::path_for(&raw).exists());
@@ -2220,7 +2243,7 @@ mod tests {
         assert_eq!(Sidecar::load_as_file(&raw).unwrap().unwrap(), later);
 
         // And back under the folder: the beside copy goes the same way.
-        later.save_in(&raw, Placement::Folder).unwrap();
+        later.save_unchecked(&raw, Placement::Folder).unwrap();
         assert!(under.exists());
         assert!(
             !Sidecar::path_for(&raw).exists(),

@@ -201,8 +201,10 @@ pub fn preset_at_start(
     if !line.record_as(preset.applied(&over), Some(label)) {
         return false;
     }
-    match placement.map(|p| sidecar.save_in(file, p)) {
-        Some(Ok(())) => true,
+    // Checked (§233): the sidecar was read for this, by a run or the
+    // window at its start, and another writer may have saved since.
+    match placement.map(|p| sidecar.save_checked(file, p, &greycard_edit::sync::Stamp::now())) {
+        Some(Ok(_)) => true,
         Some(Err(e)) => {
             tracing::warn!("{}: sidecar not saved: {e}", file.display());
             false

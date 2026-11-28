@@ -623,7 +623,9 @@ impl Field {
             Field::Keywords => serde_json::to_string(&facts.meta.keywords),
             Field::Title => serde_json::to_string(&facts.meta.title),
             Field::Caption => serde_json::to_string(&facts.meta.caption),
-            Field::Turn => serde_json::to_string(&facts.turn),
+            // By where it stands: a baseline a whole turn round
+            // (`Sidecar::owed_taken_off`) was the turn it stands at.
+            Field::Turn => serde_json::to_string(&(facts.turn % 4)),
             Field::TimeShift => serde_json::to_string(&facts.meta.time_shift),
         }
         .expect("a value serializes");

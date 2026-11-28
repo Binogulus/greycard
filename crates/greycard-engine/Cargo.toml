@@ -52,6 +52,8 @@ tracing.workspace = true
 dunce = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The unchecked save beside a frame, a test's alone (`Sidecar::save`).
+greycard-edit = { path = "../greycard-edit", features = ["testing"] }
 dunce.workspace = true
 # The made-up brackets the merge's tests write.
 greycard-core = { path = "../greycard-core", features = ["testing"] }

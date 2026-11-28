@@ -893,7 +893,7 @@ mod tests {
     fn rate(frame: &Path, placement: Placement) {
         let mut s = Sidecar::default();
         s.meta.rating = 1;
-        s.save_in(frame, placement).unwrap();
+        s.save_unchecked(frame, placement).unwrap();
     }
 
     /// A copy of `from` at `to`, its time kept as a backup keeps it.

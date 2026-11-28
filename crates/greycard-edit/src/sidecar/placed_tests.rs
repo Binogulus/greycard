@@ -223,7 +223,7 @@ fn a_turn_changes_no_written_state() {
     s.record(e);
     s.take_snapshot("kept", 1);
     s.new_version(None, None);
-    s.save_in_stamped(&raw, Placement::Beside, &stamp(100, "desk"))
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100, "desk"))
         .unwrap();
     // The states as the file has them: every key but the file's own
     // facts a save moves.
@@ -251,7 +251,7 @@ fn a_turn_changes_no_written_state() {
             assert_eq!(crate::turn_into(&mut one, &[0], 1, |_| None), [0]);
             [read] = one;
         }
-        read.save_in_stamped(&raw, Placement::Beside, &stamp(100 + k, "desk"))
+        read.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100 + k, "desk"))
             .unwrap();
         let (now, turn, shape) = lines(&Sidecar::path_for(&raw));
         assert_eq!(now, first, "turn {k}: the states are as written");
@@ -374,7 +374,7 @@ fn a_version_nine_sidecar_turned_in_place_shows_as_it_showed() {
         // back the same.
         let mut saved = read.clone();
         saved
-            .save_in_stamped(&raw, Placement::Beside, &stamp(200, "desk"))
+            .save_unchecked_stamped(&raw, Placement::Beside, &stamp(200, "desk"))
             .unwrap();
         let file: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -464,7 +464,7 @@ fn a_join_shows_every_state_under_the_joined_turn() {
     let path = Sidecar::path_for(&raw);
     let mut s = Sidecar::default();
     s.record(everything());
-    s.save_in_stamped(&raw, Placement::Beside, &stamp(100, "desk"))
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100, "desk"))
         .unwrap();
     let mut turned_copy = Sidecar::read_as_file(&path).unwrap();
     turned_copy.frame_known(1.5);
@@ -517,7 +517,7 @@ fn a_turned_file_shows_right_to_a_reader_that_never_measured() {
     let path = Sidecar::path_for(&raw);
     let mut s = Sidecar::default();
     s.record(everything());
-    s.save_in_stamped(&raw, Placement::Beside, &stamp(100, "desk"))
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100, "desk"))
         .unwrap();
     // Window A measures and turns; window B read the file before and
     // only changes a rating.
@@ -609,7 +609,7 @@ fn a_state_no_file_can_measure_waits_and_nothing_is_made_from_it() {
 
     // Saved meanwhile: as written, the new version's state with them.
     let before = std::fs::read_to_string(&path).unwrap();
-    read.save_in_stamped(&raw, Placement::Beside, &stamp(200, "desk"))
+    read.save_unchecked_stamped(&raw, Placement::Beside, &stamp(200, "desk"))
         .unwrap();
     let after: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -814,8 +814,12 @@ fn written_states_never_change_and_each_shows_turned_from_where_it_was_placed() 
                     s.new_version(v.as_deref(), None);
                 }
                 _ => {
-                    s.save_in_stamped(&raw, Placement::Beside, &stamp(step as u64 + 1, "desk"))
-                        .unwrap();
+                    s.save_unchecked_stamped(
+                        &raw,
+                        Placement::Beside,
+                        &stamp(step as u64 + 1, "desk"),
+                    )
+                    .unwrap();
                     s = Sidecar::load_as_file(&raw).unwrap().unwrap();
                     // As the window's read: the file says the shape.
                     s.frame_known(aspect_at(aspect0, s.turn));
@@ -938,7 +942,7 @@ fn a_waiting_state_changed_in_place_still_waits_and_is_written_as_it_was() {
     e.light.exposure = 1.0;
     assert!(!read.record(e), "still read-only");
     assert_eq!(read.current_written(), s.current_written(), "as written");
-    read.save_in_stamped(&raw, Placement::Beside, &stamp(300, "desk"))
+    read.save_unchecked_stamped(&raw, Placement::Beside, &stamp(300, "desk"))
         .unwrap();
     let after: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -1135,7 +1139,7 @@ fn a_waiting_undone_state_is_gone_to_but_never_recorded_again() {
     assert!(again.undo());
     assert!(again.redo());
     again
-        .save_in_stamped(&raw, Placement::Beside, &stamp(400, "desk"))
+        .save_unchecked_stamped(&raw, Placement::Beside, &stamp(400, "desk"))
         .unwrap();
     let back = as_written();
     assert_eq!(back.current_written(), before.current_written());

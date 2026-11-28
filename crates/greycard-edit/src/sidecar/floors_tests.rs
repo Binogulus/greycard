@@ -142,7 +142,7 @@ fn nothing_writes_a_newer_build_s_file() {
     s.meta.rating = 5;
     s.turn_by(1, Some(1.5));
     assert!(matches!(
-        s.save_in(&raw, Placement::Beside),
+        s.save_unchecked(&raw, Placement::Beside),
         Err(Error::ReadOnly(11))
     ));
     let stamp = Stamp {
@@ -174,7 +174,7 @@ fn a_newer_file_on_disk_or_in_a_join_is_not_written_over() {
     std::fs::write(&raw, b"raw").unwrap();
     let mut ours = Sidecar::default();
     ours.record(exposed(1.0));
-    ours.save_in(&raw, Placement::Beside).unwrap();
+    ours.save_unchecked(&raw, Placement::Beside).unwrap();
     let mut ours = Sidecar::load(&raw, &Edit::default()).unwrap().unwrap();
     // A newer build saves the frame meanwhile.
     let path = Sidecar::path_for(&raw);
@@ -193,7 +193,12 @@ fn a_newer_file_on_disk_or_in_a_join_is_not_written_over() {
     let theirs = read(&text).unwrap();
     for joined in [join(&ours, &theirs), join(&theirs, &ours)] {
         assert!(joined.read_only());
-        assert!(joined.clone().save_in(&raw, Placement::Beside).is_err());
+        assert!(
+            joined
+                .clone()
+                .save_unchecked(&raw, Placement::Beside)
+                .is_err()
+        );
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     greycard_core::testing::remove_dir_retry(&dir);
@@ -215,7 +220,7 @@ fn a_newer_build_s_copy_in_the_other_place_is_never_removed() {
         std::fs::write(&raw, b"raw").unwrap();
         let mut ours = Sidecar::default();
         ours.record(exposed(1.0));
-        ours.save_in(&raw, ours_at).unwrap();
+        ours.save_unchecked(&raw, ours_at).unwrap();
         let newer = Sidecar::path_in(&raw, newer_at);
         std::fs::create_dir_all(newer.parent().unwrap()).unwrap();
         let text = schema_11(11);
@@ -298,7 +303,7 @@ fn a_save_over_a_newer_file_keeps_ours_beside_it_and_goes_read_only() {
     std::fs::write(&raw, b"raw").unwrap();
     let mut ours = Sidecar::default();
     ours.record(exposed(1.0));
-    ours.save_in(&raw, Placement::Beside).unwrap();
+    ours.save_unchecked(&raw, Placement::Beside).unwrap();
     let mut ours = Sidecar::load(&raw, &Edit::default()).unwrap().unwrap();
     let path = Sidecar::path_for(&raw);
     let text = schema_11(11);

@@ -1040,7 +1040,7 @@ fn a_difference_that_cannot_be_read_loses_that_state_alone() {
     std::fs::write(&raw, b"").unwrap();
     let mut written = s.clone();
     assert!(matches!(
-        written.save_in(&raw, crate::Placement::Beside),
+        written.save_unchecked(&raw, crate::Placement::Beside),
         Err(crate::Error::Unread(8))
     ));
     assert!(!Sidecar::path_for(&raw).exists(), "nothing written");

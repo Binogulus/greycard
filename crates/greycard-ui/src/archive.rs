@@ -497,8 +497,10 @@ pub fn join_sidecars(join: &SidecarJoin) -> Result<(), String> {
     } else {
         greycard_edit::Placement::Beside
     };
+    // Unchecked: the join of the two files read just above, written to
+    // both as the archive write is (§244).
     joined
-        .save_in(&join.mine, placement)
+        .save_unchecked(&join.mine, placement)
         .map_err(|e| tr!("writing it: {e}", e = e))?;
     joined
         .write_to(&join.theirs_sidecar)

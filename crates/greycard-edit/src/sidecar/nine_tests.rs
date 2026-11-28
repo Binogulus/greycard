@@ -135,7 +135,7 @@ fn both_places_write_a_file_refused_at_nine() {
         std::fs::write(&raw, b"raw").unwrap();
         let mut s = rated();
         s.turn_owed = Some(3);
-        s.save_in(&raw, placement).unwrap();
+        s.save_unchecked(&raw, placement).unwrap();
         let path = Sidecar::path_in(&raw, placement);
         assert!(
             refused_at_nine(&std::fs::read_to_string(&path).unwrap()),

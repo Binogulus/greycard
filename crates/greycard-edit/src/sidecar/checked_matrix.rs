@@ -504,7 +504,7 @@ fn other_ops() -> Vec<(&'static str, OtherOp, bool)> {
             |raw, _| {
                 let mut o = Sidecar::load_as_file(raw).unwrap().unwrap();
                 o.meta.rating = 2;
-                o.save_in_stamped(raw, Placement::Folder, &stamp(150))
+                o.save_unchecked_stamped(raw, Placement::Folder, &stamp(150))
                     .unwrap();
                 Some(o)
             },
@@ -546,7 +546,7 @@ fn start(name: &str) -> (PathBuf, PathBuf, Sidecar, Vec<u8>) {
     s.record(base(0.75, C0));
     s.take_snapshot("snap", 1);
     s.new_version(None, Some("VC"));
-    s.save_in_stamped(&raw, Placement::Beside, &stamp(100))
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
         .unwrap();
     let bytes = std::fs::read(Sidecar::path_for(&raw)).unwrap();
     let read = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
@@ -753,7 +753,7 @@ fn turn_cells_without_geometry() {
         let raw = dir.join("IMG_0001.CR3");
         let mut s = Sidecar::default();
         s.record(crate::testing::exposed(0.25));
-        s.save_in_stamped(&raw, Placement::Beside, &stamp(100))
+        s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
             .unwrap();
         let mut s = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
         if there != "nothing" {

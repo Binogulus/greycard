@@ -455,7 +455,7 @@ pub fn take_and_save(raw: &Path, sidecar: &mut Sidecar, setting: Placement) -> O
     }
     let _held = Holding::of(raw);
     // Started at the reader's start, as the copy in hand was (§724).
-    let ours = match Sidecar::load(raw, &sidecar.start) {
+    let (ours, read) = match Sidecar::load(raw, &sidecar.start) {
         // A newer build's is read and never written over (§724).
         Ok(Some(there)) if !no_edit_of_ours(&there) || there.read_only() => {
             // The frame's shape is the frame's, whichever copy said it.
@@ -464,17 +464,24 @@ pub fn take_and_save(raw: &Path, sidecar: &mut Sidecar, setting: Placement) -> O
             sidecar.take_shape(shape);
             return None;
         }
-        Ok(Some(there)) => there.meta,
-        Ok(None) => Meta::default(),
+        Ok(Some(there)) => (there.meta, there.on_disk),
+        Ok(None) => (Meta::default(), None),
         // A `.gcd` that will not read is never written over.
         Err(_) => return None,
     };
     let mut taking = sidecar.clone();
     let mut taken = take_over(raw, &mut taking, &ours)?;
     *sidecar = taking;
+    // Checked against the file read just above, whose meta the take
+    // laid (§233): `Holding` keeps takes in this process one at a time a
+    // frame, and a second window's save since is joined or kept. With no
+    // file, what the copy knows stays (a fresh start's), so a file made
+    // in the gap is taken rather than kept aside.
+    sidecar.on_disk = read.or(sidecar.on_disk.clone());
     let name = on_disk::file_name(raw);
-    match sidecar.save_in(raw, placement_for(raw, setting)) {
-        Ok(()) => {
+    let stamp = greycard_edit::sync::Stamp::now();
+    match sidecar.save_checked(raw, placement_for(raw, setting), &stamp) {
+        Ok(_) => {
             taken.saved = true;
             log::info!(
                 "{name}: the Lightroom develop in {} taken{}{}",

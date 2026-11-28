@@ -4370,10 +4370,10 @@ fn shoot_with_rejects(what: &str) -> (PathBuf, PathBuf, Vec<PathBuf>) {
     }
     let mut s = Sidecar::default();
     s.meta.flag = meta::Flag::Reject;
-    s.save_in(&files[1], greycard_edit::Placement::Beside)
+    s.save_unchecked(&files[1], greycard_edit::Placement::Beside)
         .unwrap();
     greycard_edit_io::xmp::save(&files[1], &s.meta, None).unwrap();
-    s.save_in(&files[2], greycard_edit::Placement::Folder)
+    s.save_unchecked(&files[2], greycard_edit::Placement::Folder)
         .unwrap();
     (dir, shoot, files)
 }

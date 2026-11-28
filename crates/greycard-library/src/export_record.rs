@@ -75,7 +75,24 @@ pub fn record_export_on_disk(
         no_version(source, version);
         return false;
     };
-    if !line.record_export(edit, exported) {
+    if !line.recorded() {
+        // A line nobody developed records no root for an export made
+        // with no window: the frame's last export alone, which is meta,
+        // so a window developing the frame meanwhile joins it rather
+        // than keep this file aside. The window's own export records
+        // the root, on the copy it holds.
+        if *line.current() != *edit {
+            not_kept(source);
+            return false;
+        }
+        if line
+            .last_export
+            .as_ref()
+            .is_none_or(|l| l.at <= exported.at)
+        {
+            line.last_export = Some(exported);
+        }
+    } else if !line.record_export(edit, exported) {
         not_kept(source);
         return false;
     }
@@ -93,8 +110,11 @@ pub fn record_export_on_disk(
             Err(e) => log::warn!("{}: xmp not written: {e}", file_name(source)),
         }
     }
-    match sidecar.save_in(source, placement) {
-        Ok(()) => true,
+    // Checked (§233): a window or a second run may have saved the frame
+    // since the read above, and the record joins with it rather than go
+    // over it.
+    match sidecar.save_checked(source, placement, &greycard_edit::sync::Stamp::now()) {
+        Ok(_) => true,
         Err(e) => {
             log::warn!("{}: sidecar not saved: {e}", file_name(source));
             false
@@ -278,6 +298,94 @@ mod tests {
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         assert!(greycard_edit_io::xmp::paths_of(&raw).is_empty(), "no XMP");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The command line's export of a frame a window has open, the
+    /// window's slider moved since: the window's next save joins the
+    /// export's record, and keeps no copy aside.
+    #[test]
+    fn an_export_on_disk_joins_the_window_s_next_save() {
+        let dir =
+            std::env::temp_dir().join(format!("greycard-record-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0000.CR3");
+        std::fs::write(&raw, b"not a raw").unwrap();
+        let mut first = Edit::default();
+        first.light.exposure = 0.25;
+        let mut s = Sidecar::default();
+        s.record(first);
+        s.save(&raw).unwrap();
+        let mut window = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        let shown = window.current().clone();
+        let exported = Exported {
+            file: "/out/IMG_0000.jpg".into(),
+            preset: None,
+            at: 1_700_000_000,
+        };
+        assert!(record_export_on_disk(
+            &raw,
+            &shown,
+            None,
+            exported.clone(),
+            Placement::Beside,
+            false,
+            |_, _| None,
+        ));
+        let mut moved = shown.clone();
+        moved.light.exposure = 0.5;
+        window.record(moved);
+        let stamp = greycard_edit::sync::Stamp::now();
+        let checked = window.save_checked(&raw, Placement::Beside, &stamp);
+        assert_eq!(checked.unwrap(), greycard_edit::Checked::Joined);
+        let back = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert_eq!(back.current().light.exposure, 0.5);
+        assert_eq!(back.history.last().unwrap().exports, [exported]);
+        assert!(greycard_edit::asides_of(&Sidecar::path_for(&raw)).is_empty());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The command line's export of a frame nobody developed, a window
+    /// holding it at its start: the record is the frame's last export
+    /// alone, no state, so when the window develops the frame and saves,
+    /// the record joins it and no copy is kept aside.
+    #[test]
+    fn an_export_of_an_untouched_frame_joins_the_window_s_first_edit() {
+        let dir =
+            std::env::temp_dir().join(format!("greycard-record-untouched-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0000.CR3");
+        std::fs::write(&raw, b"not a raw").unwrap();
+        let fresh = greycard_edit_io::on_disk::Fresh::default();
+        let mut window = greycard_edit_io::on_disk::fresh_sidecar(&raw, fresh);
+        let shown = window.current().clone();
+        let exported = Exported {
+            file: "/out/IMG_0000.jpg".into(),
+            preset: None,
+            at: 1_700_000_000,
+        };
+        assert!(record_export_on_disk(
+            &raw,
+            &shown,
+            None,
+            exported.clone(),
+            Placement::Beside,
+            false,
+            |_, _| None,
+        ));
+        let on_disk = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert!(!on_disk.line.recorded(), "no root recorded");
+        assert_eq!(on_disk.line.last_export.as_ref(), Some(&exported));
+        let mut moved = shown.clone();
+        moved.light.exposure = 0.5;
+        window.record(moved);
+        let stamp = greycard_edit::sync::Stamp::now();
+        let checked = window.save_checked(&raw, Placement::Beside, &stamp);
+        assert_eq!(checked.unwrap(), greycard_edit::Checked::Joined);
+        let back = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert_eq!(back.current().light.exposure, 0.5);
+        assert_eq!(back.line.last_export.as_ref(), Some(&exported));
+        assert!(greycard_edit::asides_of(&Sidecar::path_for(&raw)).is_empty());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

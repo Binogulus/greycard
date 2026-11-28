@@ -48,6 +48,8 @@ rawler = { workspace = true, optional = true }
 fixtures = ["dep:rawler"]
 
 [dev-dependencies]
+# The unchecked save beside a frame, a test's alone (`Sidecar::save`).
+greycard-edit = { path = "../greycard-edit", features = ["testing"] }
 # The scratch folder's removal the tests share.
 greycard-core = { path = "../greycard-core", features = ["testing"] }
 # The tests write small TIFFs with real EXIF through the engine's

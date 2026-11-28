@@ -441,7 +441,7 @@ fn a_reject_takes_its_sidecar_under_the_folder_along() {
     let mut sidecar = greycard_edit::Sidecar::default();
     sidecar.meta.flag = greycard_edit::meta::Flag::Reject;
     sidecar
-        .save_in(&a, greycard_edit::Placement::Folder)
+        .save_unchecked(&a, greycard_edit::Placement::Folder)
         .unwrap();
     sidecar.save(&b).unwrap();
 
@@ -673,7 +673,7 @@ fn rejected_frame(path: &Path, placement: greycard_edit::Placement) {
     std::fs::write(path, b"raw").unwrap();
     let mut sidecar = greycard_edit::Sidecar::default();
     sidecar.meta.flag = greycard_edit::meta::Flag::Reject;
-    sidecar.save_in(path, placement).unwrap();
+    sidecar.save_unchecked(path, placement).unwrap();
 }
 
 /// The plain move back: the raw into the folder above, its sidecar
@@ -856,7 +856,7 @@ fn an_orphan_under_the_other_placement_goes_or_keeps_the_frame_whole() {
     let mut old = greycard_edit::Sidecar::default();
     for n in 0..5 {
         old.meta.rating = n;
-        old.save_in(&dir.join("A.CR3"), greycard_edit::Placement::Folder)
+        old.save_unchecked(&dir.join("A.CR3"), greycard_edit::Placement::Folder)
             .unwrap();
     }
     std::fs::remove_file(dir.join("A.CR3")).unwrap_or(());

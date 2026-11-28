@@ -28,9 +28,15 @@ fn shoot(dir: &Path) -> Vec<PathBuf> {
     }
     let mut sidecar = Sidecar::default();
     sidecar.meta.rating = 3;
-    sidecar.save_in(&files[0], Placement::Beside).unwrap();
-    sidecar.save_in(&files[1], Placement::Beside).unwrap();
-    sidecar.save_in(&files[2], Placement::Folder).unwrap();
+    sidecar
+        .save_unchecked(&files[0], Placement::Beside)
+        .unwrap();
+    sidecar
+        .save_unchecked(&files[1], Placement::Beside)
+        .unwrap();
+    sidecar
+        .save_unchecked(&files[2], Placement::Folder)
+        .unwrap();
     files
 }
 
@@ -85,7 +91,9 @@ fn the_lens_switch_decides_a_new_edits_lens_section() {
         ..Sidecar::default()
     };
     recorded.meta.rating = 3;
-    recorded.save_in(&files[0], Placement::Beside).unwrap();
+    recorded
+        .save_unchecked(&files[0], Placement::Beside)
+        .unwrap();
     let app = crate::testing::window(files.len());
     let (state, _worker) = crate::testing::state_for(&app, files.clone());
     state.borrow_mut().window.write_sidecars = true;
@@ -174,8 +182,8 @@ fn a_stale_copy_removed_is_not_counted_as_moved() {
     let mut sidecar = Sidecar::default();
     // A under the folder only; B beside, with an older copy
     // under the folder too.
-    sidecar.save_in(&a, Placement::Folder).unwrap();
-    sidecar.save_in(&b, Placement::Beside).unwrap();
+    sidecar.save_unchecked(&a, Placement::Folder).unwrap();
+    sidecar.save_unchecked(&b, Placement::Beside).unwrap();
     let stale = Sidecar::path_in(&b, Placement::Folder);
     std::fs::write(&stale, "{}").unwrap();
     let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);

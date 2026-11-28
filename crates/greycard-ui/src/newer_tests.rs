@@ -43,7 +43,7 @@ fn newer(
         let mut e = Edit::default();
         e.light.exposure = 0.25;
         s.record(e);
-        s.save_in(f, Placement::Beside).unwrap();
+        s.save_unchecked(f, Placement::Beside).unwrap();
     }
     std::fs::write(greycard_edit::Sidecar::path_for(&files[0]), NEWER).unwrap();
     let app = window(count);

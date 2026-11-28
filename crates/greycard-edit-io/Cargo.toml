@@ -26,5 +26,7 @@ blake3.workspace = true
 rawcolor.workspace = true
 
 [dev-dependencies]
+# The unchecked save beside a frame, a test's alone (`Sidecar::save`).
+greycard-edit = { path = "../greycard-edit", features = ["testing"] }
 # The scratch folder's removal the tests share.
 greycard-core = { path = "../greycard-core", features = ["testing"] }

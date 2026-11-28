@@ -793,7 +793,10 @@ fn one(frame: JobFrame, old: &str, new: &str, placement: Placement, stop: &Atomi
     if stop.load(Ordering::Relaxed) {
         return Outcome::Failed("stopped before it was written".into());
     }
-    match sidecar.save_in(&path, place) {
+    // Unchecked: read just above, and the window takes what was written
+    // only while its copy is the one sent (`sent`); a checked save here
+    // would keep the window's own save aside in its place.
+    match sidecar.save_unchecked(&path, place) {
         Ok(()) => Outcome::Written(sidecar),
         Err(e) => Outcome::Failed(e.to_string()),
     }

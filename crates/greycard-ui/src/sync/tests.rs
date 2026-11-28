@@ -146,7 +146,7 @@ fn laptop_saves(copy: &Path, stops: f32) -> Sidecar {
     let mut theirs = Sidecar::load_as_file(copy).unwrap().unwrap_or_default();
     theirs.record(exposed(stops));
     theirs
-        .save_in_stamped(
+        .save_unchecked_stamped(
             copy,
             Placement::Beside,
             &greycard_edit::sync::Stamp {
@@ -508,7 +508,7 @@ fn a_copy_without_the_version_takes_its_cell_and_writes_nothing_back() {
     theirs.delete_version(&id).unwrap();
     theirs.record(exposed(-1.0));
     theirs
-        .save_in_stamped(
+        .save_unchecked_stamped(
             &copy,
             Placement::Beside,
             &greycard_edit::sync::Stamp {
@@ -568,7 +568,7 @@ fn a_copy_ahead_keeps_a_local_file_another_writer_saved() {
     cli.meta.rating = 4;
     let mut at = greycard_edit::sync::Stamp::now();
     at.at -= 60;
-    cli.save_in_stamped(&files[0], Placement::Beside, &at)
+    cli.save_unchecked_stamped(&files[0], Placement::Beside, &at)
         .unwrap();
     let before = greycard_edit::synced_writes();
     settle(&state, &app, &worker, &files[0], &nas, &copy, theirs);
