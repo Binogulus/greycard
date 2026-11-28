@@ -1061,6 +1061,8 @@ impl State {
                 learned: HashMap::new(),
                 asked: HashMap::new(),
                 masks_failed: HashMap::new(),
+                mask_tries: HashMap::new(),
+                retries: HashMap::new(),
                 learned_of: None,
                 learned_version: None,
                 reasks: Default::default(),

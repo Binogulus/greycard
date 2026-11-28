@@ -509,6 +509,8 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     crate::panel::merge::left(app);
     // A look previewed from the list was the last frame's.
     crate::panel::look_preview::end(st, app);
+    // So was a history row's.
+    crate::panel::history::peek_ends(st);
     // So are the lens and its rows: none until this frame's open says,
     // and none for a frame that does not develop, so the switches
     // never show another frame's profile.

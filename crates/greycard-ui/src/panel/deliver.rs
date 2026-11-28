@@ -1040,6 +1040,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .and_then(|(f, _)| crate::panel::viewport::focus_of_frame(f));
             st.develop.planes_wants = planes.as_ref().map(|p| p.wants).unwrap_or_default();
             st.develop.planes_asked = Default::default();
+            // A learned mask that failed may be made now: once the
+            // develop is at rest, never between a first round and its
+            // settle, whose working set a model's run would take.
+            if !original && !settles {
+                crate::panel::mask::failed_ask_again(&mut st);
+            }
             st.develop.pending = Some(Landed {
                 image,
                 kind,
@@ -1203,6 +1209,16 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let quiet = st.develop.quiet.remove(&key);
             let asked = st.develop.asked.remove(&key).is_some() && !quiet;
             st.develop.masks_failed.remove(&key);
+            st.develop.mask_tries.remove(&key);
+            // A try again of one that failed: the mask and the picture
+            // change, and the log says so, nothing more.
+            let retry = st.develop.retries.remove(&key).is_some_and(|s| s == shape);
+            if retry {
+                tracing::info!(
+                    "mask: the {} mask at {key:?} made on a try again",
+                    shape.name()
+                );
+            }
             // A Part asking which person it is of here: the picking,
             // with the people outlined; settled, it asks no more. An
             // ask made on a picture no longer open is that picture's.
@@ -1253,7 +1269,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.learned.insert(key, (shape, raster));
             // A sky the gate did not find is said every time, cached or
             // not: the empty mask is the answer, not a failure.
-            if let Some(note) = note {
+            if retry {
+                if let Some(note) = note {
+                    tracing::info!("mask: {note}");
+                }
+            } else if let Some(note) = note {
                 app.set_status(note.into());
             } else if let Some(p) = provider {
                 app.set_status(
@@ -1323,9 +1343,15 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::MaskFailed { key, message } => {
             let mut st = state.borrow_mut();
             st.develop.quiet.remove(&key);
+            st.develop.retries.remove(&key);
             tracing::error!("mask: {message}");
             if let Some(shape) = st.develop.asked.get(&key).cloned() {
-                app.set_status(tr!("mask: {message}", message = message).into());
+                // Said once: a try again that fails too is the log's.
+                let (tries, why) = st.develop.mask_tries.entry(key).or_default();
+                if *tries == 0 {
+                    app.set_status(tr!("mask: {message}", message = message).into());
+                }
+                *why = message;
                 let file = st.develop.learned_of.clone();
                 st.develop.masks_failed.insert(key, (shape, file));
                 // A capture waiting on this shape is waiting no more.
@@ -1355,6 +1381,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.sheets.fetching = false;
             st.develop.asked.clear();
             st.develop.masks_failed.clear();
+            crate::panel::mask::tries_afresh(&mut st);
             st.sheets.fetch_failed.retain(|id| *id != model.id);
             let short = model.name.split(',').next().unwrap_or(model.name);
             app.set_status(tr!("{name} is ready", name = short).into());
@@ -1736,6 +1763,7 @@ fn develop_again(st: &mut State, app: &App) {
 fn runtime_arrived(st: &mut State, app: &App) {
     st.develop.asked.clear();
     st.develop.masks_failed.clear();
+    crate::panel::mask::tries_afresh(st);
     let store = st.develop.store.clone();
     let have = |m: &greycard_ai::Model| store.as_ref().is_some_and(|s| s.have(m));
     match st.sheets.runtime_next.take() {

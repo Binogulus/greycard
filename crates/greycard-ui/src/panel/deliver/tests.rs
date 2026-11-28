@@ -3095,6 +3095,112 @@ fn a_first_round_is_not_the_picture_at_rest_until_its_settle_lands() {
     assert_eq!(app.get_status().as_str(), said, "and the words with it");
     assert!(state.borrow().develop.status_after_develop.is_none());
 }
+
+/// A learned mask whose run failed (nothing developed yet, the card
+/// short, a model's error) is asked for again once a develop of its
+/// frame lands at rest (a first round's landing, its settle to come,
+/// asks nothing), not left drawn as nothing while its sliders hold
+/// their values; a few times an open, so one that can never be made is
+/// not run at every develop. Only the first failure is said: a try
+/// again says nothing on the status line, running on the CPU or
+/// failing, and one that is made shows in the picture without turning
+/// the overlay on. The tries start afresh when the frame opens again
+/// or a model is fetched.
+#[test]
+fn a_failed_learned_mask_is_asked_again_after_a_develop_lands() {
+    use crate::panel::mask::MASK_TRIES;
+    use greycard_edit::brush::Raster;
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    let key = (state.borrow().develop.edit.adjustments[0].id, 0);
+    let asked = |state: &Rc<Shared>| state.borrow().develop.asked.contains_key(&key);
+    // As `ask_for` sends it.
+    let ask = |state: &Rc<Shared>| {
+        let mut st = state.borrow_mut();
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject {});
+        st.develop.asked.insert(key, Shape::Subject {});
+    };
+    let failed = || Outcome::MaskFailed {
+        key,
+        message: "nothing developed yet".into(),
+    };
+    let first_round = || {
+        let mut first = developed(generation, (60, 40));
+        if let Outcome::Developed { settles, .. } = &mut first {
+            *settles = true;
+        }
+        first
+    };
+    let file = || state.borrow().develop.learned_of.clone();
+    ask(&state);
+    deliver(&app, failed());
+    assert_eq!(app.get_status().as_str(), "mask: nothing developed yet");
+    assert!(asked(&state), "not asked again before a develop lands");
+    for tries in 1..=MASK_TRIES {
+        deliver(&app, first_round());
+        assert!(asked(&state), "not between a first round and its settle");
+        deliver(&app, developed(generation, (60, 40)));
+        assert!(!asked(&state), "asked again after a develop, try {tries}");
+        ask(&state);
+        app.set_status("developed".into());
+        deliver(
+            &app,
+            Outcome::MaskOnCpu {
+                key: Some(key),
+                file: file(),
+                status: "on the CPU",
+            },
+        );
+        assert_eq!(app.get_status().as_str(), "developed", "on the CPU, quiet");
+        deliver(&app, failed());
+        assert_eq!(app.get_status().as_str(), "developed", "said once");
+    }
+    deliver(&app, developed(generation, (60, 40)));
+    assert!(asked(&state), "not past {MASK_TRIES} tries an open");
+    // A model fetched: the tries start afresh, and the next failure
+    // is said.
+    deliver(
+        &app,
+        Outcome::Fetched {
+            model: &greycard_ai::SUBJECT,
+        },
+    );
+    assert!(state.borrow().develop.mask_tries.is_empty());
+    ask(&state);
+    deliver(&app, failed());
+    assert_eq!(app.get_status().as_str(), "mask: nothing developed yet");
+    // A try again that is made: drawn, quietly.
+    deliver(&app, developed(generation, (60, 40)));
+    ask(&state);
+    app.set_show_mask(false);
+    app.set_status("developed".into());
+    deliver(
+        &app,
+        Outcome::Mask {
+            key,
+            shape: Shape::Subject {},
+            file: file(),
+            raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
+            provider: Some("CPU"),
+            seconds: 0.1,
+            note: None,
+            part: None,
+        },
+    );
+    assert!(state.borrow().develop.learned.contains_key(&key), "drawn");
+    assert!(!app.get_show_mask(), "no overlay");
+    assert_eq!(app.get_status().as_str(), "developed", "no words");
+    // The frame opened again starts its tries afresh.
+    crate::panel::mask::learned_anew(&mut state.borrow_mut(), None);
+    assert!(state.borrow().develop.mask_tries.is_empty());
+}
+
 /// An export pressed on a frame whose masks wait on a shape nothing can
 /// measure (§724) takes nothing, alone or pressed in a set, and the set
 /// is not exported in its place; a set it is one of leaves it out.

@@ -296,6 +296,20 @@ pub(crate) fn peek(st: &mut State, app: &App, edit: Option<Edit>, what: &str) {
     app.window().request_redraw();
 }
 
+/// Another frame opens: a row's preview was the last frame's, and
+/// goes, with the words and the view it kept, which were that frame's
+/// too. The rows are filled again with the new frame's history, and a
+/// row whose hover is not seen to change (a key opened the frame, the
+/// pointer still) never says it left: the preview would outlive its
+/// hover and draw over every slider.
+pub(crate) fn peek_ends(st: &mut State) {
+    if st.develop.peek.take().is_some() {
+        tracing::debug!("history: a row's preview ended by another frame's open");
+    }
+    st.develop.status_kept = None;
+    st.develop.view_kept = None;
+}
+
 /// The status line's words over a snapshot's row: its name and when
 /// it was taken, and what a click on the `part` under the pointer
 /// does ("row", or one of its icons: "restore", "rename", "remove").

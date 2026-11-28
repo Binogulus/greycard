@@ -886,6 +886,7 @@ pub(crate) fn turn_frames(
     st.develop.learned.clear();
     st.develop.asked.clear();
     st.develop.masks_failed.clear();
+    crate::panel::mask::tries_afresh(st);
     // The open frame, turned from the culling loupe or among a
     // selection, is measured the way up the viewport will draw it.
     crate::panel::viewport::settle_source_size(st);
@@ -2717,6 +2718,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 guide_kept: _,
                 learned: _,
                 asked: _,
+                mask_tries: _,
+                retries: _,
                 learned_version: _,
                 reasks: _,
                 quiet: _,

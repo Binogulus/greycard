@@ -905,6 +905,11 @@ struct Queue {
     /// Where the next open panics, as a test has it.
     #[cfg(test)]
     open_panics_by_test: Option<OpenPanic>,
+    /// The next settle fails as a walk that errs does, its base left
+    /// as it was, without walking, and this ask for the refined masks'
+    /// picture comes in as it runs.
+    #[cfg(test)]
+    settle_fails_by_test: Option<Job>,
 }
 
 /// Where a test has an open panic: in the read of its file, or once it

@@ -40,6 +40,10 @@ enum Said {
         texture: Option<greycard_gpu::wgpu::Texture>,
     },
     Kept,
+    /// A develop failed (one that gave way is not said).
+    Failed,
+    /// The refined masks' picture asked for, and whether there was one.
+    Picture(bool),
 }
 
 impl Said {
@@ -51,7 +55,7 @@ impl Said {
                 iterations,
                 ..
             } => Some((*generation, *settles, *iterations)),
-            Said::Kept => None,
+            Said::Kept | Said::Failed | Said::Picture(_) => None,
         }
     }
 }
@@ -103,6 +107,8 @@ impl Rig {
                     },
                 },
                 Outcome::EditedKept { .. } => Said::Kept,
+                Outcome::Failed { .. } => Said::Failed,
+                Outcome::MaskPicture { picture, .. } => Said::Picture(picture.is_some()),
                 _ => return,
             };
             // Held in the first settling delivery, or the first of a
@@ -409,6 +415,84 @@ fn a_zoom_in_has_a_first_round_of_its_own() {
         assert_eq!(inside, 0, "the seen tiles are the settle's");
         rig.end();
     }
+}
+
+/// A zoom in's first round keeps the picture on screen outside the
+/// tiles it sharpens (§753), whether the view moved before the settle
+/// started or as it ran: zooming back out before the settle lands shows
+/// the fit's first round there, not the unsharpened picture. As it ran,
+/// the settle that gave way to the zoom had already let go of the
+/// picture on screen, so nothing was kept outside.
+#[test]
+fn a_zoom_ins_round_keeps_the_first_rounds_pixels_outside() {
+    for (before, during) in [(Some(CLOSE), None), (None, Some(CLOSE))] {
+        let Some(mut rig) = Rig::new(Some(FIT), "Cam", true) else {
+            skipped("a zoom in's round, outside its tiles");
+            return;
+        };
+        rig.worker.queue.0.lock().unwrap().seen_on_settle_ask = during;
+        rig.worker.send(develop(&clarity(0.4), 2));
+        let first = rig.next();
+        let at_fit = rig.rows(&first);
+        if let Some(seen) = before {
+            rig.worker.set_seen(Some(seen));
+        }
+        rig.release();
+        let again = rig.next();
+        assert_eq!(again.developed(), Some((2, true, 20)));
+        assert_eq!(rig.next().developed(), Some((2, false, 20)));
+        let (_, outside) = apart(&at_fit, &rig.rows(&again), &CLOSE);
+        assert_eq!(
+            outside, 0,
+            "{before:?} {during:?}: pixels outside the zoom's tiles changed"
+        );
+        rig.end();
+    }
+}
+
+/// A settle that fails leaves the first round of its develop on screen
+/// and its base in hand: the refined masks' picture asked of that
+/// develop is still answered with one, not with none, which the window
+/// would take as the answer and never ask again.
+#[test]
+fn a_failed_settle_still_answers_for_the_refined_masks_picture() {
+    use greycard_edit::mask::{Component, Mask};
+    let Some(mut rig) = Rig::new(Some(FIT), "Cam", true) else {
+        skipped("the refined masks' picture after a failed settle");
+        return;
+    };
+    let mut edit = clarity(0.4);
+    edit.adjustments.push(greycard_edit::Adjustment {
+        id: 3,
+        mask: Mask {
+            components: vec![Component {
+                shape: Shape::Luminance {
+                    low: 0.6,
+                    high: 0.8,
+                    low_feather: 0.05,
+                    high_feather: 0.05,
+                },
+                ..Component::default()
+            }],
+            refine: 0.01,
+            ..Default::default()
+        },
+        ..greycard_edit::Adjustment::default()
+    });
+    assert!(greycard_render::refine::refines(&edit));
+    rig.worker.send(develop(&edit, 2));
+    let first = rig.next().developed().unwrap();
+    assert_eq!((first.0, first.1), (2, true));
+    // The window's ask for the picture comes in as the settle runs,
+    // drawn from the first round, and is answered after it.
+    rig.worker.queue.0.lock().unwrap().settle_fails_by_test = Some(Job::MaskPicture {
+        edit: Box::new(edit.clone()),
+        generation: 2,
+    });
+    rig.release();
+    assert!(matches!(rig.next(), Said::Failed));
+    assert!(matches!(rig.next(), Said::Picture(true)));
+    rig.end();
 }
 
 /// Off a discrete GPU (lavapipe is not one) the sharpen's working set
