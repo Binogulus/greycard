@@ -1777,6 +1777,13 @@ clears or a tester asks for it.
       `{date:FMT}`, for the import's Name and the export's, so files
       from several cameras sort by time in a file manager (issue 223,
       2026-11-28)
+- [ ] An XMP greycard has not read, meeting a rating given here: it
+      is laid over the rating whatever was set (§124); fill only what
+      was never set here, by the stamps and no clock. And a frame
+      with both `IMG.CR3.xmp` and `IMG.xmp`: one is read and written,
+      the other left stale; a mark for each, or one file chosen for
+      good. Both the owner's call (issue 229; the branch
+      `issue-229-wide` and its review hold a first try)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
       sensor the a7R V's; upstream (issue 230, 2026-11-28)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as
