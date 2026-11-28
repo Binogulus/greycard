@@ -1278,6 +1278,12 @@ clears or a tester asks for it.
       to the frame on screen: `run` is 1,995 lines with three
       hand-rolled state machines, and each deferred phase costs about
       300 (an outside review, 2026-11-28)
+- [ ] `Ai` cut down after its split into `ai/`: 65 fields, 11 of them
+      test-only, `Side` repeating seven; a fill ledger, a short's
+      state, and the sessions as structs of their own; a request
+      struct for the raster chain's eight arguments; `fill_or_run`
+      (347 lines) and `raster_of` (262) in parts; the 1024-or-512
+      removal choice as named states
 - [ ] `finish.rs` cut down: 7,902 lines, with a four-deep chain of
       12-argument functions (an outside review, 2026-11-28)
 - [ ] An export written to a temporary name and renamed: a quit
