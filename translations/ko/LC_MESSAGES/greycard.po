@@ -87,221 +87,221 @@ msgid "White"
 msgstr "흰색"
 
 #. The download ask's yes button, for a model or the lens database
-#: crates/greycard-slint/ui/app.slint:2687
+#: crates/greycard-slint/ui/app.slint:2691
 msgid "Download"
 msgstr "다운로드"
 
 #. The download ask's button that declines for now
-#: crates/greycard-slint/ui/app.slint:2689
+#: crates/greycard-slint/ui/app.slint:2693
 msgid "Not now"
 msgstr "나중에"
 
 #. The models ask's button that downloads every model
-#: crates/greycard-slint/ui/app.slint:2696
+#: crates/greycard-slint/ui/app.slint:2700
 msgid "Download all"
 msgstr "모두 다운로드"
 
-#: crates/greycard-slint/ui/app.slint:4299
+#: crates/greycard-slint/ui/app.slint:4303
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr ""
 "내보내기 대기 중이라 내보낼 모습으로 표시합니다. 편집은 해당 폴더에서 하십시"
 "오."
 
 #. The Loupe's mode button at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4310
+#: crates/greycard-slint/ui/app.slint:4314
 msgid "Cull"
 msgstr "선별"
 
-#: crates/greycard-slint/ui/app.slint:4315
+#: crates/greycard-slint/ui/app.slint:4319
 msgid "Cull mode"
 msgstr "선별 모드"
 
 #. Develop, Crop, Masks, and Retouch
-#: crates/greycard-slint/ui/app.slint:4334
+#: crates/greycard-slint/ui/app.slint:4338
 msgid "Panel tabs"
 msgstr "패널 탭"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4337
+#: crates/greycard-slint/ui/app.slint:4341
 msgid "Crop"
 msgstr "자르기"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4337
+#: crates/greycard-slint/ui/app.slint:4341
 msgid "Develop"
 msgstr "현상"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4337
+#: crates/greycard-slint/ui/app.slint:4341
 msgid "Masks"
 msgstr "마스크"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4337
+#: crates/greycard-slint/ui/app.slint:4341
 msgid "Retouch"
 msgstr "리터치"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5563
+#: crates/greycard-slint/ui/app.slint:5567
 msgid "Full screen"
 msgstr "전체 화면"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5563
+#: crates/greycard-slint/ui/app.slint:5567
 msgid "Full screen (F11)"
 msgstr "전체 화면 (F11)"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5571
+#: crates/greycard-slint/ui/app.slint:5575
 msgid "Export..."
 msgstr "내보내기..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5571
+#: crates/greycard-slint/ui/app.slint:5575
 msgid "Stop export"
 msgstr "내보내기 중지"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5702
+#: crates/greycard-slint/ui/app.slint:5706
 msgid "Right panel"
 msgstr "오른쪽 패널"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5704
+#: crates/greycard-slint/ui/app.slint:5708
 msgid "Hide panel"
 msgstr "패널 숨기기"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5704
+#: crates/greycard-slint/ui/app.slint:5708
 msgid "Show panel"
 msgstr "패널 표시"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5741
+#: crates/greycard-slint/ui/app.slint:5745
 msgid "Filmstrip"
 msgstr "필름 스트립"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5743
+#: crates/greycard-slint/ui/app.slint:5747
 msgid "Hide filmstrip"
 msgstr "필름 스트립 숨기기"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5743
+#: crates/greycard-slint/ui/app.slint:5747
 msgid "Show filmstrip"
 msgstr "필름 스트립 표시"
 
 #. Frame menu: {} is Back up or Bring back, over a list of archives
-#: crates/greycard-slint/ui/app.slint:5905
+#: crates/greycard-slint/ui/app.slint:5909
 msgid "{} to"
 msgstr "{} 대상"
 
 #. The view button at the top left: the grid
-#: crates/greycard-slint/ui/app.slint:5951
+#: crates/greycard-slint/ui/app.slint:5955
 msgid "Library"
 msgstr "라이브러리"
 
-#: crates/greycard-slint/ui/app.slint:5955
+#: crates/greycard-slint/ui/app.slint:5959
 msgid "Library view"
 msgstr "라이브러리 보기"
 
 #. The view button at the top left: one frame
-#: crates/greycard-slint/ui/app.slint:5969
+#: crates/greycard-slint/ui/app.slint:5973
 msgid "Loupe"
 msgstr "확대경"
 
-#: crates/greycard-slint/ui/app.slint:5973
+#: crates/greycard-slint/ui/app.slint:5977
 msgid "Loupe view"
 msgstr "확대경 보기"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6061
+#: crates/greycard-slint/ui/app.slint:6065
 msgid "Open folder..."
 msgstr "폴더 열기..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6094
+#: crates/greycard-slint/ui/app.slint:6098
 msgid "Import..."
 msgstr "가져오기..."
 
-#: crates/greycard-slint/ui/app.slint:6117
+#: crates/greycard-slint/ui/app.slint:6121
 msgid "Stop import"
 msgstr "가져오기 중지"
 
-#: crates/greycard-slint/ui/app.slint:6117
+#: crates/greycard-slint/ui/app.slint:6121
 msgid "Stopping..."
 msgstr "중지하는 중..."
 
-#: crates/greycard-slint/ui/app.slint:6118
+#: crates/greycard-slint/ui/app.slint:6122
 msgid "Importing the catalog..."
 msgstr "카탈로그를 가져오는 중..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6139
+#: crates/greycard-slint/ui/app.slint:6143
 msgid "From a card or folder..."
 msgstr "카드 또는 폴더에서..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6144
+#: crates/greycard-slint/ui/app.slint:6148
 msgid "A Lightroom catalog..."
 msgstr "Lightroom 카탈로그..."
 
 #. Help menu: a newer version is out; {} is its number
-#: crates/greycard-slint/ui/app.slint:6503
+#: crates/greycard-slint/ui/app.slint:6507
 msgid "{} is available"
 msgstr "{} 버전 사용 가능"
 
 #. Help menu: under the version note
-#: crates/greycard-slint/ui/app.slint:6512
+#: crates/greycard-slint/ui/app.slint:6516
 msgid "Not now: do not offer {} again"
 msgstr "나중에: {} 버전 다시 알리지 않기"
 
-#: crates/greycard-slint/ui/app.slint:6520
+#: crates/greycard-slint/ui/app.slint:6524
 msgid "Settings..."
 msgstr "설정..."
 
-#: crates/greycard-slint/ui/app.slint:6528
+#: crates/greycard-slint/ui/app.slint:6532
 msgid "Help"
 msgstr "도움말"
 
-#: crates/greycard-slint/ui/app.slint:6531
+#: crates/greycard-slint/ui/app.slint:6535
 msgid "Help menu"
 msgstr "도움말 메뉴"
 
 #. Help menu: the keys sheet, with the key that opens it
-#: crates/greycard-slint/ui/app.slint:6552
+#: crates/greycard-slint/ui/app.slint:6556
 msgid "Keys (?)"
 msgstr "단축키 (?)"
 
-#: crates/greycard-slint/ui/app.slint:6556
+#: crates/greycard-slint/ui/app.slint:6560
 msgid "User guide"
 msgstr "사용 설명서"
 
-#: crates/greycard-slint/ui/app.slint:6561
+#: crates/greycard-slint/ui/app.slint:6565
 msgid "Report a problem..."
 msgstr "문제 보고..."
 
-#: crates/greycard-slint/ui/app.slint:6631
+#: crates/greycard-slint/ui/app.slint:6635
 msgid "Left panel"
 msgstr "왼쪽 패널"
 
-#: crates/greycard-slint/ui/app.slint:6967
+#: crates/greycard-slint/ui/app.slint:6971
 msgid "Search apps"
 msgstr "앱 검색"
 
-#: crates/greycard-slint/ui/app.slint:6967
+#: crates/greycard-slint/ui/app.slint:6971
 msgid "Search archives"
 msgstr "아카이브 검색"
 
-#: crates/greycard-slint/ui/app.slint:6968
+#: crates/greycard-slint/ui/app.slint:6972
 msgid "No matching apps."
 msgstr "일치하는 앱이 없습니다."
 
-#: crates/greycard-slint/ui/app.slint:6968
+#: crates/greycard-slint/ui/app.slint:6972
 msgid "No matching archives."
 msgstr "일치하는 아카이브가 없습니다."
 
-#: crates/greycard-slint/ui/app.slint:7316
+#: crates/greycard-slint/ui/app.slint:7322
 msgid "Edit in"
 msgstr "외부 편집"
 
@@ -2726,364 +2726,368 @@ msgid "Press a key"
 msgstr "키를 누르십시오"
 
 #. Sidecars: the move row's count
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:268
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:271
 msgid "{n} sidecar"
 msgid_plural "{n} sidecars"
 msgstr[0] "사이드카 {n}개"
 
 #. Sidecars: what the move row moves
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:271
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:274
 msgid "the open frame"
 msgstr "열린 사진"
 
 #. Sidecars: what the move row moves
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:273
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:276
 msgid "the {n} open frame"
 msgid_plural "the {n} open frames"
 msgstr[0] "열린 사진 {n}장"
 
 #. Settings: the category names on the sheet's left
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:293
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:296
 msgid "About"
 msgstr "정보"
 
 #. Settings: the category names on the sheet's left
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:293
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:296
 msgid "Editing"
 msgstr "편집"
 
 #. Settings: the category names on the sheet's left
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:293
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:296
 msgid "Interface"
 msgstr "인터페이스"
 
 #. Settings: the category names on the sheet's left
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:293
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:296
 msgid "Models"
 msgstr "모델"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:413
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:416
 msgid "Settings"
 msgstr "설정"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:505
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:508
 msgid "INTERFACE"
 msgstr "인터페이스"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:523
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:526
 msgid "Type and controls, on top of the system's own scaling."
 msgstr "글자와 컨트롤의 크기로, 시스템 배율 위에 적용됩니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:529
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:532
 msgid "SLINT_SCALE_FACTOR is set, and wins over this."
 msgstr "SLINT_SCALE_FACTOR가 설정되어 있어 이 설정보다 우선합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:535
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:538
 msgid "Applies at the next start."
 msgstr "다음에 시작할 때 적용됩니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:542
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:545
 msgid "Theme"
 msgstr "테마"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:546
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:549
 msgid "Charcoal"
 msgstr "차콜"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:546
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:549
 msgid "Grey"
 msgstr "회색"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:546
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:549
 msgctxt "theme"
 msgid "Light"
 msgstr "밝게"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:553
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:556
 msgid "Scroll bars"
 msgstr "스크롤 막대"
 
 #. Scroll bars: fade when idle, or stay
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:558
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:561
 msgid "Fade"
 msgstr "흐리게"
 
 #. Scroll bars: fade when idle, or stay
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:558
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:561
 msgid "Stay"
 msgstr "항상 표시"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:565
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:568
 msgid "Scroll bar size"
 msgstr "막대 굵기"
 
 #. Scroll bar size
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:570
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:573
 msgid "Medium"
 msgstr "보통"
 
 #. Scroll bar size
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:570
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:573
 msgid "Thin"
 msgstr "가늘게"
 
 #. Scroll bar size
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:570
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:573
 msgid "Wide"
 msgstr "굵게"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:577
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:580
 msgid "Language"
 msgstr "언어"
 
 #. Interface: the develop panel's sections
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:595
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:598
 msgid "One section open at a time"
 msgstr "한 번에 한 섹션만 열기"
 
 #. their first order, after dragging them
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:603
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:606
 msgid "Reset section order"
 msgstr "섹션 순서 재설정"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:621
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:624
 msgid "LIBRARY"
 msgstr "라이브러리"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:628
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:631
 msgid "Start in"
 msgstr "시작 폴더"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:632
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:635
 msgid "Chosen folder"
 msgstr "지정한 폴더"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:632
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:635
 msgid "Last folder"
 msgstr "마지막 폴더"
 
 #. that picks the view greycard opens in, Loupe or Library
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:650
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:653
 msgid "Start view"
 msgstr "시작 보기"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:658
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:661
 msgid "Show the filter bar"
 msgstr "필터 막대 표시"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:664
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:667
 msgid "Cell size"
 msgstr "셀 크기"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:675
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:678
 msgid "Resize with the wheel"
 msgstr "휠로 크기 조절"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:681
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:684
 msgid "SIDECARS"
 msgstr "사이드카"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:688
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:691
 msgid "Edits go"
 msgstr "저장 위치"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:692
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:695
 msgid "Beside the raw"
 msgstr "RAW 옆"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:692
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:695
 msgid "Hidden folder"
 msgstr "숨김 폴더"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:702
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:705
 msgid "In a hidden .greycard folder."
 msgstr "숨김 폴더 .greycard 안에 저장합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:703
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:706
 msgid "IMG_0001.CR3.gcd, beside the raw."
 msgstr "IMG_0001.CR3.gcd로 RAW 옆에 저장합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:709
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:712
 msgid "Sidecars move when next saved."
 msgstr "사이드카는 다음에 저장할 때 이동합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:718
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:721
 msgid "Sidecars are not written this run (--no-sidecars), so none are moved."
 msgstr ""
 "이번 실행에서는 사이드카를 쓰지 않으므로(--no-sidecars) 아무것도 이동하지 않"
 "습니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:720
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:723
 msgid "Counting the sidecars of {}..."
 msgstr "{}의 사이드카를 세는 중..."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:722
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:725
 msgid "Every sidecar of {} is in the chosen place."
 msgstr "{}의 사이드카가 모두 지정한 위치에 있습니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:723
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:726
 msgid "{} of {} is in the other place."
 msgid_plural "{} of {} are in the other place."
 msgstr[0] "{1} 중 {0}이(가) 다른 위치에 있습니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:729
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:732
 msgid "Move the open frame's sidecar"
 msgstr "열린 사진의 사이드카 이동"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:729
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:732
 msgid "Move the open frames' sidecars"
 msgstr "열린 사진의 사이드카 이동"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:741
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:744
 msgid "Move {}"
 msgstr "{} 이동"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:757
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:760
 msgid "Write XMP sidecars"
 msgstr "XMP 사이드카 쓰기"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:762
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:765
 msgid "Rating, label and keywords, for Lightroom and darktable."
 msgstr "Lightroom과 darktable용 등급, 레이블, 키워드입니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:775
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:778
 msgid "Treat a JPEG beside its raw as a separate frame"
 msgstr "RAW 옆의 JPEG를 별도의 사진으로 취급"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:781
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:784
 msgid "IMG_0001.JPG is a frame of its own, with its own rating."
 msgstr "IMG_0001.JPG는 자체 등급을 가진 별도의 사진입니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:782
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:785
 msgid "IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG."
 msgstr "IMG_0001.JPG는 IMG_0001.CR3과 한 장의 사진이 되며 +JPEG로 표시됩니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:789
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:792
 msgid "THUMBNAILS"
 msgstr "축소판"
 
 #. Thumbnails: before the size field
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:813
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:816
 msgid "Keep up to"
 msgstr "최대 보관"
 
 #. Thumbnails: after the size field
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:823
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:826
 msgid "MB, 0 for none"
 msgstr "MB, 0이면 보관 안 함"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:827
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:830
 msgid "Previews up to"
 msgstr "미리 보기 최대"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:839
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:842
 msgid "Previews let you cull offline drives; about 0.5 MB a frame."
 msgstr ""
 "미리 보기가 있으면 오프라인 드라이브의 사진도 선별할 수 있습니다. 사진 1장에 "
 "약 0.5 MB입니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:846
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:849
 msgid "NETWORK FOLDERS"
 msgstr "네트워크 폴더"
 
 #. Network folders: before the minutes field
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:854
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:857
 msgid "Rescan every"
 msgstr "다시 검색 간격"
 
 #. Network folders: after the minutes field
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:864
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:867
 msgid "minutes, 0 for never"
 msgstr "분, 0이면 안 함"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:867
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:870
 msgid "Shares can't be watched, so they're rescanned."
 msgstr "공유 폴더는 감시할 수 없으므로 다시 검색합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:981
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:905
+msgid "Show actual pixels at 200% and above"
+msgstr "200% 이상에서 실제 픽셀 표시"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:989
 msgid "Lens corrections on new edits"
 msgstr "새 편집에 렌즈 교정 적용"
 
 #. Editing: the aspect a new crop opens at
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:999
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1007
 msgid "Last used"
 msgstr "마지막 사용"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1006
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1014
 msgid "An uncropped frame's crop opens at the aspect last picked."
 msgstr "자르지 않은 사진은 마지막으로 고른 종횡비로 자르기를 시작합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1008
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1016
 msgid "An uncropped frame's crop opens free, any shape."
 msgstr "자르지 않은 사진은 자유로운 모양으로 자르기를 시작합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1009
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1017
 msgid "An uncropped frame's crop opens at the frame's own shape."
 msgstr "자르지 않은 사진은 사진 본래의 모양으로 자르기를 시작합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1059
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1067
 msgid "Restores removed built-in presets."
 msgstr "제거한 기본 제공 프리셋을 복원합니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1066
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1074
 msgid "EXPORT"
 msgstr "내보내기"
 
 #. Export presets: the button that adds one
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1133
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1141
 msgid "Add..."
 msgstr "추가..."
 
 #. Editing: the name every export carries
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1142
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1150
 msgid "Author"
 msgstr "작성자"
 
 #. Editing: the copyright notice every export carries
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1153
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1161
 msgid "Copyright"
 msgstr "저작권"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1173
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1181
 msgid "MODELS"
 msgstr "모델"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1247
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1255
 msgid "KEYS"
 msgstr "단축키"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1309
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1317
 msgid "Reset to defaults"
 msgstr "기본값으로 재설정"
 
 #. About: the version row
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1333
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1341
 msgid "Version"
 msgstr "버전"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1338
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1346
 msgid "UPDATES"
 msgstr "업데이트"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1344
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1352
 msgid "Check for a new version at launch"
 msgstr "시작할 때 새 버전 확인"
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1349
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1357
 msgid "Once a day; sends only the version number."
 msgstr "하루에 한 번이며 버전 번호만 보냅니다."
 
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1365
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1373
 msgid "Check now"
 msgstr "지금 확인"
 
 #. About: the cache folder's row
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1420
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1428
 msgid "Caches"
 msgstr "캐시"
 
 #. About: the log folder's row
-#: crates/greycard-slint/ui/panel/settings-sheet.slint:1443
+#: crates/greycard-slint/ui/panel/settings-sheet.slint:1451
 msgid "Log"
 msgstr "로그"
 
@@ -3179,28 +3183,28 @@ msgstr ""
 msgid "drawing in software on {name} and developing on the CPU, which is slow"
 msgstr "{name}에서 소프트웨어로 그리고 CPU에서 현상하므로 느립니다"
 
-#: crates/greycard-ui/src/archive.rs:483 crates/greycard-ui/src/archive.rs:968
-#: crates/greycard-ui/src/archive.rs:969
+#: crates/greycard-ui/src/archive.rs:489 crates/greycard-ui/src/archive.rs:984
+#: crates/greycard-ui/src/archive.rs:985
 msgid "reading it: {e}"
 msgstr "읽을 때: {e}"
 
-#: crates/greycard-ui/src/archive.rs:485
+#: crates/greycard-ui/src/archive.rs:491
 msgid "reading the copy: {e}"
 msgstr "사본을 읽을 때: {e}"
 
-#: crates/greycard-ui/src/archive.rs:496
+#: crates/greycard-ui/src/archive.rs:502
 msgid "writing it: {e}"
 msgstr "쓸 때: {e}"
 
-#: crates/greycard-ui/src/archive.rs:499
+#: crates/greycard-ui/src/archive.rs:505
 msgid "writing the copy: {e}"
 msgstr "사본을 쓸 때: {e}"
 
-#: crates/greycard-ui/src/archive.rs:759
+#: crates/greycard-ui/src/archive.rs:765
 msgid "not a file"
 msgstr "파일이 아님"
 
-#: crates/greycard-ui/src/archive.rs:1384
+#: crates/greycard-ui/src/archive.rs:1426
 msgid "{n} byte"
 msgid_plural "{n} bytes"
 msgstr[0] "{n}바이트"
@@ -3353,76 +3357,76 @@ msgstr "{}은(는) 링크입니다"
 msgid "{} is not a file"
 msgstr "{}은(는) 파일이 아닙니다"
 
-#: crates/greycard-ui/src/delete.rs:477
+#: crates/greycard-ui/src/delete.rs:474
 msgid ", {n} camera JPEG"
 msgid_plural ", {n} camera JPEGs"
 msgstr[0] ", 카메라 JPEG {n}장"
 
-#: crates/greycard-ui/src/delete.rs:493
+#: crates/greycard-ui/src/delete.rs:490
 msgid "nothing was deleted"
 msgstr "아무것도 삭제하지 않았습니다"
 
-#: crates/greycard-ui/src/delete.rs:496
+#: crates/greycard-ui/src/delete.rs:493
 msgid "{how} {frames}{companions} and {sidecars}{gone}"
 msgstr "{how} {frames}{companions}, {sidecars}{gone}"
 
-#: crates/greycard-ui/src/delete.rs:498
+#: crates/greycard-ui/src/delete.rs:495
 msgid "moved to the trash:"
 msgstr "휴지통으로 이동:"
 
-#: crates/greycard-ui/src/delete.rs:499
+#: crates/greycard-ui/src/delete.rs:496
 msgid "deleted permanently:"
 msgstr "영구 삭제:"
 
-#: crates/greycard-ui/src/delete.rs:505
+#: crates/greycard-ui/src/delete.rs:502
 msgid " ({} gone already)"
 msgstr " ({}개는 이미 없음)"
 
-#: crates/greycard-ui/src/delete.rs:520
+#: crates/greycard-ui/src/delete.rs:517
 msgid "left in {folder}"
 msgstr "{folder}에 남음"
 
-#: crates/greycard-ui/src/delete.rs:522
+#: crates/greycard-ui/src/delete.rs:519
 msgid "left in the folder"
 msgstr "폴더에 남음"
 
-#: crates/greycard-ui/src/delete.rs:528
+#: crates/greycard-ui/src/delete.rs:525
 msgid "the trash stopped at {}: {}"
 msgstr "{}에서 휴지통 이동이 멈췄습니다: {}"
 
-#: crates/greycard-ui/src/delete.rs:531
+#: crates/greycard-ui/src/delete.rs:528
 msgid "{} was gone already, and the trash refused {}: {}"
 msgstr "{}은(는) 이미 없고, 휴지통이 {}을(를) 거부했습니다: {}"
 
-#: crates/greycard-ui/src/delete.rs:538
+#: crates/greycard-ui/src/delete.rs:535
 msgid "the trash took {} but refused {}: {}"
 msgstr "휴지통이 {}은(는) 받았지만 {}은(는) 거부했습니다: {}"
 
-#: crates/greycard-ui/src/delete.rs:545
+#: crates/greycard-ui/src/delete.rs:542
 msgid "the trash refused {} ({}) after taking {} of it"
 msgstr "휴지통이 {0}의 {2}을(를) 받은 뒤 나머지를 거부했습니다 ({1})"
 
-#: crates/greycard-ui/src/delete.rs:551
+#: crates/greycard-ui/src/delete.rs:548
 msgid "the trash refused {} ({})"
 msgstr "휴지통이 {}을(를) 거부했습니다 ({})"
 
-#: crates/greycard-ui/src/delete.rs:557
+#: crates/greycard-ui/src/delete.rs:554
 msgid "; {n} frame still where it was: ask again to delete permanently"
 msgid_plural ""
 "; {n} frames still where they were: ask again to delete permanently"
 msgstr[0] ""
 "; 사진 {n}장이 원래 위치에 있습니다. 영구 삭제하려면 다시 실행하십시오"
 
-#: crates/greycard-ui/src/delete.rs:566
+#: crates/greycard-ui/src/delete.rs:563
 msgid "; {n} frame not deleted ({name}: {why}{each})"
 msgid_plural "; {n} frames not deleted ({name}: {why}{each})"
 msgstr[0] "; 사진 {n}장을 삭제하지 않았습니다 ({name}: {why}{each})"
 
-#: crates/greycard-ui/src/delete.rs:571
+#: crates/greycard-ui/src/delete.rs:568
 msgid "; the log has each"
 msgstr "; 각 항목은 로그에 있습니다"
 
-#: crates/greycard-ui/src/delete.rs:579
+#: crates/greycard-ui/src/delete.rs:576
 msgid "; {n} camera JPEG left where it was when its raw went ({name}: {why})"
 msgid_plural ""
 "; {n} camera JPEGs left where they were when their raws went ({name}: {why})"
@@ -3544,58 +3548,58 @@ msgstr "모든 사진"
 msgid "{} or {last}"
 msgstr "{} 또는 {last}"
 
-#: crates/greycard-ui/src/import.rs:196
+#: crates/greycard-ui/src/import.rs:197
 msgid "{} is not a folder"
 msgstr "{}은(는) 폴더가 아닙니다"
 
-#: crates/greycard-ui/src/import.rs:199
+#: crates/greycard-ui/src/import.rs:200
 msgid "reading {}"
 msgstr "{} 읽는 중"
 
-#: crates/greycard-ui/src/import.rs:499
+#: crates/greycard-ui/src/import.rs:500
 msgid "import stopped: {done} of {n} frame imported"
 msgid_plural "import stopped: {done} of {n} frames imported"
 msgstr[0] "가져오기 중지: 사진 {n}장 중 {done}장 가져옴"
 
-#: crates/greycard-ui/src/import.rs:505
+#: crates/greycard-ui/src/import.rs:506
 msgid "import failed after {done} of {n} frame"
 msgid_plural "import failed after {done} of {n} frames"
 msgstr[0] "가져오기 실패: 사진 {n}장 중 {done}장을 가져온 뒤"
 
-#: crates/greycard-ui/src/import.rs:510
+#: crates/greycard-ui/src/import.rs:511
 msgid "imported {n} frame"
 msgid_plural "imported {n} frames"
 msgstr[0] "사진 {n}장 가져오기 완료"
 
-#: crates/greycard-ui/src/import.rs:512
+#: crates/greycard-ui/src/import.rs:513
 msgid " to {}"
 msgstr " (대상: {})"
 
-#: crates/greycard-ui/src/import.rs:515
+#: crates/greycard-ui/src/import.rs:516
 msgid " ({} MB at {} MB/s)"
 msgstr " ({} MB, {} MB/s)"
 
-#: crates/greycard-ui/src/import.rs:521
+#: crates/greycard-ui/src/import.rs:522
 msgid ", {} backed up"
 msgstr ", {}장 백업"
 
-#: crates/greycard-ui/src/import.rs:524
+#: crates/greycard-ui/src/import.rs:525
 msgid ", {} already there"
 msgstr ", {}장은 이미 있음"
 
-#: crates/greycard-ui/src/import.rs:527
+#: crates/greycard-ui/src/import.rs:528
 msgid ", {} with a Lightroom edit"
 msgstr ", Lightroom 편집 포함 {}장"
 
-#: crates/greycard-ui/src/import.rs:531
+#: crates/greycard-ui/src/import.rs:532
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr ", {}장은 이름에 -1을 붙임 (같은 이름의 다른 파일이 있었음)"
 
-#: crates/greycard-ui/src/import.rs:537
+#: crates/greycard-ui/src/import.rs:538
 msgid ", {} JPEG or XMP not copied (the name was another file's)"
 msgstr ", JPEG 또는 XMP {}개는 복사하지 않음 (같은 이름의 다른 파일이 있었음)"
 
-#: crates/greycard-ui/src/import.rs:543
+#: crates/greycard-ui/src/import.rs:544
 msgid ""
 ", the preset's camera profile left off {n} frame (made for another camera)"
 msgid_plural ""
@@ -3603,96 +3607,96 @@ msgid_plural ""
 msgstr[0] ""
 ", 사진 {n}장에는 프리셋의 카메라 프로필을 적용하지 않음 (다른 카메라용)"
 
-#: crates/greycard-ui/src/import.rs:550
+#: crates/greycard-ui/src/import.rs:551
 msgid "; {n} folder could not be read, its frames not imported"
 msgid_plural "; {n} folders could not be read, their frames not imported"
 msgstr[0] "; 폴더 {n}개를 읽을 수 없어 그 안의 사진은 가져오지 않음"
 
-#: crates/greycard-ui/src/import.rs:626
+#: crates/greycard-ui/src/import.rs:627
 msgid "importing {} of {total}: {name}"
 msgstr "{total}장 중 {}번째 가져오는 중: {name}"
 
-#: crates/greycard-ui/src/import.rs:917 crates/greycard-ui/src/import.rs:918
-#: crates/greycard-ui/src/import.rs:998 crates/greycard-ui/src/import.rs:1134
-#: crates/greycard-ui/src/import.rs:1151 crates/greycard-ui/src/import.rs:1158
-#: crates/greycard-ui/src/import.rs:1613
+#: crates/greycard-ui/src/import.rs:948 crates/greycard-ui/src/import.rs:949
+#: crates/greycard-ui/src/import.rs:1048 crates/greycard-ui/src/import.rs:1200
+#: crates/greycard-ui/src/import.rs:1217 crates/greycard-ui/src/import.rs:1224
+#: crates/greycard-ui/src/import.rs:1679
 msgid "reading it"
 msgstr "읽을 때"
 
-#: crates/greycard-ui/src/import.rs:977
+#: crates/greycard-ui/src/import.rs:1019
 msgid "no folder to write in"
 msgstr "쓸 폴더가 없습니다"
 
-#: crates/greycard-ui/src/import.rs:978
+#: crates/greycard-ui/src/import.rs:1020
 msgid "making {}"
 msgstr "{}을(를) 만들 때"
 
-#: crates/greycard-ui/src/import.rs:988 crates/greycard-ui/src/import.rs:1001
-#: crates/greycard-ui/src/import.rs:1017
+#: crates/greycard-ui/src/import.rs:1030 crates/greycard-ui/src/import.rs:1051
+#: crates/greycard-ui/src/import.rs:1064 crates/greycard-ui/src/import.rs:1082
 msgid "writing the copy"
 msgstr "사본을 쓸 때"
 
-#: crates/greycard-ui/src/import.rs:1012
+#: crates/greycard-ui/src/import.rs:1074
 msgid "read {bytes} bytes of the {length} it has"
 msgstr "{length}바이트 중 {bytes}바이트만 읽었습니다"
 
-#: crates/greycard-ui/src/import.rs:1024
+#: crates/greycard-ui/src/import.rs:1090
 msgid "the copy it was made from no longer matches the card"
 msgstr "사본의 원본 데이터가 더 이상 카드와 일치하지 않습니다"
 
-#: crates/greycard-ui/src/import.rs:1032
+#: crates/greycard-ui/src/import.rs:1098
 msgid "reading the copy back"
 msgstr "사본을 다시 읽을 때"
 
-#: crates/greycard-ui/src/import.rs:1034
+#: crates/greycard-ui/src/import.rs:1100
 msgid "the copy does not read back the same"
 msgstr "사본을 다시 읽은 내용이 일치하지 않습니다"
 
-#: crates/greycard-ui/src/import.rs:1037 crates/greycard-ui/src/import.rs:1043
+#: crates/greycard-ui/src/import.rs:1103 crates/greycard-ui/src/import.rs:1109
 msgid "naming the copy"
 msgstr "사본 이름을 지정할 때"
 
-#: crates/greycard-ui/src/import.rs:1041
+#: crates/greycard-ui/src/import.rs:1107
 msgid "{} appeared while it was copied"
 msgstr "복사하는 동안 {}이(가) 나타났습니다"
 
-#: crates/greycard-ui/src/import.rs:1392
+#: crates/greycard-ui/src/import.rs:1458
 msgid "the source {} is not a folder"
 msgstr "원본 {}은(는) 폴더가 아닙니다"
 
-#: crates/greycard-ui/src/import.rs:1396
+#: crates/greycard-ui/src/import.rs:1462
 msgid "no destination is chosen"
 msgstr "대상을 선택하지 않았습니다"
 
-#: crates/greycard-ui/src/import.rs:1411
+#: crates/greycard-ui/src/import.rs:1477
 msgid "the backup {} holds the source {}"
 msgstr "백업 위치 {} 안에 원본 {}이(가) 있습니다"
 
-#: crates/greycard-ui/src/import.rs:1417
+#: crates/greycard-ui/src/import.rs:1483
 msgid "the destination {} holds the source {}"
 msgstr "대상 {} 안에 원본 {}이(가) 있습니다"
 
-#: crates/greycard-ui/src/import.rs:1427
+#: crates/greycard-ui/src/import.rs:1493
 msgid "the backup {} is on the card ({})"
 msgstr "백업 위치 {}이(가) 카드에 있습니다 ({})"
 
-#: crates/greycard-ui/src/import.rs:1433
+#: crates/greycard-ui/src/import.rs:1499
 msgid "the destination {} is on the card ({})"
 msgstr "대상 {}이(가) 카드에 있습니다 ({})"
 
-#: crates/greycard-ui/src/import.rs:1443
+#: crates/greycard-ui/src/import.rs:1509
 msgid "the backup is the destination, or inside it"
 msgstr "백업 위치가 대상과 같거나 그 안에 있습니다"
 
-#: crates/greycard-ui/src/import.rs:1660
+#: crates/greycard-ui/src/import.rs:1726
 msgid "the card read differently twice"
 msgstr "카드를 두 번 읽은 결과가 달랐습니다"
 
-#: crates/greycard-ui/src/import.rs:1693
+#: crates/greycard-ui/src/import.rs:1759
 msgid "{} (with {})"
 msgstr "{} ({} 포함)"
 
-#: crates/greycard-ui/src/import.rs:1805 crates/greycard-ui/src/import.rs:1822
+#: crates/greycard-ui/src/import.rs:1871 crates/greycard-ui/src/import.rs:1888
 msgid "the backup copy"
 msgstr "백업 사본"
 
@@ -3967,7 +3971,7 @@ msgid "Filter the folder by rating, flag, label or words"
 msgstr "등급, 플래그, 레이블, 단어로 폴더 필터링"
 
 #: crates/greycard-ui/src/keys.rs:490
-#: crates/greycard-ui/src/panel/startup.rs:1874
+#: crates/greycard-ui/src/panel/startup.rs:1837
 msgid "Open a folder"
 msgstr "폴더 열기"
 
@@ -4005,7 +4009,7 @@ msgstr "클릭"
 
 #. What the sheets write for an action bound to no key.
 #: crates/greycard-ui/src/keys.rs:1173
-#: crates/greycard-ui/src/keys/tests.rs:1620
+#: crates/greycard-ui/src/keys/tests.rs:1624
 msgctxt "key binding"
 msgid "None"
 msgstr "없음"
@@ -4072,38 +4076,38 @@ msgstr "라이브러리 색인을 사용할 수 없습니다: {e}"
 msgid "{name} isn't reachable; showing its last indexed frames"
 msgstr "{name}에 연결할 수 없습니다. 마지막으로 색인한 사진을 표시합니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:311
+#: crates/greycard-ui/src/panel/archive.rs:312
 msgid "backing up to {label}: {done} of {total}"
 msgstr "{label}에 백업 중: {total}장 중 {done}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:317
+#: crates/greycard-ui/src/panel/archive.rs:318
 msgid "backing up to {label}: {done} of {total}; stopping after this frame"
 msgstr "{label}에 백업 중: {total}장 중 {done}장; 이 사진을 마치고 중지합니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:323
+#: crates/greycard-ui/src/panel/archive.rs:324
 msgid "bringing back to {label}: {done} of {total}"
 msgstr "{label}에 복원 중: {total}장 중 {done}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:329
+#: crates/greycard-ui/src/panel/archive.rs:330
 msgid "bringing back to {label}: {done} of {total}; stopping after this frame"
 msgstr "{label}에 복원 중: {total}장 중 {done}장; 이 사진을 마치고 중지합니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:335
+#: crates/greycard-ui/src/panel/archive.rs:336
 msgid "moving the rejects on {label}: {done} of {total}"
 msgstr "{label}의 제외한 사진 이동 중: {total}장 중 {done}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:341
+#: crates/greycard-ui/src/panel/archive.rs:342
 msgid ""
 "moving the rejects on {label}: {done} of {total}; stopping after this frame"
 msgstr ""
 "{label}의 제외한 사진 이동 중: {total}장 중 {done}장; 이 사진을 마치고 중지합"
 "니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:347
+#: crates/greycard-ui/src/panel/archive.rs:348
 msgid "deleting the rejects from {label}: {done} of {total}"
 msgstr "{label}에서 제외한 사진 삭제 중: {total}장 중 {done}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:353
+#: crates/greycard-ui/src/panel/archive.rs:354
 msgid ""
 "deleting the rejects from {label}: {done} of {total}; stopping after this "
 "frame"
@@ -4111,81 +4115,81 @@ msgstr ""
 "{label}에서 제외한 사진 삭제 중: {total}장 중 {done}장; 이 사진을 마치고 중지"
 "합니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:391
+#: crates/greycard-ui/src/panel/archive.rs:392
 msgid "Back up..."
 msgstr "백업..."
 
-#: crates/greycard-ui/src/panel/archive.rs:398
+#: crates/greycard-ui/src/panel/archive.rs:399
 msgid "Back up to {label} ({count})..."
 msgstr "{label}에 백업({count})..."
 
-#: crates/greycard-ui/src/panel/archive.rs:402
+#: crates/greycard-ui/src/panel/archive.rs:403
 msgid "Back up to {label}..."
 msgstr "{label}에 백업..."
 
-#: crates/greycard-ui/src/panel/archive.rs:406
-#: crates/greycard-ui/src/panel/archive.rs:466
-#: crates/greycard-ui/src/panel/archive.rs:939
+#: crates/greycard-ui/src/panel/archive.rs:407
+#: crates/greycard-ui/src/panel/archive.rs:467
+#: crates/greycard-ui/src/panel/archive.rs:942
 msgid "Back up"
 msgstr "백업"
 
-#: crates/greycard-ui/src/panel/archive.rs:409
+#: crates/greycard-ui/src/panel/archive.rs:410
 msgid "Bring back..."
 msgstr "복원..."
 
-#: crates/greycard-ui/src/panel/archive.rs:410
-#: crates/greycard-ui/src/panel/archive.rs:467
-#: crates/greycard-ui/src/panel/archive.rs:941
+#: crates/greycard-ui/src/panel/archive.rs:411
+#: crates/greycard-ui/src/panel/archive.rs:468
+#: crates/greycard-ui/src/panel/archive.rs:944
 msgid "Bring back"
 msgstr "복원"
 
-#: crates/greycard-ui/src/panel/archive.rs:413
+#: crates/greycard-ui/src/panel/archive.rs:414
 msgid "Bring back to {label}..."
 msgstr "{label}에 복원..."
 
-#: crates/greycard-ui/src/panel/archive.rs:435
+#: crates/greycard-ui/src/panel/archive.rs:436
 msgid "All on {label}"
 msgstr "모두 {label}에 있음"
 
-#: crates/greycard-ui/src/panel/archive.rs:437
+#: crates/greycard-ui/src/panel/archive.rs:438
 msgid "{n} frame not on {label}"
 msgid_plural "{n} frames not on {label}"
 msgstr[0] "{label}에 없는 사진 {n}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:441
+#: crates/greycard-ui/src/panel/archive.rs:442
 msgid "{n} frame not known on {label}"
 msgid_plural "{n} frames not known on {label}"
 msgstr[0] "{label}에 있는지 알 수 없는 사진 {n}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:445
+#: crates/greycard-ui/src/panel/archive.rs:446
 msgid "{n} frame not on {label}, {unknown} not known"
 msgid_plural "{n} frames not on {label}, {unknown} not known"
 msgstr[0] "{label}에 없는 사진 {n}장, 알 수 없음 {unknown}장"
 
-#: crates/greycard-ui/src/panel/archive.rs:490
+#: crates/greycard-ui/src/panel/archive.rs:491
 msgid "a backup is still under way"
 msgstr "백업이 아직 진행 중입니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:534
+#: crates/greycard-ui/src/panel/archive.rs:535
 #: crates/greycard-ui/src/panel/sync.rs:1633
 msgid ": nothing to copy"
 msgstr ": 복사할 항목이 없습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:536
+#: crates/greycard-ui/src/panel/archive.rs:537
 msgid "nothing is chosen to copy"
 msgstr "복사할 항목이 선택되지 않았습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:543
+#: crates/greycard-ui/src/panel/archive.rs:544
 msgid "there is no archive to copy to: mark a root as one from its menu"
 msgstr ""
 "복사할 아카이브가 없습니다: 루트 폴더의 메뉴에서 아카이브로 지정하십시오"
 
-#: crates/greycard-ui/src/panel/archive.rs:554
+#: crates/greycard-ui/src/panel/archive.rs:555
 #: crates/greycard-ui/src/panel/archive/rejects.rs:184
 msgid "still waiting on {label}; try again shortly"
 msgstr "아직 {label}의 응답을 기다리는 중입니다. 잠시 후 다시 시도하십시오"
 
-#: crates/greycard-ui/src/panel/archive.rs:630
+#: crates/greycard-ui/src/panel/archive.rs:631
 msgid ""
 "these frames are under more than one root: back up a root's or a folder's at "
 "a time"
@@ -4193,30 +4197,30 @@ msgstr ""
 "이 사진들은 여러 루트 폴더에 걸쳐 있습니다: 루트 폴더나 폴더 단위로 백업하십"
 "시오"
 
-#: crates/greycard-ui/src/panel/archive.rs:636
+#: crates/greycard-ui/src/panel/archive.rs:637
 msgid "looking at what is on {label}..."
 msgstr "{label}의 내용 확인 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:652
-#: crates/greycard-ui/src/panel/archive.rs:939
+#: crates/greycard-ui/src/panel/archive.rs:653
+#: crates/greycard-ui/src/panel/archive.rs:942
 msgid "Back up to {label}"
 msgstr "{label}에 백업"
 
-#: crates/greycard-ui/src/panel/archive.rs:653
-#: crates/greycard-ui/src/panel/archive.rs:942
+#: crates/greycard-ui/src/panel/archive.rs:654
+#: crates/greycard-ui/src/panel/archive.rs:945
 msgid "Bring back to {label}"
 msgstr "{label}에 복원"
 
-#: crates/greycard-ui/src/panel/archive.rs:656
+#: crates/greycard-ui/src/panel/archive.rs:657
 msgid "Looking at what is on {label}..."
 msgstr "{label}의 내용 확인 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:662
-#: crates/greycard-ui/src/panel/archive.rs:1111
+#: crates/greycard-ui/src/panel/archive.rs:663
+#: crates/greycard-ui/src/panel/archive.rs:1114
 msgid "Looking..."
 msgstr "확인 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:757
+#: crates/greycard-ui/src/panel/archive.rs:758
 msgid ""
 "forgot that {source} was backed up to {dest}: that folder is no longer on "
 "{archive}"
@@ -4224,52 +4228,52 @@ msgstr ""
 "{source}을(를) {dest}에 백업한 기록을 지웠습니다: 그 폴더가 더 이상 {archive}"
 "에 없습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:763
+#: crates/greycard-ui/src/panel/archive.rs:764
 msgid "forgot {n} backup whose folder is no longer on {archive}: {names}"
 msgid_plural ""
 "forgot {n} backups whose folders are no longer on {archive}: {names}"
 msgstr[0] ""
 "폴더가 더 이상 {archive}에 없는 백업 기록 {n}건을 지웠습니다: {names}"
 
-#: crates/greycard-ui/src/panel/archive.rs:818
+#: crates/greycard-ui/src/panel/archive.rs:821
 msgid "{name} isn't reachable; nothing was copied"
 msgstr "{name}에 연결할 수 없습니다. 아무것도 복사하지 않았습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:835
-#: crates/greycard-ui/src/panel/archive/rejects.rs:210
+#: crates/greycard-ui/src/panel/archive.rs:838
+#: crates/greycard-ui/src/panel/archive/rejects.rs:211
 msgid "the look at the archive could not be started"
 msgstr "아카이브 확인을 시작할 수 없습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:865
+#: crates/greycard-ui/src/panel/archive.rs:868
 msgid "{label} timed out after {seconds} s; nothing was copied"
 msgstr ""
 "{label}의 응답이 {seconds}초 후 시간 초과되었습니다. 아무것도 복사하지 않았습"
 "니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:878
-#: crates/greycard-ui/src/panel/archive/rejects.rs:241
+#: crates/greycard-ui/src/panel/archive.rs:881
+#: crates/greycard-ui/src/panel/archive/rejects.rs:242
 msgid "the look at the archive failed; the log has why"
 msgstr "아카이브 확인에 실패했습니다. 원인은 로그에 있습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:930
+#: crates/greycard-ui/src/panel/archive.rs:933
 msgid "and {n} more"
 msgstr "외 {n}개"
 
-#: crates/greycard-ui/src/panel/archive.rs:953
+#: crates/greycard-ui/src/panel/archive.rs:956
 msgid "{n} frame to copy, {size}, with their sidecars."
 msgid_plural "{n} frames to copy, {size}, with their sidecars."
 msgstr[0] "사이드카를 포함해 사진 {n}장({size})을 복사합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:959
+#: crates/greycard-ui/src/panel/archive.rs:962
 msgid "{n} frame to copy, {size}."
 msgid_plural "{n} frames to copy, {size}."
 msgstr[0] "사진 {n}장({size})을 복사합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:965
+#: crates/greycard-ui/src/panel/archive.rs:968
 msgid "Sidecars are off for this run."
 msgstr "이번 실행에서는 사이드카가 꺼져 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:970
+#: crates/greycard-ui/src/panel/archive.rs:973
 msgid ""
 "{n} frame already there has newer sidecars here; only the sidecars copy."
 msgid_plural ""
@@ -4277,7 +4281,7 @@ msgid_plural ""
 msgstr[0] ""
 "이미 있는 사진 {n}장은 이쪽 사이드카가 더 새로우므로 사이드카만 복사합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:975
+#: crates/greycard-ui/src/panel/archive.rs:978
 msgid ""
 "{n} frame already there has newer sidecars on the archive; only the sidecars "
 "copy."
@@ -4288,12 +4292,12 @@ msgstr[0] ""
 "이미 있는 사진 {n}장은 아카이브의 사이드카가 더 새로우므로 사이드카만 복사합"
 "니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:984
+#: crates/greycard-ui/src/panel/archive.rs:987
 msgid "{n} frame already on {label}, skipped."
 msgid_plural "{n} frames already on {label}, skipped."
 msgstr[0] "{label}에 이미 있는 사진 {n}장을 건너뛰었습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:990
+#: crates/greycard-ui/src/panel/archive.rs:993
 msgid ""
 "{n} frame already on {label}, {elsewhere} under a different folder, skipped."
 msgid_plural ""
@@ -4302,12 +4306,12 @@ msgstr[0] ""
 "{label}에 이미 있는 사진 {n}장(그중 {elsewhere}장은 다른 폴더에 있음)을 건너"
 "뛰었습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:997
+#: crates/greycard-ui/src/panel/archive.rs:1000
 msgid "{n} frame already here, skipped."
 msgid_plural "{n} frames already here, skipped."
 msgstr[0] "여기에 이미 있는 사진 {n}장을 건너뛰었습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1000
+#: crates/greycard-ui/src/panel/archive.rs:1003
 msgid "{n} frame already here, {elsewhere} under a different folder, skipped."
 msgid_plural ""
 "{n} frames already here, {elsewhere} under a different folder, skipped."
@@ -4315,58 +4319,58 @@ msgstr[0] ""
 "여기에 이미 있는 사진 {n}장(그중 {elsewhere}장은 다른 폴더에 있음)을 건너뛰었"
 "습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1008
+#: crates/greycard-ui/src/panel/archive.rs:1011
 msgid "Nothing to copy."
 msgstr "복사할 항목이 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1015
+#: crates/greycard-ui/src/panel/archive.rs:1018
 msgid "Skipped, {label}'s sidecar is the newer: {names}."
 msgstr "건너뜀({label}의 사이드카가 더 새로움): {names}."
 
-#: crates/greycard-ui/src/panel/archive.rs:1020
+#: crates/greycard-ui/src/panel/archive.rs:1023
 msgid "Skipped, the sidecar here is the newer: {names}."
 msgstr "건너뜀(이쪽 사이드카가 더 새로움): {names}."
 
-#: crates/greycard-ui/src/panel/archive.rs:1028
+#: crates/greycard-ui/src/panel/archive.rs:1031
 msgid "Skipped, the name is taken there: {names}."
 msgstr "건너뜀(대상에 같은 이름이 있음): {names}."
 
-#: crates/greycard-ui/src/panel/archive.rs:1036
+#: crates/greycard-ui/src/panel/archive.rs:1039
 msgid "Could not be read: {names}."
 msgstr "읽을 수 없음: {names}."
 
-#: crates/greycard-ui/src/panel/archive.rs:1046
+#: crates/greycard-ui/src/panel/archive.rs:1049
 msgid "Under {label}; remembered for this folder."
 msgstr "{label} 안. 이 폴더에 대해 기억합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1049
+#: crates/greycard-ui/src/panel/archive.rs:1052
 msgid "Not from {label}: choose a place under it."
 msgstr "{label} 안이 아닙니다: 그 안의 위치를 선택하십시오."
 
-#: crates/greycard-ui/src/panel/archive.rs:1052
+#: crates/greycard-ui/src/panel/archive.rs:1055
 msgid "Where it was backed up from, under {label}."
 msgstr "{label} 안의 백업 원본 위치입니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1064
+#: crates/greycard-ui/src/panel/archive.rs:1067
 msgid "Back up {n} frame"
 msgid_plural "Back up {n} frames"
 msgstr[0] "사진 {n}장 백업"
 
-#: crates/greycard-ui/src/panel/archive.rs:1066
+#: crates/greycard-ui/src/panel/archive.rs:1069
 msgid "Bring back {n} frame"
 msgid_plural "Bring back {n} frames"
 msgstr[0] "사진 {n}장 복원"
 
-#: crates/greycard-ui/src/panel/archive.rs:1070
+#: crates/greycard-ui/src/panel/archive.rs:1073
 msgid "Copy the sidecars of {n} frame"
 msgid_plural "Copy the sidecars of {n} frames"
 msgstr[0] "사진 {n}장의 사이드카 복사"
 
-#: crates/greycard-ui/src/panel/archive.rs:1097
+#: crates/greycard-ui/src/panel/archive.rs:1100
 msgid "The folder has to be under {label} ({folder})."
 msgstr "폴더는 {label}({folder}) 안에 있어야 합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1147
+#: crates/greycard-ui/src/panel/archive.rs:1150
 msgid ""
 "not copied: another job on an archive started meanwhile; ask again once it "
 "is done"
@@ -4374,194 +4378,194 @@ msgstr ""
 "복사하지 않았습니다: 그동안 아카이브에서 다른 작업이 시작되었습니다. 끝난 후 "
 "다시 실행하십시오"
 
-#: crates/greycard-ui/src/panel/archive.rs:1155
+#: crates/greycard-ui/src/panel/archive.rs:1158
 msgid "not copied: a capture, an export or a timing run never copies"
 msgstr ""
 "복사하지 않았습니다: 캡처, 내보내기, 시간 측정 실행에서는 복사하지 않습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:1204
+#: crates/greycard-ui/src/panel/archive.rs:1207
 msgid "backing up {n} frame to {label}..."
 msgid_plural "backing up {n} frames to {label}..."
 msgstr[0] "사진 {n}장을 {label}에 백업하는 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:1208
+#: crates/greycard-ui/src/panel/archive.rs:1211
 msgid "bringing back {n} frame to {label}..."
 msgid_plural "bringing back {n} frames to {label}..."
 msgstr[0] "사진 {n}장을 {label}에 복원하는 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:1239
+#: crates/greycard-ui/src/panel/archive.rs:1243
 msgid "the copy could not be started; nothing was copied"
 msgstr "복사를 시작할 수 없습니다. 아무것도 복사하지 않았습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:1328
+#: crates/greycard-ui/src/panel/archive.rs:1332
 msgid "{label} timed out after {seconds} s; stopping after this frame"
 msgstr ""
 "{label}의 응답이 {seconds}초 후 시간 초과되었습니다. 이 사진을 마치고 중지합"
 "니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:1347
+#: crates/greycard-ui/src/panel/archive.rs:1351
 msgid ""
 "the copy stopped without a report; the next Back up checks it (see the log)"
 msgstr "복사가 보고 없이 중지되었습니다. 다음 '백업'에서 확인합니다(로그 참조)"
 
-#: crates/greycard-ui/src/panel/archive.rs:1366
+#: crates/greycard-ui/src/panel/archive.rs:1370
 msgid "the timed-out copy finished: {words}"
 msgstr "시간 초과된 복사가 끝났습니다: {words}"
 
-#: crates/greycard-ui/src/panel/archive.rs:1396
+#: crates/greycard-ui/src/panel/archive.rs:1400
 msgid "backed up {n} frame ({size})"
 msgid_plural "backed up {n} frames ({size})"
 msgstr[0] "사진 {n}장을 백업했습니다({size})"
 
-#: crates/greycard-ui/src/panel/archive.rs:1400
+#: crates/greycard-ui/src/panel/archive.rs:1404
 msgid "backed up {n} frame to {label} ({size})"
 msgid_plural "backed up {n} frames to {label} ({size})"
 msgstr[0] "사진 {n}장을 {label}에 백업했습니다({size})"
 
-#: crates/greycard-ui/src/panel/archive.rs:1406
+#: crates/greycard-ui/src/panel/archive.rs:1410
 msgid "brought back {n} frame ({size})"
 msgid_plural "brought back {n} frames ({size})"
 msgstr[0] "사진 {n}장을 복원했습니다({size})"
 
-#: crates/greycard-ui/src/panel/archive.rs:1410
+#: crates/greycard-ui/src/panel/archive.rs:1414
 msgid "brought back {n} frame to {label} ({size})"
 msgid_plural "brought back {n} frames to {label} ({size})"
 msgstr[0] "사진 {n}장을 {label}에 복원했습니다({size})"
 
-#: crates/greycard-ui/src/panel/archive.rs:1417
+#: crates/greycard-ui/src/panel/archive.rs:1421
 msgid "the sidecars of {n} frame already there"
 msgid_plural "the sidecars of {n} frames already there"
 msgstr[0] "이미 있는 사진 {n}장의 사이드카도 복사함"
 
-#: crates/greycard-ui/src/panel/archive.rs:1422
+#: crates/greycard-ui/src/panel/archive.rs:1426
 msgid "{n} already there"
 msgid_plural "{n} already there"
 msgstr[0] "{n}장은 이미 있음"
 
-#: crates/greycard-ui/src/panel/archive.rs:1427
+#: crates/greycard-ui/src/panel/archive.rs:1431
 msgid "skipped, the other side's sidecar is newer: {names}"
 msgstr "건너뜀(상대 쪽 사이드카가 더 새로움): {names}"
 
-#: crates/greycard-ui/src/panel/archive.rs:1434
+#: crates/greycard-ui/src/panel/archive.rs:1438
 msgid "left, another file has the name: {names}"
 msgstr "남겨 둠(같은 이름의 다른 파일이 있음): {names}"
 
-#: crates/greycard-ui/src/panel/archive.rs:1443
+#: crates/greycard-ui/src/panel/archive.rs:1447
 msgid "{n} failed: {name} ({why}; the log has the rest)"
 msgid_plural "{n} failed: {name} ({why}; the log has the rest)"
 msgstr[0] "{n}건 실패: {name}({why}; 나머지는 로그에 있음)"
 
-#: crates/greycard-ui/src/panel/archive.rs:1450
+#: crates/greycard-ui/src/panel/archive.rs:1454
 msgid "{n} failed: {name} ({why})"
 msgid_plural "{n} failed: {name} ({why})"
 msgstr[0] "{n}건 실패: {name}({why})"
 
-#: crates/greycard-ui/src/panel/archive.rs:1458
+#: crates/greycard-ui/src/panel/archive.rs:1462
 msgid "removed a temporary file left by an earlier copy that did not finish"
 msgid_plural ""
 "removed {n} temporary files left by an earlier copy that did not finish"
 msgstr[0] "끝나지 않은 이전 복사가 남긴 임시 파일 {n}개를 제거함"
 
-#: crates/greycard-ui/src/panel/archive.rs:1465
+#: crates/greycard-ui/src/panel/archive.rs:1469
 msgid "canceled, {n} frame not copied"
 msgid_plural "canceled, {n} frames not copied"
 msgstr[0] "취소됨, 사진 {n}장은 복사하지 않음"
 
-#: crates/greycard-ui/src/panel/archive.rs:1602
-#: crates/greycard-ui/src/panel/archive.rs:1735
+#: crates/greycard-ui/src/panel/archive.rs:1607
+#: crates/greycard-ui/src/panel/archive.rs:1741
 msgid "It is on no other root."
 msgstr "다른 루트 폴더에는 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1604
+#: crates/greycard-ui/src/panel/archive.rs:1609
 msgid "All {n} are on no other root."
 msgid_plural "All {n} are on no other root."
 msgstr[0] "{n}장 모두 다른 루트 폴더에는 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1613
+#: crates/greycard-ui/src/panel/archive.rs:1618
 msgid "Looking for copies of these on the other roots..."
 msgstr "다른 루트 폴더에서 이 사진들의 사본을 찾는 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:1615
+#: crates/greycard-ui/src/panel/archive.rs:1620
 msgid "Looking for these on the archives..."
 msgstr "아카이브에서 이 사진들을 찾는 중..."
 
-#: crates/greycard-ui/src/panel/archive.rs:1684
+#: crates/greycard-ui/src/panel/archive.rs:1690
 msgid "An archive isn't reachable; unknown whether these are on it."
 msgstr "연결할 수 없는 아카이브가 있어 그곳에 있는지 알 수 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1711
+#: crates/greycard-ui/src/panel/archive.rs:1717
 msgid "It is also on {label}."
 msgstr "{label}에도 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1712
+#: crates/greycard-ui/src/panel/archive.rs:1718
 msgid "It is on {label}."
 msgstr "{label}에 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1714
+#: crates/greycard-ui/src/panel/archive.rs:1720
 msgid "All {n} are also on {label}."
 msgid_plural "All {n} are also on {label}."
 msgstr[0] "{n}장 모두 {label}에도 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1718
+#: crates/greycard-ui/src/panel/archive.rs:1724
 msgid "All {n} are on {label}."
 msgid_plural "All {n} are on {label}."
 msgstr[0] "{n}장 모두 {label}에 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1729
+#: crates/greycard-ui/src/panel/archive.rs:1735
 msgid "All {n} are also on another root."
 msgid_plural "All {n} are also on another root."
 msgstr[0] "{n}장 모두 다른 루트 폴더에도 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1732
+#: crates/greycard-ui/src/panel/archive.rs:1738
 msgid "All {n} are on an archive."
 msgid_plural "All {n} are on an archive."
 msgstr[0] "{n}장 모두 아카이브에 있습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1736
+#: crates/greycard-ui/src/panel/archive.rs:1742
 msgid "It is on no archive."
 msgstr "어느 아카이브에도 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1738
+#: crates/greycard-ui/src/panel/archive.rs:1744
 msgid "{n} of these is on no other root."
 msgid_plural "{n} of these are on no other root."
 msgstr[0] "이 중 {n}장은 다른 루트 폴더에 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1742
+#: crates/greycard-ui/src/panel/archive.rs:1748
 msgid "{n} of these is on no archive."
 msgid_plural "{n} of these are on no archive."
 msgstr[0] "이 중 {n}장은 어느 아카이브에도 없습니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1749
+#: crates/greycard-ui/src/panel/archive.rs:1755
 msgid " Unsure whether it is also on another root; Back up checks it fully."
 msgstr ""
 " 다른 루트 폴더에도 있는지 확실하지 않습니다. '백업'에서 완전히 확인합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1751
+#: crates/greycard-ui/src/panel/archive.rs:1757
 msgid " Unsure whether it is on an archive; Back up checks it fully."
 msgstr " 아카이브에 있는지 확실하지 않습니다. '백업'에서 완전히 확인합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1753
+#: crates/greycard-ui/src/panel/archive.rs:1759
 msgid " {n} unsure; Back up checks them fully."
 msgid_plural " {n} unsure; Back up checks them fully."
 msgstr[0] " {n}장은 확실하지 않습니다. '백업'에서 완전히 확인합니다."
 
-#: crates/greycard-ui/src/panel/archive.rs:1763
+#: crates/greycard-ui/src/panel/archive.rs:1769
 msgid " Not reachable: {names}."
 msgstr " 연결할 수 없음: {names}."
 
-#: crates/greycard-ui/src/panel/archive.rs:1777
+#: crates/greycard-ui/src/panel/archive.rs:1783
 msgid "{folder} is not in the library"
 msgstr "라이브러리에 {folder} 폴더가 없습니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:1783
+#: crates/greycard-ui/src/panel/archive.rs:1789
 msgid "not changed: {why}"
 msgstr "변경하지 않았습니다: {why}"
 
-#: crates/greycard-ui/src/panel/archive.rs:1799
+#: crates/greycard-ui/src/panel/archive.rs:1805
 msgid "{name} is now an archive"
 msgstr "이제 {name}이(가) 아카이브입니다"
 
-#: crates/greycard-ui/src/panel/archive.rs:1801
+#: crates/greycard-ui/src/panel/archive.rs:1807
 msgid "{name} is no longer an archive; nothing moved"
 msgstr "{name}은(는) 더 이상 아카이브가 아닙니다. 아무것도 옮기지 않았습니다"
 
@@ -4607,88 +4611,88 @@ msgstr ""
 msgid "looking for the rejects on {label}..."
 msgstr "{label}에서 제외한 사진 찾는 중..."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:232
+#: crates/greycard-ui/src/panel/archive/rejects.rs:233
 msgid "{} timed out after {} s; nothing was done"
 msgstr "{}의 응답이 {}초 후 시간 초과되었습니다. 아무것도 하지 않았습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:257
+#: crates/greycard-ui/src/panel/archive/rejects.rs:258
 #: crates/greycard-ui/src/panel/delete.rs:362
 msgid "{} has no frames in it"
 msgstr "{}에 사진이 없습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:304
+#: crates/greycard-ui/src/panel/archive/rejects.rs:305
 msgid "{n} reject here has {copies} on {label}, {size}:"
 msgid_plural "{n} rejects here have {copies} on {label}, {size}:"
 msgstr[0] ""
 "여기 있는 제외한 사진 {n}장의 {copies}가 {label}에 있습니다({size}):"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:315
+#: crates/greycard-ui/src/panel/archive/rejects.rs:316
 msgid "and {} more"
 msgstr "외 {}개"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:328
+#: crates/greycard-ui/src/panel/archive/rejects.rs:329
 msgid "No copy of the {n} reject in {dir} was found on {label}."
 msgid_plural "No copy of the {n} rejects in {dir} was found on {label}."
 msgstr[0] "{dir}의 제외한 사진 {n}장의 사본을 {label}에서 찾지 못했습니다."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:336
+#: crates/greycard-ui/src/panel/archive/rejects.rs:337
 msgid "{label} isn't reachable: moves will queue, deletes can't run."
 msgstr ""
 "{label}에 연결할 수 없습니다: 이동은 대기열에 들어가고, 삭제는 실행할 수 없습"
 "니다."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:344
+#: crates/greycard-ui/src/panel/archive/rejects.rs:345
 msgid "No copy found on {label}: {names}."
 msgstr "{label}에서 사본을 찾지 못함: {names}."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:351
+#: crates/greycard-ui/src/panel/archive/rejects.rs:352
 msgid "Unverified, skipped: {}."
 msgstr "확인되지 않아 건너뜀: {}."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:356
+#: crates/greycard-ui/src/panel/archive/rejects.rs:357
 msgid "Could not be read: {}."
 msgstr "읽을 수 없음: {}."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:359
+#: crates/greycard-ui/src/panel/archive/rejects.rs:360
 msgid "Delete uses the trash."
 msgstr "삭제하면 휴지통으로 옮깁니다."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:362
+#: crates/greycard-ui/src/panel/archive/rejects.rs:363
 msgid ""
 "The trash failed on {label} earlier; a permanent delete can't be undone."
 msgstr ""
 "이전에 {label}에서 휴지통을 쓰지 못했습니다. 영구 삭제는 되돌릴 수 없습니다."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:366
+#: crates/greycard-ui/src/panel/archive/rejects.rs:367
 msgid "No trash on {label}: deletes are permanent."
 msgstr "{label}에는 휴지통이 없습니다: 삭제는 영구적입니다."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:369
+#: crates/greycard-ui/src/panel/archive/rejects.rs:370
 msgid "Move puts them in a rejects folder on {label}. {delete_note}"
 msgstr "'이동'은 사진을 {label}의 제외 폴더에 넣습니다. {delete_note}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:373
+#: crates/greycard-ui/src/panel/archive/rejects.rs:374
 msgid "Remove rejects from {label}"
 msgstr "{label}에서 제외한 사진 제거"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:380
+#: crates/greycard-ui/src/panel/archive/rejects.rs:381
 msgid "Move to rejects on {label}"
 msgstr "{label}의 제외 폴더로 이동"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:389
+#: crates/greycard-ui/src/panel/archive/rejects.rs:390
 msgid "Delete from {label}"
 msgstr "{label}에서 삭제"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:391
+#: crates/greycard-ui/src/panel/archive/rejects.rs:392
 msgid "Delete from {label} (to the trash)"
 msgstr "{label}에서 삭제(휴지통으로)"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:392
-#: crates/greycard-ui/src/panel/archive/rejects.rs:396
+#: crates/greycard-ui/src/panel/archive/rejects.rs:393
+#: crates/greycard-ui/src/panel/archive/rejects.rs:397
 msgid "Delete from {label} permanently"
 msgstr "{label}에서 영구 삭제"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:413
+#: crates/greycard-ui/src/panel/archive/rejects.rs:414
 msgid ""
 "nothing done: another job on an archive is under way; ask again once it is "
 "done"
@@ -4696,46 +4700,46 @@ msgstr ""
 "아무것도 하지 않았습니다: 아카이브에서 다른 작업이 진행 중입니다. 끝난 후 다"
 "시 실행하십시오"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:437
+#: crates/greycard-ui/src/panel/archive/rejects.rs:438
 msgid "not deleted: {} isn't reachable"
 msgstr "삭제하지 않았습니다: {}에 연결할 수 없습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:448
+#: crates/greycard-ui/src/panel/archive/rejects.rs:449
 msgid ""
 "nothing done: a capture, an export or a timing run never moves or deletes"
 msgstr ""
 "아무것도 하지 않았습니다: 캡처, 내보내기, 시간 측정 실행에서는 이동하거나 삭"
 "제하지 않습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:501
+#: crates/greycard-ui/src/panel/archive/rejects.rs:502
 msgid "deleting the rejects from {label}..."
 msgstr "{label}에서 제외한 사진 삭제 중..."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:503
+#: crates/greycard-ui/src/panel/archive/rejects.rs:504
 msgid "moving the rejects on {label}..."
 msgstr "{label}의 제외한 사진 이동 중..."
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:552
+#: crates/greycard-ui/src/panel/archive/rejects.rs:554
 msgid "the job could not be started; nothing was done"
 msgstr "작업을 시작할 수 없습니다. 아무것도 하지 않았습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:586
+#: crates/greycard-ui/src/panel/archive/rejects.rs:588
 msgid "{} timed out after {} s; stopping after this frame"
 msgstr "{}의 응답이 {}초 후 시간 초과되었습니다. 이 사진을 마치고 중지합니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:609
+#: crates/greycard-ui/src/panel/archive/rejects.rs:611
 msgid "the rejects' job stopped without a report; see the log"
 msgstr "제외한 사진 작업이 보고 없이 중지되었습니다. 로그를 참조하십시오"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:624
+#: crates/greycard-ui/src/panel/archive/rejects.rs:626
 msgid "the timed-out job finished: {words}"
 msgstr "시간 초과된 작업이 끝났습니다: {words}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:652
+#: crates/greycard-ui/src/panel/archive/rejects.rs:654
 msgid "there is no library to keep the queue beside"
 msgstr "대기열을 보관할 라이브러리가 없습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:676
+#: crates/greycard-ui/src/panel/archive/rejects.rs:678
 msgid ""
 "{label} isn't reachable; the move of {n} reject is queued until it's "
 "back{dropped}"
@@ -4746,21 +4750,21 @@ msgstr[0] ""
 "{label}에 연결할 수 없습니다. 제외한 사진 {n}장의 이동은 다시 연결될 때까지 "
 "대기열에 있습니다{dropped}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:683
+#: crates/greycard-ui/src/panel/archive/rejects.rs:685
 msgid "{label} isn't reachable, and the move couldn't be queued: {e}"
 msgstr "{label}에 연결할 수 없고, 이동을 대기열에 넣지 못했습니다: {e}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:692
+#: crates/greycard-ui/src/panel/archive/rejects.rs:694
 msgid "not deleted: {label} isn't reachable; try again when it's back"
 msgstr ""
 "삭제하지 않았습니다: {label}에 연결할 수 없습니다. 다시 연결되면 다시 시도하"
 "십시오"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:699
+#: crates/greycard-ui/src/panel/archive/rejects.rs:701
 msgid "{label} isn't reachable after all; its queued moves wait"
 msgstr "결국 {label}에 연결할 수 없습니다. 대기열의 이동은 계속 기다립니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:714
+#: crates/greycard-ui/src/panel/archive/rejects.rs:716
 msgid "; the {n} frame not reached are queued until {label} is back{dropped}"
 msgid_plural ""
 "; the {n} frames not reached are queued until {label} is back{dropped}"
@@ -4768,28 +4772,28 @@ msgstr[0] ""
 "; 처리하지 못한 사진 {n}장은 {label}에 다시 연결될 때까지 대기열에 있습니다"
 "{dropped}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:721
+#: crates/greycard-ui/src/panel/archive/rejects.rs:723
 msgid "; the {n} frame not reached could not be queued: {e}"
 msgid_plural "; the {n} frames not reached could not be queued: {e}"
 msgstr[0] "; 처리하지 못한 사진 {n}장을 대기열에 넣지 못했습니다: {e}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:742
+#: crates/greycard-ui/src/panel/archive/rejects.rs:744
 msgid "{label} is back; queued moves ran: {words}"
 msgstr "{label}에 다시 연결되었습니다. 대기열의 이동을 실행했습니다: {words}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:750
+#: crates/greycard-ui/src/panel/archive/rejects.rs:752
 msgid "; the queue could not be written: {e}"
 msgstr "; 대기열을 쓸 수 없습니다: {e}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:761
+#: crates/greycard-ui/src/panel/archive/rejects.rs:763
 msgid "; left in the queue: {}{}"
 msgstr "; 대기열에 남음: {}{}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:810
+#: crates/greycard-ui/src/panel/archive/rejects.rs:812
 msgid "; dropped from the archive queue as malformed: {one}"
 msgstr "; 형식이 잘못되어 아카이브 대기열에서 삭제함: {one}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:814
+#: crates/greycard-ui/src/panel/archive/rejects.rs:816
 msgid ""
 "; dropped from the archive queue as malformed: {n} entry ({first}; the log "
 "has the rest)"
@@ -4800,62 +4804,62 @@ msgstr[0] ""
 "; 형식이 잘못되어 아카이브 대기열에서 {n}건 삭제함({first}; 나머지는 로그에 "
 "있음)"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:826
+#: crates/greycard-ui/src/panel/archive/rejects.rs:828
 msgid "nothing was moved on {label}"
 msgstr "{label}에서 아무것도 옮기지 않았습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:829
+#: crates/greycard-ui/src/panel/archive/rejects.rs:831
 msgid "moved {copies} on {label} into a rejects folder beside each"
 msgstr "{label}의 {copies}를 각각 옆의 제외 폴더로 옮겼습니다"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:835
+#: crates/greycard-ui/src/panel/archive/rejects.rs:837
 msgid ", {n} sidecar with them"
 msgid_plural ", {n} sidecars with them"
 msgstr[0] ", 사이드카 {n}개도 함께"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:842
+#: crates/greycard-ui/src/panel/archive/rejects.rs:844
 msgid "{} in a rejects folder there already"
 msgstr "{}는 이미 그곳의 제외 폴더에 있음"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:848
+#: crates/greycard-ui/src/panel/archive/rejects.rs:850
 msgid "left: {} ({why})"
 msgstr "남겨 둠: {}({why})"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:851
+#: crates/greycard-ui/src/panel/archive/rejects.rs:853
 msgid "a copy not known, left alone: {}"
 msgstr "알 수 없는 사본이라 그대로 둠: {}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:854
+#: crates/greycard-ui/src/panel/archive/rejects.rs:856
 msgid "canceled, {n} frame not reached"
 msgid_plural "canceled, {n} frames not reached"
 msgstr[0] "취소됨, 사진 {n}장은 처리하지 않음"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:864
+#: crates/greycard-ui/src/panel/archive/rejects.rs:866
 msgid "on {label}, {summary}"
 msgstr "{label}: {summary}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:869
+#: crates/greycard-ui/src/panel/archive/rejects.rs:871
 msgid "; no copy found there: {}"
 msgstr "; 그곳에서 사본을 찾지 못함: {}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:873
+#: crates/greycard-ui/src/panel/archive/rejects.rs:875
 msgid "; a copy not known, left alone: {}"
 msgstr "; 알 수 없는 사본이라 그대로 둠: {}"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:879
+#: crates/greycard-ui/src/panel/archive/rejects.rs:881
 msgid "after the refusal"
 msgstr "거부된 후"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:881
+#: crates/greycard-ui/src/panel/archive/rejects.rs:883
 msgid "canceled,"
 msgstr "취소되어"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:884
+#: crates/greycard-ui/src/panel/archive/rejects.rs:886
 msgid "; {why} {n} frame not reached"
 msgid_plural "; {why} {n} frames not reached"
 msgstr[0] "; {why} 사진 {n}장은 처리하지 않음"
 
-#: crates/greycard-ui/src/panel/archive/rejects.rs:995
+#: crates/greycard-ui/src/panel/archive/rejects.rs:997
 msgid "{label} is back: moving its {n} reject queued..."
 msgid_plural "{label} is back: moving its {n} rejects queued..."
 msgstr[0] ""
@@ -5191,7 +5195,7 @@ msgid "{name} removed; Settings can restore it"
 msgstr "{name}을(를) 제거했습니다. '설정'에서 복원할 수 있습니다"
 
 #: crates/greycard-ui/src/panel/assets.rs:2297
-#: crates/greycard-ui/src/panel/history.rs:1020
+#: crates/greycard-ui/src/panel/history.rs:1034
 msgid "{name} removed"
 msgstr "{name}을(를) 제거했습니다"
 
@@ -5237,43 +5241,43 @@ msgstr "가져오기를 취소했습니다"
 msgid "With the camera's JPEG, {}"
 msgstr "카메라 JPEG 있음: {}"
 
-#: crates/greycard-ui/src/panel/browser.rs:912
+#: crates/greycard-ui/src/panel/browser.rs:913
 #: crates/greycard-ui/src/panel/cull.rs:446
-#: crates/greycard-ui/src/panel/deliver.rs:1682
-#: crates/greycard-ui/src/panel/deliver.rs:1716
+#: crates/greycard-ui/src/panel/deliver.rs:1709
+#: crates/greycard-ui/src/panel/deliver.rs:1743
 #: crates/greycard-ui/src/panel/edit.rs:558
 #: crates/greycard-ui/src/panel/edit.rs:1369
-#: crates/greycard-ui/src/panel/history.rs:488
+#: crates/greycard-ui/src/panel/history.rs:502
 msgid "developing..."
 msgstr "현상 중..."
 
-#: crates/greycard-ui/src/panel/browser.rs:1360
+#: crates/greycard-ui/src/panel/browser.rs:1361
 msgid "Read-only: made with a newer greycard"
 msgstr "읽기 전용: 더 새로운 greycard로 만들어졌습니다"
 
-#: crates/greycard-ui/src/panel/browser.rs:1392
+#: crates/greycard-ui/src/panel/browser.rs:1393
 msgid "Read-only: {file}'s masks cannot be placed until its raw is reachable"
 msgstr ""
 "읽기 전용: {file}의 RAW에 연결할 수 있을 때까지 마스크를 배치할 수 없습니다"
 
-#: crates/greycard-ui/src/panel/browser.rs:2143
+#: crates/greycard-ui/src/panel/browser.rs:2144
 #: crates/greycard-ui/src/roots/landing.rs:179
 msgid "nothing to open"
 msgstr "열 항목이 없습니다"
 
-#: crates/greycard-ui/src/panel/browser.rs:3528
+#: crates/greycard-ui/src/panel/browser.rs:3531
 msgid "{word}; hidden by the filter"
 msgstr "{word}; 필터로 숨겨짐"
 
-#: crates/greycard-ui/src/panel/browser.rs:4026
+#: crates/greycard-ui/src/panel/browser.rs:4029
 msgid "choosing a folder to open..."
 msgstr "열 폴더 선택 중..."
 
-#: crates/greycard-ui/src/panel/browser.rs:4027
+#: crates/greycard-ui/src/panel/browser.rs:4030
 msgid "Open folder"
 msgstr "폴더 열기"
 
-#: crates/greycard-ui/src/panel/browser.rs:4045
+#: crates/greycard-ui/src/panel/browser.rs:4048
 msgid "open folder canceled"
 msgstr "폴더 열기를 취소했습니다"
 
@@ -5281,11 +5285,11 @@ msgstr "폴더 열기를 취소했습니다"
 msgid "reading {}'s sidecar..."
 msgstr "{}의 사이드카 읽는 중..."
 
-#: crates/greycard-ui/src/panel/browser/open.rs:605
+#: crates/greycard-ui/src/panel/browser/open.rs:607
 msgid ": nothing to develop, and no change is kept"
 msgstr ": 현상할 것이 없어 변경 사항을 저장하지 않습니다"
 
-#: crates/greycard-ui/src/panel/browser/open.rs:728
+#: crates/greycard-ui/src/panel/browser/open.rs:730
 msgid "decoding..."
 msgstr "디코딩 중..."
 
@@ -5625,117 +5629,117 @@ msgstr "스마트 컬렉션은 컬렉션 보기가 아니라 루트 폴더 보�
 msgid "the guide needs two different lines"
 msgstr "안내선에는 서로 다른 선 두 개가 필요합니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2235
+#: crates/greycard-ui/src/panel/cull.rs:2294
 msgid "{said}; {status}"
 msgstr "{said}; {status}"
 
-#: crates/greycard-ui/src/panel/cull.rs:2450
+#: crates/greycard-ui/src/panel/cull.rs:2509
 msgid "{version}, {what}"
 msgstr "{version}, {what}"
 
-#: crates/greycard-ui/src/panel/cull.rs:2466
+#: crates/greycard-ui/src/panel/cull.rs:2525
 msgid "culling, {n} up"
 msgstr "선별, {n}장 표시"
 
-#: crates/greycard-ui/src/panel/cull.rs:2468
+#: crates/greycard-ui/src/panel/cull.rs:2527
 msgid "culling"
 msgstr "선별"
 
-#: crates/greycard-ui/src/panel/cull.rs:2473
+#: crates/greycard-ui/src/panel/cull.rs:2532
 msgid "{mode}: nothing to show; {why}"
 msgstr "{mode}: 표시할 것이 없습니다. {why}"
 
-#: crates/greycard-ui/src/panel/cull.rs:2479
+#: crates/greycard-ui/src/panel/cull.rs:2538
 msgid "{mode}: no camera preview ({why}); Enter develops"
 msgstr "{mode}: 카메라 미리 보기 없음({why}); Enter로 현상"
 
-#: crates/greycard-ui/src/panel/cull.rs:2485
-#: crates/greycard-ui/src/panel/cull.rs:2488
+#: crates/greycard-ui/src/panel/cull.rs:2544
+#: crates/greycard-ui/src/panel/cull.rs:2547
 msgid "{mode}: decoding the camera JPEG..."
 msgstr "{mode}: 카메라 JPEG 디코딩 중..."
 
-#: crates/greycard-ui/src/panel/cull.rs:2494
+#: crates/greycard-ui/src/panel/cull.rs:2553
 msgid "{mode}: {what}, {at}; Enter develops; {note}"
 msgstr "{mode}: {what}, {at}; Enter로 현상; {note}"
 
-#: crates/greycard-ui/src/panel/cull.rs:2501
+#: crates/greycard-ui/src/panel/cull.rs:2560
 msgid "{mode}: {what}, {at}; Enter develops"
 msgstr "{mode}: {what}, {at}; Enter로 현상"
 
-#: crates/greycard-ui/src/panel/cull.rs:2599
+#: crates/greycard-ui/src/panel/cull.rs:2658
 msgid "a rejects folder in each of the {n} folder they are in"
 msgid_plural "a rejects folder in each of the {n} folders they are in"
 msgstr[0] "사진이 있는 폴더 {n}개 각각의 제외 폴더"
 
-#: crates/greycard-ui/src/panel/cull.rs:2626
-#: crates/greycard-ui/src/panel/cull.rs:2653
-#: crates/greycard-ui/src/panel/cull.rs:2853
+#: crates/greycard-ui/src/panel/cull.rs:2685
+#: crates/greycard-ui/src/panel/cull.rs:2712
+#: crates/greycard-ui/src/panel/cull.rs:2912
 #: crates/greycard-ui/src/panel/delete.rs:207
 #: crates/greycard-ui/src/panel/delete.rs:565
 #: crates/greycard-ui/src/panel/versions.rs:624
 msgid "a delete is still under way"
 msgstr "삭제가 아직 진행 중입니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2631
+#: crates/greycard-ui/src/panel/cull.rs:2690
 msgid "no frames are flagged reject"
 msgstr "제외 플래그가 지정된 사진이 없습니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2639
+#: crates/greycard-ui/src/panel/cull.rs:2698
 msgid "{n} frame flagged reject, with its sidecar, will be moved to {folder}."
 msgid_plural ""
 "{n} frames flagged reject, with their sidecars, will be moved to {folder}."
 msgstr[0] ""
 "제외 플래그가 지정된 사진 {n}장을 사이드카와 함께 {folder}(으)로 이동합니다."
 
-#: crates/greycard-ui/src/panel/cull.rs:2675
+#: crates/greycard-ui/src/panel/cull.rs:2734
 msgid "the rejects could not be moved: {why}"
 msgstr "제외한 사진을 이동할 수 없습니다: {why}"
 
-#: crates/greycard-ui/src/panel/cull.rs:2690
+#: crates/greycard-ui/src/panel/cull.rs:2749
 msgid "moved {n} frame{companions} and {sidecars} to {folder}"
 msgid_plural "moved {n} frames{companions} and {sidecars} to {folder}"
 msgstr[0] ""
 "사진 {n}장{companions} 및 {sidecars}을(를) {folder}(으)로 이동했습니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2755
+#: crates/greycard-ui/src/panel/cull.rs:2814
 msgid "; {n} left where it was ({why})"
 msgid_plural "; {n} left where they were ({why}; the log has each)"
 msgstr[0] "; {n}장은 원래 위치에 남았습니다({why}; 각 항목은 로그에 있습니다)"
 
-#: crates/greycard-ui/src/panel/cull.rs:2773
+#: crates/greycard-ui/src/panel/cull.rs:2832
 msgid "; {n} camera JPEG stayed behind its raw ({name}: {why})"
 msgid_plural "; {n} camera JPEGs stayed behind their raws ({name}: {why})"
 msgstr[0] "; 카메라 JPEG {n}장이 RAW와 함께 이동하지 않았습니다({name}: {why})"
 
-#: crates/greycard-ui/src/panel/cull.rs:2839
+#: crates/greycard-ui/src/panel/cull.rs:2898
 msgid "their folders"
 msgstr "각 폴더"
 
-#: crates/greycard-ui/src/panel/cull.rs:2858
+#: crates/greycard-ui/src/panel/cull.rs:2917
 msgid "no frame chosen is in a rejects folder"
 msgstr "선택한 사진 중 제외 폴더에 있는 사진이 없습니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2869
+#: crates/greycard-ui/src/panel/cull.rs:2928
 msgid "nothing moved back"
 msgstr "되돌린 사진이 없습니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2871
+#: crates/greycard-ui/src/panel/cull.rs:2930
 msgid "moved {n} frame{companions} and {sidecars} back to {folder}"
 msgid_plural "moved {n} frames{companions} and {sidecars} back to {folder}"
 msgstr[0] ""
 "사진 {n}장{companions} 및 {sidecars}을(를) {folder}(으)로 되돌렸습니다"
 
-#: crates/greycard-ui/src/panel/cull.rs:2881
+#: crates/greycard-ui/src/panel/cull.rs:2940
 msgid "the folder above each of the {n} rejects folder"
 msgid_plural "the folder above each of the {n} rejects folders"
 msgstr[0] "제외 폴더 {n}개 각각의 상위 폴더"
 
-#: crates/greycard-ui/src/panel/cull.rs:3306
+#: crates/greycard-ui/src/panel/cull.rs:3365
 msgid "filter: {why}"
 msgstr "필터: {why}"
 
-#: crates/greycard-ui/src/panel/cull.rs:3344
-#: crates/greycard-ui/src/panel/cull.rs:3382
+#: crates/greycard-ui/src/panel/cull.rs:3403
+#: crates/greycard-ui/src/panel/cull.rs:3441
 msgid "nothing to cull: open a folder"
 msgstr "선별할 사진이 없습니다: 폴더를 여십시오"
 
@@ -5939,183 +5943,183 @@ msgstr "{name}은(는) 그대로입니다: 제거에는 GPU가 필요합니다"
 msgid "{name} left as it was: the fill model failed ({why})"
 msgstr "{name}은(는) 그대로입니다: 채우기 모델 실패({why})"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1107
+#: crates/greycard-ui/src/panel/deliver.rs:1113
 msgid "developing... the fill model is at work on {name}, {at} of {of}"
 msgstr "현상 중... 채우기 모델이 {name} 처리 중, {at}/{of}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1114
+#: crates/greycard-ui/src/panel/deliver.rs:1120
 msgid "developing... the fill model is at work on {name}"
 msgstr "현상 중... 채우기 모델이 {name} 처리 중"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1141
+#: crates/greycard-ui/src/panel/deliver.rs:1147
 msgid "failed: {message}"
 msgstr "실패: {message}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1261
+#: crates/greycard-ui/src/panel/deliver.rs:1281
 msgid "{name} found on {provider} in {seconds} s"
 msgstr "{provider}에서 {name} 찾음({seconds}초)"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1328
+#: crates/greycard-ui/src/panel/deliver.rs:1352
 msgid "mask: {message}"
 msgstr "마스크: {message}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1345
+#: crates/greycard-ui/src/panel/deliver.rs:1371
 msgid "downloading {name}: {done} of {total} MB"
 msgstr "{name} 다운로드 중: {done}/{total} MB"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1360
+#: crates/greycard-ui/src/panel/deliver.rs:1387
 msgid "{name} is ready"
 msgstr "{name}이(가) 준비되었습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1405
+#: crates/greycard-ui/src/panel/deliver.rs:1432
 msgid "{name} is ready: the AI features run on the CPU, slower"
 msgstr "{name}이(가) 준비되었습니다: AI 기능은 CPU에서 더 느리게 실행됩니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1461
+#: crates/greycard-ui/src/panel/deliver.rs:1488
 msgid "downloading the lens profiles: {done} of {total} KB"
 msgstr "렌즈 프로필 다운로드 중: {done}/{total} KB"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1504
+#: crates/greycard-ui/src/panel/deliver.rs:1531
 msgid "the lens profiles are ready"
 msgstr "렌즈 프로필이 준비되었습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1534
+#: crates/greycard-ui/src/panel/deliver.rs:1561
 msgid "the lens profiles could not be fetched: {message}"
 msgstr "렌즈 프로필을 받을 수 없습니다: {message}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1596
+#: crates/greycard-ui/src/panel/deliver.rs:1623
 msgid "{name} is there already: nothing exported"
 msgstr "{name}이(가) 이미 있습니다: 아무것도 내보내지 않았습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1845
+#: crates/greycard-ui/src/panel/deliver.rs:1873
 msgid " ({note})"
 msgstr " ({note})"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1851
+#: crates/greycard-ui/src/panel/deliver.rs:1879
 msgid ", without {what}"
 msgstr ", {what} 제외"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1855
+#: crates/greycard-ui/src/panel/deliver.rs:1883
 msgid "exported {name} in {seconds} s{said}"
 msgstr "{name}을(를) {seconds}초 만에 내보냈습니다{said}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1866
+#: crates/greycard-ui/src/panel/deliver.rs:1894
 msgid "one thing the edit names that this machine has not got (see the log)"
 msgid_plural ""
 "{n} things the edit names that this machine has not got (see the log)"
 msgstr[0] "편집에 지정된 것 중 이 컴퓨터에 없는 것 {n}건(로그 참조)"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2026
+#: crates/greycard-ui/src/panel/deliver.rs:2054
 msgid "nothing to export"
 msgstr "내보낼 것이 없습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2068
+#: crates/greycard-ui/src/panel/deliver.rs:2096
 msgid "exporting {n} frame..."
 msgid_plural "exporting {n} frames..."
 msgstr[0] "사진 {n}장 내보내는 중..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2117
+#: crates/greycard-ui/src/panel/deliver.rs:2145
 msgid "{name} is there already"
 msgstr "{name}이(가) 이미 있습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2118
+#: crates/greycard-ui/src/panel/deliver.rs:2146
 msgid "{n} file is there already"
 msgid_plural "{n} files are there already"
 msgstr[0] "파일 {n}개가 이미 있습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2128
+#: crates/greycard-ui/src/panel/deliver.rs:2156
 msgid "{title}: overwrite?"
 msgstr "{title}: 덮어쓰시겠습니까?"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2150
+#: crates/greycard-ui/src/panel/deliver.rs:2178
 msgid "export canceled"
 msgstr "내보내기를 취소했습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2176
+#: crates/greycard-ui/src/panel/deliver.rs:2204
 msgid " beside each original"
 msgstr " (각 원본 옆)"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2257
+#: crates/greycard-ui/src/panel/deliver.rs:2285
 msgid "Export to a folder"
 msgstr "폴더로 내보내기"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2289
+#: crates/greycard-ui/src/panel/deliver.rs:2317
 #: crates/greycard-ui/src/panel/export_queue.rs:504
 msgid "{folder} is not there"
 msgstr "{folder}이(가) 없습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2290
+#: crates/greycard-ui/src/panel/deliver.rs:2318
 msgid "{folder} is not a folder"
 msgstr "{folder}은(는) 폴더가 아닙니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2309
+#: crates/greycard-ui/src/panel/deliver.rs:2337
 #: crates/greycard-ui/src/sidecars.rs:244
 msgid "{folder} cannot be written to"
 msgstr "{folder}에 쓸 수 없습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2379
+#: crates/greycard-ui/src/panel/deliver.rs:2407
 msgid "choosing the folder exports go to..."
 msgstr "내보낼 폴더 선택 중..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2393
+#: crates/greycard-ui/src/panel/deliver.rs:2421
 msgid "exports go to {folder}"
 msgstr "내보낼 위치: {folder}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2395
+#: crates/greycard-ui/src/panel/deliver.rs:2423
 msgid "the export folder is as it was"
 msgstr "내보낼 폴더는 바뀌지 않았습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2403
+#: crates/greycard-ui/src/panel/deliver.rs:2431
 msgid "; the export waiting on {folder} was not started"
 msgstr "; {folder}을(를) 기다리던 내보내기는 시작되지 않았습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2435
+#: crates/greycard-ui/src/panel/deliver.rs:2463
 msgid "stopping the export after the frame in hand..."
 msgstr "현재 사진을 마친 후 내보내기를 중지하는 중..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2506
+#: crates/greycard-ui/src/panel/deliver.rs:2534
 msgid "export preset {name}"
 msgstr "내보내기 프리셋 '{name}'"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2523
+#: crates/greycard-ui/src/panel/deliver.rs:2551
 msgid "{none} is the picker's; choose another name"
 msgstr "'{none}'은(는) 선택 목록용 이름입니다. 다른 이름을 선택하십시오"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2535
+#: crates/greycard-ui/src/panel/deliver.rs:2563
 msgid "export preset {name} saved"
 msgstr "내보내기 프리셋 '{name}'을(를) 저장했습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2560
+#: crates/greycard-ui/src/panel/deliver.rs:2588
 msgid "export preset {name} deleted"
 msgstr "내보내기 프리셋 '{name}'을(를) 삭제했습니다"
 
 #. The frame on screen with a panel that is not its own (its
 #. root offline, its sidecar not read): nothing to export, and
 #. the worker's open picture is another frame's.
-#: crates/greycard-ui/src/panel/deliver.rs:2700
+#: crates/greycard-ui/src/panel/deliver.rs:2728
 msgid "nothing is exported"
 msgstr "아무것도 내보내지 않습니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2755
-#: crates/greycard-ui/src/panel/deliver.rs:2762
-#: crates/greycard-ui/src/panel/deliver.rs:2850
+#: crates/greycard-ui/src/panel/deliver.rs:2783
+#: crates/greycard-ui/src/panel/deliver.rs:2790
+#: crates/greycard-ui/src/panel/deliver.rs:2878
 msgid "not exported: {why}"
 msgstr "내보내지 않았습니다: {why}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2798
+#: crates/greycard-ui/src/panel/deliver.rs:2826
 msgid "exporting to {folder}..."
 msgstr "{folder}(으)로 내보내는 중..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2830
+#: crates/greycard-ui/src/panel/deliver.rs:2858
 #: crates/greycard-ui/src/panel/edit_in.rs:365
 msgid "not exported: another export is under way"
 msgstr "내보내지 않았습니다: 다른 내보내기가 진행 중입니다"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2838
+#: crates/greycard-ui/src/panel/deliver.rs:2866
 msgid "{why}: choose another folder"
 msgstr "{why}: 다른 폴더를 선택하십시오"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2855
+#: crates/greycard-ui/src/panel/deliver.rs:2883
 msgid "not exported: {why}; {failed}"
 msgstr "내보내지 않았습니다: {why}; {failed}"
 
@@ -6243,52 +6247,52 @@ msgstr "; 복원하면 {what}이(가) 표시됩니다"
 msgid " and "
 msgstr " 및 "
 
-#: crates/greycard-ui/src/panel/history.rs:305
+#: crates/greycard-ui/src/panel/history.rs:319
 msgid "{name}, {taken}; click to restore it"
 msgstr "{name}, {taken}; 클릭하여 복원"
 
-#: crates/greycard-ui/src/panel/history.rs:310
+#: crates/greycard-ui/src/panel/history.rs:324
 msgid "{name}, {taken}; click to rename it"
 msgstr "{name}, {taken}; 클릭하여 이름 바꾸기"
 
-#: crates/greycard-ui/src/panel/history.rs:315
+#: crates/greycard-ui/src/panel/history.rs:329
 msgid "{name}, {taken}; click to remove it"
 msgstr "{name}, {taken}; 클릭하여 제거"
 
-#: crates/greycard-ui/src/panel/history.rs:320
+#: crates/greycard-ui/src/panel/history.rs:334
 msgid "{name}, {taken}; click to restore, double-click to rename"
 msgstr "{name}, {taken}; 클릭하여 복원, 두 번 클릭하여 이름 바꾸기"
 
-#: crates/greycard-ui/src/panel/history.rs:833
+#: crates/greycard-ui/src/panel/history.rs:847
 msgid " with the export preset {name}"
 msgstr " (내보내기 프리셋 '{name}')"
 
-#: crates/greycard-ui/src/panel/history.rs:837
+#: crates/greycard-ui/src/panel/history.rs:851
 msgid ""
 "{file}, exported {when}{preset}; click to go back to the state it was "
 "exported from"
 msgstr ""
 "{file}, {when}에 내보냄{preset}; 클릭하면 내보낼 때의 상태로 돌아갑니다"
 
-#: crates/greycard-ui/src/panel/history.rs:847
+#: crates/greycard-ui/src/panel/history.rs:861
 msgid "the current state: {name}"
 msgstr "현재 상태: {name}"
 
-#: crates/greycard-ui/src/panel/history.rs:850
+#: crates/greycard-ui/src/panel/history.rs:864
 msgid "step {i}: {name}; click to make it current"
 msgstr "{i}단계: {name}; 클릭하면 현재 상태가 됩니다"
 
-#: crates/greycard-ui/src/panel/history.rs:895
+#: crates/greycard-ui/src/panel/history.rs:909
 msgid "{name} taken; type a name for it"
 msgstr "{name}을(를) 만들었습니다. 이름을 입력하십시오"
 
-#: crates/greycard-ui/src/panel/history.rs:927
 #: crates/greycard-ui/src/panel/history.rs:941
-#: crates/greycard-ui/src/panel/history.rs:948
+#: crates/greycard-ui/src/panel/history.rs:955
+#: crates/greycard-ui/src/panel/history.rs:962
 msgid "{name} restored"
 msgstr "{name}을(를) 복원했습니다"
 
-#: crates/greycard-ui/src/panel/history.rs:944
+#: crates/greycard-ui/src/panel/history.rs:958
 msgid "{name} is the current state"
 msgstr "{name}이(가) 현재 상태입니다"
 
@@ -6922,7 +6926,7 @@ msgid ""
 msgstr ""
 "이미지에서 색을 클릭하면 범위의 중심을 그 색에 맞춥니다. Esc로 피부 범위 유지"
 
-#: crates/greycard-ui/src/panel/mask.rs:586
+#: crates/greycard-ui/src/panel/mask.rs:638
 msgid ""
 "finding the whole person; loading Subject for its edge takes a few seconds "
 "the first time"
@@ -6930,56 +6934,56 @@ msgstr ""
 "사람 전체 찾는 중; 처음에는 가장자리용 피사체 모델을 불러오는 데 몇 초 걸립니"
 "다"
 
-#: crates/greycard-ui/src/panel/mask.rs:764
+#: crates/greycard-ui/src/panel/mask.rs:822
 msgid ""
 "the GPU Subject model could not be fetched ({message}); the original is "
 "offered instead"
 msgstr ""
 "GPU용 피사체 모델을 받을 수 없습니다({message}); 대신 원래 모델을 사용합니다"
 
-#: crates/greycard-ui/src/panel/mask.rs:770
+#: crates/greycard-ui/src/panel/mask.rs:828
 msgid "{name} could not be fetched: {message}"
 msgstr "{name}을(를) 받을 수 없습니다: {message}"
 
-#: crates/greycard-ui/src/panel/mask.rs:841
+#: crates/greycard-ui/src/panel/mask.rs:899
 msgid "paint; scroll for size; Esc to finish"
 msgstr "칠하기; 스크롤로 크기 조절; Esc로 끝내기"
 
-#: crates/greycard-ui/src/panel/mask.rs:842
+#: crates/greycard-ui/src/panel/mask.rs:900
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
 msgstr ""
 "클릭하여 추가, 오른쪽 클릭하여 제외, 또는 드래그하여 상자 지정; Esc로 끝내기"
 
-#: crates/greycard-ui/src/panel/mask.rs:843
+#: crates/greycard-ui/src/panel/mask.rs:901
 msgid "click to add sky, right-click to remove; Esc to finish"
 msgstr "클릭하여 하늘 추가, 오른쪽 클릭하여 제거; Esc로 끝내기"
 
-#: crates/greycard-ui/src/panel/mask.rs:845
+#: crates/greycard-ui/src/panel/mask.rs:903
 msgid ""
 "drag to place; drag an end line to turn and stretch, Alt to move just that "
 "end"
 msgstr "드래그하여 배치; 끝 선을 드래그하여 회전 및 늘이기, Alt로 그 끝만 이동"
 
-#: crates/greycard-ui/src/panel/mask.rs:847
+#: crates/greycard-ui/src/panel/mask.rs:905
 msgid "drag to place"
 msgstr "드래그하여 배치"
 
-#: crates/greycard-ui/src/panel/mask.rs:858
+#: crates/greycard-ui/src/panel/mask.rs:916
 msgid "no sky found in this picture"
 msgstr "이 이미지에서 하늘을 찾을 수 없습니다"
 
-#: crates/greycard-ui/src/panel/mask.rs:861
+#: crates/greycard-ui/src/panel/mask.rs:919
 msgid ""
 "right-click to remove sky (adding needs the Object model); Esc to finish"
 msgstr "오른쪽 클릭하여 하늘 제거(추가하려면 개체 모델 필요); Esc로 끝내기"
 
-#: crates/greycard-ui/src/panel/mask.rs:1006
-#: crates/greycard-ui/src/panel/mask.rs:1398
+#: crates/greycard-ui/src/panel/mask.rs:1064
+#: crates/greycard-ui/src/panel/mask.rs:1456
 msgid "at most {n} adjustment"
 msgid_plural "at most {n} adjustments"
 msgstr[0] "조정은 최대 {n}개"
 
-#: crates/greycard-ui/src/panel/mask.rs:1856
+#: crates/greycard-ui/src/panel/mask.rs:1914
 msgid "nothing placed"
 msgstr "배치된 것이 없습니다"
 
@@ -7017,23 +7021,22 @@ msgstr "병합 중: 파일 쓰는 중"
 msgid "no learned denoise on this graphics card"
 msgstr "이 그래픽 카드에서는 AI 노이즈 제거를 사용할 수 없습니다"
 
-#. WORDING PENDING the owner's sign-off.
-#: crates/greycard-ui/src/panel/merge.rs:802
+#: crates/greycard-ui/src/panel/merge.rs:801
 msgid "no learned denoise in an X-Trans merge"
 msgstr "X-Trans 병합에서는 AI 노이즈 제거를 사용할 수 없습니다"
 
-#: crates/greycard-ui/src/panel/merge.rs:813
+#: crates/greycard-ui/src/panel/merge.rs:812
 #: crates/greycard-ui/src/panel/merge/tests.rs:1173
 msgid "not merged: {why}"
 msgstr "병합하지 않았습니다: {why}"
 
-#: crates/greycard-ui/src/panel/merge.rs:823
+#: crates/greycard-ui/src/panel/merge.rs:822
 msgid "merged {n} frame into {name}"
 msgid_plural "merged {n} frames into {name}"
 msgstr[0] "사진 {n}장을 {name}(으)로 병합했습니다"
 
 #. The finished line, then why the learned denoise did not run.
-#: crates/greycard-ui/src/panel/merge.rs:828
+#: crates/greycard-ui/src/panel/merge.rs:827
 msgid "{line}; {why}"
 msgstr "{line}; {why}"
 
@@ -7251,43 +7254,43 @@ msgstr[0] " 다른 위치에 남아 있던 이전 사본 {n}개를 제거했습�
 msgid " {k} could not be moved; the log says why."
 msgstr " {k}개는 이동할 수 없었습니다. 이유는 로그에 있습니다."
 
-#: crates/greycard-ui/src/panel/prefs.rs:467
+#: crates/greycard-ui/src/panel/prefs.rs:483
 msgid "No cache folder: thumbnails are rebuilt each time."
 msgstr "캐시 폴더 없음: 축소판을 매번 다시 만듭니다."
 
-#: crates/greycard-ui/src/panel/prefs.rs:468
+#: crates/greycard-ui/src/panel/prefs.rs:484
 msgid "Counting..."
 msgstr "세는 중..."
 
-#: crates/greycard-ui/src/panel/prefs.rs:470
+#: crates/greycard-ui/src/panel/prefs.rs:486
 msgid "Off: thumbnails are rebuilt each time."
 msgstr "끔: 축소판을 매번 다시 만듭니다."
 
-#: crates/greycard-ui/src/panel/prefs.rs:475
+#: crates/greycard-ui/src/panel/prefs.rs:491
 msgid "Off. {n} picture from before, {mb} MB."
 msgid_plural "Off. {n} pictures from before, {mb} MB."
 msgstr[0] "끔. 이전 이미지 {n}장, {mb} MB."
 
-#: crates/greycard-ui/src/panel/prefs.rs:486
+#: crates/greycard-ui/src/panel/prefs.rs:502
 msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
 msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
 msgstr[0] "축소판 {n}장 보관, {cap} MB 중 {mb} MB."
 
-#: crates/greycard-ui/src/panel/prefs.rs:494
+#: crates/greycard-ui/src/panel/prefs.rs:510
 msgid "{thumbs} {n} preview from before, {mb} MB."
 msgid_plural "{thumbs} {n} previews from before, {mb} MB."
 msgstr[0] "{thumbs} 이전 미리 보기 {n}장, {mb} MB."
 
-#: crates/greycard-ui/src/panel/prefs.rs:500
+#: crates/greycard-ui/src/panel/prefs.rs:516
 msgid "{thumbs} {n} local preview, {mb} MB of {cap} MB."
 msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
 msgstr[0] "{thumbs} 로컬 미리 보기 {n}장, {cap} MB 중 {mb} MB."
 
-#: crates/greycard-ui/src/panel/prefs.rs:1128
+#: crates/greycard-ui/src/panel/prefs.rs:1153
 msgid "Moving the sidecars..."
 msgstr "사이드카 이동 중..."
 
-#: crates/greycard-ui/src/panel/prefs.rs:1149
+#: crates/greycard-ui/src/panel/prefs.rs:1174
 msgid "The sidecars couldn't be moved; see the log."
 msgstr "사이드카를 이동할 수 없습니다. 로그를 확인하십시오."
 
@@ -7479,27 +7482,27 @@ msgstr "{name}의 스택 비교 중"
 msgid "{left} more of the stack left out"
 msgstr "스택의 나머지 {left}장은 제외"
 
-#: crates/greycard-ui/src/panel/startup.rs:2290
+#: crates/greycard-ui/src/panel/startup.rs:2253
 msgid "{}'s profile from {}"
 msgstr "{}의 프로필({}에서)"
 
-#: crates/greycard-ui/src/panel/startup.rs:2294
+#: crates/greycard-ui/src/panel/startup.rs:2257
 msgid "{} knows no display profile"
 msgstr "{}에 설정된 디스플레이 프로필이 없습니다"
 
-#: crates/greycard-ui/src/panel/startup.rs:2326
+#: crates/greycard-ui/src/panel/startup.rs:2289
 msgid "{from}: nothing changed on the way to the screen"
 msgstr "{from}: 화면 출력에서 변환 없음"
 
-#: crates/greycard-ui/src/panel/startup.rs:2338
+#: crates/greycard-ui/src/panel/startup.rs:2301
 msgid "{from}: up to {d} of 255 from sRGB"
 msgstr "{from}: sRGB와 최대 {d}/255 차이"
 
-#: crates/greycard-ui/src/panel/startup.rs:2349
+#: crates/greycard-ui/src/panel/startup.rs:2312
 msgid "{from}: cannot be read; nothing changed on the way to the screen"
 msgstr "{from}: 읽을 수 없음, 화면 출력에서 변환 없음"
 
-#: crates/greycard-ui/src/panel/startup.rs:2977
+#: crates/greycard-ui/src/panel/startup.rs:3023
 msgid ""
 "Library and Loupe, top left (or G), switch between the grid and one frame; "
 "Cull and Develop (C and D) are the Loupe's two modes; ? lists the keys"
@@ -8020,23 +8023,23 @@ msgstr ""
 "로 끝내기"
 
 #. The file chooser's filter name for profiles
-#: crates/greycard-ui/src/panel/viewport.rs:1494
+#: crates/greycard-ui/src/panel/viewport.rs:1553
 msgid "ICC profiles"
 msgstr "ICC 프로필"
 
-#: crates/greycard-ui/src/panel/viewport.rs:1686
+#: crates/greycard-ui/src/panel/viewport.rs:1745
 msgid "Proof profile"
 msgstr "교정 프로필"
 
-#: crates/greycard-ui/src/panel/viewport.rs:1705
+#: crates/greycard-ui/src/panel/viewport.rs:1764
 msgid "Monitor profile"
 msgstr "모니터 프로필"
 
-#: crates/greycard-ui/src/panel/viewport.rs:1859
+#: crates/greycard-ui/src/panel/viewport.rs:1918
 msgid "no fringe there: that color does not depart from its neighbors'"
 msgstr "그곳에는 언저리가 없습니다: 그 색은 주변 색과 다르지 않습니다"
 
-#: crates/greycard-ui/src/panel/viewport.rs:1896
+#: crates/greycard-ui/src/panel/viewport.rs:1955
 msgid ""
 "that color is nearly grey (chroma {chroma}, under the floor's {floor}): "
 "lower Chroma to take it in"
@@ -8089,20 +8092,20 @@ msgstr "이미 제외 폴더에 있습니다"
 msgid "it is not in a rejects folder"
 msgstr "제외 폴더에 없습니다"
 
-#: crates/greycard-ui/src/rejects.rs:186
+#: crates/greycard-ui/src/rejects.rs:188
 msgid "{} (it cannot be read)"
 msgstr "{}(읽을 수 없음)"
 
-#: crates/greycard-ui/src/rejects.rs:252
+#: crates/greycard-ui/src/rejects.rs:251
 msgid "no file name"
 msgstr "파일 이름 없음"
 
-#: crates/greycard-ui/src/rejects.rs:337 crates/greycard-ui/src/rejects.rs:343
-#: crates/greycard-ui/src/rejects.rs:351
+#: crates/greycard-ui/src/rejects.rs:336 crates/greycard-ui/src/rejects.rs:342
+#: crates/greycard-ui/src/rejects.rs:350
 msgid "{} is in {} already"
 msgstr "{}은(는) 이미 {}에 있습니다"
 
-#: crates/greycard-ui/src/rejects.rs:376
+#: crates/greycard-ui/src/rejects.rs:375
 msgid "{owner} there answers to {} too"
 msgstr "그곳의 {owner}도 '{}' 이름에 해당합니다"
 

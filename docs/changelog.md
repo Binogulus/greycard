@@ -3,6 +3,50 @@
 What's new in each version, newest first. Each item links to the
 design note behind it.
 
+## 0.13.1, 2026-11-28
+
+Fixes for 0.13.0: the picture past 100% is smooth again, a Monochrome
+look leaves no color behind, ratings in another program's XMP are
+read, and machines with no GPU hold far less memory. Hasselblad
+X2D 100C raws open.
+
+### Develop
+
+- Past 100% the picture is smooth again, as in 0.12. **Show actual
+  pixels at 200% and above**, in Settings, draws them as blocks at
+  200%, 300%, and 400%
+  ([§765](https://github.com/jessolmstead/greycard/blob/master/docs/notes/765-past-one-to-one-smooth-again.md)).
+- The camera's picture standing in while a raw develops is no longer
+  enlarged past its own pixels, where it showed as blocks at 100%
+  ([§765](https://github.com/jessolmstead/greycard/blob/master/docs/notes/765-past-one-to-one-smooth-again.md)).
+- Hasselblad X2D 100C raws (`.3fr`) are listed and opened. A camera
+  JPEG rated alone in 0.13.0 becomes its raw's companion, its rating
+  kept on the JPEG and shown with **JPEGs apart** (issue 222).
+
+### Fixes
+
+- With English first among the system's languages and another after
+  it, the window follows the system in English, not the other language
+  (issue 226).
+- With no usable GPU, the AI features hold far less memory: an export
+  batch rests at 1.7 GB between frames where it held 13 GB
+  ([§761](https://github.com/jessolmstead/greycard/blob/master/docs/notes/761-an-export-batch-timed-and-the-cpu-arena.md)).
+- An AI mask whose run failed, for memory or for being asked too
+  soon, is tried again when the picture is next developed; it had
+  stayed empty under its sliders until the frame was opened again.
+- Zooming in while a Clarity, Dehaze, or Detail move finishes no
+  longer leaves the rest of the picture unsharpened for a moment.
+- A Monochrome camera match, or any black-and-white look, no longer
+  leaves a strongly saturated color in the picture; frames with a
+  look have their thumbnails made again once (issue 232,
+  [§766](https://github.com/jessolmstead/greycard/blob/master/docs/notes/766-a-grey-look-past-its-cube.md)).
+- A raw's `IMG.xmp` is read and written again when another program's
+  sidecar shares its name (`.on1`, `.pp3`, `.dop`); such frames take
+  the XMP's rating on the next pass, over one given in 0.13.0
+  (issue 229).
+- A History row's preview no longer stays up, holding every slider
+  still, after another frame is opened from the keyboard.
+
 ## 0.13.0, 2026-11-27
 
 The learned denoiser on Fujifilm X-Trans, Pentax raws, Grain and Output
