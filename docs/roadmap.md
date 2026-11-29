@@ -1452,6 +1452,10 @@ clears or a tester asks for it.
 #### Nice-to-have
 
 - [ ] Flexible dual monitor support; color management per display.
+      Testers' first version (discussion 235, 2026-11-28): a second
+      window with the open picture alone, its own zoom and pan, the
+      crop's handles on the main window and the result on the second;
+      later the grid, the lightbox, or a reference photo there
 - [ ] The crop frame easier to take hold of: an edge is grabbed along
       its whole length today, but a tester found only the corners
       (reddit, 2026-11-14); measure the edges' reach, widen it, and
@@ -1816,6 +1820,24 @@ clears or a tester asks for it.
       v3dv, its largest texture, the runtime's processor floor);
       a time limit on tentative legs once the expression is linted
       (issue 236)
+- [ ] A Heal's or Clone's two pins shown as soon as it is made, not
+      only once it is chosen in the list; and the source set by a
+      second click after the repair is placed, as a tester asked
+      (issue 233)
+- [ ] A mark on a grid or strip tile whose picture is behind its
+      edit, from queued until the new picture shows, and another
+      where making it failed (issue 239); with it, which picture a
+      tile shows: the camera's preview, the develop, or the
+      companion JPEG (issue 240). Check first that pasted frames
+      near the screen are remade without being opened (§452): a
+      tester's recording shows them waiting
+- [ ] A changed Scale said when Done takes it: the note under Scale
+      shows only while the sheet is open, and Done closes it
+      (issue 241); the live change above ends the need
+- [ ] The pick, reject, and unflag keys rebindable in Settings >
+      Keys, their Shift forms following (discussion 59, 2026-11-28)
+- [ ] A relight: directional light placed over the Depth mask's map
+      (pixls 61420, 2026-11-28)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
       sensor the a7R V's; upstream (issue 230, 2026-11-28)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as
