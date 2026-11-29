@@ -1811,6 +1811,11 @@ clears or a tester asks for it.
 - [ ] The indexer's serve loop holds seven pieces of state for
       passes put by, walks kept, and looks owed: one record a job
       if a fourth lifecycle comes (issue 231's reviews)
+- [ ] The ARM64 Linux leg's first run: by hand from master before
+      a tag; then a tester's word on a Raspberry Pi 5 (Vulkan on
+      v3dv, its largest texture, the runtime's processor floor);
+      a time limit on tentative legs once the expression is linted
+      (issue 236)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
       sensor the a7R V's; upstream (issue 230, 2026-11-28)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as

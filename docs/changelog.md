@@ -11,6 +11,13 @@ design note behind it.
   tier's X-Trans network
   ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
 
+### Install
+
+- An ARM64 Linux tarball and AppImage, built on a hosted runner and
+  not yet run on a real machine; the AI features run on the CPU
+  (issue 236,
+  [§768](https://github.com/jessolmstead/greycard/blob/master/docs/notes/768-an-arm64-linux-leg.md)).
+
 ### The window
 
 - **Clear history**, in the frame's menu, keeps the Original, the

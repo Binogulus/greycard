@@ -1,0 +1,190 @@
+# The ARM64 Linux package from any branch, on request, for a tester to
+# try before a release carries it: Actions, "ARM64 Linux package", Run
+# workflow, and the tarball is the run's package-aarch64-linux
+# artifact for a week, the AppImage package-aarch64-linux-appimage.
+#
+# Its own file, as arm-package.yml is, for the reason given there. The
+# steps are release.yml's aarch64-linux leg, less the release: the same
+# runner, the same checks on the toolchain and on what was built, the
+# runtime made by ort-dylib from pyke's CPU-only build with no Dawn,
+# and package.sh with no argument, so the version is Cargo.toml's.
+# release.yml's header has why the runtime is the CPU's alone.
+
+name: ARM64 Linux package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  package:
+    name: aarch64-linux package
+    runs-on: ubuntu-24.04-arm
+    # The release leg's shell, for the <<< below.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # As in release.yml: Slint's backend and keyboard.
+      - name: Native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev libwayland-dev libxkbcommon-dev pkg-config
+
+      # As in release.yml: lcms2 from lcms2-sys's own source.
+      - name: Static lcms2
+        run: echo "LCMS2_STATIC=1" >> "$GITHUB_ENV"
+
+      # What the image brings for the C++ link, the AppImage and the
+      # load check, printed before they are needed.
+      - name: Tools on this runner
+        run: |
+          uname -m
+          ldd --version | head -n 1
+          c++ --version | head -n 1
+          readelf --version | head -n 1
+          python3 --version
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      # An emulated x86-64 toolchain would build the other Linux'
+      # package; said plainly here rather than at Package.
+      - name: The toolchain's host is aarch64-unknown-linux-gnu
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          echo "rustc host: $host"
+          if [ "$host" != aarch64-unknown-linux-gnu ]; then
+            echo "this package wants an aarch64-unknown-linux-gnu toolchain, and rustc's host is $host" >&2
+            exit 1
+          fi
+
+      # Nikon High Efficiency decoding stays out of anything handed to
+      # a tester, as out of a release; see release.yml.
+      - name: No JPEG XS decoder in the dependency tree
+        run: |
+          tree=$(cargo tree --locked -p greycard-ui -p greycard-cli -e features -i rawler)
+          if grep -q jpegxs <<<"$tree"; then
+            echo "rawler's jpegxs feature is on in the build"
+            exit 1
+          fi
+
+      # Before the build, as in release.yml.
+      - name: ONNX Runtime library
+        run: scripts/ort-dylib.sh release
+
+      - name: Build
+        run: cargo build --locked --release -p greycard-ui -p greycard-cli
+
+      # As in release.yml: neither binary names ONNX Runtime or Dawn
+      # as a library to load at exec, and the runtime asks for no
+      # executable stack.
+      - name: Nothing of ONNX Runtime or Dawn loaded at exec
+        run: |
+          for bin in target/release/greycard target/release/greycard-ui; do
+            needed=$(readelf -d "$bin")
+            if grep -Eqi 'onnxruntime|webgpu_dawn' <<<"$needed"; then
+              echo "$bin links ONNX Runtime or Dawn at exec:"
+              echo "$needed"
+              exit 1
+            fi
+          done
+          for lib in target/release/*.so; do
+            [ -f "$lib" ] || continue
+            if readelf -lW "$lib" | grep -E 'GNU_STACK' | grep -q 'RWE'; then
+              echo "$lib asks for an executable stack"
+              exit 1
+            fi
+          done
+
+      # As in release.yml, with no Dawn to hold.
+      - name: The glibc the guide gives
+        run: |
+          sh scripts/glibc-floor.sh 2.35 target/release/greycard target/release/greycard-ui
+          sh scripts/glibc-floor.sh 2.38 target/release/libonnxruntime.so
+
+      # As in release.yml.
+      - name: ONNX Runtime loads
+        run: python3 -I scripts/ort-loads.py target/release/libonnxruntime.so
+
+      - name: No JPEG XS decoder in the binaries
+        run: |
+          for bin in target/release/greycard target/release/greycard-ui; do
+            test -f "$bin"
+            if grep -qa 'JPEG XS' "$bin"; then
+              echo "$bin carries the JPEG XS decoder"
+              exit 1
+            fi
+          done
+
+      # For package.sh's THIRD-PARTY-NOTICES; see release.yml.
+      - name: cargo-about from the cache
+        id: cargo-about
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about
+            ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-about
+        if: steps.cargo-about.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
+
+      # No argument: the version is the workspace's, from cargo
+      # metadata.
+      - name: Package
+        run: scripts/package.sh
+
+      - name: What is in the package
+        run: tar tzf target/dist/greycard-*-aarch64-linux.tar.gz
+
+      # As in release.yml: the package's own binaries start, and find
+      # the runtime beside them.
+      - name: The package starts
+        run: |
+          stage=$(ls -d target/dist/greycard-*-aarch64-linux)
+          "$stage/bin/greycard" --version
+          "$stage/bin/greycard-ui" --version
+          XDG_DATA_HOME="$RUNNER_TEMP/data" "$stage/bin/greycard" models 2>"$RUNNER_TEMP/models.err"
+          cat "$RUNNER_TEMP/models.err" >&2
+          if grep -q 'AI features are off' "$RUNNER_TEMP/models.err"; then
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-aarch64-linux
+          path: target/dist/greycard-*-aarch64-linux.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+      # As in release.yml: the AppImage from the tarball's staging
+      # directory, and both binaries started through its AppRun.
+      - name: AppImage
+        run: scripts/appimage.sh
+
+      - name: What is in the AppImage
+        run: |
+          appimage=$(ls target/dist/greycard-*-linux-aarch64.AppImage)
+          (cd "${appimage%.AppImage}.AppDir" && find . | LC_ALL=C sort)
+          ls -l "$appimage"
+          "./$appimage" --appimage-extract-and-run --version
+          "./$appimage" --appimage-extract-and-run --cli --version
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-aarch64-linux-appimage
+          path: target/dist/greycard-*-linux-aarch64.AppImage
+          if-no-files-found: error
+          retention-days: 7

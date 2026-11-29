@@ -164,6 +164,14 @@ Zen); on an older processor the AI features are off the same way.
 `GREYCARD_ORT_DYLIB` names another ONNX Runtime library to load in its
 place, taken without that check.
 
+On ARM64 Linux the one prebuilt archive carries the CPU's execution
+provider alone, so the script links the library from that, with no
+Dawn beside it, and the models run on the CPU. A tester's ARM64 Linux
+package can come from any branch: run the "ARM64 Linux package"
+workflow (`aarch64-linux-package.yml`) as the Windows on ARM one
+below, and its artifacts are `package-aarch64-linux` and
+`package-aarch64-linux-appimage`.
+
 On Windows on ARM the script refuses: the one prebuilt archive for
 that target carries DirectML, which greycard does not use, and none
 carries WebGPU. The editor offers to download Microsoft's CPU-only
@@ -318,10 +326,10 @@ signing step).
 profile, checks it, and uninstalls it, which is what the release runs
 on its runner.
 
-On x86_64 Linux, `scripts/appimage.sh` then turns that staging
-directory into `target/dist/greycard-<version>-linux-x86_64.AppImage`,
-which the release ships too. It fetches appimagetool and the AppImage
-runtime, pinned and checked, into `target/appimagetool/`, and needs
+On Linux, `scripts/appimage.sh` then turns that staging directory
+into `target/dist/greycard-<version>-linux-<arch>.AppImage`, which the
+release ships too. It fetches appimagetool and the AppImage runtime,
+pinned and checked, into `target/appimagetool/`, and needs
 `curl` and `readelf`. Build with `LCMS2_STATIC=1` as the release does,
 or it stops on the `liblcms2.so.2` the binaries would ask the host for;
 lcms2-sys does not rebuild when that changes, so on a target that has

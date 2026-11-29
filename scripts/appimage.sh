@@ -10,8 +10,8 @@
 # takes that, so the AppImage carries exactly what the tarball does.
 # The version comes from cargo metadata as package.sh has it, and an
 # argument that disagrees is an error for the same reason. The result
-# is target/dist/greycard-<version>-linux-x86_64.AppImage, on an
-# x86_64 Linux host only; its AppDir is left beside it.
+# is target/dist/greycard-<version>-linux-<arch>.AppImage, on an
+# x86_64 or aarch64 Linux host; its AppDir is left beside it.
 #
 # The AppDir:
 #
@@ -23,7 +23,7 @@
 #                        libwebgpu_dawn.so side by side, as in the
 #                        tarball's bin/: both binaries look for ONNX
 #                        Runtime beside themselves and it finds Dawn
-#                        through $ORIGIN
+#                        through $ORIGIN (no Dawn on aarch64)
 #   usr/share/           the tarball's share/, and the license, the
 #                        third-party notices and README under
 #                        doc/greycard
@@ -65,19 +65,32 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-appimagetool_url=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
-runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
-
 host=$(rustc -vV | sed -n 's/^host: //p')
+arch=${host%%-*}
+# Each architecture's tools at the same two releases, and what ships
+# beside the binaries: Dawn and ld-linux-x86-64 on x86_64; on aarch64
+# no Dawn (pyke's build there is the CPU's alone; see package.sh) and
+# the loader under its own name.
 case "$host" in
-x86_64-*-linux-*) ;;
+x86_64-*-linux-*)
+    appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+    runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+    beside="libonnxruntime.so libwebgpu_dawn.so"
+    loader=ld-linux-x86-64.so.2
+    ;;
+aarch64-*-linux-*)
+    appimagetool_sha256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+    runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+    beside="libonnxruntime.so"
+    loader=ld-linux-aarch64.so.1
+    ;;
 *)
-    echo "appimage.sh: the AppImage is x86_64 Linux only; this host is $host" >&2
+    echo "appimage.sh: the AppImage is x86_64 or aarch64 Linux only; this host is $host" >&2
     exit 1
     ;;
 esac
+appimagetool_url=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage
+runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$arch
 
 meta=$(cargo metadata --format-version 1 --no-deps)
 if command -v jq >/dev/null 2>&1; then
@@ -98,8 +111,8 @@ if [ "$version" != "$crate" ]; then
     exit 1
 fi
 
-stage="target/dist/greycard-$version-x86_64-linux"
-name="greycard-$version-linux-x86_64"
+stage="target/dist/greycard-$version-$arch-linux"
+name="greycard-$version-linux-$arch"
 appdir="target/dist/$name.AppDir"
 out="target/dist/$name.AppImage"
 tools=target/appimagetool
@@ -108,8 +121,14 @@ if ! command -v readelf >/dev/null 2>&1; then
     echo "appimage.sh: readelf is missing; it comes with binutils" >&2
     exit 1
 fi
-for f in "$stage/bin/greycard-ui" "$stage/bin/greycard" \
-    "$stage/bin/libonnxruntime.so" "$stage/bin/libwebgpu_dawn.so" \
+shipped="greycard-ui greycard $beside"
+bins=
+for f in $shipped; do
+    bins="$bins $stage/bin/$f"
+done
+# Split on purpose: one word a file, and none has a space.
+# shellcheck disable=SC2086
+for f in $bins \
     "$stage/share/applications/greycard.desktop" \
     "$stage/share/icons/hicolor/scalable/apps/greycard.svg" \
     "$stage/THIRD-PARTY-NOTICES"; do
@@ -119,9 +138,13 @@ for f in "$stage/bin/greycard-ui" "$stage/bin/greycard" \
     fi
 done
 
-# fetch <url> <sha256> <file>: the pinned file, checked.
+# fetch <url> <sha256> <file>: the pinned file, checked. With no pin
+# (an architecture added before its tools are), the file is fetched,
+# its hash named, nothing kept, and unpinned set, so both tools'
+# hashes come out of one run before it stops.
+unpinned=
 fetch() {
-    if [ -f "$3" ] && [ "$(sha256sum "$3" | cut -d' ' -f1)" = "$2" ]; then
+    if [ -n "$2" ] && [ -f "$3" ] && [ "$(sha256sum "$3" | cut -d' ' -f1)" = "$2" ]; then
         return
     fi
     mkdir -p "$(dirname "$3")"
@@ -129,6 +152,12 @@ fetch() {
     curl --fail --location --silent --show-error --retry 3 --max-time 600 \
         -o "$3.part" "$1"
     got=$(sha256sum "$3.part" | cut -d' ' -f1)
+    if [ -z "$2" ]; then
+        rm -f "$3.part"
+        echo "appimage.sh: $1 has SHA-256 $got and no pin; check it and pin it here" >&2
+        unpinned=1
+        return
+    fi
     if [ "$got" != "$2" ]; then
         rm -f "$3.part"
         echo "appimage.sh: $1 has SHA-256 $got, not the pinned $2" >&2
@@ -136,21 +165,29 @@ fetch() {
     fi
     mv "$3.part" "$3"
 }
-fetch "$appimagetool_url" "$appimagetool_sha256" "$tools/appimagetool-1.9.1-x86_64.AppImage"
-fetch "$runtime_url" "$runtime_sha256" "$tools/runtime-20251108-x86_64"
-chmod 0755 "$tools/appimagetool-1.9.1-x86_64.AppImage"
+appimagetool="$tools/appimagetool-1.9.1-$arch.AppImage"
+runtime="$tools/runtime-20251108-$arch"
+fetch "$appimagetool_url" "$appimagetool_sha256" "$appimagetool"
+fetch "$runtime_url" "$runtime_sha256" "$runtime"
+if [ -n "$unpinned" ]; then
+    echo "appimage.sh: no AppImage for $arch until its tools are pinned" >&2
+    exit 1
+fi
+chmod 0755 "$appimagetool"
 
 rm -rf "$appdir" "$out"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/doc/greycard"
-cp "$stage/bin/greycard-ui" "$stage/bin/greycard" \
-    "$stage/bin/libonnxruntime.so" "$stage/bin/libwebgpu_dawn.so" \
-    "$appdir/usr/bin/"
+for f in $shipped; do
+    cp "$stage/bin/$f" "$appdir/usr/bin/"
+done
 cp -R "$stage/share/." "$appdir/usr/share/"
 cp "$stage/LICENSE" "$stage/THIRD-PARTY-NOTICES" "$stage/README.md" \
     "$appdir/usr/share/doc/greycard/"
 cp packaging/linux/AppRun "$appdir/AppRun"
 chmod 0755 "$appdir/AppRun" "$appdir/usr/bin/greycard-ui" "$appdir/usr/bin/greycard"
-chmod 0644 "$appdir/usr/bin/libonnxruntime.so" "$appdir/usr/bin/libwebgpu_dawn.so"
+for l in $beside; do
+    chmod 0644 "$appdir/usr/bin/$l"
+done
 
 # appimagetool wants the entry and the icon it names at the top. The
 # entry's Exec= stays greycard-ui, the binary's name, which is what a
@@ -164,19 +201,22 @@ ln -s greycard.svg "$appdir/.DirIcon"
 # allowed <file> <library>: whether that file may ask the host for it.
 allowed() {
     case "$2" in
-    libc.so.6 | libm.so.6 | ld-linux-x86-64.so.2 | libgcc_s.so.1) return 0 ;;
+    libc.so.6 | libm.so.6 | "$loader" | libgcc_s.so.1) return 0 ;;
     esac
     case "$1:$2" in
     greycard-ui:libfontconfig.so.1 | greycard:libfontconfig.so.1) return 0 ;;
     libonnxruntime.so:libstdc++.so.6 | libwebgpu_dawn.so:libstdc++.so.6) return 0 ;;
-    libonnxruntime.so:libwebgpu_dawn.so) return 0 ;;
+    # Only where Dawn ships beside it.
+    libonnxruntime.so:libwebgpu_dawn.so)
+        case " $beside " in *" libwebgpu_dawn.so "*) return 0 ;; esac
+        ;;
     esac
     return 1
 }
 echo "shared libraries:"
 stray=
-for f in "$appdir/usr/bin/greycard-ui" "$appdir/usr/bin/greycard" \
-    "$appdir/usr/bin/libonnxruntime.so" "$appdir/usr/bin/libwebgpu_dawn.so"; do
+for f in $shipped; do
+    f="$appdir/usr/bin/$f"
     # Read first and parsed after: a readelf that fails inside the for
     # list below would leave it empty and the check passed.
     dynamic=$(readelf -d "$f")
@@ -208,7 +248,7 @@ SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null) || SOURCE_DATE_EPOCH=
 export SOURCE_DATE_EPOCH
 find "$appdir" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
-ARCH=x86_64 "$tools/appimagetool-1.9.1-x86_64.AppImage" --appimage-extract-and-run \
-    --no-appstream --runtime-file "$tools/runtime-20251108-x86_64" \
+ARCH=$arch "$appimagetool" --appimage-extract-and-run \
+    --no-appstream --runtime-file "$runtime" \
     "$appdir" "$out"
 echo "$out"

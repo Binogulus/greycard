@@ -1020,7 +1020,8 @@ pub const RUNTIMES: &[Runtime] = &[
 /// Apple silicon, made from pyke's build, and on an Intel one, our own
 /// from Microsoft's source, built for plain x86-64 (Microsoft's last
 /// Intel Mac release is 1.23.2, older than the API `ort` binds). None
-/// on Linux on ARM, which has no package.
+/// on Linux on ARM64 either, whose package carries a CPU-only library
+/// made from pyke's build for it.
 pub fn cpu_runtime() -> Option<&'static Runtime> {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some(&ONNXRUNTIME_CPU_LINUX_X64)

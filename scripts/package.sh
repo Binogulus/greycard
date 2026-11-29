@@ -13,7 +13,11 @@
 # everything where that desktop expects it:
 #
 #   Linux    bin/ with the two binaries and the library, share/ with
-#            the desktop entry and the icon.
+#            the desktop entry and the icon. On ARM64 (aarch64-linux)
+#            the library is made from pyke's one build for that
+#            target, which carries the CPU's execution provider alone,
+#            so there is no Dawn beside it and the models run on the
+#            CPU.
 #   macOS    greycard.app, a bundle with both binaries and the library
 #            in Contents/MacOS and the icons in Contents/Resources, so
 #            it can go into Applications and be opened like any app.
@@ -97,6 +101,8 @@ fi
 host=$(rustc -vV | sed -n 's/^host: //p')
 arch=${host%%-*}
 case "$host" in
+# pyke's ARM64 Linux build is the CPU's alone, so no Dawn; see above.
+aarch64-*-linux-*) os=linux; libs="libonnxruntime.so"; exe= ;;
 *-linux-*) os=linux; libs="libonnxruntime.so libwebgpu_dawn.so"; exe= ;;
 # Our own runtime on an Intel Mac, without WebGPU, so no Dawn; see above.
 x86_64-*-darwin*) os=macos; libs="libonnxruntime.dylib"; exe= ;;

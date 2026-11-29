@@ -53,6 +53,23 @@
 # tentative as the ARM leg is. intel-package.yml builds the same
 # package by hand from any branch.
 #
+# ARM64 Linux is a sixth leg, on ubuntu-24.04-arm, GitHub's hosted
+# ARM64 Ubuntu, the same release as the x86-64 leg's for the glibc
+# floor above. It builds the same two binaries natively and rolls the
+# same tarball and AppImage. pyke's one ARM64 Linux build of ONNX
+# Runtime carries the CPU's execution provider alone, no WebGPU, so
+# ort-dylib makes our runtime from that, with no Dawn beside it (its
+# matrix row says runtime: cpu), and the models run on the CPU. The
+# packaged binaries are started on the runner, and the tarball goes up
+# with the AppImage only once both are built and checked, so a leg
+# that fails anywhere ships nothing, as the Windows on ARM leg does.
+# Nobody has run its package on an ARM Linux machine, so it may fail
+# without holding up the others (tentative: true, read by
+# continue-on-error), as the Windows on ARM leg may, and its row
+# stops it after three hours rather than GitHub's six.
+# aarch64-linux-package.yml builds the same package by hand from any
+# branch.
+#
 # Each Windows leg also builds an installer from the zip's own staging
 # directory, greycard-<version>-<arch>-windows-setup.exe, with Inno
 # Setup 7 fetched pinned and checked (the images carry an Inno Setup 6
@@ -165,6 +182,14 @@ jobs:
             host: x86_64-apple-darwin
             runtime: prebuilt
             tentative: true
+          # pyke's CPU-only runtime and no Dawn, and allowed to fail:
+          # see the header.
+          - os: ubuntu-24.04-arm
+            package: aarch64-linux
+            ext: tar.gz
+            host: aarch64-unknown-linux-gnu
+            runtime: cpu
+            tentative: true
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.tentative == true }}
     # Still read-only: actions: read lets SignPath's step have GitHub
@@ -267,8 +292,11 @@ jobs:
       # no WebGPU build to make one from, and ort-dylib refuses there.
       # On an Intel Mac pyke has none either, and the row's prebuilt
       # takes our own build, Core ML and no Dawn, from its release
-      # instead, to the same place. Before the build, so a fetch that
-      # cannot work (no hash yet) fails in seconds rather than after it.
+      # instead, to the same place. On ARM64 Linux the row's cpu takes
+      # ort-dylib all the same, which makes it from pyke's CPU-only
+      # build there and leaves no Dawn. Before the build, so a fetch
+      # that cannot work (no hash yet) fails in seconds rather than
+      # after it.
       - name: ONNX Runtime library
         if: matrix.runtime != 'none'
         env:
@@ -337,11 +365,25 @@ jobs:
       # on and the newer one the AI features need. Held here, so a
       # toolchain or a runtime that asks for more fails the release
       # until the guide and these numbers say so.
+      # No Dawn where the row's runtime is the CPU's.
       - name: The glibc the guide gives
         if: runner.os == 'Linux'
+        env:
+          RUNTIME: ${{ matrix.runtime }}
         run: |
           sh scripts/glibc-floor.sh 2.35 target/release/greycard target/release/greycard-ui
-          sh scripts/glibc-floor.sh 2.38 target/release/libonnxruntime.so target/release/libwebgpu_dawn.so
+          if [ "$RUNTIME" = cpu ]; then
+            sh scripts/glibc-floor.sh 2.38 target/release/libonnxruntime.so
+          else
+            sh scripts/glibc-floor.sh 2.38 target/release/libonnxruntime.so target/release/libwebgpu_dawn.so
+          fi
+
+      # The CPU-only runtime opened on the runner and asked for the API
+      # ort binds, since nothing else in the leg loads it and nobody has
+      # run its package yet.
+      - name: ONNX Runtime loads
+        if: matrix.runtime == 'cpu'
+        run: python3 -I scripts/ort-loads.py target/release/libonnxruntime.so
 
       # The JPEG XS check again, on what was built: every error rawler's
       # JPEG XS decoder can return names the format, so a binary with the
@@ -523,10 +565,28 @@ jobs:
           *) tar tzf "$ARCHIVE" ;;
           esac
 
+      # The ARM64 Linux package's own binaries, as install.sh leaves
+      # them: --version needs no display or GPU, and models says whether
+      # the runtime beside them is found ("the AI features are off" on
+      # stderr when it is not, which fails the step).
+      - name: The package starts
+        if: matrix.package == 'aarch64-linux'
+        env:
+          STAGE: target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}
+        run: |
+          "$STAGE/bin/greycard" --version
+          "$STAGE/bin/greycard-ui" --version
+          XDG_DATA_HOME="$RUNNER_TEMP/data" "$STAGE/bin/greycard" models 2>"$RUNNER_TEMP/models.err"
+          cat "$RUNNER_TEMP/models.err" >&2
+          if grep -q 'AI features are off' "$RUNNER_TEMP/models.err"; then
+            exit 1
+          fi
+
       # A Windows zip goes up with its setup, below, so that a leg
-      # whose installer fails or is never signed ships neither.
+      # whose installer fails or is never signed ships neither; the
+      # ARM64 Linux tarball with its AppImage, for the same reason.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.package != 'aarch64-linux'
         with:
           name: package-${{ matrix.package }}
           path: target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}.${{ matrix.ext }}
@@ -635,12 +695,19 @@ jobs:
       # The AppImage, beside the tarball rather than instead of it: one
       # file to download, make executable and run, for a tester who
       # would rather not install anything. Built from the tarball's own
-      # staging directory, so the two carry the same files.
+      # staging directory, so the two carry the same files. Its name,
+      # greycard-<version>-linux-<arch>, is the path appimage.sh prints
+      # last, so the steps below take it from there.
       - name: AppImage
-        if: matrix.os == 'ubuntu-24.04'
+        id: appimage
+        if: runner.os == 'Linux'
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: scripts/appimage.sh "$VERSION"
+        run: |
+          scripts/appimage.sh "$VERSION" | tee "$RUNNER_TEMP/appimage.log"
+          out=$(tail -n 1 "$RUNNER_TEMP/appimage.log")
+          name=${out##*/}
+          echo "name=${name%.AppImage}" >> "$GITHUB_OUTPUT"
 
       # The AppDir as it went in, and both binaries started through the
       # image's AppRun as a user would start them. --version needs no
@@ -648,21 +715,31 @@ jobs:
       # that AppRun finds the editor, and that --cli finds the command
       # line.
       - name: What is in the AppImage
-        if: matrix.os == 'ubuntu-24.04'
+        if: runner.os == 'Linux'
         env:
-          APPIMAGE: target/dist/greycard-${{ needs.version.outputs.version }}-linux-x86_64.AppImage
-          APPDIR: target/dist/greycard-${{ needs.version.outputs.version }}-linux-x86_64.AppDir
+          APPIMAGE: target/dist/${{ steps.appimage.outputs.name }}.AppImage
+          APPDIR: target/dist/${{ steps.appimage.outputs.name }}.AppDir
         run: |
           (cd "$APPDIR" && find . | LC_ALL=C sort)
           ls -l "$APPIMAGE"
           "./$APPIMAGE" --appimage-extract-and-run --version
           "./$APPIMAGE" --appimage-extract-and-run --cli --version
 
+      # The ARM64 Linux tarball, now that its AppImage is built and
+      # checked too; see the tarball's upload above.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.package == 'aarch64-linux'
         with:
-          name: package-x86_64-linux-appimage
-          path: target/dist/greycard-${{ needs.version.outputs.version }}-linux-x86_64.AppImage
+          name: package-${{ matrix.package }}
+          path: target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}.${{ matrix.ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: package-${{ matrix.package }}-appimage
+          path: target/dist/${{ steps.appimage.outputs.name }}.AppImage
           if-no-files-found: error
           retention-days: 7
 

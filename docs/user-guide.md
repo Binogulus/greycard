@@ -17,7 +17,7 @@ Opening, culling, developing, and exporting.
 | | Minimum | Recommended |
 |---|---|---|
 | **Operating system** | Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Linux Mint 21, or later), and 2.38 for the AI features (Ubuntu 24.04, Fedora 39, Debian 13); macOS 13.4 or newer; Windows 10 or newer, 64-bit | The same |
-| **Processor** | Any 64-bit Intel or AMD processor; Apple silicon or an Intel Mac; Windows on ARM | The same; for the AI features, see below |
+| **Processor** | Any 64-bit Intel or AMD processor; Apple silicon or an Intel Mac; Windows on ARM; ARM64 Linux | The same; for the AI features, see below |
 | **Graphics** | None: greycard draws in software and develops on the CPU, slowly | A GPU with Vulkan (Linux, Windows) or Metal (Mac) |
 | **Memory** | 8 GB | 16 GB |
 | **Graphics memory** | 4 GB, with fallbacks | 8 GB |
@@ -34,6 +34,10 @@ Opening, culling, developing, and exporting.
   A Mac's graphics memory is its memory.
 - **On Windows on ARM**, take the `aarch64-windows` files. It is a new
   build and not yet tried on a real machine.
+- **On ARM64 Linux**, take the `aarch64-linux` tarball or the
+  `linux-aarch64` AppImage. The AI features run on the CPU alone, and
+  the generative remove is greyed. It is a new build and not yet tried
+  on a real machine.
 - **A 4 GB card** develops; when it runs short, greycard lets go of
   what it can make again.
 - **The disk** holds the program (under 200 MB unpacked) and its
@@ -52,7 +56,7 @@ editor:
 | **Learned denoiser** | 2 to 5 GB; a smaller card runs it in smaller pieces, slower. Without a GPU, on the CPU, slower again | 5 to 20 MB a tier, as much again for X-Trans raws, and up to 8 GB of saved results | |
 | **Learned masks** | Sky 0.8 GiB, Object 2.5, People 4.4, Subject and Background 5.9; a card short of it runs the mask on the CPU. There a People shape takes several seconds, an iris about thirty | Sky 96 MB, Subject 114 MB, Object 184 MB, People 1.04 GB | |
 | **Patch fill** (the eraser) | 2 GB, or on the CPU about 3.5 GB of memory | 210 MB | |
-| **Generative remove** | 6.3 GiB, and 16-bit floats in shaders: on NVIDIA, a GTX 16 or RTX 20 series card or newer | 5.5 GB, and 390 MB for **Fast** | Intel Macs, Windows on ARM, machines without a GPU, and older NVIDIA cards |
+| **Generative remove** | 6.3 GiB, and 16-bit floats in shaders: on NVIDIA, a GTX 16 or RTX 20 series card or newer | 5.5 GB, and 390 MB for **Fast** | Intel Macs, Windows on ARM, ARM64 Linux, machines without a GPU, and older NVIDIA cards |
 
 - **The processor.** The AI features run on ONNX Runtime. The copy
   that comes with greycard needs AVX2: most Intel Core processors from
@@ -93,8 +97,9 @@ Download the file for your system from the
 - **Linux:** unpack the `.tar.gz` and run `sh install.sh` in its
   folder. `sh uninstall.sh` removes it.
 - **Linux, without installing:** `greycard-<version>-linux-x86_64.AppImage`
-  is the editor in one file, nothing to unpack. Make it executable
-  (`chmod +x`) and run it, with a folder or a raw after it if you like;
+  (`-linux-aarch64` on ARM64) is the editor in one file, nothing to
+  unpack. Make it executable (`chmod +x`) and run it, with a folder or
+  a raw after it if you like;
   `--cli` first runs the command line, `greycard`, instead. It needs
   FUSE, which most desktops have; where it is missing, as in many
   containers, add `--appimage-extract-and-run`. It puts nothing in your

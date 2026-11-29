@@ -18,7 +18,8 @@
 // What it does, on each of the three hosts we build on:
 //
 // 1. Fetches the archive `ort-sys` 2.0.0-rc.13 would have fetched for
-//    the `webgpu` feature (the rows below are copied from its
+//    the `webgpu` feature, or on ARM64 Linux with no feature (the rows
+//    below are copied from its
 //    `build/download/dist.tsv`; a new `ort` means new rows), checks
 //    its SHA-256, and unpacks it into
 //    `target/ort-dylib/<hash>/src`. The archive is a tar inside a raw
@@ -70,6 +71,12 @@
 // changed recipe, compiler or macOS floor links again; the fetch has
 // a ten-minute limit.
 //
+// On ARM64 Linux the archive is pyke's one build for that target,
+// which carries the CPU's execution provider alone: no WebGPU, so no
+// Dawn beside it, no `-lwebgpu_dawn` and no runtime path, and the
+// models run on the CPU there (greycard-ai's build script leaves the
+// WebGPU provider out of that build).
+//
 // Anywhere else it refuses, and the fourth package, Windows on ARM,
 // is one of those places: pyke's one ARM64 Windows archive carries
 // DirectML, which greycard does not use, and none carries WebGPU, so
@@ -110,6 +117,17 @@ const DIST: Option<Dist> = Some(Dist {
     library: "libonnxruntime.so",
 });
 
+// pyke's only build for ARM64 Linux carries no execution provider but
+// the CPU's, so no Dawn comes with it and none is linked.
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const DIST: Option<Dist> = Some(Dist {
+    url: "https://cdn.pyke.io/0/pyke:ort-rs/ms@1.28.0/aarch64-unknown-linux-gnu.tar.lzma2",
+    sha256: "06a050ab9137ccb32421d0cb49e9ccf72d9e18ab0aeb8f8d038d1b5cc844b35a",
+    archive: "libonnxruntime.a",
+    beside: &[],
+    library: "libonnxruntime.so",
+});
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const DIST: Option<Dist> = Some(Dist {
     url: "https://cdn.pyke.io/0/pyke:ort-rs/ms@1.28.0/aarch64-apple-darwin+coreml,webgpu.tar.lzma2",
@@ -130,6 +148,7 @@ const DIST: Option<Dist> = Some(Dist {
 
 #[cfg(not(any(
     all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64", target_env = "msvc"),
 )))]
@@ -454,7 +473,13 @@ fn recipe(dist: &Dist, src: &Path, out: &Path, work: &Path) -> Result<Recipe> {
         let script = work.join("exports.map");
         Recipe {
             program: Some(cxx()),
-            args: linux_args(&archive, src, &library, &script),
+            args: linux_args(
+                &archive,
+                src,
+                &library,
+                &script,
+                dist.beside.contains(&"libwebgpu_dawn.so"),
+            ),
             exports: (script, LINUX_EXPORTS),
             library,
         }
@@ -537,7 +562,16 @@ fn os(parts: &[&str]) -> Vec<OsString> {
     parts.iter().map(OsString::from).collect()
 }
 
-fn linux_args(archive: &Path, src: &Path, library: &Path, exports: &Path) -> Vec<OsString> {
+/// `dawn`: the archive is a WebGPU build, whose library needs Dawn,
+/// found beside it through `$ORIGIN`; pyke's ARM64 build is the CPU's
+/// alone and has neither.
+fn linux_args(
+    archive: &Path,
+    src: &Path,
+    library: &Path,
+    exports: &Path,
+    dawn: bool,
+) -> Vec<OsString> {
     let mut a = os(&["-shared", "-o"]);
     a.push(library.into());
     a.extend(os(&[
@@ -551,9 +585,10 @@ fn linux_args(archive: &Path, src: &Path, library: &Path, exports: &Path) -> Vec
     let mut version = OsString::from("-Wl,--version-script=");
     version.push(exports);
     a.push(version);
+    if dawn {
+        a.extend(os(&["-lwebgpu_dawn", "-Wl,-rpath,$ORIGIN"]));
+    }
     a.extend(os(&[
-        "-lwebgpu_dawn",
-        "-Wl,-rpath,$ORIGIN",
         "-Wl,-z,defs",
         // An object in pyke's archive carries no stack note, and an older
         // ld then marks the library's stack executable, which glibc 2.41
@@ -772,7 +807,7 @@ mod tests {
             Path::new("/o/l"),
             Path::new("/w/x"),
         );
-        let linux: Vec<String> = linux_args(a, s, l, x)
+        let linux: Vec<String> = linux_args(a, s, l, x, true)
             .into_iter()
             .map(|a| a.into_string().unwrap())
             .collect();
@@ -810,6 +845,47 @@ mod tests {
                     || a.contains("force_load")),
                 "{args:?}"
             );
+        }
+    }
+
+    /// The CPU-only archive (ARM64 Linux) links no Dawn and wants no
+    /// runtime path to find it; the WebGPU one's arguments are those
+    /// and the two for Dawn, where they always were, so the x86-64
+    /// library's stamp, and so the library, stays what it was.
+    #[test]
+    fn a_cpu_only_archive_links_no_dawn() {
+        let (a, s, l, x) = (
+            Path::new("/s/a"),
+            Path::new("/s"),
+            Path::new("/o/l"),
+            Path::new("/w/x"),
+        );
+        let strings = |v: Vec<OsString>| -> Vec<String> {
+            v.into_iter().map(|a| a.into_string().unwrap()).collect()
+        };
+        let cpu = strings(linux_args(a, s, l, x, false));
+        let webgpu = strings(linux_args(a, s, l, x, true));
+        assert!(
+            !cpu.iter()
+                .any(|a| a.contains("dawn") || a.contains("rpath"))
+        );
+        assert!(cpu.contains(&"-Wl,-u,OrtGetApiBase".into()));
+        assert!(cpu.contains(&"-Wl,-z,noexecstack".into()));
+        let at = webgpu.iter().position(|a| a == "-lwebgpu_dawn").unwrap();
+        assert_eq!(webgpu[at + 1], "-Wl,-rpath,$ORIGIN");
+        let mut without = webgpu.clone();
+        without.drain(at..at + 2);
+        assert_eq!(without, cpu);
+        assert_eq!(webgpu[at - 1], "-Wl,--version-script=/w/x");
+        assert_eq!(webgpu[at + 2], "-Wl,-z,defs");
+        // Dawn beside the library where the archive is a WebGPU one,
+        // on whichever host this runs.
+        if let Some(dist) = DIST.as_ref().filter(|_| cfg!(target_os = "linux")) {
+            assert_eq!(
+                dist.beside.contains(&"libwebgpu_dawn.so"),
+                cfg!(target_arch = "x86_64")
+            );
+            assert_eq!(dist.url.contains("webgpu"), cfg!(target_arch = "x86_64"));
         }
     }
 

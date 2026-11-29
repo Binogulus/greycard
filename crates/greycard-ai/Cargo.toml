@@ -69,16 +69,19 @@ thiserror.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
 # Only to read `AdapterInfo` off a short-lived instance of our own for
 # the provider-outcome record; never used to render anything. Same
-# version `greycard-ui` gets through Slint.
+# version `greycard-ui` gets through Slint. Not on an Intel Mac or
+# ARM64 Linux, where build.rs offers no WebGPU provider.
+[target.'cfg(not(any(all(target_os = "macos", target_arch = "x86_64"), all(target_os = "linux", target_arch = "aarch64"))))'.dependencies]
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 
 # The free memory of a Vulkan adapter, asked through wgpu's own
 # instance (`VK_EXT_memory_budget`); the same ash wgpu builds its
-# Vulkan backend on, everywhere but a Mac.
-[target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
+# Vulkan backend on, everywhere but a Mac (and ARM64 Linux, as above).
+[target.'cfg(all(any(windows, target_os = "linux", target_os = "android"), not(all(target_os = "linux", target_arch = "aarch64"))))'.dependencies]
 ash = { version = "0.38", default-features = false, features = ["std"], optional = true }
 
 # `runtime::end`'s `_exit`, `ram`'s `sysconf`, and `runtime::trim_heap`'s

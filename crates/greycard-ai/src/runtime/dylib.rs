@@ -75,12 +75,14 @@ pub const LIBRARY: &str = if cfg!(windows) {
 
 /// Whether greycard ships an ONNX Runtime of its own for this build's
 /// platform: where `crates/ort-dylib` has an archive of pyke's to make
-/// one from (Linux on x86-64, macOS on Apple silicon, and Windows on
-/// x86-64), and on an Intel Mac, where pyke has none and the package
-/// carries our own build instead (`scripts/ort-intel-mac.sh`); so
-/// where a package carries one beside the executables.
+/// one from (Linux on x86-64 and on ARM64, the second CPU-only, macOS
+/// on Apple silicon, and Windows on x86-64), and on an Intel Mac,
+/// where pyke has none and the package carries our own build instead
+/// (`scripts/ort-intel-mac.sh`); so where a package carries one beside
+/// the executables.
 pub const SHIPS: bool = cfg!(any(
     all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
     target_os = "macos",
     all(windows, target_arch = "x86_64", target_env = "msvc"),
 ));

@@ -36,12 +36,13 @@ the DNG specification
 ================================================================================
 
 ONNX Runtime 1.28.0
-  libonnxruntime.so (Linux x86_64), libonnxruntime.dylib (macOS),
-  onnxruntime.dll (Windows x86_64). Not in the Windows ARM64 package.
-  Linked by greycard's build from pyke's static build of Microsoft's
-  release (https://github.com/pykeio/ort), with the WebGPU execution
-  provider and on Apple silicon Core ML; on an Intel Mac, built from
-  Microsoft's v1.28.0 source with Core ML and without WebGPU.
+  libonnxruntime.so (Linux x86_64 and ARM64), libonnxruntime.dylib
+  (macOS), onnxruntime.dll (Windows x86_64). Not in the Windows ARM64
+  package. Linked by greycard's build from pyke's static build of
+  Microsoft's release (https://github.com/pykeio/ort), with the WebGPU
+  execution provider and on Apple silicon Core ML; on ARM64 Linux,
+  with the CPU's alone; on an Intel Mac, built from Microsoft's
+  v1.28.0 source with Core ML and without WebGPU.
   https://github.com/microsoft/onnxruntime
   MIT License, text below. Its own third-party notices, as Microsoft
   publishes them for 1.28.0, follow part 5.
@@ -241,7 +242,7 @@ Inno Setup 7.1.1
 
 AppImage runtime, type 2, release 20251108
   The program at the head of the Linux AppImage, which mounts the
-  image and starts greycard from it (Linux x86_64 AppImage only).
+  image and starts greycard from it (Linux AppImages only).
   Built by the AppImage project from
   https://github.com/AppImage/type2-runtime at the tag 20251108, where
   its source is. MIT License, with the libraries it links statically

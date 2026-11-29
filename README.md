@@ -81,6 +81,10 @@ X2D 100C raws.
   run on the CPU alone, through a runtime it offers to download the
   first time you use one, and I haven't run it on an ARM laptop
   myself yet.
+- There is an ARM64 Linux tarball and AppImage, built on a hosted
+  runner, and a release can go out without them too. Its AI features
+  run on the CPU alone, and I haven't run it on an ARM machine, so
+  how its GPU drawing fares on their drivers is unknown.
 
 ## Install
 
@@ -90,6 +94,7 @@ Unpack it, unless it's the Windows setup, which you just run.
 
 - **Linux:** `sh install.sh`, or take the `.AppImage` instead, make it
   executable and run it (it needs FUSE, or `--appimage-extract-and-run`).
+  The `aarch64` files are for ARM64.
 - **macOS:** open the `.dmg` and drag greycard to Applications (Apple
   silicon or Intel, macOS 13.4 or newer); the `.tar.gz`'s `sh install.sh` also
   adds the `greycard` command. [Step by step](docs/testing-on-a-mac.md).

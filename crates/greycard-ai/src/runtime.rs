@@ -1971,6 +1971,23 @@ mod tests {
         assert_eq!(Provider::CoreMl.name(), "CoreML");
     }
 
+    /// WebGPU is offered wherever the runtime greycard ships carries
+    /// it: not on an Intel Mac (our own build, Core ML alone) nor on
+    /// ARM64 Linux (pyke's CPU-only build), whose sessions it would
+    /// only fail.
+    #[test]
+    fn webgpu_is_offered_where_the_shipped_runtime_has_it() {
+        let without = cfg!(any(
+            all(target_os = "macos", target_arch = "x86_64"),
+            all(target_os = "linux", target_arch = "aarch64"),
+        ));
+        assert_eq!(
+            Provider::all().contains(&Provider::WebGpu),
+            cfg!(feature = "webgpu") && !without
+        );
+        assert_eq!(Provider::all().last(), Some(&Provider::Cpu));
+    }
+
     /// A file's Core ML compile is kept apart from another file's, and
     /// from the same file's at other fixed sizes or after it changes.
     #[test]
