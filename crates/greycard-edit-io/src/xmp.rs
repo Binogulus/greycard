@@ -1102,13 +1102,17 @@ pub const BESIDE_MOST: usize = 64 << 20;
 /// The bytes of the XMP at `path`, the one place an XMP beside a frame
 /// is read: no further than a byte past [`BESIDE_MOST`], and a larger
 /// one is an error of kind `FileTooLarge`, whatever its size says, so
-/// a caller treats it as it treats a file it cannot read.
+/// a caller treats it as it treats a file it cannot read. Read once
+/// while the reads of a look at the frame are kept
+/// ([`greycard_core::kept`]).
 pub fn bytes_of(path: &Path) -> std::io::Result<Vec<u8>> {
-    crate::preset::bytes_at_most(path, BESIDE_MOST)?.ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::FileTooLarge,
-            format!("larger than {} MB, not read", BESIDE_MOST >> 20),
-        )
+    greycard_core::kept::bytes_kept(path, |path| {
+        crate::preset::bytes_at_most(path, BESIDE_MOST)?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                format!("larger than {} MB, not read", BESIDE_MOST >> 20),
+            )
+        })
     })
 }
 
@@ -1428,11 +1432,10 @@ fn stem_sharers(frame: &Path) -> Option<Vec<PathBuf>> {
     };
     let stem = stem.to_string_lossy().to_lowercase();
     // The stem's pictures, the frame's own name among them.
-    let mut same: Vec<PathBuf> = std::fs::read_dir(dir)
+    let mut same: Vec<PathBuf> = greycard_core::kept::names_in(dir)
         .into_iter()
         .flatten()
-        .flatten()
-        .map(|e| PathBuf::from(e.file_name()))
+        .map(PathBuf::from)
         .filter(|entry| {
             (entry.as_os_str() == name || shares_short_xmp(entry))
                 && entry

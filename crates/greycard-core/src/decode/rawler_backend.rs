@@ -5349,6 +5349,7 @@ type Pieces = fn(&mut super::sparse::Sparse<std::fs::File>) -> std::io::Result<b
 /// [`index_read_counted`] with the pieces read by `fetch`.
 fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     not_raw(path)?;
+    crate::kept::note_read(path);
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
@@ -5384,7 +5385,8 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
         }
     };
     let (buf, tried) = sparse.into_parts();
-    let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+    let buf = std::sync::Arc::new(buf);
+    let source = RawSource::new_from_shared_vec(buf.clone()).with_path(path);
     // As the decode takes the frame: not where the decoder says it
     // develops another size than the note's valid area
     // (`decode::camera_frame_path` says why).
@@ -5398,12 +5400,20 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     let whole = tried >= len;
     if pieces && !whole {
         match guarded(|| None, || probe_and_mosaic_source(&source, path)) {
-            Ok((probe, Ok(m))) => return Ok(((probe, m, style, frame), tried)),
+            Ok((probe, Ok(m))) => {
+                // Kept for a probe or a stance of the file after this
+                // read, which need no more of it than this one did.
+                crate::kept::keep_raw(path, &buf);
+                return Ok(((probe, m, style, frame), tried));
+            }
             // Told by the compression tag, or by a make and model the
             // decoder's table lacks, which the pieces hold: the whole
             // file would end the same way.
             Ok((probe, Err(e))) if e.contains(NIKON_HE) || e.ends_with(UNKNOWN_CAMERA) => {
                 log::warn!("{}: its mosaic: {e}", path.display());
+                // The probe read from them; a stance that wants more
+                // reads the file again.
+                crate::kept::keep_raw(path, &buf);
                 return Ok(((probe, MosaicRead::Unknown, style, frame), tried));
             }
             Ok((_, Err(e))) => {
@@ -5419,6 +5429,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
         || half_copy_at(path),
         || {
             let (source, read) = if whole {
+                crate::kept::keep_raw(path, &buf);
                 (source, 0)
             } else {
                 read_whole(path)?
@@ -5744,6 +5755,14 @@ fn probe_ends_counted(path: &Path) -> Result<(Probe, u64)> {
 /// [`probe_ends_counted`] with the ends of the file to read given.
 fn probe_ends_with(path: &Path, ends: Ends) -> Result<(Probe, u64)> {
     not_raw(path)?;
+    if let Some(pieces) = crate::kept::kept_raw(path) {
+        let source = RawSource::new_from_shared_vec(pieces).with_path(path);
+        match guarded(|| None, || probe_source(&source)) {
+            Ok(probe) => return Ok((probe, 0)),
+            Err(e) => log::debug!("{}: from its pieces kept: {e}; read again", path.display()),
+        }
+    }
+    crate::kept::note_read(path);
     let mut tried = 0;
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {
@@ -5823,6 +5842,21 @@ pub fn probe_and_stance_counted(path: &Path) -> Result<(Probe, RawStance, u64)> 
 /// [`probe_and_stance_counted`] with the ends of the file to read given.
 fn probe_and_stance_with(path: &Path, ends: Ends) -> Result<(Probe, RawStance, u64)> {
     not_raw(path)?;
+    // The pieces the index's read brought in, kept for this look at the
+    // file ([`crate::kept`]): the metadata and the image's description
+    // are in them, so they give what the ends or the whole file give.
+    if let Some(pieces) = crate::kept::kept_raw(path) {
+        let source = RawSource::new_from_shared_vec(pieces).with_path(path);
+        match guarded(|| None, || probe_and_stance_source(&source, path)) {
+            Ok((probe, stance)) if stance.1.is_some() => return Ok((probe, stance, 0)),
+            Ok(_) => log::debug!(
+                "{}: no size from its pieces kept; read again",
+                path.display()
+            ),
+            Err(e) => log::debug!("{}: from its pieces kept: {e}; read again", path.display()),
+        }
+    }
+    crate::kept::note_read(path);
     let mut tried = 0;
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {

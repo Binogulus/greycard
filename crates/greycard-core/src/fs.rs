@@ -37,13 +37,14 @@ pub(crate) const WAITS: [Duration; 9] = {
 /// try, is returned as the rename gave it.
 pub fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    {
-        retry_held(|| std::fs::rename(from, to), &WAITS, to)
-    }
+    let renamed = retry_held(|| std::fs::rename(from, to), &WAITS, to);
     #[cfg(not(windows))]
-    {
-        std::fs::rename(from, to)
-    }
+    let renamed = std::fs::rename(from, to);
+    // What a look kept of either file, or of their folders' names, is
+    // read again after it ([`crate::kept`]).
+    crate::kept::forget(from);
+    crate::kept::forget(to);
+    renamed
 }
 
 /// Whether `e` is Windows saying another process holds the file: one

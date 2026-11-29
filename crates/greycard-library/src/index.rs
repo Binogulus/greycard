@@ -46,7 +46,10 @@
 //! first phase read ahead, a few files at once and each read under a
 //! limit (the `far` module): a read that does not answer stops the pass
 //! where it was ([`Report::unanswered`]), its row and those after it
-//! kept as they were, to be taken up there once the read is back.
+//! kept as they were, to be taken up there once the read is back. A
+//! Lightroom take there is made on a thread of its own beside the
+//! reads ahead, a few at once, and reads again from what they read
+//! (`greycard_core::kept`): an XMP and a raw's metadata once a frame.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -1509,11 +1512,27 @@ struct Ahead {
     mosaic: Option<Option<FileMosaic>>,
     sidecar: Option<SidecarNow>,
     summary: Summary,
+    /// What the reads ahead read of a raw with an XMP beside it, for
+    /// a Lightroom take to read again from rather than the share
+    /// ([`greycard_core::kept`]): the XMP, the folder's names, and the
+    /// raw's pieces. None for a pass that takes nothing, or a file with
+    /// no XMP of its own.
+    kept: Option<greycard_core::kept::Kept>,
 }
 
 fn read_ahead(path: &Path, hint: Option<Hint>, looks: bool) -> Ahead {
     #[cfg(any(test, feature = "fixtures"))]
     crate::fixture::held_read(path);
+    let mut kept = greycard_core::kept::Kept::default();
+    let mut ahead = kept.keep(|| read_ahead_kept(path, hint, looks));
+    if looks && ahead.sidecar.as_ref().is_some_and(|s| s.xmp.is_some()) {
+        ahead.kept = Some(kept);
+    }
+    ahead
+}
+
+/// [`read_ahead`]'s reads, kept as they are made.
+fn read_ahead_kept(path: &Path, hint: Option<Hint>, looks: bool) -> Ahead {
     let stat = std::fs::metadata(path)
         .map(|m| (m.len(), mtime_of(&m)))
         .map_err(|e| e.to_string());
@@ -1525,6 +1544,7 @@ fn read_ahead(path: &Path, hint: Option<Hint>, looks: bool) -> Ahead {
         mosaic: None,
         sidecar: None,
         summary: Summary::default(),
+        kept: None,
     };
     let Ok((size, mtime)) = stat else {
         return ahead;
@@ -1613,7 +1633,18 @@ fn index_paths(
     // otherwise is the file's error, as on a local disk.
     let far_said = |e: &std::io::Error| far.is_some() && crate::far::is_unanswered(e);
     let mut unanswered: Option<PathBuf> = None;
+    // Over a network mount a Lightroom take is made on a thread of its
+    // own while the pass goes on to the next files, a few out at once,
+    // and its answer is laid on the file's place in the batch before
+    // the batch is written: what the batch's write waits for is the
+    // takes, not their reads one after another. Takes and reads ahead
+    // share the share's few reads at once.
+    let mut takes_out = far.map(TakesOut::new);
     for (done, path) in files.iter().enumerate() {
+        let before = Before {
+            errors: report.errors.len(),
+            carried: report.carried,
+        };
         progress(Progress {
             done,
             total,
@@ -1785,15 +1816,15 @@ fn index_paths(
         };
         // The sidecar as it is now: read ahead, unless one was carried
         // here since.
-        let (sidecar, summary) = match early.take().filter(|_| !carried) {
-            Some(a) => (a.sidecar, a.summary),
+        let (sidecar, summary, kept) = match early.take().filter(|_| !carried) {
+            Some(a) => (a.sidecar, a.summary, a.kept),
             None => {
                 let read = move |p: &Path| {
                     let sidecar = sidecar_of(p, looks);
                     let summary = summary_of(sidecar.as_ref(), p);
                     (sidecar, summary)
                 };
-                match far {
+                let (sidecar, summary) = match far {
                     Some(f) => {
                         let p = path.clone();
                         match f.one(move || read(&p)) {
@@ -1809,7 +1840,8 @@ fn index_paths(
                         }
                     }
                     None => read(path),
-                }
+                };
+                (sidecar, summary, None)
             }
         };
         // A raw with no edit of ours (no `.gcd`, or one with meta alone)
@@ -1847,23 +1879,23 @@ fn index_paths(
                 let summary = summary_of(sidecar.as_ref(), p);
                 Some((sidecar, summary))
             };
-            let taken = match far {
-                Some(f) => {
+            match (far, takes_out.as_mut()) {
+                (Some(f), Some(out)) => {
                     let p = path.clone();
-                    match f.one(move || take(&p)) {
-                        Ok(taken) => taken,
-                        // Not written with the row's word that its XMP
-                        // was looked at, or it would never be taken.
-                        Err(e) if far_said(&e) => {
-                            unanswered = Some(path.clone());
-                            break;
-                        }
-                        Err(_) => None,
-                    }
+                    let mut kept = kept.unwrap_or_default();
+                    out.out.push_back(TakeOut {
+                        at: looked.len(),
+                        before,
+                        take: f.later(move || {
+                            #[cfg(any(test, feature = "fixtures"))]
+                            crate::fixture::held_read(&p);
+                            kept.keep(|| take(&p))
+                        }),
+                    });
+                    (sidecar, summary)
                 }
-                None => take(path),
-            };
-            taken.unwrap_or((sidecar, summary))
+                _ => take(path).unwrap_or((sidecar, summary)),
+            }
         } else {
             (sidecar, summary)
         };
@@ -1877,7 +1909,30 @@ fn index_paths(
             summary,
             moved,
         });
+        // The takes out and the reads ahead the pass waits on next, a
+        // read at the least while files are left, no more than the reads
+        // at once: the oldest take answered until they are.
+        if let (Some(f), Some(out)) = (far, takes_out.as_mut()) {
+            let reading = ahead.as_ref().map_or(0, |a| a.waited_on());
+            let mut stopped = None;
+            while out.out.len() + reading > f.at_once() && !out.out.is_empty() {
+                if let Err(stop) = out.answer_oldest(&mut looked) {
+                    stopped = Some(stop);
+                    break;
+                }
+            }
+            if let Some(stop) = stopped {
+                stop_at(stop, &mut looked, &mut report, &mut unanswered);
+                break;
+            }
+        }
         if looked.len() >= BATCH || since.elapsed() >= BATCH_TIME {
+            if let Some(out) = takes_out.as_mut()
+                && let Err(stop) = out.all_answered(&mut looked)
+            {
+                stop_at(stop, &mut looked, &mut report, &mut unanswered);
+                break;
+            }
             write_batch(
                 conn,
                 &folder_bytes,
@@ -1893,6 +1948,11 @@ fn index_paths(
                 return Ok(report);
             }
         }
+    }
+    if let Some(out) = takes_out.as_mut()
+        && let Err(stop) = out.all_answered(&mut looked)
+    {
+        stop_at(stop, &mut looked, &mut report, &mut unanswered);
     }
     write_batch(
         conn,
@@ -1937,6 +1997,122 @@ fn index_paths(
         tx.commit()?;
     }
     Ok(report)
+}
+
+/// What a Lightroom take hands the pass: the sidecar and its summary
+/// as the take left them, none when it took nothing.
+type Taken = Option<(Option<SidecarNow>, Summary)>;
+
+/// A Lightroom take out on its thread over a network mount, for the
+/// file at `at` in the batch, and the report as it was before the file
+/// was looked at.
+struct TakeOut {
+    at: usize,
+    before: Before,
+    take: crate::far::Later<Taken>,
+}
+
+/// What the report held before a file was looked at: how long its
+/// errors were, and how many sidecars it had carried.
+#[derive(Clone, Copy)]
+struct Before {
+    errors: usize,
+    carried: usize,
+}
+
+/// Where a pass stops for a take that did not answer: the file's place
+/// in the batch, and the report as it was before it.
+struct Unanswered {
+    at: usize,
+    before: Before,
+}
+
+/// The pass's takes out, oldest first. Any left when it is dropped, by
+/// a pass that stopped or failed, are let go as reads given up on
+/// ([`Far::abandon`]), so the share is asked nothing new until each is
+/// back, as for any read that did not answer.
+struct TakesOut<'a> {
+    far: &'a Far,
+    out: std::collections::VecDeque<TakeOut>,
+}
+
+impl<'a> TakesOut<'a> {
+    fn new(far: &'a Far) -> Self {
+        TakesOut {
+            far,
+            out: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// The oldest take's answer laid on its file in `looked`: the
+    /// sidecar the take wrote in place of the one read ahead. A take
+    /// that failed otherwise leaves what was read ahead, the XMP looked
+    /// at, as a take that took nothing does. One that did not answer is
+    /// where the pass stops: nothing is laid, and the takes after it are
+    /// let go, as are the files they were for.
+    fn answer_oldest(&mut self, looked: &mut [Looked<'_>]) -> std::result::Result<(), Unanswered> {
+        let Some(take) = self.out.pop_front() else {
+            return Ok(());
+        };
+        match self.far.answer(take.take) {
+            Ok(Some((sidecar, summary))) => {
+                let file = &mut looked[take.at];
+                file.sidecar = sidecar;
+                file.summary = summary;
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            // Not written with the row's word that its XMP was looked
+            // at, or it would never be taken.
+            Err(e) if crate::far::is_unanswered(&e) => {
+                self.let_go();
+                Err(Unanswered {
+                    at: take.at,
+                    before: take.before,
+                })
+            }
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Every take out answered, in order, before the batch is written;
+    /// the first that did not answer stops it.
+    fn all_answered(&mut self, looked: &mut [Looked<'_>]) -> std::result::Result<(), Unanswered> {
+        while !self.out.is_empty() {
+            self.answer_oldest(looked)?;
+        }
+        Ok(())
+    }
+
+    /// Every take out given up on. One that answers later has written
+    /// its sidecar, which the pass taken up reads.
+    fn let_go(&mut self) {
+        for take in self.out.drain(..) {
+            self.far.abandon(take.take);
+        }
+    }
+}
+
+impl Drop for TakesOut<'_> {
+    fn drop(&mut self) {
+        self.let_go();
+    }
+}
+
+/// The pass stopped at a file whose take did not answer: the batch
+/// kept up to it, and the report as it was before it, so the files from
+/// it on are looked at, and said, once, when the pass is taken up
+/// there.
+fn stop_at(
+    stop: Unanswered,
+    looked: &mut Vec<Looked<'_>>,
+    report: &mut Report,
+    unanswered: &mut Option<PathBuf>,
+) {
+    *unanswered = Some(looked[stop.at].path.to_path_buf());
+    looked.truncate(stop.at);
+    report.errors.truncate(stop.before.errors);
+    report.carried = stop.before.carried;
 }
 
 /// The second phase: the batch's rows, in one write transaction.
@@ -9063,6 +9239,469 @@ pub(crate) mod tests {
             let e = lib.by_path(&rated).unwrap().unwrap();
             assert_eq!((e.meta.rating, e.edited), (3, true));
             assert_eq!(steps(&rated), Some(1));
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A Lightroom develop written by hand: a stop brighter, three
+    /// stars, one keyword path, and the frame upright, which has the
+    /// adoption ask the raw for its own orientation.
+    const LIGHTROOM: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+   xmp:Rating="3" tiff:Orientation="1" crs:Exposure2012="+1.00" crs:HasSettings="True">
+   <lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Skye</rdf:li></rdf:Bag></lr:hierarchicalSubject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+    /// `n` raws in `dir`, each a small DNG with Lightroom's XMP beside
+    /// it under the stem's name, as Lightroom writes one, and no `.gcd`:
+    /// the raws and their XMPs, every file of one time.
+    fn lightroom_shoot(dir: &Path, n: usize) -> Vec<(PathBuf, PathBuf)> {
+        let when = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        (0..n)
+            .map(|i| {
+                let raw = dir.join(format!("IMG_{i:04}.dng"));
+                crate::fixture::write_mosaic_dng_of(&raw, "RGGB", "Canon", "Canon EOS R5", BIG);
+                let xmp = greycard_edit_io::xmp::short_path(&raw);
+                std::fs::write(&xmp, LIGHTROOM).unwrap();
+                for p in [&raw, &xmp] {
+                    std::fs::File::options()
+                        .write(true)
+                        .open(p)
+                        .unwrap()
+                        .set_modified(when)
+                        .unwrap();
+                }
+                (raw, xmp)
+            })
+            .collect()
+    }
+
+    /// A DNG's samples that make it some times the head a metadata read
+    /// starts with, so the read brings in its pieces.
+    const BIG: (usize, usize) = (320, 240);
+
+    /// The pieces of a raw its index read kept give a probe and a stance
+    /// after it, and the orientation, what a fresh read of the file
+    /// gives, and the file is read once for all of them.
+    #[test]
+    fn a_raw_s_pieces_kept_give_what_a_fresh_read_does() {
+        use greycard_core::decode::{index_read_path, orientation_path, probe_and_stance_counted};
+        use greycard_core::kept::{Kept, reads_of, unwatch_reads_under, watch_reads_under};
+        let dir = scratch("kept-pieces");
+        let raw = dir.join("IMG_0001.dng");
+        crate::fixture::write_mosaic_dng_of(&raw, "RGGB", "Canon", "Canon EOS R5", BIG);
+        assert!(std::fs::metadata(&raw).unwrap().len() > 2 * 64 * 1024);
+        let (probe, stance, _) = probe_and_stance_counted(&raw).unwrap();
+        let orientation = orientation_path(&raw).unwrap();
+        assert!(stance.size.is_some());
+        watch_reads_under(&dir, Duration::ZERO);
+        let kept = Kept::default().keep(|| {
+            let _ = index_read_path(&raw).unwrap();
+            let (p, s, read) = probe_and_stance_counted(&raw).unwrap();
+            (p, s, read, orientation_path(&raw).unwrap())
+        });
+        let reads = reads_of(&raw);
+        unwatch_reads_under(&dir);
+        assert_eq!(kept, (probe, stance, 0, orientation));
+        assert_eq!(reads, 1, "the index read alone");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A library that takes Lightroom's develops and reads `dir` as a
+    /// share, `at_once` files at a time.
+    fn taking_over_network(dir: &Path, limit: Duration, at_once: usize) -> Library {
+        let mut lib = over_network(dir, limit, at_once);
+        lib.set_lightroom_takes(Some(Placement::Beside));
+        lib
+    }
+
+    /// A first pass over a share of raws with Lightroom's XMPs beside
+    /// them reads each XMP once, each raw's metadata once, and the
+    /// folder's names twice a frame, before the take writes into it and
+    /// after: the take after the read ahead reads
+    /// again from what it read. It read each XMP seven times, each raw
+    /// four, and the folder seven (issue 231).
+    #[test]
+    fn a_first_pass_over_a_share_reads_each_xmp_and_raw_once() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        let dir = scratch("lightroom-reads");
+        let shoot = lightroom_shoot(&dir, 4);
+        let mut lib = taking_over_network(&dir, Duration::from_secs(20), 4);
+        watch_reads_under(&dir, Duration::ZERO);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        let reads: Vec<(u64, u64)> = shoot
+            .iter()
+            .map(|(raw, xmp)| (reads_of(xmp), reads_of(raw)))
+            .collect();
+        let listings = reads_of(&dir);
+        unwatch_reads_under(&dir);
+        eprintln!("reads a frame (XMP, raw): {reads:?}; listings: {listings}");
+        assert_eq!(report.added, 4, "{report:?}");
+        assert!(report.errors.is_empty(), "{report:?}");
+        for (raw, _) in &shoot {
+            let e = lib.by_path(raw).unwrap().unwrap();
+            assert_eq!((e.meta.rating, e.edited), (3, true), "{}", raw.display());
+            let s = Sidecar::load_as_file(raw).unwrap().unwrap();
+            assert_eq!(s.line.current_label(), Some("Imported from Lightroom"));
+        }
+        assert_eq!(reads, [(1, 1); 4], "each XMP and raw read once");
+        // Once before the take and once after the `.gcd` it wrote.
+        assert_eq!(listings, 8, "the folder listed twice a frame");
+        // The next pass finds the edits and reads no raw again.
+        watch_reads_under(&dir, Duration::ZERO);
+        let again = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(again.unchanged, 4, "{again:?}");
+        for (raw, _) in &shoot {
+            assert_eq!(reads_of(raw), 0, "{}", raw.display());
+        }
+        unwatch_reads_under(&dir);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The rows and the `.gcd`s a first pass over a share writes for
+    /// raws with Lightroom's XMPs beside them, its takes made beside the
+    /// reads ahead from what they read, are what a pass over a local
+    /// disk writes taking them one at a time from the disk: every column
+    /// but the paths and the `.gcd`'s time and hash, and every field of
+    /// the `.gcd` but the time it was written.
+    #[test]
+    fn a_take_over_a_share_writes_what_a_local_take_does() {
+        let near = scratch("lightroom-near");
+        let far = scratch("lightroom-far");
+        let shoot = lightroom_shoot(&near, 6);
+        lightroom_shoot(&far, 6);
+        let mut local = Library::open_in_memory().unwrap();
+        local.set_lightroom_takes(Some(Placement::Beside));
+        let mut remote = taking_over_network(&far, Duration::from_secs(20), 2);
+        let a = local.index_folder(&near, &mut quiet()).unwrap();
+        let b = remote.index_folder(&far, &mut quiet()).unwrap();
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        let rows = |lib: &Library| {
+            let skip = [
+                "id",
+                "path",
+                "folder",
+                "folder_text",
+                "sidecar",
+                "sidecar_hash",
+                "sidecar_mtime",
+            ];
+            let mut stmt = lib
+                .conn
+                .prepare("SELECT * FROM files ORDER BY name")
+                .unwrap();
+            let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
+            stmt.query_map([], |r| {
+                Ok(names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| !skip.contains(&n.as_str()))
+                    .map(|(i, n)| (n.clone(), r.get::<_, rusqlite::types::Value>(i).unwrap()))
+                    .collect::<Vec<_>>())
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect::<Vec<_>>()
+        };
+        let near_rows = rows(&local);
+        assert_eq!(near_rows.len(), 6);
+        assert_eq!(near_rows, rows(&remote));
+        let keywords = |lib: &Library| {
+            lib.conn
+                .prepare(
+                    "SELECT f.name, k.word FROM keywords k JOIN files f ON f.id = k.file \
+                     ORDER BY 1, 2",
+                )
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect::<Vec<_>>()
+        };
+        // Each row's sidecar hash is its `.gcd`'s as it is on disk.
+        for lib in [&local, &remote] {
+            let mut stmt = lib
+                .conn
+                .prepare("SELECT path, sidecar_hash FROM files")
+                .unwrap();
+            let hashes = stmt
+                .query_map([], |r| {
+                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<String>>(1)?))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(hashes.len(), 6);
+            for (path, hash) in hashes {
+                let raw = path_from_bytes(&path);
+                assert_eq!(
+                    hash,
+                    sidecar_of(&raw, true).map(|s| s.hash),
+                    "{}",
+                    raw.display()
+                );
+            }
+        }
+        assert_eq!(keywords(&local).len(), 6);
+        assert_eq!(keywords(&local), keywords(&remote));
+        let gcd = |raw: &Path| {
+            let mut v: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(Sidecar::find(raw).unwrap()).unwrap())
+                    .unwrap();
+            unstamped(&mut v);
+            v
+        };
+        for (raw, _) in &shoot {
+            assert_eq!(gcd(raw), gcd(&far.join(raw.file_name().unwrap())));
+        }
+        greycard_core::testing::remove_dir_retry(&near);
+        greycard_core::testing::remove_dir_retry(&far);
+    }
+
+    /// A `.gcd`'s JSON with the time it was written taken out.
+    fn unstamped(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.retain(|k, _| !matches!(k.as_str(), "stamp"));
+                m.values_mut().for_each(unstamped);
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(unstamped),
+            _ => {}
+        }
+    }
+
+    /// A share whose every read takes a while: a first pass over raws
+    /// with Lightroom's XMPs beside them waits on it for less than three
+    /// reads a frame one after another, the reads of a frame made ahead
+    /// a few frames at once and its take reading again from them. The
+    /// take read the share a dozen times a frame, one frame after
+    /// another, after the reads ahead (issue 231).
+    #[test]
+    fn a_first_pass_over_a_slow_share_does_not_wait_on_each_read_in_turn() {
+        const FRAMES: u32 = 8;
+        const READ: Duration = Duration::from_millis(200);
+        let dir = scratch("lightroom-slow");
+        let shoot = lightroom_shoot(&dir, FRAMES as usize);
+        let mut lib = taking_over_network(&dir, Duration::from_secs(20), 4);
+        greycard_core::kept::watch_reads_under(&dir, READ);
+        let started = Instant::now();
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        let took = started.elapsed();
+        greycard_core::kept::unwatch_reads_under(&dir);
+        eprintln!("{FRAMES} frames at {READ:?} a read: {took:?}");
+        assert_eq!(report.added, FRAMES as usize, "{report:?}");
+        for (raw, _) in &shoot {
+            assert!(lib.by_path(raw).unwrap().unwrap().edited);
+        }
+        assert!(took < READ * FRAMES * 3, "{took:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The takes out after one that stops the pass are let go as reads
+    /// given up on: while one of them is still out the share is asked
+    /// nothing new, though the take that stopped the pass is back, and
+    /// once all are back the pass is taken up and finishes.
+    #[test]
+    fn takes_let_go_at_a_stop_hold_the_share_until_they_are_back() {
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        let dir = scratch("lightroom-let-go");
+        let shoot = lightroom_shoot(&dir, 6);
+        let stops = canonical(&shoot[2].0).unwrap();
+        let after = canonical(&shoot[3].0).unwrap();
+        let mut lib = taking_over_network(&dir, Duration::from_secs(1), 3);
+        // Each frame's first hold is its read ahead's, its second its
+        // take's: the takes of the frame that stops the pass and of the
+        // one after it sleep until woken, each on its own.
+        let asleep = Arc::new([AtomicBool::new(true), AtomicBool::new(true)]);
+        let back = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let holds = Arc::new(std::sync::Mutex::new(HashMap::<PathBuf, usize>::new()));
+        let (a, b, k, h) = (asleep.clone(), back.clone(), asked.clone(), holds.clone());
+        let _holding = hold(
+            &dir,
+            Arc::new(move |p: &Path| {
+                k.fetch_add(1, SeqCst);
+                let n = {
+                    let mut h = h.lock().unwrap();
+                    let n = h.entry(p.to_path_buf()).or_default();
+                    *n += 1;
+                    *n
+                };
+                let which = if p == stops {
+                    0
+                } else if p == after {
+                    1
+                } else {
+                    return;
+                };
+                while n == 2 && a[which].load(SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if which == 0 && n == 2 {
+                    b.store(true, SeqCst);
+                }
+            }),
+        );
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(
+            report.unanswered.as_deref(),
+            Some(shoot[2].0.as_path()),
+            "{report:?}"
+        );
+        // The take that stopped the pass comes back; the one after it,
+        // let go, is still out.
+        asleep[0].store(false, SeqCst);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !back.load(SeqCst) {
+            assert!(Instant::now() < until, "the take came back");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(crate::reads_out(&dir), "the take let go is counted out");
+        let before = asked.load(SeqCst);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert!(report.unanswered.is_some(), "{report:?}");
+        assert_eq!(report.added, 0, "{report:?}");
+        assert_eq!(asked.load(SeqCst), before, "nothing new asked");
+        // Back: the pass finishes, each frame taken once.
+        asleep[1].store(false, SeqCst);
+        settled(&dir);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert!(!report.stopped && report.errors.is_empty(), "{report:?}");
+        for (raw, _) in &shoot {
+            let e = lib.by_path(raw).unwrap().unwrap();
+            assert_eq!((e.meta.rating, e.edited), (3, true), "{}", raw.display());
+            let s = Sidecar::load_as_file(raw).unwrap().unwrap();
+            assert_eq!(s.line.history.len(), 1, "taken once: {}", raw.display());
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pass stopped by a take that did not answer says nothing of the
+    /// files after it: a sidecar carried for a move past the stop is not
+    /// counted, as the move is not recorded.
+    #[test]
+    fn a_stop_at_a_take_counts_no_carry_past_it() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let root = scratch("lightroom-carry");
+        let (old, shoot_dir) = (root.join("old"), root.join("shoot"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let shoot = lightroom_shoot(&shoot_dir, 4);
+        // A frame indexed in another folder, then moved by hand in
+        // among the raws, after the one whose take does not answer.
+        let was = old.join("m.tif");
+        write_frame(&was, &R5, 7);
+        write_frame(&old.join("stays.tif"), &R6, 8);
+        let mut s = Sidecar::default();
+        s.meta.rating = 4;
+        s.save(&was).unwrap();
+        let mut lib = taking_over_network(&root, Duration::from_secs(1), 2);
+        assert_eq!(lib.index_folder(&old, &mut quiet()).unwrap().added, 2);
+        let moved = shoot_dir.join("IMG_0002m.tif");
+        greycard_core::testing::rename_retry(&was, &moved);
+        let stops = canonical(&shoot[2].0).unwrap();
+        let asleep = Arc::new(AtomicBool::new(true));
+        let holds = Arc::new(std::sync::Mutex::new(0));
+        let (a, h) = (asleep.clone(), holds.clone());
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                if p != stops {
+                    return;
+                }
+                let take = {
+                    let mut h = h.lock().unwrap();
+                    *h += 1;
+                    *h == 2
+                };
+                while take && a.load(SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let report = lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(
+            report.unanswered.as_deref(),
+            Some(shoot[2].0.as_path()),
+            "{report:?}"
+        );
+        assert_eq!((report.moved, report.carried), (0, 0), "{report:?}");
+        asleep.store(false, SeqCst);
+        settled(&root);
+        let report = lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert!(!report.stopped && report.errors.is_empty(), "{report:?}");
+        assert_eq!(report.moved, 1, "{report:?}");
+        assert_eq!(lib.by_path(&moved).unwrap().unwrap().meta.rating, 4);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A take over a share that does not answer stops the pass at its
+    /// frame, as a read ahead does: the frames before it written and
+    /// taken, its row and the rows after it not written, nothing missing
+    /// and no error. Taken up once the share answers, the pass writes
+    /// the rest, and no frame is taken twice.
+    #[test]
+    fn a_take_that_stalls_stops_the_pass_at_its_frame() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch("lightroom-stall");
+        let shoot = lightroom_shoot(&dir, 6);
+        let asleep_at = canonical(&shoot[2].0).unwrap();
+        let mut lib = taking_over_network(&dir, Duration::from_secs(1), 2);
+        // The frame's first hold is its read ahead's, its second its
+        // take's.
+        let asleep = Arc::new(AtomicBool::new(true));
+        let holds = Arc::new(std::sync::Mutex::new(0));
+        let (a, n) = (asleep.clone(), holds.clone());
+        let _holding = hold(
+            &dir,
+            Arc::new(move |p: &Path| {
+                if p != asleep_at {
+                    return;
+                }
+                let take = {
+                    let mut n = n.lock().unwrap();
+                    *n += 1;
+                    *n == 2
+                };
+                while take && a.load(SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(
+            report.unanswered.as_deref(),
+            Some(shoot[2].0.as_path()),
+            "{report:?}"
+        );
+        assert!(report.stopped && report.errors.is_empty(), "{report:?}");
+        assert_eq!((report.added, report.missing), (2, 0), "{report:?}");
+        for (i, (raw, _)) in shoot.iter().enumerate() {
+            let row = lib.by_path(raw).unwrap();
+            assert_eq!(row.is_some(), i < 2, "{}", raw.display());
+            if let Some(e) = row {
+                assert!(e.edited, "{}", raw.display());
+            }
+        }
+        asleep.store(false, SeqCst);
+        settled(&dir);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert!(!report.stopped && report.errors.is_empty(), "{report:?}");
+        assert_eq!(report.added, 4, "{report:?}");
+        for (raw, _) in &shoot {
+            let e = lib.by_path(raw).unwrap().unwrap();
+            assert_eq!((e.meta.rating, e.edited), (3, true), "{}", raw.display());
+            let s = Sidecar::load_as_file(raw).unwrap().unwrap();
+            assert_eq!(s.line.history.len(), 1, "taken once: {}", raw.display());
         }
         greycard_core::testing::remove_dir_retry(&dir);
     }

@@ -504,15 +504,10 @@ pub fn owns_short_names<P: AsRef<Path>>(raw: &Path, names: impl IntoIterator<Ite
 /// [`short_names`] over `raw`'s folder as it is now; [`ShortNames::Alone`]
 /// for a folder that will not read.
 pub fn short_names_on_disk(raw: &Path) -> ShortNames {
-    let Some(entries) = raw.parent().and_then(|d| std::fs::read_dir(d).ok()) else {
+    let Some(names) = raw.parent().and_then(|d| crate::kept::names_in(d).ok()) else {
         return ShortNames::Alone;
     };
-    short_names(
-        raw,
-        entries
-            .flatten()
-            .map(|e| std::path::PathBuf::from(e.file_name())),
-    )
+    short_names(raw, names.into_iter().map(std::path::PathBuf::from))
 }
 
 /// How a file's frame stands, without decoding a pixel of it.

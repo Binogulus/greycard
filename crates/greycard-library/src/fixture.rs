@@ -119,6 +119,19 @@ pub fn write_mosaic_dng(path: &Path, pattern: &str) {
 /// [`write_mosaic_dng`] naming `make` and `model` as its body, for
 /// what reads a body off a raw (the Lightroom mapper's offset).
 pub fn write_mosaic_dng_for(path: &Path, pattern: &str, make: &str, model: &str) {
+    write_mosaic_dng_of(path, pattern, make, model, (24, 18));
+}
+
+/// [`write_mosaic_dng_for`] `size` samples wide and high: one of a few
+/// hundred KB is larger than the head a metadata read starts with, so
+/// the read brings in its pieces rather than all of it.
+pub fn write_mosaic_dng_of(
+    path: &Path,
+    pattern: &str,
+    make: &str,
+    model: &str,
+    (w, h): (usize, usize),
+) {
     use rawler::RawImage;
     use rawler::cfa::{CFA, PlaneColor};
     use rawler::decoders::Camera;
@@ -129,7 +142,6 @@ pub fn write_mosaic_dng_for(path: &Path, pattern: &str, make: &str, model: &str)
     use rawler::pixarray::PixU16;
     use rawler::rawimage::{BlackLevel, CFAConfig, RawPhotometricInterpretation, WhiteLevel};
 
-    let (w, h) = (24usize, 18usize);
     let data: Vec<u16> = (0..w * h).map(|i| (i as u16).wrapping_mul(97)).collect();
     let cfa = CFA::new(pattern);
     let mut camera = Camera::new();
@@ -232,7 +244,8 @@ pub fn patch_short_tag(path: &Path, tag: u16, values: &[u16]) -> usize {
 
 /// A hand in a pass's reads over a network mount, for a test: called on
 /// the read's own thread before it asks the disk anything about a file
-/// (its read ahead, or a move's carry), for a path under the folder it
+/// (its read ahead, a move's carry, or a Lightroom take, in that order
+/// for a file that has them), for a path under the folder it
 /// was given. What it does there (sleep, wait on a flag) is how a test
 /// makes a share slow or asleep.
 pub type ReadHold = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;

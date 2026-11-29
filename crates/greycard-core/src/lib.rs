@@ -34,7 +34,8 @@
 //! tripod bracket into one frame of the whole range.
 //!
 //! [`fs`] holds the rename into place that sidecars and merges end
-//! with; [`profile_folder`] the walk of a profile folder's tree.
+//! with; [`profile_folder`] the walk of a profile folder's tree;
+//! [`kept`] the reads of one file kept for the readers after the first.
 //!
 //! What this crate deliberately does not contain: any tone mapping, display
 //! transform, edit schema or UI concern. Those belong to consumers.
@@ -50,6 +51,7 @@ pub mod fs;
 pub mod guided;
 pub mod horizon;
 pub mod image;
+pub mod kept;
 pub mod lut;
 pub mod merge;
 pub mod opcodes;

@@ -38,6 +38,10 @@ design note behind it.
 - An export batch is 6 to 15% quicker: each frame's file is written
   while the next frame develops
   ([§762](https://github.com/jessolmstead/greycard/blob/master/docs/notes/762-an-exports-file-written-beside-the-next-develop.md)).
+- A first pass over a network share with Lightroom XMPs beside its raws
+  is several times quicker: each file is read once, not seven times
+  (issue 231,
+  [§769](https://github.com/jessolmstead/greycard/blob/master/docs/notes/769-one-read-a-frame-on-a-share-s-first-pass.md)).
 
 ### Fixes
 

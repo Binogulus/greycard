@@ -1800,10 +1800,6 @@ clears or a tester asks for it.
 - [ ] A Monochrome look fitted before 0.12.0 is a color table and is
       never offered a refit: flagged in the Camera match sheet where
       its group now reads as monochrome (issue 232)
-- [ ] A first pass over a share with Lightroom XMPs beside its raws
-      takes about a second a frame: the take is serial after a
-      parallel read, and reads the XMP four or five times and probes
-      the raw twice; take inside the read-ahead (issue 231)
 - [ ] A bare mount point told by its device (a network root whose
       device is its parent's), not by an empty folder: a watcher's
       or the window's folder pass under one still marks its frames

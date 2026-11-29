@@ -48,6 +48,13 @@ pub const READ_LIMIT: Duration = Duration::from_secs(20);
 /// the noise of each other, and slower at eight and sixteen, the disks
 /// seeking between files. Four, for a share further away than that,
 /// where the round trip is the larger part.
+///
+/// A pass's Lightroom takes, made beside its reads ahead, count against
+/// the same number: a take out is one read out ([`Far::later`]). On a
+/// share that answers each read in 200 ms, eight frames took 2.4 s so,
+/// and 1.6 s with the takes on top of four reads ahead, against 21.8 s
+/// with the takes one after another; the shared number was kept, since
+/// a real share's disks got slower past four.
 pub const READS_AT_ONCE: usize = 4;
 
 /// How a pass reads a folder on a network mount.
@@ -105,11 +112,18 @@ pub(crate) struct Far {
     /// folder of a root whose last pass stranded a read asks nothing
     /// either, and the root's pass nothing while a folder's read is out.
     kin: Vec<Arc<AtomicUsize>>,
+    /// Reads started [`Far::later`] and not yet answered or given up
+    /// on: what a pass's reads ahead leave room for ([`Far::many`]).
+    later: Arc<AtomicUsize>,
 }
 
 const RUNNING: u8 = 0;
 const DONE: u8 = 1;
 const GIVEN_UP: u8 = 2;
+
+/// A read out on its thread, or the error that kept it from being
+/// asked: [`Far::later`].
+pub(crate) struct Later<T>(std::io::Result<Job<T>>);
 
 /// A read out on its thread.
 struct Job<T> {
@@ -144,6 +158,7 @@ impl Far {
             },
             stuck,
             kin,
+            later: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -164,6 +179,62 @@ impl Far {
         }
         let job = self.start(read)?;
         self.finish(job)
+    }
+
+    /// One read started now and waited for later ([`Far::answer`]), up
+    /// to the limit from now: for a pass that has more to do meanwhile.
+    pub(crate) fn later<T: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) -> Later<T> {
+        if self.stalled() {
+            return Later(Err(self.not_asked()));
+        }
+        let job = self.start(read);
+        if job.is_ok() {
+            self.later.fetch_add(1, Ordering::SeqCst);
+        }
+        Later(job)
+    }
+
+    /// The answer to a read started [`Far::later`].
+    pub(crate) fn answer<T>(&self, later: Later<T>) -> std::io::Result<T> {
+        let job = later.0?;
+        self.later.fetch_sub(1, Ordering::SeqCst);
+        self.finish(job)
+    }
+
+    /// A read started [`Far::later`] let go unanswered, as one past the
+    /// limit is: counted as given up on until it comes back, so nothing
+    /// new is asked of the share while it is out.
+    pub(crate) fn abandon<T>(&self, later: Later<T>) {
+        let Ok(job) = later.0 else {
+            return;
+        };
+        self.later.fetch_sub(1, Ordering::SeqCst);
+        self.give_up(&job);
+    }
+
+    /// `job` marked given up on and counted, unless it has answered
+    /// already; whether it was.
+    fn give_up<T>(&self, job: &Job<T>) -> bool {
+        // Counted before it is marked, so the thread's count down, which
+        // comes only after the mark, never runs ahead of it.
+        self.stuck.fetch_add(1, Ordering::SeqCst);
+        if job
+            .state
+            .compare_exchange(RUNNING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return true;
+        }
+        self.stuck.fetch_sub(1, Ordering::SeqCst);
+        false
+    }
+
+    /// How many files are read at once.
+    pub(crate) fn at_once(&self) -> usize {
+        self.reads.at_once
     }
 
     /// `read` over each of `items`, at most `at_once` out at a time,
@@ -217,22 +288,13 @@ impl Far {
         match job.answer.recv_timeout(left) {
             Ok(t) => Ok(t),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Counted before it is marked, so the thread's count
-                // down, which comes only after the mark, never runs
-                // ahead of it.
-                self.stuck.fetch_add(1, Ordering::SeqCst);
-                if job
-                    .state
-                    .compare_exchange(RUNNING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_ok()
-                {
+                if self.give_up(&job) {
                     return Err(unanswered(format!(
                         "no answer from the network mount in {} s",
                         self.reads.limit.as_secs_f64()
                     )));
                 }
                 // It answered as the limit passed.
-                self.stuck.fetch_sub(1, Ordering::SeqCst);
                 job.answer.recv().map_err(|_| ended())
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(ended()),
@@ -277,6 +339,14 @@ fn ended() -> std::io::Error {
     std::io::Error::other("the read ended without an answer")
 }
 
+impl<I, T> Many<I, T> {
+    /// The reads the pass waits on next: those out, or the one it will
+    /// ask for while any are left.
+    pub(crate) fn waited_on(&self) -> usize {
+        self.out.len().max(usize::from(!self.todo.is_empty()))
+    }
+}
+
 /// The reads of [`Far::many`], answered in order.
 pub(crate) struct Many<I, T> {
     far: Far,
@@ -289,7 +359,12 @@ impl<I: Send + 'static, T: Send + 'static> Iterator for Many<I, T> {
     type Item = std::io::Result<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while self.out.len() < self.far.reads.at_once && !self.far.stalled() {
+        // Room left by the reads out [`Far::later`], and the one read
+        // asked for now at the least.
+        while (self.out.is_empty()
+            || self.out.len() + self.far.later.load(Ordering::SeqCst) < self.far.reads.at_once)
+            && !self.far.stalled()
+        {
             let Some(item) = self.todo.pop_front() else {
                 break;
             };
