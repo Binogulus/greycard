@@ -2726,7 +2726,7 @@ fn a_share_gone_with_its_mount_point_while_put_by_marks_nothing_missing() {
     indexer.asker().poll(vec![root.clone()]);
     until_reads_out(&rx, &root, &mut |_| {});
     let away = dir.join("away");
-    std::fs::rename(&root, &away).unwrap();
+    greycard_core::testing::rename_retry(&root, &away);
     asleep.store(false, Ordering::SeqCst);
     match wait_for(&rx, &|t| {
         matches!(t, Told::Background { .. })
@@ -2741,7 +2741,7 @@ fn a_share_gone_with_its_mount_point_while_put_by_marks_nothing_missing() {
             assert!(!matches!(t, Told::Background { .. }), "{t:?}");
         }
     }
-    std::fs::rename(&away, &root).unwrap();
+    greycard_core::testing::rename_retry(&away, &root);
     assert_eq!(indexed_under(&dir, &root), 9, "nothing marked missing");
     indexer.stop(Duration::from_secs(20));
     drop(nas);
@@ -2852,7 +2852,7 @@ fn the_windows_pass_over_a_mount_point_gone_marks_nothing_missing() {
     indexer.folders(vec![root.clone()], 4);
     until_reads_out(&rx, &root, &mut |_| {});
     let away = dir.join("away");
-    std::fs::rename(&root, &away).unwrap();
+    greycard_core::testing::rename_retry(&root, &away);
     asleep.store(false, Ordering::SeqCst);
     let until = Instant::now() + Duration::from_secs(10);
     while greycard_library::reads_out(&root) {
@@ -2868,7 +2868,7 @@ fn the_windows_pass_over_a_mount_point_gone_marks_nothing_missing() {
             );
         }
     }
-    std::fs::rename(&away, &root).unwrap();
+    greycard_core::testing::rename_retry(&away, &root);
     assert_eq!(indexed_under(&dir, &root), 3, "nothing marked missing");
     indexer.stop(Duration::from_secs(20));
     drop(nas);
