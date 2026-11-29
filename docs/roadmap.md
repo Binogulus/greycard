@@ -1836,6 +1836,10 @@ clears or a tester asks for it.
       (issue 241); the live change above ends the need
 - [ ] The pick, reject, and unflag keys rebindable in Settings >
       Keys, their Shift forms following (discussion 59, 2026-11-28)
+- [ ] A running export shown in one place in every view, with a bar
+      and its count: the grid has a small line near the top and the
+      loupe a bar elsewhere, and a tester lost it switching views;
+      the same place for other long jobs (issue 242)
 - [ ] A relight: directional light placed over the Depth mask's map
       (pixls 61420, 2026-11-28)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
