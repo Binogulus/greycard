@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(harbor, Some(2));
 
         // The index's rows, once the saves are in.
-        wait(&|t| matches!(t, Told::FilesIndexed(_)));
+        wait(&|t| matches!(t, Told::FilesIndexed(..)));
         let reader = greycard_library::Library::open_read_only(&db).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while !reader
@@ -774,7 +774,7 @@ mod tests {
                 std::time::Instant::now() < deadline,
                 "the rows never had it"
             );
-            wait(&|t| matches!(t, Told::FilesIndexed(_)));
+            wait(&|t| matches!(t, Told::FilesIndexed(..)));
         }
         assert!(
             reader

@@ -301,6 +301,12 @@ pub(crate) fn merge(
     (next, true)
 }
 
+/// Whether a pass's report changed which files are where: rows added,
+/// moved, back, or missing, which move a root's count and its tree.
+pub(crate) fn placed(report: &greycard_library::Report) -> bool {
+    report.added + report.moved + report.missing + report.returned > 0
+}
+
 /// What the indexer said of a pass in the background, on the UI
 /// thread: the roots' counts again, the launch pass counted down, the
 /// pictures of files the pass found changed asked for again, and the
@@ -335,11 +341,18 @@ pub(crate) fn background_done(
                 done = true;
             }
         }
-        recount(&mut st);
-        // The open root's tree built again when the pass changed which
-        // files are where under it: a folder added, emptied or moved. A
-        // sidecar's change (a rating) moves no count.
-        if report.added + report.moved + report.missing + report.returned > 0 {
+        // The roots counted again, and the open root's tree built again,
+        // when the pass changed which files are where under it: a folder
+        // added, emptied or moved. A sidecar's change (a rating) moves
+        // neither, and a count is a query a root. A pass's last word is
+        // counted by its caller whatever it says (`library::told`); a
+        // pass that failed partway may have placed rows its report does
+        // not name, so its tree is built again too.
+        let placed = placed(report);
+        if placed {
+            recount(&mut st);
+        }
+        if placed || failed {
             crate::tree::passed(&mut st, path);
         }
         crate::tree::want(&mut st, app);

@@ -650,6 +650,139 @@ fn the_tree_follows_a_pass_that_adds_a_folder() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A background pass's word that it has got further: one whose rows
+/// were only refreshed (sidecars, ratings) reads the list again but
+/// neither counts the roots nor builds the tree; one that added or
+/// lost files does both. The first cut read every word as an add, and
+/// a pass refreshing a large root's sidecars built its tree every 2 s.
+#[test]
+fn a_pass_that_only_refreshes_rows_leaves_the_tree_and_counts() {
+    let dir = scratch("progress");
+    let (app, state, worker) = archive(&dir, None);
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    let root = dir.join("archive");
+    let db = dir.join("index").join("library.sqlite");
+    let pass = |root: &Path| {
+        greycard_library::Library::open(&db)
+            .unwrap()
+            .index_tree(root, &mut |_| {})
+            .unwrap()
+    };
+    let said = |placed, refreshed| {
+        crate::library::told(
+            &app,
+            crate::library::Told::BackgroundProgress {
+                path: root.clone(),
+                placed,
+                refreshed,
+            },
+        );
+        land_sent(&state, &app, &worker);
+    };
+    let counts = state.borrow().views.library.counts.clone();
+    assert_eq!(counts, [4]);
+    let held = rows(&app);
+    let token = state.borrow().views.tree.token;
+    let merges = state.borrow().views.library.merge_token;
+
+    // Files added on disk and indexed, as a pass's words would come
+    // while it walks; the word heard here says only rows refreshed.
+    frames(&root.join("later"), &["l1.tif", "l2.tif"]);
+    assert_eq!(pass(&root).added, 2);
+    said(0, 3);
+    assert_eq!(
+        state.borrow().views.tree.token,
+        token,
+        "no build for ratings"
+    );
+    assert_eq!(state.borrow().views.library.counts, counts, "no count");
+    assert_eq!(rows(&app), held);
+    assert!(
+        state.borrow().views.library.merge_token > merges,
+        "the list is read again for what it shows of the rows"
+    );
+
+    // A word that says rows were placed: the tree and the count follow.
+    said(2, 0);
+    assert_eq!(state.borrow().views.library.counts, [6]);
+    assert_eq!(
+        rows(&app),
+        [
+            ("archive".into(), 0, 1, true),
+            ("day".into(), 1, 3, false),
+            ("later".into(), 1, 2, false)
+        ]
+    );
+
+    // And one for files gone.
+    std::fs::remove_file(root.join("later").join("l1.tif")).unwrap();
+    std::fs::remove_file(root.join("day").join("d1.tif")).unwrap();
+    assert_eq!(pass(&root).missing, 2);
+    said(2, 0);
+    assert_eq!(state.borrow().views.library.counts, [4]);
+    assert_eq!(
+        rows(&app),
+        [
+            ("archive".into(), 0, 1, true),
+            ("day".into(), 1, 2, false),
+            ("later".into(), 1, 1, false)
+        ]
+    );
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+    drop(worker);
+    done(&dir, state);
+}
+
+/// A file the window has indexed itself, new to the index (an Edit in's
+/// TIFF, a merge's result, in a folder of its own): its root is counted
+/// again and its folder is in the tree, with no pass after it. The
+/// watcher's pass that follows finds the row already there and says no
+/// add, so nothing else would.
+#[test]
+fn a_file_the_window_indexes_is_counted_and_in_the_tree() {
+    use crate::library::{Indexer, Told};
+    use std::time::Duration;
+    let dir = scratch("files-indexed");
+    let (app, state, worker) = archive(&dir, None);
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    let root = dir.join("archive");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let indexer = Indexer::start(dir.join("index").join("library.sqlite"), move |told| {
+        let _ = tx.send(told);
+    })
+    .expect("the indexer starts");
+    let wait = |want: &dyn Fn(&Told) -> bool| loop {
+        let told = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the indexer answers");
+        if want(&told) {
+            return told;
+        }
+    };
+    wait(&|t| matches!(t, Told::Opened(_)));
+    assert_eq!(state.borrow().views.library.counts, [4]);
+    let made = root.join("edits").join("e.tif");
+    std::fs::create_dir_all(made.parent().unwrap()).unwrap();
+    write_frame(&made, &A7, 99);
+    indexer.file(made);
+    let indexed = wait(&|t| matches!(t, Told::FilesIndexed(..)));
+    crate::library::told(&app, indexed);
+    land_sent(&state, &app, &worker);
+    assert_eq!(state.borrow().views.library.counts, [5]);
+    assert_eq!(
+        rows(&app),
+        [
+            ("archive".into(), 0, 1, true),
+            ("day".into(), 1, 3, false),
+            ("edits".into(), 1, 1, false)
+        ]
+    );
+    indexer.stop(Duration::from_secs(20));
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+    drop(worker);
+    done(&dir, state);
+}
+
 /// A frame moved from the day to a new folder under the root, the
 /// root's count unchanged: the pass's move alone has the tree built
 /// again, whether the tree was built already or its first build was

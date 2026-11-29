@@ -21,7 +21,8 @@
 //! and a second try on it up to 6 s (`roots::PASS_PATIENCE`), and one
 //! that does not answer is skipped; a pass that goes quiet in
 //! the middle (a share that answered the look and then stopped) is set
-//! aside on its lane after [`PASS_WAIT`], the same 3 s, and its root
+//! aside on its lane after [`PASS_WAIT`], the same 3 s (15 s on a local
+//! disk, [`LOCAL_PASS_WAIT`]), and its root
 //! is skipped until it is back, when its report lands as any other. So
 //! a hung root holds the other roots' passes and their reports for that
 //! once at most. The rows of the window's own saves (`index_file`) and
@@ -170,8 +171,11 @@ pub(crate) enum Told {
         error: Option<String>,
     },
     /// Rows after saves are up to date, with the files among them found
-    /// rewritten in place since their last pass, for the collections.
-    FilesIndexed(Vec<greycard_library::Rehash>),
+    /// rewritten in place since their last pass, for the collections,
+    /// and the folders where a file's row was added, moved, or back (an
+    /// Edit in's TIFF, a merge), whose root is counted and its tree
+    /// built again.
+    FilesIndexed(Vec<greycard_library::Rehash>, Vec<PathBuf>),
     /// The window's own moves are in the rows: the folders they left
     /// and went to, so a root's tree over them is built again. A move
     /// inside a root moves no root's count, and the folder passes
@@ -193,8 +197,16 @@ pub(crate) enum Told {
         error: Option<String>,
     },
     /// A pass in the background has got further under `path`, and
-    /// has written what it found so far.
-    BackgroundProgress { path: PathBuf },
+    /// has written what it found so far: `placed` rows added, moved,
+    /// back, or missing since the last word, which move a root's tree
+    /// and counts, and `refreshed` rows written otherwise (a sidecar's
+    /// rating, a file changed in place), which move only what the list
+    /// shows of them.
+    BackgroundProgress {
+        path: PathBuf,
+        placed: usize,
+        refreshed: usize,
+    },
     /// The focus scorer has written scores for rows in these folders
     /// (`greycard_library::score`): the rows are read again, so a list
     /// by focus or a `focus` term fills in.
@@ -361,8 +373,11 @@ pub(crate) struct Guard {
     /// A pass that has said nothing (not a file begun, not a folder
     /// left) for this long is set aside on its lane, where it goes on
     /// alone and lands if it ever comes back, and the indexer takes up
-    /// the next pass on a fresh lane.
+    /// the next pass on a fresh lane. This for a root on a network
+    /// mount, `local_wait` for any other.
     pub(crate) wait: Duration,
+    /// [`Guard::wait`] for a root on a local disk ([`LOCAL_PASS_WAIT`]).
+    pub(crate) local_wait: Duration,
     /// How long a pass skipped for a share that did not answer its look
     /// waits to be looked at again ([`LOOK_AGAIN`]).
     pub(crate) look_again: Duration,
@@ -376,24 +391,52 @@ pub(crate) struct Guard {
 #[cfg(test)]
 pub(crate) type EachFile = Arc<dyn Fn(&Path) + Send + Sync>;
 
-/// How long a pass may go without a word before it is set aside: the
-/// roots' own wait (3 s). A word is a file begun, a batch written or a
-/// folder left, each a few round trips. A share's disks waking from
+/// How long a pass over a share may go without a word before it is set
+/// aside: the roots' own wait (3 s). A word is a file begun, a batch
+/// written, a folder left, or a quarter megabyte of a whole read on the
+/// pass's thread, each a few round trips. A share's disks waking from
 /// sleep can take longer, which costs nothing here: the pass set aside
 /// goes on, and its report lands when it is done; only the other roots'
 /// passes no longer wait for it.
 const PASS_WAIT: Duration = crate::roots::ROOT_WAIT;
+
+/// [`PASS_WAIT`] for a root on a local disk, an external one included.
+/// Its passes beat through every whole read, so what goes quiet is one
+/// stat or one quarter megabyte: a USB disk spinning up from sleep, or
+/// seeking under other programs' reads, takes seconds over that, and
+/// at 3 s three roots on one spinning disk were each set aside in turn,
+/// the fresh lane starting the next on the same disk at once (issue
+/// 251). What the wait protects is the other roots' passes and the
+/// window's own work on the indexer's thread, from a disk that truly
+/// stops answering: while it runs, the window's folder pass, a save's
+/// row, and a delete's forget wait on it, so the filter's facets and a
+/// new rating's row lag that long. 15 s is twice a large disk's spin-up
+/// and still a short stall for the window.
+const LOCAL_PASS_WAIT: Duration = Duration::from_secs(15);
 
 /// How long the indexer waits on the way out for a lane that is not set
 /// aside to leave: the pass in hand was moving a moment ago, so this is
 /// its last file and its last batch.
 const LANE_LEAVE: Duration = Duration::from_secs(5);
 
+impl Guard {
+    /// How long a pass under `root` may say nothing before it is set
+    /// aside: a share's wait, or a local disk's.
+    fn wait_for(&self, root: &Path) -> Duration {
+        if local_disk(root) {
+            self.local_wait
+        } else {
+            self.wait
+        }
+    }
+}
+
 impl Default for Guard {
     fn default() -> Self {
         Guard {
             answers: Box::new(|root: &Path| crate::roots::answers(root)),
             wait: PASS_WAIT,
+            local_wait: LOCAL_PASS_WAIT,
             look_again: LOOK_AGAIN,
             #[cfg(test)]
             each_file: None,
@@ -712,7 +755,7 @@ fn run(
     let told = &|t: Told| {
         let wrote = matches!(
             t,
-            Told::Indexed { .. } | Told::Background { .. } | Told::FilesIndexed(_)
+            Told::Indexed { .. } | Told::Background { .. } | Told::FilesIndexed(..)
         );
         told(t);
         if wrote {
@@ -972,7 +1015,22 @@ fn on_lane<R: Send + 'static>(
                 let _ = beat.send(Back::Word(Word::Beat));
             }))
         });
-        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(lib, &word)));
+        // A whole-file read on this thread beats each quarter megabyte
+        // too: a raw of 200 MB read whole off a busy USB disk says
+        // nothing between files for longer than any wait, though it is
+        // moving. Over a share this holds too: a whole read in place on
+        // this thread (one the reads ahead could not know) beats while it
+        // streams, as a copy's index does (§754), and one that stops
+        // dead says nothing and is set aside after the share's 3 s.
+        // Reads handed to other threads (a share's reads ahead, its
+        // takes) do not beat; the share's read limit covers those (§769).
+        let reading = back.clone();
+        let reads: Arc<dyn Fn()> = Arc::new(move || {
+            let _ = reading.send(Back::Word(Word::Beat));
+        });
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            greycard_core::decode::beating_reads(reads, || job(lib, &word))
+        }));
         LANE_BEAT.with(|b| *b.borrow_mut() = None);
         let _ = back.send(match out {
             Ok(r) => Back::Done(r),
@@ -1057,6 +1115,18 @@ struct Parked {
 /// session. A local root that does not answer (a disk unplugged) is not
 /// looked at again: plugged back in, the watcher's build passes over it.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+
+/// Whether `path` is known to be on a local disk, from the kernel's list
+/// of mounts alone (`mounts::not_to_peek`): asked on the indexer's
+/// thread before every pass, where `statfs` on a share gone away (macOS)
+/// would hold it. A mount the list cannot name takes a share's wait.
+fn local_disk(path: &Path) -> bool {
+    #[cfg(test)]
+    if tests::on_network(path) {
+        return false;
+    }
+    greycard_ui::mounts::not_to_peek(path).is_none()
+}
 
 /// Whether `path` is on a network mount, as the lane reads it.
 fn network_root(path: &Path) -> bool {
@@ -1611,13 +1681,22 @@ fn serve(
         if !files.is_empty() {
             lib.set_lightroom_takes(waits.lightroom());
             let mut rehashed = Vec::new();
+            let mut placed_in: Vec<PathBuf> = Vec::new();
             for f in &files {
                 match lib.index_file(f) {
-                    Ok(r) => rehashed.extend(r.rehashed),
+                    Ok(r) => {
+                        if r.added + r.moved + r.returned + r.missing > 0
+                            && let Some(dir) = f.parent()
+                            && !placed_in.iter().any(|d| d == dir)
+                        {
+                            placed_in.push(dir.to_path_buf());
+                        }
+                        rehashed.extend(r.rehashed);
+                    }
                     Err(e) => tracing::warn!("index: {}: {e}", f.display()),
                 }
             }
-            told(Told::FilesIndexed(rehashed));
+            told(Told::FilesIndexed(rehashed, placed_in));
         }
         // After the saves: a save of a frame deleted since is a row
         // written for a file that is gone, and this takes it away.
@@ -1731,10 +1810,11 @@ fn serve(
         let leave_out = left_out.clone();
         #[cfg(test)]
         let each_file = guard.each_file.clone();
+        let wait = guard.wait_for(&key);
         let ran = on_lane(
             &mut lane,
             &path,
-            guard.wait,
+            wait,
             told,
             &leaving,
             move |lib, word| -> Passed {
@@ -1755,8 +1835,12 @@ fn serve(
                 // walked for the first time rather than all at once at
                 // the end; and says nothing while it finds nothing new.
                 let mut last = Instant::now();
-                let mut written: (PathBuf, usize) = (PathBuf::new(), 0);
-                let mut unsaid = false;
+                // The folder's counts so far, written and placed, and
+                // what is unsaid of each since the last word.
+                let mut written: (PathBuf, usize, usize) = (PathBuf::new(), 0, 0);
+                let mut unsaid = (0, 0);
+                // What the words have said, refreshed and placed.
+                let mut said = (0, 0);
                 let mut progress = |p: greycard_library::Progress<'_>| {
                     word(Word::Beat);
                     #[cfg(test)]
@@ -1765,21 +1849,32 @@ fn serve(
                     }
                     let folder = p.path.parent().unwrap_or(Path::new(""));
                     if folder != written.0 {
-                        written = (folder.to_path_buf(), 0);
+                        written = (folder.to_path_buf(), 0, 0);
                     }
                     if p.written > written.1 {
+                        unsaid.0 += p.written - written.1;
                         written.1 = p.written;
-                        unsaid = true;
                     }
-                    if unsaid && last.elapsed() >= BACKGROUND_EVERY {
+                    if p.placed > written.2 {
+                        unsaid.1 += p.placed - written.2;
+                        written.2 = p.placed;
+                    }
+                    if unsaid != (0, 0) && last.elapsed() >= BACKGROUND_EVERY {
                         last = Instant::now();
-                        unsaid = false;
+                        let (rows, placed) = std::mem::take(&mut unsaid);
+                        let refreshed = rows.saturating_sub(placed);
+                        said.0 += refreshed;
+                        said.1 += placed;
                         word(Word::Told(Box::new(Told::BackgroundProgress {
                             path: job.path().to_path_buf(),
+                            placed,
+                            refreshed,
                         })));
                     }
                 };
-                match (&job, tree_on_lane) {
+                // The pass, and what its report held before it began: a walk
+                // taken up again reports all its legs together.
+                let (passed, before) = match (&job, tree_on_lane) {
                     (_, Some(dir)) => {
                         // A walk taken up again leaves out what is left out
                         // now: a mount found since it began (the roots
@@ -1791,19 +1886,43 @@ fn serve(
                         .map(|w| w.leaving_out(&leave_out));
                         match walk {
                             Ok(mut w) => {
+                                let before = rows_of(w.report());
                                 let r = lib.walk_until(&mut w, &mut progress, &stop);
                                 let keep = r.as_ref().is_ok_and(|r| r.stopped).then_some(w);
-                                (r, keep)
+                                ((r, keep), before)
                             }
-                            Err(e) => (Err(e), None),
+                            Err(e) => ((Err(e), None), (0, 0)),
                         }
                     }
                     (Background::Change(Change::Folder(dir)), None) => (
-                        lib.index_folder_giving_up(dir, &mut progress, &stop, &given_up),
-                        None,
+                        (
+                            lib.index_folder_giving_up(dir, &mut progress, &stop, &given_up),
+                            None,
+                        ),
+                        (0, 0),
                     ),
                     _ => unreachable!("a tree job has its folder"),
+                };
+                // Stopped (for a save, or a read that went unanswered), it is
+                // taken up again, and what it wrote that no word has said is
+                // said now: its last batch, which no progress saw. A folder's
+                // pass taken up again starts over and finds those rows
+                // unchanged, so its final report would not say them.
+                if let Ok(r) = &passed.0
+                    && r.stopped
+                {
+                    let (refreshed, placed) = rows_of(r);
+                    let placed = placed.saturating_sub(before.1 + said.1);
+                    let refreshed = refreshed.saturating_sub(before.0 + said.0);
+                    if placed + refreshed > 0 {
+                        word(Word::Told(Box::new(Told::BackgroundProgress {
+                            path: job.path().to_path_buf(),
+                            placed,
+                            refreshed,
+                        })));
+                    }
                 }
+                passed
             },
         );
         let passed = match ran {
@@ -1817,7 +1936,7 @@ fn serve(
                     "index: the pass over {} has said nothing for {} s; set aside, and {} \
                      skipped until it is back",
                     job.path().display(),
-                    guard.wait.as_secs_f64(),
+                    wait.as_secs_f64(),
                     key.display()
                 );
                 told(Told::Skipped {
@@ -1867,6 +1986,16 @@ fn serve(
             told,
         );
     }
+}
+
+/// A report's rows, refreshed (changed, a sidecar's meta, a maker's
+/// style read) and placed (added, moved, back, or missing), as a pass's
+/// words say them.
+fn rows_of(r: &Report) -> (usize, usize) {
+    (
+        r.changed + r.meta_refreshed + r.styled,
+        r.added + r.moved + r.returned + r.missing,
+    )
 }
 
 /// A pass in the background as it was handed to the lane.
@@ -1987,6 +2116,7 @@ fn background_done(
         walks.insert(dir.clone(), w);
     }
     let (report, error) = match passed {
+        // Its unsaid rows were said on the lane (`rows_of`).
         Ok(r) if r.stopped => return Some(job),
         Ok(r) => (r, None),
         Err(e) => {
@@ -2050,10 +2180,11 @@ fn window_pass_guarded(
     let leaving = || waits.wanted.load(Ordering::SeqCst) == LEAVING;
     #[cfg(test)]
     let each_file = guard.each_file.clone();
+    let wait = guard.wait_for(&key);
     let ran = on_lane(
         held.lane,
         held.path,
-        guard.wait,
+        wait,
         told,
         &leaving,
         move |lib, word| {
@@ -2090,7 +2221,7 @@ fn window_pass_guarded(
             tracing::warn!(
                 "index: the pass over {} has said nothing for {} s; set aside",
                 first_dir.display(),
-                guard.wait.as_secs_f64()
+                wait.as_secs_f64()
             );
             skipped(held.hung, key.clone());
             held.hung.folders.push(AsideFolder { key, dirs, aside });
@@ -2314,6 +2445,10 @@ pub(crate) fn open_reader(st: &mut State, app: &App) {
         Ok(mut lib) => {
             lib.set_jpegs_apart(st.views.jpegs_apart);
             st.views.index_reader = Some(lib);
+            // Counted now: a reader that did not open when the index did
+            // left the roots uncounted, and a pass that places nothing
+            // (every root skipped at launch) counts nothing after.
+            crate::roots::recount(st);
             if st.views.index_error.as_deref() == Some(READER_UNAVAILABLE) {
                 st.views.index_error = None;
             }
@@ -2972,6 +3107,14 @@ pub(crate) fn told(app: &App, told: Told) {
             if error.is_none() && report.unreadable.is_empty() {
                 back_online(&state, app, &path);
             }
+            // A pass's last word counts the roots whatever its report says,
+            // one query a root: a pass that failed partway, or one taken up
+            // again that found its earlier batches' rows unchanged, wrote
+            // rows its report does not name. One that names some is counted
+            // by `background_done`.
+            if !crate::roots::placed(&report) {
+                crate::roots::recount(&mut state.borrow_mut());
+            }
             // A merge reads the rows and the facets again with the
             // list; only without one are they read here.
             if !crate::roots::background_done(&state, app, &path, &report, launch, error.is_some())
@@ -3007,11 +3150,20 @@ pub(crate) fn told(app: &App, told: Told) {
                 reread(&state, app, false);
             }
         }
-        Told::BackgroundProgress { path } => {
-            // Rows written since the last word: read as a pass that
-            // added them.
+        Told::BackgroundProgress {
+            path,
+            placed,
+            refreshed,
+        } => {
+            // Rows written since the last word, read as a pass that
+            // wrote them: placed ones as added, which build the root's
+            // tree again and count it; the rest as refreshed, which only
+            // read the list again. The first cut read every word as an
+            // add, and a pass refreshing sidecars over a large root built
+            // its tree every 2 s for minutes.
             let some = Report {
-                added: 1,
+                added: placed,
+                meta_refreshed: refreshed,
                 ..Report::default()
             };
             if !crate::roots::background_done(&state, app, &path, &some, false, false) {
@@ -3185,7 +3337,18 @@ pub(crate) fn told(app: &App, told: Told) {
             }
             app.window().request_redraw();
         }
-        Told::FilesIndexed(rehashed) => {
+        Told::FilesIndexed(rehashed, placed_in) => {
+            // A file new to the index (an Edit in's TIFF, a merge) moves
+            // its root's count and may add a folder to its tree.
+            if !placed_in.is_empty() {
+                let mut st = state.borrow_mut();
+                crate::roots::recount(&mut st);
+                for folder in &placed_in {
+                    crate::tree::passed(&mut st, folder);
+                }
+                crate::tree::want(&mut st, app);
+                crate::roots::show(&st, app);
+            }
             // A save's row moves no member unless the file under it was
             // rewritten: only then are the marks asked again.
             if !rehashed.is_empty() {
@@ -3214,19 +3377,26 @@ pub(crate) fn told(app: &App, told: Told) {
         }
         Told::Moved(folders) => {
             let mut st = state.borrow_mut();
+            // A move from one root to another moves both counts.
+            crate::roots::recount(&mut st);
             for folder in &folders {
                 crate::tree::passed(&mut st, folder);
             }
             crate::tree::want(&mut st, app);
+            crate::roots::show(&st, app);
         }
         Told::Forgotten(n, folders) => {
             tracing::debug!("index: {n} rows of deleted files forgotten");
             {
                 let mut st = state.borrow_mut();
+                // Counted here: a pass that moves nothing no longer
+                // counts the roots again after.
+                crate::roots::recount(&mut st);
                 for folder in &folders {
                     crate::tree::passed(&mut st, folder);
                 }
                 crate::tree::want(&mut st, app);
+                crate::roots::show(&st, app);
                 // Rows gone outside any pass's report.
                 crate::panel::collections::members_changed(&mut st, app);
             }

@@ -150,6 +150,20 @@ pub(crate) fn read_rest(r: &mut dyn std::io::Read, buf: &mut Vec<u8>) -> std::io
 
 /// The whole file at `path`, as [`read_rest`] reads.
 pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(step) = paced(path) {
+        let file = std::fs::File::open(path)?;
+        let hint = file.metadata().map_or(0, |m| m.len() as usize);
+        let mut paced = Paced { file, step };
+        return match read_beat() {
+            Some(beat) => read_beating(&mut paced, hint, &*beat),
+            None => {
+                let mut buf = Vec::with_capacity(hint);
+                std::io::Read::read_to_end(&mut paced, &mut buf)?;
+                Ok(buf)
+            }
+        };
+    }
     match read_beat() {
         Some(beat) => {
             let mut file = std::fs::File::open(path)?;
@@ -157,6 +171,69 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
             read_beating(&mut file, hint, &*beat)
         }
         None => std::fs::read(path),
+    }
+}
+
+/// A test's slow disk: the whole reads of files under a folder, by
+/// [`read_file`], each a quarter megabyte at most and each waiting
+/// its step first.
+#[cfg(any(test, feature = "testing"))]
+static PACED: std::sync::Mutex<Vec<(std::path::PathBuf, std::time::Duration)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The step of a test's pace over a folder above `path`, if any.
+#[cfg(any(test, feature = "testing"))]
+fn paced(path: &Path) -> Option<std::time::Duration> {
+    let paced = PACED.lock().unwrap_or_else(|e| e.into_inner());
+    paced
+        .iter()
+        .find(|(d, _)| path.starts_with(d))
+        .map(|(_, step)| *step)
+}
+
+/// Every whole read of a file under `dir` (and under its canonical
+/// form) made slow, `step` before each quarter megabyte, until the
+/// result is dropped: a disk that is slow but answering, for a test.
+#[cfg(any(test, feature = "testing"))]
+pub fn pace_whole_reads(dir: &Path, step: std::time::Duration) -> PacedReads {
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Ok(c) = std::fs::canonicalize(dir)
+        && c != dir
+    {
+        dirs.push(c);
+    }
+    let mut paced = PACED.lock().unwrap_or_else(|e| e.into_inner());
+    paced.extend(dirs.iter().map(|d| (d.clone(), step)));
+    PacedReads(dirs)
+}
+
+/// A pace on the whole reads under a folder, taken off when dropped.
+#[cfg(any(test, feature = "testing"))]
+pub struct PacedReads(Vec<std::path::PathBuf>);
+
+#[cfg(any(test, feature = "testing"))]
+impl Drop for PacedReads {
+    fn drop(&mut self) {
+        PACED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(d, _)| !self.0.contains(d));
+    }
+}
+
+/// A file read as [`pace_whole_reads`] has it.
+#[cfg(any(test, feature = "testing"))]
+struct Paced {
+    file: std::fs::File,
+    step: std::time::Duration,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl std::io::Read for Paced {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::thread::sleep(self.step);
+        let n = buf.len().min(BEAT_READ);
+        std::io::Read::read(&mut self.file, &mut buf[..n])
     }
 }
 

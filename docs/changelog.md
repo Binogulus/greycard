@@ -45,6 +45,10 @@ design note behind it.
 
 ### Fixes
 
+- A library on a slow external drive is no longer dropped from
+  indexing after three seconds, and the folder tree is no longer
+  rebuilt every two seconds while it indexes (issue 251,
+  [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
 - On Windows with an AMD graphics driver the window no longer shows
   the desktop through it (issue 267).
 - A paste onto copies of one picture remakes each copy's thumbnail;

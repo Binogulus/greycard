@@ -1429,7 +1429,7 @@ fn the_indexer_indexes_a_folder_and_a_saved_sidecar() {
     s.meta.rating = 4;
     s.save(&a).unwrap();
     indexer.file(a.clone());
-    wait(&|t| matches!(t, Told::FilesIndexed(_)));
+    wait(&|t| matches!(t, Told::FilesIndexed(..)));
     assert_eq!(reader.by_path(&a).unwrap().unwrap().meta.rating, 4);
     indexer.stop(Duration::from_secs(20));
     drop(reader);
@@ -1608,6 +1608,7 @@ fn a_root_that_hangs_mid_walk_never_stops_the_other_roots_reports() {
             true
         }),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&hang_under) && !let_go.load(Ordering::SeqCst) {
@@ -1689,6 +1690,114 @@ fn a_root_that_hangs_mid_walk_never_stops_the_other_roots_reports() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A raw on a local disk read whole, slowly, longer than the pass's
+/// wait from its first byte to its last (a 200 MB raw off a busy USB
+/// disk): the read beats as it goes, so the pass is not set aside and
+/// lands. The same root stopping dead in a later pass is still set
+/// aside after the wait, and the other root's pass lands meanwhile.
+/// The first cut beat only between files, and three roots on one
+/// spinning disk were each set aside in turn (issue 251).
+#[test]
+fn a_slow_read_on_a_local_disk_beats_and_a_dead_one_is_set_aside() {
+    let dir = scratch("slow-local");
+    let dead = Arc::new(AtomicBool::new(false));
+    let released = Arc::new(AtomicBool::new(false));
+    let (stops, let_go) = (dead.clone(), released.clone());
+    let hang_under = dir.join("a");
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        each_file: Some(Arc::new(move |file: &Path| {
+            while stops.load(Ordering::SeqCst)
+                && file.starts_with(&hang_under)
+                && !let_go.load(Ordering::SeqCst)
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })),
+    };
+    let (a, b, indexer, rx) = two_roots(&dir, guard);
+    // Junk under a raw's name: its pieces will not read, so it is read
+    // whole, twelve quarter megabytes 300 ms apart.
+    let raw = a.join("day").join("IMG_0001.CR3");
+    std::fs::write(&raw, vec![0x5a; 3 << 20]).unwrap();
+    let paced = greycard_core::decode::pace_whole_reads(&a, Duration::from_millis(300));
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    let begun = Instant::now();
+    indexer.roots(vec![a.clone()]);
+    match wait_for(&rx, &|t| {
+        matches!(t, Told::Skipped { .. } | Told::Background { .. })
+    }) {
+        Told::Background { path, report, .. } => {
+            assert_eq!(path, a);
+            assert_eq!(report.added, 3, "{report:?}");
+        }
+        other => panic!("set aside while reading: {other:?}"),
+    }
+    assert!(
+        begun.elapsed() > SET_ASIDE_WAIT,
+        "the read took longer than the wait"
+    );
+    drop(paced);
+
+    // Dead: a's next pass says nothing at all, and is set aside; b's
+    // lands while it is out.
+    dead.store(true, Ordering::SeqCst);
+    indexer.asker().poll(vec![a.clone(), b.clone()]);
+    match wait_for(&rx, &|t| {
+        matches!(t, Told::Skipped { .. } | Told::Background { .. })
+    }) {
+        Told::Skipped { root, first, .. } => {
+            assert_eq!(root, a);
+            assert!(first);
+        }
+        other => panic!("{other:?}"),
+    }
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { path, .. } => assert_eq!(path, b),
+        other => panic!("{other:?}"),
+    }
+    released.store(true, Ordering::SeqCst);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A local disk quiet for longer than a share's wait, as one spinning
+/// up from sleep is, does not have its pass set aside: a local root
+/// waits [`LOCAL_PASS_WAIT`].
+#[test]
+fn a_local_root_quiet_past_a_shares_wait_is_not_set_aside() {
+    let dir = scratch("quiet-local");
+    let hang_under = dir.join("a");
+    let once = Arc::new(AtomicBool::new(true));
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        each_file: Some(Arc::new(move |file: &Path| {
+            if file.starts_with(&hang_under) && once.swap(false, Ordering::SeqCst) {
+                std::thread::sleep(PASS_WAIT + Duration::from_secs(1));
+            }
+        })),
+        ..Guard::default()
+    };
+    let (a, _b, indexer, rx) = two_roots(&dir, guard);
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    indexer.roots(vec![a.clone()]);
+    match wait_for(&rx, &|t| {
+        matches!(t, Told::Skipped { .. } | Told::Background { .. })
+    }) {
+        Told::Background { path, report, .. } => {
+            assert_eq!(path, a);
+            assert_eq!(report.added, 2, "{report:?}");
+        }
+        other => panic!("set aside: {other:?}"),
+    }
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The window hears a skipped pass: said on the status line once, a
 /// launch pass skipped counts as done for a capture waiting on the
 /// roots, and its own folder's pass skipped is said in the filter's
@@ -1762,6 +1871,7 @@ fn a_hung_share_below_a_local_root_holds_only_its_own_pass() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&held) && !let_go.load(Ordering::SeqCst) {
@@ -1837,6 +1947,7 @@ fn a_pass_over_a_tree_with_one_set_aside_in_it_waits() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&held) && !let_go.load(Ordering::SeqCst) {
@@ -1893,6 +2004,7 @@ fn a_launch_pass_set_aside_is_counted_once() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&hang_under) && !let_go.load(Ordering::SeqCst) {
@@ -1949,6 +2061,7 @@ fn a_folder_pass_that_hangs_is_said_and_the_indexer_goes_on() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file.starts_with(&hang_under) && !let_go.load(Ordering::SeqCst) {
@@ -2365,9 +2478,123 @@ fn network_guard(answers: Box<dyn Fn(&Path) -> bool + Send>) -> Guard {
     Guard {
         answers,
         wait: SET_ASIDE_WAIT,
+        // Past every wait for a word here: a share's pass that took a
+        // local disk's wait would time these tests out.
+        local_wait: Duration::from_secs(60),
         look_again: LOOK_AGAIN,
         each_file: None,
     }
+}
+
+/// A share's pass that goes quiet is set aside after the share's short
+/// wait, not a local disk's long one.
+#[test]
+fn a_quiet_share_takes_the_shares_wait() {
+    let dir = scratch("quiet-share");
+    let nas = share(&dir, 1);
+    let released = Arc::new(AtomicBool::new(false));
+    let let_go = released.clone();
+    let under = nas.root.clone();
+    let guard = Guard {
+        each_file: Some(Arc::new(move |file: &Path| {
+            while file.starts_with(&under) && !let_go.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })),
+        ..network_guard(Box::new(|_| true))
+    };
+    let (indexer, rx) = indexer_in(&dir, guard);
+    let begun = Instant::now();
+    indexer.roots(vec![nas.root.clone()]);
+    match wait_for(&rx, &|t| {
+        matches!(t, Told::Skipped { .. } | Told::Background { .. })
+    }) {
+        Told::Skipped { root, .. } => assert_eq!(root, nas.root),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        begun.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        begun.elapsed()
+    );
+    released.store(true, Ordering::SeqCst);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A background folder pass stopped for a save says the rows its batches
+/// wrote before the stop: taken up again it starts over and finds them
+/// unchanged, so its final report would leave the roots' counts and the
+/// tree as they were.
+#[test]
+fn a_pass_stopped_for_a_save_says_the_rows_it_placed() {
+    let dir = scratch("stopped-placed");
+    let folder = dir.join("shoot");
+    std::fs::create_dir_all(&folder).unwrap();
+    for i in 0..12u16 {
+        write_frame(&folder.join(format!("f{i:02}.tif")), &R5, i);
+    }
+    let (reached, at) = mpsc::channel();
+    let reached = Mutex::new(Some(reached));
+    let asked = Arc::new(AtomicBool::new(false));
+    let saved = asked.clone();
+    let hold = folder.join("f04.tif");
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        each_file: Some(Arc::new(move |file: &Path| {
+            if file != hold {
+                return;
+            }
+            if let Some(tx) = reached.lock().unwrap().take() {
+                let _ = tx.send(());
+                while !saved.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                // Past the batch's second, so the batch is written here
+                // and the save is heard between it and the next.
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+        })),
+        ..Guard::default()
+    };
+    let (indexer, rx) = indexer_in(&dir, guard);
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(folder.clone())]);
+    at.recv_timeout(Duration::from_secs(20))
+        .expect("the pass reaches f04");
+    indexer.file(folder.join("f00.tif"));
+    asked.store(true, Ordering::SeqCst);
+    // Said before the save's row: the rows written before the stop, each
+    // once. Words after it are the pass taken up again, whose rows its
+    // final report names.
+    let mut placed = 0;
+    let mut saved = false;
+    let added = loop {
+        match rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the pass lands")
+        {
+            Told::BackgroundProgress { placed: p, .. } if !saved => placed += p,
+            Told::FilesIndexed(..) => saved = true,
+            Told::Background { report, error, .. } => {
+                assert_eq!(error, None);
+                break report.added;
+            }
+            _ => {}
+        }
+    };
+    assert!(saved);
+    assert!(added < 12, "the pass stopped and was taken up: {added}");
+    assert_eq!(
+        placed + added,
+        12,
+        "every row said once: {placed} + {added}"
+    );
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
 }
 
 /// A root on a share, a dozen dated folders under it, one file asleep
@@ -2478,6 +2705,7 @@ fn a_change_behind_a_pass_set_aside_is_passed_over_after_it() {
     let guard = Guard {
         answers: Box::new(|_| true),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: LOOK_AGAIN,
         each_file: Some(Arc::new(move |file: &Path| {
             while file == hang_under && !let_go.load(Ordering::SeqCst) {
@@ -2531,6 +2759,7 @@ fn a_share_that_did_not_answer_its_look_is_looked_at_again() {
             seen.iter().filter(|s| *s == r).count() > 1
         }),
         wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
         look_again: Duration::from_millis(300),
         each_file: None,
     };

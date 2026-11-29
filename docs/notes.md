@@ -783,3 +783,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§769. One read a frame on a share's first pass](notes/769-one-read-a-frame-on-a-share-s-first-pass.md) (2026-11-28)
 - [§770. A depth model](notes/770-a-depth-model.md) (2026-11-28)
 - [§771. A share's bare mount point](notes/771-a-share-s-bare-mount-point.md) (2026-11-29)
+- [§772. A pass that says what it placed, and a local disk given time](notes/772-a-pass-that-says-what-it-placed.md) (2026-11-29)

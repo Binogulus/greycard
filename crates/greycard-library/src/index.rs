@@ -93,6 +93,10 @@ pub struct Progress<'a> {
     /// changed, refreshed or back: whether there is anything new for
     /// a window to read.
     pub written: usize,
+    /// Of those, rows added, moved, or back, and rows marked missing:
+    /// what changes which files are where, and so a root's tree and its
+    /// counts. A sidecar's refresh (a rating) is in `written` alone.
+    pub placed: usize,
 }
 
 /// What an index run did.
@@ -279,6 +283,11 @@ impl TreeWalk {
     /// The root, canonical.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// What the walk has found so far, over every leg of it.
+    pub fn report(&self) -> &Report {
+        &self.report
     }
 
     /// The walk with each of `folders` strictly under its root left out:
@@ -1981,6 +1990,7 @@ fn index_paths(
                 + report.meta_refreshed
                 + report.returned
                 + report.styled,
+            placed: report.added + report.moved + report.returned + report.missing,
         });
         let key = path_bytes(path);
         // Given up on by the walk: an error, its row as it was, and not
