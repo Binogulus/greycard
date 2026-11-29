@@ -55,7 +55,10 @@ stitched into one wide frame.
   panorama again. With no profile for the lens, or the Lens section
   off, the frames are stitched uncorrected, and the log says so.
 - Up to about 90 degrees across, the frames are laid flat; wider, on a
-  cylinder, which holds up to 120 degrees across the turn. A camera
+  cylinder. A cylinder can turn all the way around, up to 360
+  degrees, and holds up to 120 degrees the other way: the height of
+  a sweep from side to side, so several rows of a wide scene can pass
+  it. A camera
   whose focal length or sensor size is not known is always laid flat,
   and the log says so.
 - The frames' brightness and color are matched where they overlap, and

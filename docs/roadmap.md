@@ -1055,7 +1055,7 @@ clears or a tester asks for it.
       over it, as darktable advises. Waits on a read of the code's and
       the data's licenses, on darktable's module shipping, and on a
       port decision: GPU, and at what cost per frame. Asked 2026-10-18,
-      and again as a user request
+      and again as a user request (issue 255)
 - [ ] The work-area fit (§500) tried on the Mac with a large and a
       side Dock and on Windows with a task bar at the top and two
       monitors of different scale; built from the sources, not run
@@ -1434,8 +1434,8 @@ clears or a tester asks for it.
       into the sidecar; an Immich in a container over a copied shoot
       (§195)
 - [ ] A post-export command in an export preset, run with the exported
-      paths, so `immich upload` (or any other tool) takes the developed
-      picture; the destination folder for a watched library is the
+      paths, so `immich upload` (or any other tool, a Flickr uploader
+      among them: issue 265) takes the developed picture; the destination folder for a watched library is the
       pool's naming-and-destination item. Waits on the XMP check (§195)
 - [ ] Edit in, the rest of it (§499, §577): a raw-first tool (PureRAW,
       Photo AI) given the raw and its DNG offered in place; the edited
@@ -1663,7 +1663,7 @@ clears or a tester asks for it.
       inversion a stage of its own before the tone tools, so Highlights
       still lightens the highlights of the positive; swapping the
       black and white points, as C1 and Lightroom make one do, turns
-      every slider round (reddit, 2026-10-31)
+      every slider round (reddit, 2026-10-31; issue 244)
 - [ ] The Finder's reopen of a running greycard (a Dock click with
       the app open) brought to the running window; it comes as an
       Apple event winit does not deliver (§504)
@@ -1968,7 +1968,7 @@ clears or a tester asks for it.
       the export has nothing (found reviewing issue 180)
 - [ ] A look named by its file, not the .cube's TITLE, and the looks
       folder read with its subfolders, shown as a tree (pixls,
-      2026-11-18; issue 224)
+      2026-11-18; issues 224 and 262)
 - [ ] A relative sync: the change, not the value, applied across the
       selected frames (issue 106)
 - [ ] Canon headroom (§716) on more bodies and ISOs: the 850D at ISO
