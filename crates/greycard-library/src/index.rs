@@ -5282,6 +5282,56 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A 3FR indexed before the style reader read Hasselblad's has its
+    /// tags read and no maker; a schema 18 library marks it unread, so
+    /// the next pass over its folder reads its tags, and leaves every
+    /// other row alone.
+    #[test]
+    fn a_schema_18_library_marks_its_hasselblad_rows_unread() {
+        let dir = scratch("migrate-18");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let (r5, r6, a7) = shoot(&shoot_dir);
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            // As a schema 18 build left them: a 3FR with no maker, one
+            // with a maker (read since), and a Sony-made Hasselblad ARW.
+            for (path, name, make, maker) in [
+                (&r5, "a.3FR", "Hasselblad", None),
+                (&r6, "b.3FR", "Hasselblad", Some("Hasselblad")),
+                (&a7, "c.ARW", "Hasselblad", None),
+            ] {
+                lib.conn
+                    .execute(
+                        "UPDATE files SET name = ?, make = ?, maker = ?, style_read = 1 \
+                         WHERE path = ?",
+                        params![name, make, maker, path_bytes(path)],
+                    )
+                    .unwrap();
+            }
+            lib.conn.execute_batch("PRAGMA user_version = 18;").unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let unread: Vec<String> = lib
+            .conn
+            .prepare("SELECT name FROM files WHERE style_read = 0 ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(unread, ["a.3FR"]);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// An ORF a schema 15 build read before it knew Gradation Auto is
     /// held as no style; a schema 15 library marks every Olympus and
     /// OM System row with no style unread, so the next pass reads its

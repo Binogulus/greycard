@@ -119,6 +119,8 @@ pub(crate) struct Candidate {
     pub(crate) path: PathBuf,
     /// The body as the panel names it.
     pub(crate) camera: String,
+    /// The maker as the style reader names it, which begins the key.
+    pub(crate) maker: Option<String>,
     /// The style's group key, where it is a fixed style the reader
     /// names.
     pub(crate) style: Option<String>,
@@ -158,6 +160,7 @@ fn survey_index(
         })
         .map(|e| Candidate {
             camera: e.exif.camera.clone(),
+            maker: e.exif.style.maker.clone(),
             style: e.exif.style.style.clone(),
             fixed: e.exif.style.fixed,
             iso: e.exif.iso,
@@ -188,6 +191,7 @@ fn survey_folder(dir: &Path) -> Result<Vec<Candidate>> {
             .flatten();
         out.push(Candidate {
             camera: exif.camera,
+            maker: style.as_ref().map(|s| s.maker.name().to_string()),
             style: style.as_ref().and_then(|s| s.group_key()),
             fixed: style.as_ref().is_some_and(|s| s.is_fixed()),
             iso: exif.iso,
@@ -308,7 +312,13 @@ impl FrameLine {
 fn look_of(store: Option<&Path>, c: &Candidate, curve: DisplayCurve) -> Option<String> {
     let store = store?;
     let style = c.style.as_deref()?;
-    let bare = style.split_once(' ').map_or(style, |(_, s)| s);
+    // The key without its maker, by the maker's name: empty for a maker
+    // with one rendering, whose look is the body's name alone.
+    let bare = c
+        .maker
+        .as_deref()
+        .and_then(|m| style.strip_prefix(m))
+        .map_or(style, str::trim_start);
     crate::measure_lightroom::look_for(store, &c.camera, &format!("Camera {bare}"), curve)
 }
 
@@ -892,6 +902,7 @@ mod tests {
         Candidate {
             path: PathBuf::from(format!("/{folder}/IMG_{i:04}.CR3")),
             camera: "Canon EOS R5 Mark II".into(),
+            maker: Some("Canon".into()),
             style: Some("Canon Faithful".into()),
             fixed,
             iso: Some(iso),

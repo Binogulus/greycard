@@ -441,14 +441,20 @@ fn spread<'a>(frames: &[&'a Frame], want: usize) -> Vec<&'a Frame> {
 
 /// A look's name for a body and a style: the camera as the panel names
 /// it and the style without the maker said twice, "Canon EOS R6m2
-/// Faithful", made safe as a file name in the store.
+/// Faithful", made safe as a file name in the store. A maker with one
+/// rendering keys its group by its name alone, so its look is the
+/// camera's name alone, "Hasselblad X2D 100C".
 pub(crate) fn look_name(camera: &str, maker: &str, style: &str) -> String {
     let says_maker = camera.to_lowercase().starts_with(&maker.to_lowercase()) && !maker.is_empty();
     let bare = style
         .strip_prefix(maker)
         .map(str::trim_start)
-        .filter(|s| says_maker && !s.is_empty());
-    sanitize(&format!("{camera} {}", bare.unwrap_or(style)))
+        .filter(|_| says_maker);
+    sanitize(&match bare {
+        Some("") => camera.to_string(),
+        Some(word) => format!("{camera} {word}"),
+        None => format!("{camera} {style}"),
+    })
 }
 
 /// A name as a file name the look store takes: no separator, nothing a
@@ -854,6 +860,8 @@ pub enum Progress {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupResult {
     pub camera: String,
+    /// The maker as the style reader names it.
+    pub maker: String,
     pub style: String,
     /// The look's name in the store.
     pub name: String,
@@ -927,9 +935,10 @@ impl GroupResult {
                 ),
                 None => format!("{}: borrowed, fitted on {from}", self.name),
             },
-            Outcome::Skipped(why) => {
-                format!("{} {}: skipped, {why}", self.camera, style_word(self))
-            }
+            Outcome::Skipped(why) => match style_word(self) {
+                "" => format!("{}: skipped, {why}", self.camera),
+                word => format!("{} {word}: skipped, {why}", self.camera),
+            },
             Outcome::Refused(why) => format!("{}: {why}", self.name),
             Outcome::Failed(why) => format!("{}: not written, {why}", self.name),
             Outcome::Canceled => format!("{}: canceled", self.name),
@@ -959,8 +968,12 @@ impl GroupResult {
     }
 }
 
+/// The style of a result's group without its maker: empty for a maker
+/// with one rendering, whose key is its name alone.
 fn style_word(r: &GroupResult) -> &str {
-    r.style.split_once(' ').map_or(r.style.as_str(), |(_, s)| s)
+    r.style
+        .strip_prefix(r.maker.as_str())
+        .map_or(r.style.as_str(), str::trim_start)
 }
 
 /// One frame's block pairs, finished at the camera's exposure.
@@ -1500,6 +1513,7 @@ fn run_with(
     let mut fitted: HashMap<usize, (Model, usize)> = HashMap::new();
     let canceled = |g: &Group| GroupResult {
         camera: g.camera.clone(),
+        maker: g.maker.clone(),
         style: g.style.clone(),
         name: g.name(),
         outcome: Outcome::Canceled,
@@ -1533,6 +1547,7 @@ fn run_with(
         let name = g.name();
         let mut result = GroupResult {
             camera: g.camera.clone(),
+            maker: g.maker.clone(),
             style: g.style.clone(),
             name: name.clone(),
             outcome: Outcome::Canceled,
@@ -2343,11 +2358,57 @@ mod tests {
             look_name("Odd/Cam: 2", "Canon", "Canon User Def. 1"),
             "Odd Cam 2 Canon User Def. 1"
         );
+        // A maker with one rendering: the body's name alone.
+        assert_eq!(
+            look_name("Hasselblad X2D 100C", "Hasselblad", "Hasselblad"),
+            "Hasselblad X2D 100C"
+        );
+        assert_eq!(
+            look_name("X2D 100C", "Hasselblad", "Hasselblad"),
+            "X2D 100C Hasselblad"
+        );
         assert_eq!(sanitize("../..//x"), "x");
         assert_eq!(sanitize("  "), "Camera look");
         assert_eq!(sanitize("a..b"), "a.b");
         let name = look_name("Canon EOS R5", "Canon", "Canon Unknown (0x87)");
         assert!(greycard_edit_io::looks::path_for(&name).is_some(), "{name}");
+    }
+
+    /// A skipped group's line names the body and the style once, and a
+    /// maker with one rendering by the body alone.
+    #[test]
+    fn a_skipped_line_names_the_style_without_its_maker() {
+        let skipped = |camera: &str, maker: &str, style: &str| {
+            GroupResult {
+                camera: camera.into(),
+                maker: maker.into(),
+                style: style.into(),
+                name: look_name(camera, maker, style),
+                outcome: Outcome::Skipped("too few".into()),
+                dropped: Vec::new(),
+                left_out: 0,
+                radial: Vec::new(),
+                one_folder: false,
+                replaced: None,
+            }
+            .line()
+        };
+        assert_eq!(
+            skipped("Canon EOS R5", "Canon", "Canon Faithful"),
+            "Canon EOS R5 Faithful: skipped, too few"
+        );
+        assert_eq!(
+            skipped(
+                "OM System OM-1",
+                "OM Digital Solutions",
+                "OM Digital Solutions Natural"
+            ),
+            "OM System OM-1 Natural: skipped, too few"
+        );
+        assert_eq!(
+            skipped("Hasselblad X2D 100C", "Hasselblad", "Hasselblad"),
+            "Hasselblad X2D 100C: skipped, too few"
+        );
     }
 
     #[test]

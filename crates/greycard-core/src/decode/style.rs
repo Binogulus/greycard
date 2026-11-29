@@ -14,7 +14,10 @@
 //!
 //! Canon CR3, Fujifilm RAF, Nikon NEF, Sony ARW, Panasonic RW2, and
 //! Olympus and OM System ORF are read: the style, the scene-adaptive
-//! settings and the vignetting flag. Any other TIFF raw of those
+//! settings and the vignetting flag. A Hasselblad 3FR has no style to
+//! choose: its JPEG is rendered one way, the camera's own, so it is
+//! named by no style and only its EXIF color space is read
+//! ([`hasselblad`]). Any other TIFF raw of those
 //! makers (a Canon CR2, or a DNG, whose preview is its converter's
 //! rendering rather than the camera's) is recognized and named, with
 //! no style.
@@ -85,6 +88,9 @@ pub enum Maker {
     /// OM Digital Solutions, Olympus's camera business since 2021 and
     /// the OM System bodies' Make. The same maker note as Olympus's.
     OmDigital,
+    /// Hasselblad, whose bodies render their JPEG one way
+    /// ([`hasselblad`]).
+    Hasselblad,
     /// Any other maker. [`CameraStyle::read`] returns `None` for one.
     Other,
 }
@@ -107,6 +113,8 @@ impl Maker {
             Maker::Olympus
         } else if make.starts_with("om digital") {
             Maker::OmDigital
+        } else if make.starts_with("hasselblad") {
+            Maker::Hasselblad
         } else {
             Maker::Other
         }
@@ -124,6 +132,7 @@ impl Maker {
             Maker::Panasonic => "Panasonic",
             Maker::Olympus => "Olympus",
             Maker::OmDigital => "OM Digital Solutions",
+            Maker::Hasselblad => "Hasselblad",
             Maker::Other => "Other",
         }
     }
@@ -204,7 +213,8 @@ pub struct CameraStyle {
     /// Whether [`CameraStyle::style`] renders every frame the same
     /// way: false for a style that adapts to the scene itself (Canon's
     /// Auto, or a user style built on it) and for one the reader cannot
-    /// name.
+    /// name. True with no style for a maker whose bodies render one way
+    /// and name it no style: Hasselblad.
     pub style_fixed: bool,
     /// The preset a user-defined style was built on, where the maker
     /// says: Canon's User Def. 1 to 3.
@@ -251,8 +261,10 @@ impl CameraStyle {
     }
 
     /// The name frames are grouped under for a fit, the maker and the
-    /// style: "Canon Faithful", "Fujifilm Reala Ace". `None` when there
-    /// is no style, when the style is itself adaptive, when a setting
+    /// style: "Canon Faithful", "Fujifilm Reala Ace"; the maker alone,
+    /// "Hasselblad", for one rendering that names no style. `None` when
+    /// there is no style and the rendering is not fixed, when the style
+    /// is itself adaptive, when a setting
     /// that replaces the style is on ([`AdaptiveKind::Replaces`]), and
     /// when a setting is not known: such a frame was not rendered by
     /// its style, or may not have been, and is never sampled for the
@@ -265,8 +277,9 @@ impl CameraStyle {
             return None;
         }
         match &self.style {
-            Some(style) if self.style_fixed => Some(format!("{} {style}", self.maker.name())),
-            _ => None,
+            _ if !self.style_fixed => None,
+            Some(style) => Some(format!("{} {style}", self.maker.name())),
+            None => Some(self.maker.name().to_string()),
         }
     }
 }
@@ -294,6 +307,11 @@ pub(crate) fn read_stream(mut file: impl Read + Seek) -> Result<Option<CameraSty
         let note = |tiff: &mut Tiff<_>| maker_note(tiff, &ifd0, endian);
         return Ok(Some(match maker {
             Maker::Other => return Ok(None),
+            // Before the DNG's arm: a Hasselblad DNG is no body's own.
+            Maker::Hasselblad => match hasselblad(&mut tiff, &ifd0, endian)? {
+                Some(style) => style,
+                None => return Ok(None),
+            },
             // A DNG's preview is its converter's rendering, not the
             // camera's, so it has no style to fit even where the
             // maker note came along.
@@ -390,6 +408,42 @@ pub(super) fn tiff_ifd0<R: Read + Seek>(tiff: &mut Tiff<R>) -> Result<(Vec<Field
     Ok((tiff.ifd(offset, 0, endian)?, endian))
 }
 
+/// A Hasselblad raw's style: none named, since its own bodies have one
+/// rendering, the camera's, and fixed, with no setting that adapts to
+/// the scene ([`CameraStyle::style_fixed`] with no style). The maker
+/// note, in which no reader we know of names a rendering setting, is
+/// not read past its first bytes. The JPEG's color space is the one
+/// choice that changes its colors, so a frame is fixed only where its
+/// Exif `ColorSpace` says sRGB (1); any other, or none, leaves it no
+/// group.
+///
+/// `None`, as for a maker not read, for a file that is not one of
+/// Hasselblad's own bodies: a DNG, and a body Sony made under the name
+/// (the Lunar, Stellar, and HV write an ARW, with Sony's private data in
+/// IFD0 and Sony's maker note, whose Creative Style and DRO are theirs).
+fn hasselblad<R: Read + Seek>(
+    tiff: &mut Tiff<R>,
+    ifd0: &[Field],
+    endian: Endian,
+) -> Result<Option<CameraStyle>> {
+    if find(ifd0, TAG_DNG_VERSION).is_some() || find(ifd0, TAG_DNG_PRIVATE_DATA).is_some() {
+        return Ok(None);
+    }
+    if let Some(note) = maker_note(tiff, ifd0, endian)? {
+        let n = type_size(note.typ).map_or(0, |s| s.saturating_mul(note.count as u64));
+        if tiff.read_at(note.at, n.min(4))?.starts_with(b"SONY") {
+            return Ok(None);
+        }
+    }
+    let mut style = CameraStyle::bare(Maker::Hasselblad);
+    let Some(at) = find(ifd0, TAG_EXIF_IFD).and_then(|f| tiff.int(&f)) else {
+        return Ok(Some(style));
+    };
+    let exif = tiff.ifd(at as u64, 0, endian)?;
+    style.style_fixed = find(&exif, TAG_COLOR_SPACE).and_then(|f| tiff.int(&f)) == Some(1);
+    Ok(Some(style))
+}
+
 /// The Exif IFD's maker note entry, if the file has both.
 pub(super) fn maker_note<R: Read + Seek>(
     tiff: &mut Tiff<R>,
@@ -409,6 +463,7 @@ pub(super) const TAG_IMAGE_WIDTH: u16 = 0x0100;
 pub(super) const TAG_IMAGE_LENGTH: u16 = 0x0101;
 pub(super) const TAG_EXIF_IFD: u16 = 0x8769;
 pub(super) const TAG_MAKER_NOTE: u16 = 0x927c;
+const TAG_COLOR_SPACE: u16 = 0xa001;
 pub(super) const TAG_DNG_VERSION: u16 = 0xc612;
 const TAG_DNG_PRIVATE_DATA: u16 = 0xc634;
 
@@ -2741,6 +2796,99 @@ mod tests {
             Maker::from_make("RICOH IMAGING COMPANY, LTD."),
             Maker::Other
         );
+        assert_eq!(Maker::from_make("Hasselblad"), Maker::Hasselblad);
+    }
+
+    /// A Hasselblad raw as a 3FR is laid out where the style is: IFD0
+    /// with the Make (and `more`), an Exif IFD with `exif` and a maker
+    /// note of the camera's own IFD shape that is never read.
+    fn hasselblad_file(
+        more: &[(u16, u16, u32, Vec<u8>)],
+        exif: &[(u16, u16, u32, Vec<u8>)],
+    ) -> Vec<u8> {
+        hasselblad_file_with(more, exif, [&[1u8, 0][..], &[0xee; 16]].concat())
+    }
+
+    /// [`hasselblad_file`] with the maker note `note`.
+    fn hasselblad_file_with(
+        more: &[(u16, u16, u32, Vec<u8>)],
+        exif: &[(u16, u16, u32, Vec<u8>)],
+        note: Vec<u8>,
+    ) -> Vec<u8> {
+        let ifd0 = |at: u32| {
+            let mut entries = vec![ascii(TAG_MAKE, "Hasselblad"), long(TAG_EXIF_IFD, at)];
+            entries.extend_from_slice(more);
+            ifd_bytes(8, &entries)
+        };
+        let exif_at = 8 + ifd0(0).len();
+        let mut entries = exif.to_vec();
+        entries.push((TAG_MAKER_NOTE, UNDEFINED, note.len() as u32, note));
+        let mut out = b"II*\0".to_vec();
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend(ifd0(exif_at as u32));
+        out.extend(ifd_bytes(exif_at, &entries));
+        out
+    }
+
+    /// A Hasselblad 3FR names no style: its one rendering is fixed,
+    /// with nothing adaptive, where its JPEG is sRGB, and its group is
+    /// the maker alone, "Hasselblad". Any other color space, or none
+    /// said, is no group; a DNG's is its converter's rendering, no
+    /// group either.
+    #[test]
+    fn a_hasselblad_raw_is_of_one_rendering_in_srgb() {
+        let space = |v: u16| (TAG_COLOR_SPACE, SHORT, 1, v.to_le_bytes().to_vec());
+        let s = read_bytes(hasselblad_file(&[], &[space(1)]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.maker, Maker::Hasselblad);
+        assert_eq!(s.style, None);
+        assert!(s.style_fixed && s.adaptive.is_empty() && s.base.is_none());
+        assert_eq!(s.peripheral_correction, None);
+        assert_eq!(s.group_key().as_deref(), Some("Hasselblad"));
+        assert!(s.is_fixed());
+        for exif in [vec![space(0xffff)], vec![space(2)], vec![]] {
+            let s = read_bytes(hasselblad_file(&[], &exif)).unwrap().unwrap();
+            assert_eq!(
+                (s.maker, s.style.as_deref(), s.style_fixed),
+                (Maker::Hasselblad, None, false),
+                "{exif:?}"
+            );
+            assert_eq!(s.group_key(), None);
+        }
+        // Not one of Hasselblad's own bodies, so read as no maker: a
+        // DNG, and a Sony-made body's ARW, by Sony's private data in
+        // IFD0 or by Sony's maker note, each alone and both.
+        let dng = (TAG_DNG_VERSION, 1, 4, vec![1, 4, 0, 0]);
+        let sr2 = (
+            TAG_DNG_PRIVATE_DATA,
+            LONG,
+            1,
+            4096u32.to_le_bytes().to_vec(),
+        );
+        let sony = || [&b"SONY DSC \0\0\0"[..], &[0; 14]].concat();
+        for (more, note) in [
+            (vec![dng], None),
+            (vec![sr2.clone()], None),
+            (vec![], Some(sony())),
+            (vec![sr2], Some(sony())),
+        ] {
+            let bytes = match note {
+                Some(note) => hasselblad_file_with(&more, &[space(1)], note),
+                None => hasselblad_file(&more, &[space(1)]),
+            };
+            assert_eq!(read_bytes(bytes).unwrap(), None, "{more:?}");
+        }
+        // No Exif IFD at all.
+        let bare = {
+            let mut out = b"II*\0".to_vec();
+            out.extend_from_slice(&8u32.to_le_bytes());
+            out.extend(ifd_bytes(8, &[ascii(TAG_MAKE, "Hasselblad")]));
+            out
+        };
+        let s = read_bytes(bare).unwrap().unwrap();
+        assert_eq!((s.maker, s.style.as_deref()), (Maker::Hasselblad, None));
+        assert_eq!(s.group_key(), None);
     }
 
     const ASCII: u16 = 2;

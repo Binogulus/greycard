@@ -31,9 +31,11 @@ a slider, you get the camera's rendering of the changed picture.
 ## What frames it needs
 
 - **Canon `.CR3`, Fujifilm `.RAF`, Nikon `.NEF`, Sony `.ARW`,
-  Panasonic `.RW2`, or Olympus and OM System `.ORF` and `.ORI`
-  raws.** greycard reads the picture style from these; other makers'
-  raws, and Canon's older `.CR2`, are not fitted yet. A library
+  Panasonic `.RW2`, Olympus and OM System `.ORF` and `.ORI`, or
+  Hasselblad `.3FR` raws.** greycard reads the picture style from
+  these. A Hasselblad has none, only the camera's own rendering, so
+  its frames whose JPEG is sRGB group by the body alone. Other
+  makers' raws, and Canon's older `.CR2`, are not fitted yet. A library
   indexed before a maker was read reads that maker's frames again on
   its next pass.
 - **About 20 frames or more** of one body and one style. A group is
@@ -231,7 +233,10 @@ look to use it on another machine.
 ## Limits
 
 - Picture styles are read from Canon CR3, Fujifilm RAF, Nikon NEF, Sony
-  ARW, Panasonic RW2, and Olympus and OM System ORF and ORI.
+  ARW, Panasonic RW2, and Olympus and OM System ORF and ORI. A
+  Hasselblad has one rendering, the camera's own: a 3FR whose JPEG is
+  sRGB is fitted under the body's name, one in another color space is
+  not fitted.
 - Canon's per-style contrast, saturation and color tone settings,
   Fujifilm's Color, Color Chrome and Clarity, a Nikon Picture Control's
   sharpening, contrast, saturation and hue steps, Sony's contrast,

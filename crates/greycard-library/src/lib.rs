@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 18;
+pub const SCHEMA_VERSION: i32 = 19;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -207,6 +207,11 @@ macro_rules! taken_at {
 /// System row is marked unread and the next pass over its folder reads
 /// its tags (the maker note, from the file's head) and nothing else.
 /// Every other row has none, and no maker but these two is read.
+/// Schema 19 adds nothing: the style reader learned Hasselblad's one
+/// rendering, so every Hasselblad 3FR row with no maker is marked
+/// unread and the next pass reads its tags, as schema 14's step did;
+/// a Sony-made Hasselblad's ARW, which the reader leaves as it was, is
+/// not.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -295,6 +300,11 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET focus = NULL WHERE lower(name) LIKE '%.dng';
          DELETE FROM looks WHERE file IN
              (SELECT id FROM files WHERE lower(name) LIKE '%.dng');",
+    ),
+    (
+        18,
+        "UPDATE files SET style_read = 0 WHERE maker IS NULL AND make LIKE 'Hasselblad%'
+             AND lower(name) LIKE '%.3fr';",
     ),
 ];
 

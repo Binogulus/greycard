@@ -339,8 +339,9 @@ pub(crate) fn style_key(style: &str) -> String {
 
 /// The look in `store` the camera match fitted for `camera` (as the
 /// panel names a body) and the style a camera-matching `profile` names,
-/// by its file name: the body's name, then the style. The table the
-/// picture's curve would read must be there.
+/// by its file name: the body's name, then the style; the body's name
+/// alone where the profile names no style ("Camera ", a maker with one
+/// rendering). The table the picture's curve would read must be there.
 pub(crate) fn look_for(
     store: &Path,
     camera: &str,
@@ -360,19 +361,22 @@ pub(crate) fn look_for(
         .collect();
     names.sort();
     names.into_iter().find(|name| {
-        name.strip_prefix(&prefix).is_some_and(|rest| {
-            !rest.contains('.')
-                && style_key(rest) == want
-                && greycard_edit_io::looks::look_under_in(
-                    store,
-                    &LookLut {
-                        lut: LutChoice::Named(name.clone()),
-                        strength: 1.0,
-                    },
-                    curve,
-                )
-                .is_some()
-        })
+        let named = if want.is_empty() {
+            name == camera
+        } else {
+            name.strip_prefix(&prefix)
+                .is_some_and(|rest| !rest.contains('.') && style_key(rest) == want)
+        };
+        named
+            && greycard_edit_io::looks::look_under_in(
+                store,
+                &LookLut {
+                    lut: LutChoice::Named(name.clone()),
+                    strength: 1.0,
+                },
+                curve,
+            )
+            .is_some()
     })
 }
 
@@ -1756,6 +1760,14 @@ mod tests {
             look_for(&dir, "Fujifilm GFX 100S II", "Adobe Standard", curve),
             None
         );
+        // A maker with one rendering: the body's name alone, not a
+        // longer name that begins with it.
+        std::fs::write(dir.join("Hasselblad X2D 100C.cube"), &cube).unwrap();
+        assert_eq!(
+            look_for(&dir, "Hasselblad X2D 100C", "Camera ", curve).as_deref(),
+            Some("Hasselblad X2D 100C")
+        );
+        assert_eq!(look_for(&dir, "Hasselblad X2D", "Camera ", curve), None);
         crate::testing::remove_dir_retry(&dir);
     }
 

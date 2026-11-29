@@ -608,6 +608,12 @@ fn camera_style_agrees_with_exiv2() {
             (Maker::Olympus | Maker::OmDigital, "orf" | "ori") => {
                 check_olympus(&mut c, &style, &kt)
             }
+            (Maker::Hasselblad, "3fr") => {
+                // One rendering, named by no style; fixed in sRGB alone.
+                let srgb = kv.get("Exif.Photo.ColorSpace").map(String::as_str) == Some("1");
+                c.eq("style", style.style.clone(), None);
+                c.eq("style fixed", style.style_fixed, srgb);
+            }
             _ => c.eq("style", style.style.clone(), None),
         }
         compared += 1;
