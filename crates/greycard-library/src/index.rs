@@ -50,6 +50,15 @@
 //! Lightroom take there is made on a thread of its own beside the
 //! reads ahead, a few at once, and reads again from what they read
 //! (`greycard_core::kept`): an XMP and a raw's metadata once a frame.
+//!
+//! A pass over a share also records where the share is mounted (the
+//! `mounts` table): the highest folder above it on its device. Once
+//! nothing is mounted there (the mount point gone, or a bare local
+//! folder on its parent's device), the share is away, as one that does
+//! not answer is: a pass under it that would read local folders as the
+//! share's, a folder pass or a walk, is refused with nothing marked
+//! ([`crate::nothing_mounted`]). The caller's mount table cannot say
+//! so: once the share is unmounted its folders are local to it.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -526,6 +535,32 @@ pub(crate) fn under_prefix(folder: &[u8]) -> Vec<u8> {
     prefix
 }
 
+/// What one pass, a folder's or a walk's call, has learned of the
+/// shares' mount points, so a walk over a large share asks the table and
+/// each point once ([`Library::unmounted_above`]). A folder gone is
+/// always looked at again: it is what a share unmounted midway makes.
+#[derive(Debug, Default)]
+pub(crate) struct MountLooks {
+    /// The points recorded, as read at the pass's first ask.
+    points: Option<Vec<PathBuf>>,
+    /// The points found with something mounted on them.
+    mounted: HashSet<PathBuf>,
+    /// The points found bare and their frames not there, so a walk over
+    /// a share away looks for its frames once, not once a folder.
+    bare: HashSet<PathBuf>,
+    /// The points whose look failed, said in the log once a pass.
+    errors_said: HashSet<PathBuf>,
+}
+
+/// How many of a bare mount point's rows are looked for before its
+/// record is judged ([`Library::frames_still_under`]).
+const STILL_ASKED: i64 = 8;
+
+/// The mount points of the shares passes have read, as the paths are
+/// stored: part of the schema and the step from schema 19.
+pub(crate) const MOUNTS_SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS mounts (point BLOB PRIMARY KEY NOT NULL);";
+
 /// A share's root found empty with rows under it when its walk is taken
 /// up: its mount point left bare, the share unmounted.
 fn bare_mount_point(root: &Path) -> Error {
@@ -569,6 +604,257 @@ fn resolve_folder(dir: &Path) -> Result<(PathBuf, bool)> {
 }
 
 impl Library {
+    /// Record the mount point of `dir`, a folder on a share as `far`
+    /// says, found under its limit (a few stats a pass, found afresh each
+    /// time, so a share mounted somewhere new is learned) and written when
+    /// it is not there yet. Only a point the caller's table still says is
+    /// on a network mount: a share unmounted between the two asks leaves
+    /// the local mount above it (`/home`) as the one found. What cannot be
+    /// told (a read unanswered, no devices on this platform) records
+    /// nothing.
+    fn remember_mount(&mut self, dir: &Path, far: &Far) {
+        let asked = dir.to_path_buf();
+        let point = match far.one(move || crate::far::mount_point(&asked)) {
+            Ok(Ok(Some(point))) => point,
+            Ok(Ok(None)) => return,
+            Ok(Err(e)) | Err(e) => {
+                log::debug!("{}: its mount point not told: {e}", dir.display());
+                return;
+            }
+        };
+        if self.read_only || !self.network.as_ref().is_some_and(|n| (n.is)(&point)) {
+            return;
+        }
+        let key = path_bytes(&point);
+        let there = self
+            .conn
+            .prepare_cached("SELECT 1 FROM mounts WHERE point = ?")
+            .and_then(|mut stmt| stmt.exists(params![key]));
+        // Read first, so a pass over a share it knows takes no write lock.
+        if let Ok(true) = there {
+            return;
+        }
+        if let Err(e) = self.conn.execute(
+            "INSERT OR IGNORE INTO mounts (point) VALUES (?)",
+            params![key],
+        ) {
+            log::warn!("{}: its mount point not recorded: {e}", point.display());
+        }
+    }
+
+    /// The reads a look of our own over a share is made under, where the
+    /// pass has none: the network's as set, or the defaults.
+    fn reads(&self) -> crate::NetworkReads {
+        self.network.as_ref().map(|n| n.reads).unwrap_or_default()
+    }
+
+    /// The mount point `dir` is under, of those recorded, when nothing is
+    /// mounted on it now ([`crate::far::bare`]): the nearest above it, so
+    /// a share mounted inside another is told by its own. Its looks made
+    /// under `far`'s limit, or under one of their own where the pass has
+    /// none. Unanswered, the share is away too; with a pass on the share,
+    /// that is the error, and the pass stops where it was. A look that
+    /// fails otherwise is taken for nothing mounted: it has not said the
+    /// share is there.
+    ///
+    /// A point bare by its device may be a record gone stale, the share
+    /// mounted one level up since, or retired and copied to a local
+    /// folder at the same path: its frames are looked for first
+    /// ([`Library::frames_still_under`]), and a point whose frames are
+    /// there, or that has none, is forgotten, the pass going on as any.
+    fn unmounted_above(
+        &mut self,
+        dir: &Path,
+        far: Option<&Far>,
+        fresh: bool,
+    ) -> Result<Option<PathBuf>> {
+        let points: Vec<PathBuf> = if let Some(points) = &self.mount_looks.points {
+            points.clone()
+        } else {
+            let found = self
+                .conn
+                .prepare_cached("SELECT point FROM mounts")
+                .and_then(|mut stmt| {
+                    stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                });
+            match found {
+                Ok(points) => {
+                    let points: Vec<PathBuf> = points.iter().map(|p| path_from_bytes(p)).collect();
+                    self.mount_looks.points = Some(points.clone());
+                    points
+                }
+                // A library opened to read, older than the table.
+                Err(e) => {
+                    log::debug!("the mount points not read: {e}");
+                    return Ok(None);
+                }
+            }
+        };
+        let Some(point) = points
+            .into_iter()
+            .filter(|p| dir.starts_with(p))
+            .max_by_key(|p| p.components().count())
+        else {
+            return Ok(None);
+        };
+        if !fresh && self.mount_looks.mounted.contains(&point) {
+            return Ok(None);
+        }
+        if !fresh && self.mount_looks.bare.contains(&point) {
+            return Ok(Some(point));
+        }
+        let pass_far = far.is_some();
+        let own;
+        let far = match far {
+            Some(f) => f,
+            None => {
+                own = Far::new(self.reads(), &point);
+                &own
+            }
+        };
+        match read_far(Some(far), &point, crate::far::bare) {
+            Ok(false) => {
+                self.mount_looks.mounted.insert(point);
+                return Ok(None);
+            }
+            Ok(true) => {}
+            Err(e) if crate::far::is_unanswered(&e) => {
+                return if pass_far {
+                    Err(e.into())
+                } else {
+                    Ok(Some(point))
+                };
+            }
+            Err(e) => {
+                if self.mount_looks.errors_said.insert(point.clone()) {
+                    log::warn!("{}: {e}; taken for nothing mounted", point.display());
+                }
+            }
+        }
+        if self.mount_looks.bare.contains(&point) {
+            return Ok(Some(point));
+        }
+        match self.frames_still_under(&point, far)? {
+            Some(false) => {
+                self.mount_looks.bare.insert(point.clone());
+                Ok(Some(point))
+            }
+            still => {
+                log::info!(
+                    "{}: {}; its record as a share's mount point forgotten",
+                    point.display(),
+                    if still.is_some() {
+                        "its frames are where they were"
+                    } else {
+                        "no frames under it"
+                    }
+                );
+                self.mount_looks = MountLooks::default();
+                if !self.read_only
+                    && let Err(e) = self.conn.execute(
+                        "DELETE FROM mounts WHERE point = ?",
+                        params![path_bytes(&point)],
+                    )
+                {
+                    log::warn!("{}: its record not forgotten: {e}", point.display());
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// Whether the frames the index holds under `point` are still at
+    /// their paths, by a sample of its live rows ([`STILL_ASKED`]), each
+    /// from a folder of its own where there are that many, chosen at
+    /// random so pass after pass does not ask the same few. A row is
+    /// there when its file is at its path at its recorded size: its time
+    /// is not asked, since the same file reads coarser over SMB (100 ns),
+    /// after tar (seconds), on FAT (2 s), and anew after a copy, and the
+    /// share switched or copied is what the look is for. Three in four of the sample there, or all of fewer than four, is
+    /// the frames there: a share mounted elsewhere since, or copied whole
+    /// to a local folder, one honest delete in the sample or not; a few
+    /// files a copy once left in a bare mount point are not. None when
+    /// it holds no live row at all. Unanswered, they are not.
+    fn frames_still_under(&mut self, point: &Path, far: &Far) -> Result<Option<bool>> {
+        let folder = path_bytes(point);
+        // The folders under it as a range the folder index serves, as
+        // `under_roots` makes it: the separator's last byte is never 0xFF.
+        let prefix = under_prefix(&folder);
+        let mut past = prefix.clone();
+        if let Some(last) = past.last_mut() {
+            *last = last.saturating_add(1);
+        }
+        let under = "missing_since IS NULL AND (folder = ?1 OR (folder >= ?2 AND folder < ?3))";
+        let row = |r: &rusqlite::Row<'_>| {
+            Ok((
+                path_from_bytes(&r.get::<_, Vec<u8>>(0)?),
+                r.get::<_, i64>(1)? as u64,
+            ))
+        };
+        // A random row in each of up to that many random folders, then
+        // random rows to fill the sample where there are fewer folders.
+        let mut sample: Vec<(PathBuf, u64)> = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT f.path, f.size FROM \
+                 (SELECT DISTINCT folder FROM files WHERE {under} \
+                     ORDER BY random() LIMIT ?4) d \
+                 JOIN files f ON f.id = (SELECT id FROM files WHERE folder = d.folder \
+                     AND missing_since IS NULL ORDER BY random() LIMIT 1)"
+            ))?
+            .query_map(params![folder, prefix, past, STILL_ASKED], row)?
+            .collect::<rusqlite::Result<_>>()?;
+        if (sample.len() as i64) < STILL_ASKED {
+            let more: Vec<(PathBuf, u64)> = self
+                .conn
+                .prepare_cached(&format!(
+                    "SELECT path, size FROM files WHERE {under} \
+                     ORDER BY random() LIMIT ?4"
+                ))?
+                .query_map(params![folder, prefix, past, STILL_ASKED], row)?
+                .collect::<rusqlite::Result<_>>()?;
+            for r in more {
+                if (sample.len() as i64) < STILL_ASKED && !sample.iter().any(|s| s.0 == r.0) {
+                    sample.push(r);
+                }
+            }
+        }
+        if sample.is_empty() {
+            return Ok(None);
+        }
+        let asked = sample.len();
+        let there = far.one(move || {
+            sample
+                .iter()
+                .filter(|(path, size)| {
+                    #[cfg(any(test, feature = "fixtures"))]
+                    crate::fixture::held_read(path);
+                    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == *size)
+                })
+                .count()
+        });
+        let Ok(there) = there else {
+            return Ok(Some(false));
+        };
+        Ok(Some(if asked < 4 {
+            there == asked
+        } else {
+            there * 4 >= asked * 3
+        }))
+    }
+
+    /// [`Library::far_for`], the share's mount point recorded when it is
+    /// on one. The start of a pass.
+    fn far_recorded(&mut self, dir: &Path) -> Option<Far> {
+        self.mount_looks = MountLooks::default();
+        let far = self.far_for(dir);
+        if let Some(f) = &far {
+            self.remember_mount(dir, f);
+        }
+        far
+    }
+
     /// Index one folder's files, not its subfolders: see the module
     /// for the rules. `progress` is called before each file. A folder
     /// that is gone, its parent still there and the index holding
@@ -611,7 +897,7 @@ impl Library {
         stop: &dyn Fn() -> bool,
         given_up: &[PathBuf],
     ) -> Result<Report> {
-        let far = self.far_for(dir);
+        let far = self.far_recorded(dir);
         self.index_folder_far(dir, progress, stop, far.as_ref(), given_up)
     }
 
@@ -640,6 +926,20 @@ impl Library {
         let folder = path_bytes(&dir);
         if !exists && !has_rows_under(self.conn_mut(), &folder)? {
             return Err(no_such_folder(&dir));
+        }
+        // Under a share's mount point with nothing mounted on it, the
+        // share is away: its folders are not there to be marked, and a
+        // local folder in its place is not it. Asked of every folder under
+        // a point recorded, whatever the caller's table says: unmounted,
+        // the table may call the folder local, or still a network mount's
+        // where the share was mounted inside another. Two stats.
+        match self.unmounted_above(&dir, far, !exists) {
+            Ok(None) => {}
+            Ok(Some(point)) => {
+                return Err(Error::Io(crate::far::nothing_mounted_at(&point, &dir)));
+            }
+            Err(Error::Io(e)) if far_said(&e) => return Ok(unanswered()),
+            Err(e) => return Err(e),
         }
         let (files, hidden) = if exists {
             match read_far(far, &dir, list_folder_marked) {
@@ -796,7 +1096,7 @@ impl Library {
     /// had done, a stat and a sidecar read a file, and at two or three
     /// keys a second it could make no headway at all.
     pub fn tree_walk(&mut self, root: &Path) -> Result<TreeWalk> {
-        let far = self.far_for(root);
+        let far = self.far_recorded(root);
         // A root whose own read goes unanswered is a walk all the same,
         // stopped before it begins: the first cut made it an error, and
         // the pass was dropped where nothing passes over the share again.
@@ -840,6 +1140,8 @@ impl Library {
         stop: &dyn Fn() -> bool,
     ) -> Result<Report> {
         let taken_up = std::mem::replace(&mut walk.begun, true);
+        // Each call a pass of its own: a walk taken up looks again.
+        self.mount_looks = MountLooks::default();
         if walk.unresolved {
             let given = walk.root.clone();
             let Some((root, exists)) = resolve_far(walk.far.as_ref(), &given)? else {
@@ -1043,6 +1345,21 @@ impl Library {
             {
                 continue;
             }
+            // Gone with its share: under a mount point with nothing
+            // mounted on it, the folder is away, not deleted.
+            match self.unmounted_above(&path_from_bytes(&folder), walk.far.as_ref(), true) {
+                Ok(None) => {}
+                Ok(Some(point)) => {
+                    log::info!(
+                        "{}: nothing mounted on {}; left as it was",
+                        path_from_bytes(&folder).display(),
+                        point.display()
+                    );
+                    continue;
+                }
+                Err(Error::Io(e)) if crate::far::is_unanswered(&e) => continue,
+                Err(e) => return Err(e),
+            }
             let had = live_files(self.conn_mut(), &folder, None)?;
             let marked = self.conn_mut().execute(
                 "UPDATE files SET missing_since = ? WHERE folder = ? AND missing_since IS NULL",
@@ -1070,6 +1387,15 @@ impl Library {
     pub fn index_file(&mut self, path: &Path) -> Result<Report> {
         let path = canonical_file(path);
         let folder = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        // Not there under a share's mount point with nothing mounted on
+        // it: away with the share, not gone. The points read afresh: one
+        // may have been recorded on another connection since.
+        self.mount_looks.points = None;
+        if !path.is_file()
+            && let Some(point) = self.unmounted_above(&folder, None, true)?
+        {
+            return Err(Error::Io(crate::far::nothing_mounted_at(&point, &folder)));
+        }
         let mut existing = HashMap::new();
         if let Some(row) = row_at(self.conn_mut(), &path_bytes(&path))? {
             existing.insert(path_bytes(&path), row);
@@ -4117,6 +4443,882 @@ pub(crate) mod tests {
         let r = lib.index_folder(&other, &mut quiet()).unwrap();
         assert_eq!(r.missing, 1, "{r:?}");
         assert!(!lib.by_path(&day.join("f.tif")).unwrap().unwrap().missing);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The device a test's local folders are on.
+    const LOCAL_DEVICE: u64 = 0xfeed_0001;
+    /// The device a test's share is on while it is mounted.
+    const SHARE_DEVICE: u64 = 0xfeed_0002;
+
+    /// A share for a test, mounted at `point` under the scratch folder
+    /// `dir`: while it is mounted the folders under `point` are on a
+    /// device of their own and the caller's table says they are a
+    /// share's; unmounted, its folders are put away and `point` is left
+    /// a bare local folder, on its parent's device, local to the table.
+    struct Mount {
+        point: PathBuf,
+        away: PathBuf,
+        mounted: Arc<std::sync::atomic::AtomicBool>,
+        _devices: crate::fixture::FakedDevices,
+    }
+
+    impl Mount {
+        fn new(dir: &Path, point: &Path) -> Mount {
+            use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+            let mounted = Arc::new(AtomicBool::new(true));
+            let (m, on) = (mounted.clone(), point.to_path_buf());
+            let devices = crate::fixture::fake_devices(
+                dir,
+                Arc::new(move |p: &Path| {
+                    if m.load(SeqCst) && p.starts_with(&on) {
+                        SHARE_DEVICE
+                    } else {
+                        LOCAL_DEVICE
+                    }
+                }),
+            );
+            Mount {
+                point: point.to_path_buf(),
+                away: dir.join("away"),
+                mounted,
+                _devices: devices,
+            }
+        }
+
+        /// A library whose table says the share's folders are on a
+        /// network mount while it is mounted, as the editor's does.
+        fn library(&self, db: &Path) -> Library {
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut lib = Library::open(db).unwrap();
+            let (m, on) = (self.mounted.clone(), self.point.clone());
+            lib.set_network(
+                move |p| m.load(SeqCst) && p.starts_with(&on),
+                Default::default(),
+            );
+            lib
+        }
+
+        /// Unmounted: the share's folders away, its mount point a bare
+        /// local folder, with `stray` written into it if given (a copy
+        /// made while the share was away).
+        fn unmount(&self, stray: Option<&str>) {
+            greycard_core::testing::rename_retry(&self.point, &self.away);
+            std::fs::create_dir_all(&self.point).unwrap();
+            if let Some(name) = stray {
+                write_frame(&self.point.join(name), &A7, 99);
+            }
+            self.mounted
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        /// Mounted again over the bare folder, whatever was put in it.
+        fn remount(&self) {
+            for entry in std::fs::read_dir(&self.point).unwrap() {
+                std::fs::remove_file(entry.unwrap().path()).unwrap();
+            }
+            std::fs::remove_dir(&self.point).unwrap();
+            greycard_core::testing::rename_retry(&self.away, &self.point);
+            self.mounted
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The rows marked missing among `paths`.
+    fn missing_among(lib: &Library, paths: &[PathBuf]) -> Vec<PathBuf> {
+        paths
+            .iter()
+            .filter(|p| lib.by_path(p).unwrap().is_some_and(|r| r.missing))
+            .cloned()
+            .collect()
+    }
+
+    /// Two days of frames under `root`: `day0` with two, `day1` with one.
+    fn two_days(root: &Path) -> Vec<PathBuf> {
+        let frames = vec![
+            root.join("day0").join("f0.tif"),
+            root.join("day0").join("f1.tif"),
+            root.join("day1").join("f0.tif"),
+        ];
+        for (i, f) in frames.iter().enumerate() {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            write_frame(f, &R5, i as u16);
+        }
+        frames
+    }
+
+    fn is_nothing_mounted<T: std::fmt::Debug>(r: Result<T>) -> bool {
+        matches!(r, Err(Error::Io(ref e)) if crate::far::nothing_mounted(e))
+    }
+
+    /// A share unmounted with its mount point left a bare local folder:
+    /// the folder passes the watcher and the window ask for, over a
+    /// folder of the share and over the mount point itself, and a save's
+    /// row, are refused and mark nothing missing. Before, the caller's
+    /// table took the folders for local ones once the share was gone, and
+    /// a day folder resolved as gone with its parent there: its frames
+    /// were marked missing.
+    #[test]
+    fn a_folder_pass_under_a_bare_mount_point_marks_nothing_missing() {
+        let dir = scratch("bare-mount-folder");
+        let nas = dir.join("nas");
+        let frames = two_days(&nas);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        assert_eq!(lib.index_tree(&nas, &mut quiet()).unwrap().added, 3);
+        share.unmount(None);
+        assert!(
+            lib.far_for(&nas.join("day0")).is_none(),
+            "local to the table"
+        );
+        let mut refused = Vec::new();
+        for folder in [nas.join("day0"), nas.join("day1"), nas.clone()] {
+            let r = lib.index_folder_giving_up(&folder, &mut quiet(), &|| false, &[]);
+            refused.push(is_nothing_mounted(r));
+        }
+        refused.push(is_nothing_mounted(lib.index_file(&frames[0])));
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        assert_eq!(refused, [true; 4]);
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The root's own pass over a share's mount point left bare, with a
+    /// frame copied into it while the share was away (so the folder is
+    /// not empty, which alone shielded it): refused, nothing marked and
+    /// nothing added. Mounted again, a pass finds every frame where it
+    /// was and marks nothing, with no rescan of its own.
+    #[test]
+    fn a_root_pass_over_a_bare_mount_point_marks_nothing_and_a_remount_brings_it_back() {
+        let dir = scratch("bare-mount-root");
+        let nas = dir.join("nas");
+        let frames = two_days(&nas);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        assert_eq!(lib.index_tree(&nas, &mut quiet()).unwrap().added, 3);
+        share.unmount(Some("stray.tif"));
+        let walked = lib.index_tree(&nas, &mut quiet());
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        assert!(lib.by_path(&nas.join("stray.tif")).unwrap().is_none());
+        assert!(is_nothing_mounted(walked));
+        share.remount();
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!((r.missing, r.added, r.unchanged), (0, 0, 3), "{r:?}");
+        let r = lib.index_folder(&nas.join("day0"), &mut quiet()).unwrap();
+        assert_eq!((r.missing, r.unchanged), (0, 2), "{r:?}");
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A root inside a share, below its mount point: the share's mount
+    /// point is recorded, not the root, so once unmounted the root, gone
+    /// with its parent the bare mount point there, is told away by the
+    /// mount point's device, and neither its folder pass nor its walk
+    /// marks anything. While the share is mounted, a folder deleted on it
+    /// is marked missing, by the editor's library and by one that is told
+    /// nothing of shares (the command line's), since the mount point is on
+    /// a device of its own.
+    #[test]
+    fn a_root_inside_a_share_is_told_by_the_shares_mount_point() {
+        let dir = scratch("bare-mount-inside");
+        let nas = dir.join("nas");
+        let root = nas.join("photos");
+        let mut frames = two_days(&root);
+        let kept = root.join("day2").join("g.tif");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        write_frame(&kept, &R6, 7);
+        let deleted = root.join("day3").join("h.tif");
+        std::fs::create_dir_all(deleted.parent().unwrap()).unwrap();
+        write_frame(&deleted, &A7, 8);
+        frames.push(kept);
+        let share = Mount::new(&dir, &nas);
+        let db = dir.join("library.sqlite");
+        let mut lib = share.library(&db);
+        assert_eq!(lib.index_tree(&root, &mut quiet()).unwrap().added, 5);
+        let points: Vec<Vec<u8>> = lib
+            .conn
+            .prepare("SELECT point FROM mounts")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(points, [path_bytes(&nas)]);
+        // An honest delete while the share is mounted.
+        greycard_core::testing::remove_dir_retry(deleted.parent().unwrap());
+        let mut told_nothing = Library::open(&db).unwrap();
+        let r = told_nothing
+            .index_folder(deleted.parent().unwrap(), &mut quiet())
+            .unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        drop(told_nothing);
+        share.unmount(None);
+        let passed = lib.index_folder(&root, &mut quiet());
+        let walked = lib.index_tree(&root, &mut quiet());
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        assert!(is_nothing_mounted(passed));
+        assert!(is_nothing_mounted(walked));
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A local root beside a share recorded and unmounted: the rule is
+    /// the share's alone, and a folder deleted under the local root is
+    /// marked missing by its folder pass and by its root's walk.
+    #[test]
+    fn a_local_root_beside_an_unmounted_share_marks_its_deletes_missing() {
+        let dir = scratch("bare-mount-local");
+        let nas = dir.join("nas");
+        two_days(&nas);
+        let local = dir.join("pictures");
+        let frames = two_days(&local);
+        // So the root is not left empty, which alone shields it.
+        std::fs::create_dir_all(local.join("kept")).unwrap();
+        write_frame(&local.join("kept").join("k.tif"), &R6, 9);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(lib.index_tree(&local, &mut quiet()).unwrap().added, 4);
+        share.unmount(None);
+        greycard_core::testing::remove_dir_retry(&local.join("day0"));
+        let r = lib.index_folder(&local.join("day0"), &mut quiet()).unwrap();
+        assert_eq!(r.missing, 2, "{r:?}");
+        greycard_core::testing::remove_dir_retry(&local.join("day1"));
+        let r = lib.index_tree(&local, &mut quiet()).unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        assert_eq!(missing_among(&lib, &frames).len(), 3);
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 19 library gains the mount points' table empty, its rows
+    /// kept, and a pass over a share fills it.
+    #[test]
+    fn a_schema_19_library_gains_the_mount_points() {
+        let dir = scratch("migrate-19");
+        let db = dir.join("library.sqlite");
+        let nas = dir.join("nas");
+        two_days(&nas);
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_tree(&nas, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch("DROP TABLE mounts; PRAGMA user_version = 19;")
+                .unwrap();
+        }
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&db);
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let count = |lib: &Library| -> i64 {
+            lib.conn
+                .query_row("SELECT count(*) FROM mounts", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&lib), 0);
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!((r.added, r.unchanged), (0, 3), "the rows kept");
+        assert_eq!(count(&lib), 1);
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The mount points a library has recorded.
+    fn recorded(lib: &Library) -> Vec<PathBuf> {
+        lib.conn
+            .prepare("SELECT point FROM mounts ORDER BY point")
+            .unwrap()
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))
+            .unwrap()
+            .map(|p| path_from_bytes(&p.unwrap()))
+            .collect()
+    }
+
+    /// Devices faked under `dir` by a function of the path and a state a
+    /// test moves on.
+    fn devices_by(
+        dir: &Path,
+        state: &Arc<std::sync::atomic::AtomicU8>,
+        by: impl Fn(&Path, u8) -> u64 + Send + Sync + 'static,
+    ) -> crate::fixture::FakedDevices {
+        let state = state.clone();
+        crate::fixture::fake_devices(
+            dir,
+            Arc::new(move |p: &Path| by(p, state.load(std::sync::atomic::Ordering::SeqCst))),
+        )
+    }
+
+    /// A point recorded at a submount of a share (NFSv4 `crossmnt`), the
+    /// share then mounted as one device, still mounted: the point is on
+    /// its parent's device for good, but its frames are where they were,
+    /// so the record is forgotten and a folder deleted there is marked
+    /// missing. Before, every pass under it was refused for ever.
+    #[test]
+    fn a_submount_merged_into_its_share_is_forgotten_and_its_deletes_marked() {
+        use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+        let dir = scratch("stale-crossmnt");
+        let nas = dir.join("nas");
+        let sub = nas.join("sub");
+        let frames = spread(&sub, 12);
+        let state = Arc::new(AtomicU8::new(0));
+        let (n, s) = (nas.clone(), sub.clone());
+        let _devices = devices_by(&dir, &state, move |p, merged| {
+            if p.starts_with(&s) && merged == 0 {
+                3
+            } else if p.starts_with(&n) {
+                SHARE_DEVICE
+            } else {
+                LOCAL_DEVICE
+            }
+        });
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let on = nas.clone();
+        lib.set_network(move |p| p.starts_with(&on), Default::default());
+        assert_eq!(lib.index_tree(&sub, &mut quiet()).unwrap().added, 12);
+        assert_eq!(recorded(&lib), std::slice::from_ref(&sub));
+        state.store(1, SeqCst);
+        greycard_core::testing::remove_dir_retry(frames[5].parent().unwrap());
+        let r = lib
+            .index_folder(frames[5].parent().unwrap(), &mut quiet())
+            .unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        assert_eq!(missing_among(&lib, &frames), &frames[5..6]);
+        assert!(!recorded(&lib).contains(&sub), "{:?}", recorded(&lib));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A share retired and copied to a local folder at its mount point's
+    /// path: the frames are at their paths at their sizes, so the record
+    /// is forgotten, and passes there index as any local root's, a folder
+    /// deleted marked missing.
+    #[test]
+    fn a_share_replaced_by_a_local_copy_is_indexed_as_one() {
+        let dir = scratch("stale-copy");
+        let nas = dir.join("nas");
+        let frames = spread(&nas, 12);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        share.unmount(None);
+        // The copy: the same files back at their paths, on the local disk.
+        std::fs::remove_dir(&nas).unwrap();
+        greycard_core::testing::rename_retry(&share.away, &nas);
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!((r.unchanged, r.missing), (12, 0), "{r:?}");
+        assert!(recorded(&lib).is_empty());
+        greycard_core::testing::remove_dir_retry(frames[3].parent().unwrap());
+        let r = lib
+            .index_folder(frames[3].parent().unwrap(), &mut quiet())
+            .unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        assert_eq!(missing_among(&lib, &frames), &frames[3..4]);
+        assert!(recorded(&lib).is_empty());
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// `n` folders under `root`, a frame in each.
+    fn spread(root: &Path, n: u16) -> Vec<PathBuf> {
+        (0..n)
+            .map(|i| {
+                let f = root.join(format!("d{i:02}")).join("f.tif");
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                write_frame(&f, &R5, i);
+                f
+            })
+            .collect()
+    }
+
+    /// A share unmounted, a copy once left one of its frames at its path
+    /// in the bare mount point: one row of many there is no share there,
+    /// so the record is kept and a pass under it is refused, nothing
+    /// marked. Before, the first rows were asked and one there forgot
+    /// the record, and the next pass marked every other frame missing.
+    #[test]
+    fn a_frame_left_in_a_bare_mount_point_keeps_its_record() {
+        let dir = scratch("stale-leftover");
+        let nas = dir.join("nas");
+        let frames = spread(&nas, 12);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        share.unmount(None);
+        let left = &frames[0];
+        std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+        greycard_core::testing::rename_retry(share.away.join("d00").join("f.tif"), left);
+        for _ in 0..4 {
+            let walked = lib.index_tree(&nas, &mut quiet());
+            assert!(is_nothing_mounted(walked));
+        }
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        assert_eq!(recorded(&lib), std::slice::from_ref(&nas));
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A share copied to a local folder at its mount point's path, every
+    /// file's time changed on the way by `retime`: its frames are told by
+    /// their sizes, so the record is forgotten and a folder deleted is
+    /// marked missing.
+    fn copied_with_times(
+        what: &str,
+        retime: impl Fn(std::time::SystemTime) -> std::time::SystemTime,
+    ) {
+        let dir = scratch(what);
+        let nas = dir.join("nas");
+        let frames = spread(&nas, 12);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        share.unmount(None);
+        std::fs::remove_dir(&nas).unwrap();
+        greycard_core::testing::rename_retry(&share.away, &nas);
+        for f in &frames {
+            let file = std::fs::File::options().write(true).open(f).unwrap();
+            let was = file.metadata().unwrap().modified().unwrap();
+            file.set_modified(retime(was)).unwrap();
+        }
+        greycard_core::testing::remove_dir_retry(frames[4].parent().unwrap());
+        let r = lib
+            .index_folder(frames[4].parent().unwrap(), &mut quiet())
+            .unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        assert!(recorded(&lib).is_empty());
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Times cut to whole seconds, as tar keeps them, and times another
+    /// copy made anew: neither stops the copy being told.
+    #[test]
+    fn a_share_copied_with_other_times_is_told_by_its_sizes() {
+        use std::time::{Duration, UNIX_EPOCH};
+        copied_with_times("stale-seconds", |was| {
+            let secs = was.duration_since(UNIX_EPOCH).unwrap().as_secs();
+            UNIX_EPOCH + Duration::from_secs(secs)
+        });
+        copied_with_times("stale-new-times", |_| {
+            UNIX_EPOCH + Duration::from_secs(1_000_000_000)
+        });
+    }
+
+    /// A walk over a local root whose share below it is away, its mount
+    /// point taken away with it: every folder of the share the sweep
+    /// finds gone has its device looked at, but its frames are looked for
+    /// once a walk, not once a folder.
+    #[test]
+    fn a_walk_over_a_share_away_looks_for_its_frames_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let dir = scratch("bare-look-once");
+        let pictures = dir.join("pictures");
+        let nas = pictures.join("nas");
+        let frames = spread(&nas, 12);
+        // So the root is not left empty, which alone shields it.
+        write_frame(&pictures.join("local.tif"), &R6, 9);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        lib.index_tree(&pictures, &mut quiet()).unwrap();
+        greycard_core::testing::rename_retry(&nas, &share.away);
+        share.mounted.store(false, SeqCst);
+        let looked = Arc::new(AtomicUsize::new(0));
+        let (l, on) = (looked.clone(), nas.clone());
+        let _counting = hold(
+            &dir,
+            Arc::new(move |p: &Path| {
+                if p.starts_with(&on) && p.extension().is_some() {
+                    l.fetch_add(1, SeqCst);
+                }
+            }),
+        );
+        lib.index_tree(&pictures, &mut quiet()).unwrap();
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        let looked = looked.load(SeqCst);
+        assert!(looked <= STILL_ASKED as usize, "{looked} frames looked for");
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A save's row read on a connection whose last pass knew no mount
+    /// points, one recorded since on another: it is read afresh, and the
+    /// frame under the share away is not marked missing.
+    #[test]
+    fn a_saves_row_sees_a_mount_point_recorded_elsewhere() {
+        let dir = scratch("mount-index-file");
+        let db = dir.join("library.sqlite");
+        let local = dir.join("pictures");
+        spread(&local, 1);
+        let nas = dir.join("nas");
+        let frames = spread(&nas, 4);
+        let share = Mount::new(&dir, &nas);
+        let mut told_nothing = Library::open(&db).unwrap();
+        told_nothing.index_tree(&local, &mut quiet()).unwrap();
+        let mut lib = share.library(&db);
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        drop(lib);
+        share.unmount(None);
+        let saved = told_nothing.index_file(&frames[0]);
+        assert_eq!(missing_among(&told_nothing, &frames), Vec::<PathBuf>::new());
+        assert!(is_nothing_mounted(saved));
+        drop(told_nothing);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A library with fewer than four frames under a point: all of them
+    /// at their paths forgets its record; one left of three keeps it.
+    #[test]
+    fn a_small_share_needs_all_its_frames_to_forget_its_record() {
+        let dir = scratch("stale-small");
+        let nas = dir.join("nas");
+        let frames = spread(&nas, 3);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        share.unmount(None);
+        std::fs::create_dir_all(frames[0].parent().unwrap()).unwrap();
+        greycard_core::testing::rename_retry(share.away.join("d00").join("f.tif"), &frames[0]);
+        assert!(is_nothing_mounted(lib.index_tree(&nas, &mut quiet())));
+        assert_eq!(recorded(&lib), std::slice::from_ref(&nas));
+        for i in 1..3 {
+            let name = format!("d{i:02}");
+            greycard_core::testing::rename_retry(share.away.join(&name), nas.join(&name));
+        }
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!((r.unchanged, r.missing), (3, 0), "{r:?}");
+        assert!(recorded(&lib).is_empty());
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A walk over many folders of a share mounted looks at its mount
+    /// point once, not once a folder.
+    #[test]
+    fn a_walk_looks_at_its_mount_point_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let dir = scratch("mount-look-once");
+        let nas = dir.join("nas");
+        spread(&nas, 20);
+        let looks = Arc::new(AtomicUsize::new(0));
+        let (l, on) = (looks.clone(), nas.clone());
+        let _devices = crate::fixture::fake_devices(
+            &dir,
+            Arc::new(move |p: &Path| {
+                if p == on {
+                    l.fetch_add(1, SeqCst);
+                }
+                if p.starts_with(&on) {
+                    SHARE_DEVICE
+                } else {
+                    LOCAL_DEVICE
+                }
+            }),
+        );
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let share = nas.clone();
+        lib.set_network(move |p| p.starts_with(&share), Default::default());
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        looks.store(0, SeqCst);
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(r.unchanged, 20, "{r:?}");
+        // The record's look (its point and that again made canonical) and
+        // the point's own look, once.
+        assert!(looks.load(SeqCst) <= 4, "{} looks", looks.load(SeqCst));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A point with no live rows under it protects nothing: a local
+    /// folder made where an empty share was mounted is indexed, and the
+    /// point forgotten.
+    #[test]
+    fn a_mount_point_with_no_frames_under_it_is_forgotten() {
+        let dir = scratch("stale-empty");
+        let nas = dir.join("nas");
+        std::fs::create_dir_all(&nas).unwrap();
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(recorded(&lib), std::slice::from_ref(&nas));
+        share.unmount(Some("local.tif"));
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(r.added, 1, "{r:?}");
+        assert!(recorded(&lib).is_empty());
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// An automount's key folder, browsed: on the automounter's device, as
+    /// its parent is, until a listing of it mounts the share. Opened
+    /// before it is called bare, it is found mounted, so a folder deleted
+    /// under it is marked missing and its record is kept. Before, it was
+    /// taken for bare and its record forgotten on its frames' look.
+    #[test]
+    fn an_automount_key_folder_is_mounted_by_a_listing_before_it_is_called_bare() {
+        use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+        let dir = scratch("automount-key");
+        let auto = dir.join("auto");
+        let key = auto.join("nas");
+        let frames = two_days(&key);
+        let state = Arc::new(AtomicU8::new(1));
+        let (a, k) = (auto.clone(), key.clone());
+        let _devices = devices_by(&dir, &state, move |p, mounted| {
+            if p.starts_with(&k) && mounted == 1 {
+                SHARE_DEVICE
+            } else if p.starts_with(&a) {
+                3
+            } else {
+                LOCAL_DEVICE
+            }
+        });
+        let (st, at) = (state.clone(), key.clone());
+        let _listing = hold(
+            &dir,
+            Arc::new(move |p: &Path| {
+                if p == at {
+                    st.store(1, SeqCst);
+                }
+            }),
+        );
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let (m, on) = (state.clone(), key.clone());
+        lib.set_network(
+            move |p| m.load(SeqCst) == 1 && p.starts_with(&on),
+            Default::default(),
+        );
+        lib.index_tree(&key, &mut quiet()).unwrap();
+        assert_eq!(recorded(&lib), std::slice::from_ref(&key));
+        // Expired: the key folder back on the automounter's device, to
+        // the table an automount and no share.
+        state.store(0, SeqCst);
+        greycard_core::testing::remove_dir_retry(&key.join("day1"));
+        let r = lib.index_folder(&key.join("day1"), &mut quiet()).unwrap();
+        assert_eq!(r.missing, 1, "{r:?}");
+        assert_eq!(missing_among(&lib, &frames), &frames[2..]);
+        assert_eq!(recorded(&lib), std::slice::from_ref(&key), "kept");
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A share mounted inside another network mount, unmounted: its point
+    /// is on the outer mount's device, which the table still calls a
+    /// network mount, so the pass has its reads. The point is looked at
+    /// all the same: with a file put in it, its own frames are not marked
+    /// missing and the file is not indexed.
+    #[test]
+    fn a_bare_mount_point_inside_another_share_is_refused() {
+        use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+        let dir = scratch("bare-inside-share");
+        let outer = dir.join("outer");
+        let nas = outer.join("nas");
+        let mut frames = two_days(&nas);
+        let top = nas.join("top.tif");
+        write_frame(&top, &R6, 5);
+        frames.push(top);
+        let state = Arc::new(AtomicU8::new(1));
+        let (o, n) = (outer.clone(), nas.clone());
+        let _devices = devices_by(&dir, &state, move |p, mounted| {
+            if p.starts_with(&n) && mounted == 1 {
+                SHARE_DEVICE
+            } else if p.starts_with(&o) {
+                3
+            } else {
+                LOCAL_DEVICE
+            }
+        });
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let on = outer.clone();
+        lib.set_network(move |p| p.starts_with(&on), Default::default());
+        assert_eq!(lib.index_tree(&nas, &mut quiet()).unwrap().added, 4);
+        assert_eq!(recorded(&lib), std::slice::from_ref(&nas));
+        greycard_core::testing::rename_retry(&nas, outer.join("away"));
+        std::fs::create_dir_all(&nas).unwrap();
+        write_frame(&nas.join("stray.tif"), &A7, 99);
+        state.store(0, SeqCst);
+        assert!(lib.far_for(&nas).is_some(), "a network mount to the table");
+        let passed = lib.index_folder(&nas, &mut quiet());
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        assert!(lib.by_path(&nas.join("stray.tif")).unwrap().is_none());
+        assert!(is_nothing_mounted(passed));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A walk begun while its share is mounted, the share unmounted as it
+    /// reads the root's own files: the root's listing of its folders is the
+    /// bare point's, empty, and the folders the index holds under it are
+    /// left to the sweep, which finds them gone and the point bare, and
+    /// marks nothing.
+    #[test]
+    fn a_walks_sweep_under_a_share_unmounted_mid_walk_marks_nothing() {
+        let dir = scratch("bare-mount-sweep");
+        let nas = dir.join("nas");
+        let mut frames = two_days(&nas);
+        let top = nas.join("top.tif");
+        write_frame(&top, &R6, 5);
+        frames.push(top.clone());
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        assert_eq!(lib.index_tree(&nas, &mut quiet()).unwrap().added, 4);
+        write_frame(&top, &R6, 6);
+        let mut gone = false;
+        let r = lib.index_tree(&nas, &mut |_| {
+            if !std::mem::replace(&mut gone, true) {
+                share.unmount(None);
+            }
+        });
+        assert!(gone);
+        let day_frames = &frames[..3];
+        assert_eq!(
+            missing_among(&lib, day_frames),
+            Vec::<PathBuf>::new(),
+            "{r:?}"
+        );
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The caller's table says a folder is a share's, but by the time its
+    /// mount point is looked for the share is gone, and the highest folder
+    /// on its device is the local mount above: not recorded, since the
+    /// table does not call that point a network mount.
+    #[test]
+    fn a_local_mount_found_for_a_share_just_gone_is_not_recorded() {
+        let dir = scratch("mount-race");
+        let nas = dir.join("nas");
+        two_days(&nas);
+        let _devices = crate::fixture::fake_devices(&dir, Arc::new(|_: &Path| LOCAL_DEVICE));
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let on = nas.clone();
+        lib.set_network(move |p| p.starts_with(&on), Default::default());
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(recorded(&lib), Vec::<PathBuf>::new());
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A root given through a link to a share: its share's own mount
+    /// point is recorded, canonical, as the index keys the folders it then
+    /// looks at, so a folder pass once the share is unmounted is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_through_a_link_records_its_shares_own_mount_point() {
+        let dir = scratch("mount-link");
+        let nas = dir.join("nas");
+        let frames = two_days(&nas);
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&nas, &link).unwrap();
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        let (m, on, by) = (share.mounted.clone(), nas.clone(), link.clone());
+        lib.set_network(
+            move |p| {
+                m.load(std::sync::atomic::Ordering::SeqCst)
+                    && (p.starts_with(&on) || p.starts_with(&by))
+            },
+            Default::default(),
+        );
+        lib.index_tree(&link, &mut quiet()).unwrap();
+        assert_eq!(recorded(&lib), std::slice::from_ref(&nas));
+        share.unmount(None);
+        let passed = lib.index_folder(&nas.join("day0"), &mut quiet());
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        assert!(is_nothing_mounted(passed));
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A point another connection forgot is recorded again by the next
+    /// pass over the share on this one: no connection keeps its own
+    /// account of what is recorded.
+    #[test]
+    fn a_point_forgotten_elsewhere_is_recorded_again() {
+        let dir = scratch("mount-forgotten");
+        let nas = dir.join("nas");
+        two_days(&nas);
+        let db = dir.join("library.sqlite");
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&db);
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        let other = Library::open(&db).unwrap();
+        other.conn.execute_batch("DELETE FROM mounts;").unwrap();
+        drop(other);
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(recorded(&lib), std::slice::from_ref(&nas));
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pass the caller does not take for a share's looks at a recorded
+    /// point under a limit of its own: a bare point whose listing never
+    /// answers is a share away, said within the limit, not a pass held.
+    #[test]
+    fn a_bare_points_look_is_under_a_limit_where_the_pass_has_none() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch("mount-look-limit");
+        let nas = dir.join("nas");
+        let frames = two_days(&nas);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let (m, on) = (share.mounted.clone(), nas.clone());
+        lib.set_network(
+            move |p| m.load(SeqCst) && p.starts_with(&on),
+            crate::NetworkReads {
+                limit: Duration::from_millis(300),
+                at_once: 2,
+            },
+        );
+        lib.index_tree(&nas, &mut quiet()).unwrap();
+        share.unmount(None);
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, at) = (asleep.clone(), nas.clone());
+        let _holding = hold(
+            &dir,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == at {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let woken = asleep.clone();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(10));
+            woken.store(false, SeqCst);
+        });
+        let started = Instant::now();
+        let passed = lib.index_folder(&nas.join("day0"), &mut quiet());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(is_nothing_mounted(passed));
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new());
+        asleep.store(false, SeqCst);
+        waker.join().unwrap();
+        settled(&nas);
+        drop(lib);
+        drop(share);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

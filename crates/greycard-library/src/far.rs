@@ -334,9 +334,133 @@ pub(crate) fn is_unanswered(e: &std::io::Error) -> bool {
     e.get_ref().is_some_and(|inner| inner.is::<Unanswered>())
 }
 
+/// The error of a pass under a share's mount point with nothing mounted
+/// on it ([`bare`]): the share is away, as one that does not answer is,
+/// and nothing under it was looked at or marked.
+#[derive(Debug)]
+struct NothingMounted(String);
+
+impl std::fmt::Display for NothingMounted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NothingMounted {}
+
+/// A pass over `dir` refused: nothing is mounted on `point`.
+pub(crate) fn nothing_mounted_at(point: &Path, dir: &Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::NotConnected,
+        NothingMounted(format!(
+            "{}: nothing is mounted on {}, where its share was; left as it was",
+            dir.display(),
+            point.display()
+        )),
+    )
+}
+
+/// Whether `e` is a pass refused under a share's mount point with
+/// nothing mounted on it: to be taken as a share away, not as an error
+/// in the folder.
+pub fn nothing_mounted(e: &std::io::Error) -> bool {
+    e.get_ref()
+        .is_some_and(|inner| inner.is::<NothingMounted>())
+}
+
 /// A read whose thread ended without an answer: it panicked.
 fn ended() -> std::io::Error {
     std::io::Error::other("the read ended without an answer")
+}
+
+/// The device a path is on, by the filesystem's own id for it (`st_dev`);
+/// none where the platform gives none (Windows, whose shares go with
+/// their drive letter or server and fail to open, so their folders
+/// cannot be taken for gone). The one seam a test fakes devices at
+/// ([`crate::fixture::fake_devices`]).
+fn device(path: &Path) -> std::io::Result<Option<u64>> {
+    #[cfg(any(test, feature = "fixtures"))]
+    if let Some(faked) = crate::fixture::faked_device(path) {
+        return faked;
+    }
+    device_on_disk(path)
+}
+
+#[cfg(unix)]
+fn device_on_disk(path: &Path) -> std::io::Result<Option<u64>> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(Some(std::fs::metadata(path)?.dev()))
+}
+
+#[cfg(not(unix))]
+fn device_on_disk(_path: &Path) -> std::io::Result<Option<u64>> {
+    Ok(None)
+}
+
+/// The mount point `dir` is on: the highest folder above it, or itself,
+/// still on its device. A folder not there is asked of the nearest one
+/// above it that is. None where devices cannot be told. Asked of a
+/// folder the caller says is on a network mount, while it is, so the
+/// index knows where that share is mounted once it is not.
+pub(crate) fn mount_point(dir: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut at = dir;
+    let dev = loop {
+        match device(at) {
+            Ok(d) => break d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match at.parent() {
+                Some(p) => at = p,
+                None => return Err(e),
+            },
+            Err(e) => return Err(e),
+        }
+    };
+    if dev.is_none() {
+        return Ok(None);
+    }
+    // Canonical, as the index keys its folders: a root reached through a
+    // link has its share's own mount point, the one the checks meet.
+    let mut point = crate::canonical(at)?;
+    let Some(dev) = device(&point)? else {
+        return Ok(None);
+    };
+    while let Some(parent) = point.parent() {
+        if device(parent)? != Some(dev) {
+            break;
+        }
+        point = parent.to_path_buf();
+    }
+    Ok(Some(point))
+}
+
+/// Whether nothing is mounted on `point`, a share's mount point: it is
+/// gone (macOS takes `/Volumes/NAS` away), or it is on its parent's
+/// device, a bare local folder (Linux leaves `/mnt/nas`). A mount point
+/// on a device of its own has something mounted, the share or whatever
+/// took its place. Never where devices cannot be told.
+///
+/// One on its parent's device is opened before it is called bare, and
+/// asked again: an automount's key folder (an indirect map browsed) is
+/// on the automounter's device, as its parent is, until a listing of it
+/// mounts the share there; a `stat` mounts nothing.
+pub(crate) fn bare(point: &Path) -> std::io::Result<bool> {
+    let Some(parent) = point.parent() else {
+        return Ok(false);
+    };
+    let on_parent = |point: &Path| match device(point) {
+        Ok(Some(here)) => Ok(device(parent)? == Some(here)),
+        Ok(None) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    };
+    if !on_parent(point)? {
+        return Ok(false);
+    }
+    #[cfg(any(test, feature = "fixtures"))]
+    crate::fixture::held_read(point);
+    if let Ok(mut listing) = std::fs::read_dir(point) {
+        let _ = listing.next();
+    }
+    on_parent(point)
 }
 
 impl<I, T> Many<I, T> {
@@ -437,6 +561,42 @@ mod tests {
         }
         assert_eq!(f.one(|| 7).unwrap(), 7);
         assert!(!far(100, 1, "/far-tests/stall/day").stalled());
+    }
+
+    /// A share's mount point is the highest folder still on its device,
+    /// asked of a folder below it, there or gone; something mounted on
+    /// it, it is not bare; unmounted, on its parent's device, or gone, it
+    /// is. The filesystem's own root never is.
+    #[test]
+    fn a_mount_point_is_where_the_device_changes() {
+        use std::sync::atomic::AtomicBool;
+        let dir = crate::index::tests::scratch("far-mount-point");
+        let point = dir.join("nas");
+        std::fs::create_dir_all(point.join("a").join("b")).unwrap();
+        let mounted = Arc::new(AtomicBool::new(true));
+        let (m, on) = (mounted.clone(), point.clone());
+        let _devices = crate::fixture::fake_devices(
+            &dir,
+            Arc::new(move |p: &Path| u64::from(m.load(Ordering::SeqCst) && p.starts_with(&on))),
+        );
+        for asked in [point.join("a").join("b"), point.join("a").join("gone")] {
+            assert_eq!(mount_point(&asked).unwrap(), Some(point.clone()));
+        }
+        assert!(!bare(&point).unwrap());
+        mounted.store(false, Ordering::SeqCst);
+        assert!(bare(&point).unwrap());
+        assert!(bare(&dir.join("taken away")).unwrap());
+        assert!(!bare(Path::new("/")).unwrap());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// This machine's own devices: a temporary folder is on a mount
+    /// point with something mounted on it.
+    #[cfg(unix)]
+    #[test]
+    fn this_machine_s_mount_points_are_not_bare() {
+        let point = mount_point(&std::env::temp_dir()).unwrap().unwrap();
+        assert!(!bare(&point).unwrap(), "{}", point.display());
     }
 
     /// No more than `at_once` reads are out at a time, and the answers

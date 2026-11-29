@@ -2875,6 +2875,65 @@ fn the_windows_pass_over_a_mount_point_gone_marks_nothing_missing() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A share unmounted, its mount point left a bare local folder, which
+/// the root's look answers on and the mount table takes for local: the
+/// window's folder pass and a watcher's under it mark nothing missing.
+/// The window's is told as a share that does not answer; the watcher's
+/// lands as an error. Before, both marked their folder's frames missing.
+#[test]
+fn folder_passes_under_a_bare_mount_point_mark_nothing_missing() {
+    let dir = scratch("bare-mount-passes");
+    let nas = share(&dir, 2);
+    let root = nas.root.clone();
+    let mounted = Arc::new(AtomicBool::new(true));
+    let (m, on) = (mounted.clone(), root.clone());
+    let _devices = greycard_library::fixture::fake_devices(
+        &dir,
+        Arc::new(move |p: &Path| {
+            if m.load(Ordering::SeqCst) && p.starts_with(&on) {
+                2
+            } else {
+                1
+            }
+        }),
+    );
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|r: &Path| r.exists())));
+    indexer.roots(vec![root.clone()]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    assert_eq!(indexed_under(&dir, &root), 6);
+    // Unmounted: no longer a share to the table, the folders away, the
+    // mount point a bare folder on its parent's device.
+    drop(nas);
+    mounted.store(false, Ordering::SeqCst);
+    let away = dir.join("away");
+    greycard_core::testing::rename_retry(&root, &away);
+    std::fs::create_dir_all(&root).unwrap();
+    indexer.folders(vec![day_of(&root, 0)], 3);
+    let window = match wait_for(&rx, &|t| matches!(t, Told::Indexed { generation: 3, .. })) {
+        Told::Indexed { report, error, .. } => (report.missing, error),
+        _ => unreachable!(),
+    };
+    // Said as a share that does not answer, right after.
+    let skipped = matches!(
+        rx.recv_timeout(Duration::from_secs(5)),
+        Ok(Told::Skipped {
+            generation: Some(3),
+            ..
+        })
+    );
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(day_of(&root, 1))]);
+    let watcher = match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { report, error, .. } => (report.missing, error.is_some()),
+        _ => unreachable!(),
+    };
+    assert_eq!((window, skipped, watcher), ((0, None), true, (0, true)));
+    assert_eq!(indexed_under(&dir, &root), 6, "nothing marked missing");
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A root offline in the window comes back when a pass over it lands,
 /// though the pass found nothing new to read the list again for.
 #[test]

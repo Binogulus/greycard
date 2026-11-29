@@ -2174,8 +2174,12 @@ fn window_pass(
             // limit: the folder is skipped as one whose root did not
             // answer, in the same words, and not asked again at once.
             // Taken for a busy library, it was retried five times, a
-            // thread stranded on the share each time.
-            Err(greycard_library::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut => {
+            // thread stranded on the share each time. A share unmounted,
+            // its mount point left bare, is away the same way.
+            Err(greycard_library::Error::Io(e))
+                if e.kind() == std::io::ErrorKind::TimedOut
+                    || greycard_library::nothing_mounted(&e) =>
+            {
                 tracing::warn!("index: {}: {e}; skipped", dir.display());
                 unanswered.get_or_insert(dir.clone());
             }

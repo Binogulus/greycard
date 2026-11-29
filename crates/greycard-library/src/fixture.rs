@@ -290,3 +290,47 @@ impl Drop for HeldReads {
             .retain(|(d, _)| *d != self.0);
     }
 }
+
+/// A test's devices: the device id a path under the folder it was given
+/// is on, as `st_dev` would say, for a test to mount and unmount a share
+/// that is only a folder.
+pub type Devices = std::sync::Arc<dyn Fn(&Path) -> u64 + Send + Sync>;
+
+/// The faked devices, by the folder they are for.
+static DEVICES: std::sync::Mutex<Vec<(std::path::PathBuf, Devices)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The device of `path`, if a test fakes them under a folder above it:
+/// not there, an error, as the disk says.
+pub(crate) fn faked_device(path: &Path) -> Option<std::io::Result<Option<u64>>> {
+    let devices = DEVICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(dir, _)| path.starts_with(dir))
+        .map(|(_, d)| d.clone())?;
+    Some(std::fs::metadata(path).map(|_| Some(devices(path))))
+}
+
+/// `devices` for every path under `dir`, made canonical, until the result
+/// is dropped.
+pub fn fake_devices(dir: &Path, devices: Devices) -> FakedDevices {
+    let dir = crate::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+    DEVICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((dir.clone(), devices));
+    FakedDevices(dir)
+}
+
+/// Devices faked under a folder, taken off when dropped.
+pub struct FakedDevices(std::path::PathBuf);
+
+impl Drop for FakedDevices {
+    fn drop(&mut self) {
+        DEVICES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(d, _)| *d != self.0);
+    }
+}

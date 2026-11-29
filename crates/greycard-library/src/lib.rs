@@ -56,7 +56,7 @@ pub mod stacks;
 pub mod sync_note;
 pub mod thumbs;
 
-pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE, reads_out};
+pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE, nothing_mounted, reads_out};
 pub use filter::{Facet, Filter, ParseError};
 pub use hash::hash_file;
 pub use index::{GIVE_UP_AFTER, Progress, Rehash, Report, TreeWalk, is_indexed_path, read_meta};
@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 19;
+pub const SCHEMA_VERSION: i32 = 20;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -211,7 +211,9 @@ macro_rules! taken_at {
 /// rendering, so every Hasselblad 3FR row with no maker is marked
 /// unread and the next pass reads its tags, as schema 14's step did;
 /// a Sony-made Hasselblad's ARW, which the reader leaves as it was, is
-/// not.
+/// not. Schema 20 adds the `mounts` table, the mount points of the
+/// shares passes have read ([`index`]'s `mounts`); a schema 19 library
+/// gains it empty, and a pass over each share fills it.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -306,6 +308,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET style_read = 0 WHERE maker IS NULL AND make LIKE 'Hasselblad%'
              AND lower(name) LIKE '%.3fr';",
     ),
+    (19, index::MOUNTS_SCHEMA),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -663,6 +666,9 @@ pub struct Library {
     /// ([`Library::set_network`]); none, every folder is read as a
     /// local disk's.
     network: Option<far::Network>,
+    /// What this pass has learned of the shares' mount points
+    /// ([`index`]'s `mounts`).
+    mount_looks: index::MountLooks,
     /// Folders lately gone and lately filled, kept for a few minutes so
     /// the two halves of a rename met by separate passes find each
     /// other ([`index::Renames`]).
@@ -1377,6 +1383,7 @@ impl Library {
                     renames: index::Renames::default(),
                     sets_seen: HashMap::new(),
                     network: None,
+                    mount_looks: index::MountLooks::default(),
                 })
             }
             Judgement::NotOurs => Err(Error::NotALibrary(path.to_path_buf())),
@@ -1485,6 +1492,7 @@ impl Library {
                     renames: index::Renames::default(),
                     sets_seen: HashMap::new(),
                     network: None,
+                    mount_looks: index::MountLooks::default(),
                 });
             }
             Judgement::NotOurs => return Err(Error::NotALibrary(path)),
@@ -1553,6 +1561,7 @@ impl Library {
                     tx.execute_batch(SCHEMA)?;
                     tx.execute_batch(SYNC_SCHEMA)?;
                     tx.execute_batch(bursts::LOOKS_SCHEMA)?;
+                    tx.execute_batch(index::MOUNTS_SCHEMA)?;
                     tx.pragma_update(None, "application_id", APPLICATION_ID)?;
                     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 }
@@ -1587,6 +1596,7 @@ impl Library {
             renames: index::Renames::default(),
             sets_seen: HashMap::new(),
             network: None,
+            mount_looks: index::MountLooks::default(),
         })
     }
 
