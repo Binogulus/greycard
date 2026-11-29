@@ -291,7 +291,7 @@ pub fn fp32_refused() -> bool {
 /// So a Mac whose Core ML cannot run the fp16 file opens the fp32 one
 /// there again from the next load, as it did before the fp16 file was
 /// published, rather than leaving Core ML for good.
-fn core_ml_plan(
+pub(crate) fn core_ml_plan(
     own: &str,
     fp16: Option<(&crate::registry::File, PathBuf)>,
     offered: bool,

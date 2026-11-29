@@ -12,6 +12,7 @@
 
 pub mod cache;
 pub mod denoise;
+pub mod depth;
 pub mod fill;
 pub mod highlight;
 pub mod image;
@@ -31,14 +32,15 @@ mod unpack;
 
 pub use cache::Cache as DenoiseCache;
 pub use denoise::Denoiser;
+pub use depth::Depth;
 pub use fill::Fill;
 pub use image::{Mask, Rgb8, Rgbf};
 pub use refine::refine;
 pub use registry::{
     DENOISE_BALANCED, DENOISE_BEST, DENOISE_FAST, DENOISE_XTRANS_BALANCED, DENOISE_XTRANS_BEST,
-    DENOISE_XTRANS_FAST, DENOISERS, FILL, MODELS, Model, REMOVE, REMOVE_FAST, RETIRED, Retired,
-    Runtime, SAM, SAM3, SKY, SUBJECT, SUBJECT_WEBGPU, XTRANS_DENOISERS, cpu_runtime, denoiser,
-    denoiser_for, for_mosaic, model, takes_xtrans, tier_of,
+    DENOISE_XTRANS_FAST, DENOISERS, DEPTH, FILL, MODELS, Model, REMOVE, REMOVE_FAST, RETIRED,
+    Retired, Runtime, SAM, SAM3, SKY, SUBJECT, SUBJECT_WEBGPU, UNLISTED, XTRANS_DENOISERS,
+    cpu_runtime, denoiser, denoiser_for, for_mosaic, model, takes_xtrans, tier_of,
 };
 pub use remove::Remove;
 pub use runtime::Provider;

@@ -781,3 +781,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§767. A share that stops answering, mid-pass](notes/767-a-share-that-stops-answering-mid-pass.md) (2026-11-28)
 - [§768. An ARM64 Linux leg](notes/768-an-arm64-linux-leg.md) (2026-11-28)
 - [§769. One read a frame on a share's first pass](notes/769-one-read-a-frame-on-a-share-s-first-pass.md) (2026-11-28)
+- [§770. A depth model](notes/770-a-depth-model.md) (2026-11-28)

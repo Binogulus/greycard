@@ -26,6 +26,10 @@ pub enum Error {
     },
     #[error("{archive} {message}")]
     Archive { archive: String, message: String },
+    /// The file's URL names no commit of its host yet
+    /// ([`crate::registry::published`]); nothing was asked of it.
+    #[error("{0} is not published yet")]
+    Unpublished(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -403,6 +407,9 @@ fn download(
     resumable: bool,
     progress: &mut impl FnMut(Progress),
 ) -> Result<()> {
+    if !crate::registry::published(file) {
+        return Err(Error::Unpublished(file.name.to_string()));
+    }
     let kept = if resumable {
         std::fs::metadata(part).map(|m| m.len()).unwrap_or(0)
     } else {
@@ -763,6 +770,41 @@ mod tests {
         )
     }
 
+    /// A model whose files are not on their host yet is not fetched:
+    /// nothing is asked of the network and nothing written, its own
+    /// file and its Core ML one alike; one put in the store by hand is
+    /// had as any other.
+    #[test]
+    fn an_unpublished_model_is_not_fetched_but_is_had() {
+        use crate::registry::{DEPTH, core_ml_file};
+        let root = scratch("unpublished");
+        let store = Store::at(&root);
+        let progress = |_: Progress| panic!("nothing is downloaded");
+        assert!(matches!(
+            store.fetch(&DEPTH, progress),
+            Err(Error::Unpublished(name)) if name == DEPTH.files[0].name
+        ));
+        assert!(matches!(
+            store.fetch_core_ml(&DEPTH, progress),
+            Err(Error::Unpublished(_))
+        ));
+        let own = store.path(&DEPTH, &DEPTH.files[0]);
+        assert!(!own.exists() && !own.with_file_name("da3-metric-large.onnx.part").exists());
+        std::fs::File::create(&own)
+            .unwrap()
+            .set_len(DEPTH.files[0].bytes)
+            .unwrap();
+        assert!(store.have(&DEPTH));
+        assert_eq!(store.core_ml_path(&DEPTH), None);
+        let fp16 = store.path(&DEPTH, core_ml_file(&DEPTH).unwrap());
+        std::fs::File::create(&fp16)
+            .unwrap()
+            .set_len(core_ml_file(&DEPTH).unwrap().bytes)
+            .unwrap();
+        assert_eq!(store.core_ml_path(&DEPTH), Some(fp16));
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
     /// The file Core ML opens sits in the model's directory, is had by
     /// its size, and is not one the model needs to be had; fetched
     /// alone, it comes once and nothing else of the model is touched.
@@ -979,7 +1021,14 @@ mod tests {
     fn the_carve_fill_is_retired() {
         assert!(RETIRED.iter().any(|r| r.file.name == "lama_fp32.onnx"));
         for r in RETIRED {
-            assert!(MODELS.iter().all(|m| m.id != r.dir), "{} is in use", r.dir);
+            assert!(
+                MODELS
+                    .iter()
+                    .chain(crate::registry::UNLISTED)
+                    .all(|m| m.id != r.dir),
+                "{} is in use",
+                r.dir
+            );
         }
     }
 

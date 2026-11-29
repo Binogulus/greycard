@@ -330,6 +330,55 @@ pub const SKY: Model = Model {
     }],
 };
 
+/// Depth Anything 3's license, as the `depth-anything-3` package
+/// (0.1.1, from https://github.com/ByteDance-Seed/Depth-Anything-3)
+/// carries it, which Apache-2.0 wants with every copy of what is made
+/// from it, after the copyright line the model code's files carry.
+const DA3_LICENSE: &str = concat!(
+    "Copyright (c) 2025 ByteDance Ltd. and/or its affiliates\n\n",
+    include_str!("da3_license.txt"),
+);
+
+/// The commit a file not yet published names: forty zeros, which the
+/// store refuses to fetch ([`published`]), so an entry can carry its
+/// real name, size, and hash before its host is chosen.
+pub const UNPUBLISHED: &str = "0000000000000000000000000000000000000000";
+
+/// Whether `file` is on its host: its URL names a commit other than
+/// [`UNPUBLISHED`].
+pub fn published(file: &File) -> bool {
+    !file.url.contains(&format!("/resolve/{UNPUBLISHED}/"))
+}
+
+/// Depth Anything 3 Metric Large (ByteDance Seed): how far each pixel
+/// is, for the Depth mask. greycard's ONNX export of the published
+/// weights with a free height and width, made by
+/// `tools/ai/da3_export.py`, which gives these exact bytes with the
+/// versions it names. Its fp16 copy is the file Core ML opens
+/// ([`core_ml_file`]). See `depth`. Not yet on its host, so in
+/// [`UNLISTED`].
+pub const DEPTH: Model = Model {
+    id: "da3-metric-large-1",
+    name: "Depth Anything 3 Metric Large (ByteDance Seed), ONNX export by greycard",
+    purpose: "the Depth mask: how far each part of the picture is",
+    source: "https://github.com/ByteDance-Seed/Depth-Anything-3 and https://huggingface.co/depth-anything/DA3METRIC-LARGE (revision 4010e39), exported by https://github.com/jessolmstead/greycard (tools/ai/da3_export.py)",
+    license: License {
+        name: "Apache-2.0",
+        url: "https://github.com/ByteDance-Seed/Depth-Anything-3/blob/main/LICENSE",
+    },
+    modified: Some(Modified {
+        what: "an ONNX export (opset 17, fp32) of the published weights with a free height and width: DINOv2's positional-embedding interpolation and the head's last upsample take their sizes from the image in the graph, as the model code does in Python; and an fp16 copy for Core ML. The weights are otherwise untouched.",
+        notice: DA3_LICENSE,
+    }),
+    beside: None,
+    files: &[File {
+        name: "da3-metric-large.onnx",
+        url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/0000000000000000000000000000000000000000/da3-metric-large.onnx",
+        bytes: 1_337_142_875,
+        sha256: "485e34396e86e6ae8d3e655695234bb83c0e393694638a1ae2295add44ca4ba7",
+    }],
+};
+
 /// LaMa's license, as its repository gives it
 /// (https://github.com/advimman/lama/blob/main/LICENSE), which
 /// Apache-2.0 wants with every copy of what is made from it.
@@ -678,6 +727,17 @@ const CORE_ML_FILES: &[(&str, File)] = &[
             sha256: "bf9f584ba6a30114dd9df74854cadf0125ce760e39251d30835312a4c81f4dd7",
         },
     ),
+    // Depth's fp16 copy, made by `tools/ai/da3_export.py` with the
+    // fp32 file: within 2e-3 of torch's depth (fp32 within 1e-5).
+    (
+        DEPTH.id,
+        File {
+            name: "da3-metric-large-fp16.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/0000000000000000000000000000000000000000/da3-metric-large-fp16.onnx",
+            bytes: 668_991_570,
+            sha256: "4fd4ca1ddc9f28f553dfc9787845e98d7b4b60e4029c0bbe8d76bf561b43bb4b",
+        },
+    ),
 ];
 
 /// The file Core ML opens in place of `model`'s own, where it has one:
@@ -756,8 +816,15 @@ pub fn takes_xtrans(model: &Model) -> bool {
 
 /// The registered model with this id, if there is one.
 pub fn model(id: &str) -> Option<&'static Model> {
-    MODELS.iter().find(|m| m.id == id)
+    MODELS.iter().chain(UNLISTED).find(|m| m.id == id)
 }
+
+/// Models found by [`model`] but not in [`MODELS`], so not in a
+/// listing or in what `greycard models --fetch all` brings: [`DEPTH`],
+/// until its files are on their host and a mask uses it. Its store
+/// directory is found as any model's, so a store it was put in by
+/// hand (`GREYCARD_MODELS` for the model tests) loads it.
+pub const UNLISTED: &[Model] = &[DEPTH];
 
 /// ONNX Runtime as Microsoft publishes it, for a processor the one
 /// greycard ships cannot run on, or a platform greycard ships none
@@ -1057,7 +1124,7 @@ mod tests {
     #[test]
     fn the_registry_is_well_formed() {
         let mut ids = std::collections::HashSet::new();
-        for m in MODELS {
+        for m in MODELS.iter().chain(UNLISTED) {
             assert!(ids.insert(m.id), "duplicate id {}", m.id);
             assert!(!m.files.is_empty());
             for f in m.files {
@@ -1102,6 +1169,7 @@ mod tests {
     fn every_hugging_face_url_names_a_commit() {
         let files = MODELS
             .iter()
+            .chain(UNLISTED)
             .flat_map(|m| m.files.iter())
             .chain(CORE_ML_FILES.iter().map(|(_, f)| f))
             .chain(RETIRED.iter().map(|r| &r.file));
@@ -1203,8 +1271,9 @@ mod tests {
         }
         let others = MODELS
             .iter()
-            .filter(|m| tier_of(m).is_none() && core_ml_file(m).is_some());
-        assert_eq!(others.count(), 0, "only the denoisers have one");
+            .chain(UNLISTED)
+            .filter(|m| tier_of(m).is_none() && m.id != DEPTH.id && core_ml_file(m).is_some());
+        assert_eq!(others.count(), 0, "only the denoisers and Depth have one");
     }
 
     #[test]
@@ -1289,6 +1358,32 @@ mod tests {
         // brings it: the largest fetch by far.
         assert_eq!(model("rorem-mixed-fp16"), Some(&REMOVE));
         assert!(MODELS.iter().any(|m| m.id == REMOVE.id));
+    }
+
+    /// Depth carries Apache-2.0 with its text and copyright line, says
+    /// what greycard changed, and names both files; it is found by its
+    /// id but not listed, and the store will not fetch its files until
+    /// they name a commit of their host.
+    #[test]
+    fn depth_is_found_but_unlisted_until_published() {
+        let note = DEPTH.license_note();
+        assert!(note.contains("License: Apache-2.0"));
+        assert!(note.contains("Copyright 2025 The Depth Anything 3 Team"));
+        assert!(note.contains("Copyright (c) 2025 ByteDance Ltd. and/or its affiliates"));
+        assert!(note.contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"));
+        assert!(note.contains("DA3METRIC-LARGE (revision 4010e39)"));
+        assert!(note.contains("free height and width"));
+        let fp16 = core_ml_file(&DEPTH).expect("Depth's fp16 file");
+        for f in DEPTH.files.iter().chain([fp16]) {
+            assert!(note.contains(f.sha256), "{}", f.name);
+            assert!(!published(f), "{} is not on its host yet", f.name);
+        }
+        assert!(fp16.bytes < DEPTH.files[0].bytes);
+        assert_eq!(model(DEPTH.id), Some(&DEPTH));
+        assert!(MODELS.iter().all(|m| m.id != DEPTH.id));
+        for f in MODELS.iter().flat_map(|m| m.files) {
+            assert!(published(f), "{} is listed but not published", f.name);
+        }
     }
 
     /// The four-step remove sits in the remove's directory, since its

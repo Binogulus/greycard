@@ -17,3 +17,12 @@ scipy
 # only because LaMa's modules import it.
 onnxscript==0.7.2
 kornia==0.8.3
+# da3_export.py: the Depth model's export, with torch above (its bytes
+# were made with 2.15.0 and onnx 1.23.2); depth-anything-3 installed
+# with --no-deps, only its model code being imported.
+onnxconverter-common==1.16.0
+safetensors==0.8.0
+omegaconf==2.4.0
+einops==0.8.2
+addict==2.4.0
+# pip install --no-deps depth-anything-3==0.1.1
