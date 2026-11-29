@@ -313,6 +313,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         slint::BackendSelector::new()
             .require_wgpu_30(WGPUConfiguration::Automatic(settings))
             .with_winit_custom_application_handler(fit)
+            .with_winit_window_attributes_hook(opaque_window)
             .select()
             .map(|()| fit_slot)
     };
@@ -2006,6 +2007,21 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     })
 }
 
+/// Slint asks winit for a transparent window on every platform, so
+/// femtovg asks the surface for a premultiplied or postmultiplied alpha
+/// mode before an opaque one. A driver that offers one (AMD's Vulkan on
+/// Windows) has the compositor blend our window with the desktop behind
+/// (issue 267). Our window's background is opaque and frames its own
+/// corners, so we ask for an opaque window and femtovg picks `Opaque`.
+/// On the Mac Slint decides transparency again after this hook, from
+/// the background, and lands on opaque too. Popups and tooltips draw
+/// inside the window's own surface, not windows of their own.
+fn opaque_window(
+    attributes: slint::winit_030::winit::window::WindowAttributes,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    attributes.with_transparent(false)
+}
+
 /// The editor this user has running, reached or become, for a launch
 /// whose command line is a path alone or nothing; none for every other
 /// run (an export, a capture, a measurement), which keeps a window of
@@ -3268,6 +3284,20 @@ pub(crate) fn size_text(width: u32, height: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Slint's defaults ask for a transparent window; the hook we hand
+    /// it takes that back and leaves the rest.
+    #[test]
+    fn the_window_is_asked_for_opaque() {
+        use slint::winit_030::winit::window::WindowAttributes;
+        let slints = WindowAttributes::default()
+            .with_transparent(true)
+            .with_visible(false)
+            .with_title("greycard");
+        let ours = super::opaque_window(slints);
+        assert!(!ours.transparent);
+        assert!(!ours.visible);
+        assert_eq!(ours.title, "greycard");
+    }
     /// The viewport lays a fitted table on a raw under our curve and
     /// not under a camera profile's own; a general table under both;
     /// a picture's look whatever the switch says.

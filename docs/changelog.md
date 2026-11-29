@@ -45,6 +45,8 @@ design note behind it.
 
 ### Fixes
 
+- On Windows with an AMD graphics driver the window no longer shows
+  the desktop through it (issue 267).
 - A paste onto copies of one picture remakes each copy's thumbnail;
   all but one had kept the camera's picture until opened (issue 239).
 - A share unmounted under a root no longer has its frames marked
