@@ -10,6 +10,8 @@ design note behind it.
 - **Fit this camera's look…** takes Hasselblad X2D 100C raws: the
   body has one rendering, so its look is named for the body alone,
   "Hasselblad X2D 100C" (issue 222).
+- Sony ILX-LR1 raws open, on the a7R V's color matrix until the camera
+  has measurements of its own (issue 230).
 - A merge of Fujifilm X-Trans frames takes the learned denoiser, each
   tier's X-Trans network
   ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).

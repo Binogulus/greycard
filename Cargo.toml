@@ -109,7 +109,7 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # patch comes out when a release has both. fuzz/Cargo.toml carries a
 # copy of this line, its workspace being its own; change both.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "eb997fb7a99b09c0eaab8e378574d8f11a7d58c3" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "ca63d9505cae611f6f3b863acbf2b7cd7db2b973" }
 
 # The symbol tables go: nothing in a package reads them. There is no
 # crash reporter and no symbolication step, and a panic's message and
