@@ -8,6 +8,8 @@
 //! names each file exactly as its source is named, as exports always
 //! were.
 
+use chrono::Timelike;
+
 use crate::naming::{self, Day, EXPORT_TOKENS, Fields, PatternError};
 use crate::sheet::NAME;
 use std::path::{Path, PathBuf};
@@ -71,6 +73,9 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, seq: usize) -> Fields 
             year: 1970,
             month: 1,
             day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0
         };
         return Fields {
             day,
@@ -109,6 +114,9 @@ pub fn modified_day(file: &Path) -> Day {
         year: local.year(),
         month: local.month(),
         day: local.day(),
+        hour: local.hour(),
+        minute: local.minute(),
+        second: local.second()
     }
 }
 
@@ -173,6 +181,9 @@ pub fn refused(pattern: &str) -> bool {
             year: 2026,
             month: 1,
             day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0
         },
         name: "IMG_0001".into(),
         camera: "Camera".into(),

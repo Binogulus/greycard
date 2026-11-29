@@ -15,23 +15,33 @@
 //! Each level of a path, made safe on every platform, is what an
 //! export's file name and the import's folders are cut to ([`safe`]).
 
-/// A calendar day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Day {
     pub year: i32,
     pub month: u32,
     pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
 }
 
 impl Day {
-    /// The day of an EXIF date in either spelling, `2026:09:24 ...`
-    /// as the file has it or `2026-09-24 ...` as the index keeps it;
+    /// The date and time of an EXIF timestamp in either spelling, `2026:09:24 14:30:05`
+    /// as the file has it or `2026-09-24 14:30:05` as the index keeps it;
     /// none when it is not one.
     pub fn from_exif(taken: &str) -> Option<Day> {
-        let s: Vec<char> = taken.trim().chars().take(10).collect();
-        if s.len() != 10 || !matches!(s[4], ':' | '-') || s[7] != s[4] {
+        let s: Vec<char> = taken.trim().chars().take(19).collect();
+
+        if s.len() != 19
+            || !matches!(s[4], ':' | '-')
+            || s[7] != s[4]
+            || !matches!(s[10], ' ' | 'T')
+            || s[13] != ':'
+            || s[16] != ':'
+        {
             return None;
         }
+
         let num = |a: usize, b: usize| -> Option<u32> {
             s[a..b]
                 .iter()
@@ -40,11 +50,28 @@ impl Day {
                 .ok()
                 .filter(|_| s[a..b].iter().all(char::is_ascii_digit))
         };
-        let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
-        (year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day)).then_some(Day {
+
+        let (year, month, day, hour, minute, second) = (
+            num(0, 4)?,
+            num(5, 7)?,
+            num(8, 10)?,
+            num(11, 13)?,
+            num(14, 16)?,
+            num(17, 19)?,
+        );
+
+        let valid_date = year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day);
+        let valid_time = (0..=23).contains(&hour)
+            && (0..=59).contains(&minute)
+            && (0..=59).contains(&second);
+
+        (valid_date && valid_time).then_some(Day {
             year: year as i32,
             month,
             day,
+            hour,
+            minute,
+            second,
         })
     }
 }
@@ -246,6 +273,9 @@ fn day_as(day: Day, format: &str) -> Option<String> {
             'y' => out.push_str(&format!("{:02}", day.year.rem_euclid(100))),
             'm' => out.push_str(&format!("{:02}", day.month)),
             'd' => out.push_str(&format!("{:02}", day.day)),
+            'h' => out.push_str(&format!("{:02}", day.hour)),
+            'M' => out.push_str(&format!("{:02}", day.minute)),
+            's' => out.push_str(&format!("{:02}", day.second)),
             '%' => out.push('%'),
             _ => return None,
         }
