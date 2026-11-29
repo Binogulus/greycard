@@ -64,7 +64,12 @@ design note behind it.
   its original
   ([§757](https://github.com/jessolmstead/greycard/blob/master/docs/notes/757-history-capped-at-the-read-and-the-join-checked.md)).
 
-## 0.13.1
+## 0.13.1, 2026-11-28
+
+Fixes for 0.13.0: the picture past 100% is smooth again, a Monochrome
+look leaves no color behind, ratings in another program's XMP are
+read, and machines with no GPU hold far less memory. Hasselblad
+X2D 100C raws open.
 
 ### Develop
 
