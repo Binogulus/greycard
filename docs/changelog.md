@@ -45,6 +45,8 @@ design note behind it.
 
 ### Fixes
 
+- A paste onto copies of one picture remakes each copy's thumbnail;
+  all but one had kept the camera's picture until opened (issue 239).
 - A root on a NAS that stops answering mid-pass is taken up where it
   stopped when the share answers; it had landed as done with folders
   unread, on Windows for good (issue 231,

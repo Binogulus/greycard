@@ -372,7 +372,12 @@ pub fn forget_camera(path: &Path) {
     CAMERAS.lock().expect("cameras").forget(path);
 }
 
-type InHand = Arc<Mutex<std::collections::HashSet<(String, u64, u16)>>>;
+/// The pictures in hand, and word to whoever waits on one when any is
+/// let go ([`Edited::wait_in_hand`]).
+type InHand = Arc<(
+    Mutex<std::collections::HashSet<(String, u64, u16)>>,
+    std::sync::Condvar,
+)>;
 
 /// A picture in hand on the keeping thread, let go when the making that
 /// holds it is done or dropped unbegun.
@@ -383,9 +388,11 @@ pub struct Marked {
 
 impl Drop for Marked {
     fn drop(&mut self) {
-        if let Ok(mut set) = self.in_hand.lock() {
+        let (set, let_go) = &*self.in_hand;
+        if let Ok(mut set) = set.lock() {
             set.remove(&self.which);
         }
+        let_go.notify_all();
     }
 }
 
@@ -874,6 +881,7 @@ impl Edited {
         let which = (hash.to_string(), key, recipe);
         let fresh = self
             .in_hand
+            .0
             .lock()
             .expect("edited in hand")
             .insert(which.clone());
@@ -881,6 +889,26 @@ impl Edited {
             in_hand: self.in_hand.clone(),
             which,
         })
+    }
+
+    /// Wait, `at_most`, for the picture of content `hash` under `key`
+    /// by `recipe` to be let go by the making that has it in hand: for
+    /// another frame of the same content (a second link, a copy), whose
+    /// pictures that making keeps. Whether it was let go.
+    pub fn wait_in_hand(
+        &self,
+        hash: &str,
+        key: u64,
+        recipe: u16,
+        at_most: std::time::Duration,
+    ) -> bool {
+        let which = (hash.to_string(), key, recipe);
+        let (set, let_go) = &*self.in_hand;
+        let set = set.lock().expect("edited in hand");
+        let (set, _) = let_go
+            .wait_timeout_while(set, at_most, |set| set.contains(&which))
+            .expect("edited in hand");
+        !set.contains(&which)
     }
 
     /// Whether there is a cache to keep pictures in.

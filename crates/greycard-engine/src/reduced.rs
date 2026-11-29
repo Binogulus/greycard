@@ -112,6 +112,11 @@ pub fn begin(
     (at_once(threads, editing), None)
 }
 
+/// The longest a frame waits for another frame of its content to have
+/// their pictures made: a develop of the largest frames is seconds, and
+/// a making that never ends must not hold a thread for good.
+const IN_HAND_AT_MOST: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Why a frame's pictures were not made by the reduced develop.
 #[derive(Debug)]
 pub enum Why {
@@ -831,7 +836,6 @@ impl Reducer {
         // that is what is made.
         let iso = edited.iso_of(frame);
         let key = edited.key_of(path, line.current());
-        let mut moved = false;
         if key != held {
             if !crate::edited_pictures::is_edited(path, line.current(), iso) {
                 tracing::info!("the edit's pictures of {name}: its edit was reset; the camera's");
@@ -844,10 +848,12 @@ impl Reducer {
             );
             edited.settle_key(frame, &hash, key, iso);
             *tried = Some(key);
-            moved = true;
         }
+        // Kept since the frame was queued (by another frame of the same
+        // content, or the open frame's develop): its cell, which showed
+        // the camera's when it was queued, asks again for them.
         if edited.all_kept(&hash, key) {
-            return if moved { Ok(true) } else { Err(Why::NotWanted) };
+            return Ok(true);
         }
         let edit = line.current();
         let turn = sidecar.turn;
@@ -857,8 +863,19 @@ impl Reducer {
         masks_ready(&mut self.ai.lock().expect("reduced ai"), path, edit, turn)?;
         let Some(marked) = edited.mark(&hash, key, crate::edited_pictures::REDUCED_RECIPE) else {
             // Being made by another of these threads (another link to
-            // the same content).
-            return Err(Why::NotWanted);
+            // the same content, a copy): its pictures are this frame's
+            // too, and that making tells only its own frame's cell. We
+            // wait for it, and this cell asks again whatever came of it:
+            // kept, it finds them; not (that making failed, or the wait
+            // ran out), this frame is not tried, so it is queued again
+            // and takes the picture in hand itself, made or failed once.
+            edited.wait_in_hand(
+                &hash,
+                key,
+                crate::edited_pictures::REDUCED_RECIPE,
+                IN_HAND_AT_MOST,
+            );
+            return Ok(true);
         };
         let lenses = self.lenses();
         let fills = self.ai.lock().expect("reduced ai").fill_reader(path);
@@ -1221,6 +1238,78 @@ mod tests {
             Err(Why::NotWanted) | Err(Why::Failed(_))
         ));
         assert_eq!(edited.shows(&version), Shows::Camera);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two copies of one picture. One whose making finds the other's
+    /// picture in hand waits for it, and has its cell ask again whatever
+    /// came of it: here that making failed and kept nothing, and the copy
+    /// is not left on the camera's but takes the picture itself next.
+    /// Two whose look is missing both settle tried, neither waiting.
+    #[test]
+    fn a_copy_waits_for_the_other_s_making_and_asks_again_whatever_came_of_it() {
+        let dir = scratch("copies");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let (a, edited) = frame(&dir, "a.png", &bright, None);
+        let b_path = dir.join("b.png");
+        std::fs::copy(&a.path, &b_path).unwrap();
+        let save = |path: &Path, edit: &Edit| {
+            greycard_edit::Sidecar {
+                line: greycard_edit::Line::of(edit.clone(), 0).unwrap(),
+                ..Default::default()
+            }
+            .save(path)
+            .unwrap();
+        };
+        save(&b_path, &bright);
+        let b = Key::file(&b_path);
+        edited.note_all([(a.clone(), true, None, None), (b.clone(), true, None, None)]);
+        let reducer = Reducer::new();
+        let hash = greycard_library::hash_file(&a.path).unwrap();
+        let key = edited.key_of(&a.path, &bright);
+        assert_eq!(key, edited.key_of(&b.path, &bright), "one picture");
+        // Another making holds the picture, and ends with nothing kept.
+        let held = edited
+            .mark(&hash, key, crate::edited_pictures::REDUCED_RECIPE)
+            .unwrap();
+        let waited = std::thread::scope(|s| {
+            let copy = s.spawn(|| reducer.make(&edited, &b));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!copy.is_finished(), "waits for the making in hand");
+            drop(held);
+            copy.join().unwrap()
+        });
+        assert!(matches!(waited, Ok(true)), "asks again: {waited:?}");
+        assert!(reducer.wants(&edited, &b), "not tried: queued again");
+        assert!(matches!(reducer.make(&edited, &b), Ok(true)), "made");
+        assert!(edited.all_kept(&hash, key));
+        assert!(!reducer.wants(&edited, &a), "the other copy's too");
+        // A look not in the directory, on both: each fails once.
+        let mut lost = bright.clone();
+        lost.look_lut = greycard_edit::LookLut {
+            lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
+            strength: 1.0,
+        };
+        for f in [&a, &b] {
+            save(&f.path, &lost);
+            edited.note(f, true, None, None);
+        }
+        let started = Instant::now();
+        let (x, y) = std::thread::scope(|s| {
+            let x = s.spawn(|| reducer.make(&edited, &a));
+            let y = s.spawn(|| reducer.make(&edited, &b));
+            (x.join().unwrap(), y.join().unwrap())
+        });
+        assert!(
+            matches!(x, Err(Why::Without(_))) && matches!(y, Err(Why::Without(_))),
+            "{x:?} {y:?}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(
+            !reducer.wants(&edited, &a) && !reducer.wants(&edited, &b),
+            "both settled"
+        );
         crate::testing::remove_dir_retry(&dir);
     }
 

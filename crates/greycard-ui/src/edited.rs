@@ -400,6 +400,9 @@ fn ask_again(st: &mut crate::State, worker: &crate::worker::Worker, c: usize) {
 }
 
 #[cfg(test)]
+mod paste_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::edited_pictures::BIG;

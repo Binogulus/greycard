@@ -1836,6 +1836,11 @@ clears or a tester asks for it.
       and its count: the grid has a small line near the top and the
       loupe a bar elsewhere, and a tester lost it switching views;
       the same place for other long jobs (issue 242)
+- [ ] An export's History record matched by the state's id, not by
+      the edit as shown: a frame turned after it was queued gets no
+      record today (history-step-back's reviews)
+- [ ] `a_save_past_the_hashed_head_shows` (Edit in) failed once
+      under load and passed on rerun: find its timing
 - [ ] A relight: directional light placed over the Depth mask's map
       (pixls 61420, 2026-11-28)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
