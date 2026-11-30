@@ -9,7 +9,9 @@
 //! **The fields.** `xmp:Rating` (0 to 5), `xmp:Label` (the color's
 //! English name, capitalized, as Lightroom writes it), `dc:subject`
 //! (the keywords, an `rdf:Bag`), `dc:title` and `dc:description`
-//! (`rdf:Alt` with an `x-default`). The pick flag has no standard
+//! (`rdf:Alt` with an `x-default`), and the location in words, IPTC's
+//! `Iptc4xmpCore:Location` (the sublocation) and `photoshop:City`,
+//! `photoshop:State` and `photoshop:Country`. The pick flag has no standard
 //! field — Adobe never gave the pick one, and Lightroom does not
 //! export a pick to XMP at all — so it goes under greycard's own
 //! namespace as `greycard:Flag`, which every other tool will ignore
@@ -113,6 +115,8 @@ const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 /// Photoshop's, for `photoshop:DateCreated`, the one of the three
 /// dates IPTC readers look at.
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+/// IPTC Core's, for the sublocation, `Iptc4xmpCore:Location`.
+const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 const HIERARCHICAL: &str = "hierarchicalSubject";
 /// Greycard's own, shared with the packet an export carries (§51).
 /// The pick flag lives here because standard XMP has nowhere for it.
@@ -137,10 +141,16 @@ enum Prop {
     DateTimeOriginal,
     CreateDate,
     DateCreated,
+    /// The location's four, each a text: `Iptc4xmpCore:Location`, and
+    /// Photoshop's `City`, `State` and `Country`.
+    Sublocation,
+    City,
+    State,
+    Country,
 }
 
 impl Prop {
-    const ALL: [Prop; 11] = [
+    const ALL: [Prop; 15] = [
         Prop::Rating,
         Prop::Label,
         Prop::Flag,
@@ -152,7 +162,14 @@ impl Prop {
         Prop::DateTimeOriginal,
         Prop::CreateDate,
         Prop::DateCreated,
+        Prop::Sublocation,
+        Prop::City,
+        Prop::State,
+        Prop::Country,
     ];
+
+    /// The location's four.
+    const PLACE: [Prop; 4] = [Prop::Sublocation, Prop::City, Prop::State, Prop::Country];
 
     fn ns(self) -> &'static str {
         match self {
@@ -160,7 +177,8 @@ impl Prop {
             Prop::Flag | Prop::TimeShift => GREYCARD,
             Prop::Orientation => TIFF,
             Prop::DateTimeOriginal => EXIF,
-            Prop::DateCreated => PHOTOSHOP,
+            Prop::DateCreated | Prop::City | Prop::State | Prop::Country => PHOTOSHOP,
+            Prop::Sublocation => IPTC_CORE,
             Prop::Subject | Prop::Title | Prop::Description => DC,
         }
     }
@@ -173,6 +191,7 @@ impl Prop {
             TIFF => "tiff",
             EXIF => "exif",
             PHOTOSHOP => "photoshop",
+            IPTC_CORE => "Iptc4xmpCore",
             _ => "dc",
         }
     }
@@ -190,7 +209,23 @@ impl Prop {
             Prop::DateTimeOriginal => "DateTimeOriginal",
             Prop::CreateDate => "CreateDate",
             Prop::DateCreated => "DateCreated",
+            Prop::Sublocation => "Location",
+            Prop::City => "City",
+            Prop::State => "State",
+            Prop::Country => "Country",
         }
+    }
+
+    /// The meta's field a location property is, when it is one.
+    fn place(self) -> Option<greycard_edit::meta::Text> {
+        use greycard_edit::meta::Text;
+        Some(match self {
+            Prop::Sublocation => Text::Sublocation,
+            Prop::City => Text::City,
+            Prop::State => Text::State,
+            Prop::Country => Text::Country,
+            _ => return None,
+        })
     }
 
     /// Whether the value is one word, so it can sit in an attribute.
@@ -280,6 +315,11 @@ fn scalar_value(prop: Prop, meta: &Meta, turn: Option<Turn>, when: Option<&str>)
             (stars, _) => Some(stars.to_string()),
         },
         Prop::Label => (meta.label != Label::None).then(|| meta.label.name().to_string()),
+        Prop::Sublocation | Prop::City | Prop::State | Prop::Country => prop
+            .place()
+            .map(|t| meta.text(t))
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
         Prop::Flag => match meta.flag {
             Flag::None => None,
             Flag::Pick => Some("pick".into()),
@@ -377,6 +417,13 @@ impl Packet {
         }
         if self.has(Prop::TimeShift) {
             out.time_shift = self.meta.time_shift;
+        }
+        for prop in Prop::PLACE {
+            if self.has(prop)
+                && let Some(field) = prop.place()
+            {
+                out.put_text(field, self.meta.text(field));
+            }
         }
         out
     }
@@ -520,6 +567,13 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
         // back and taken against the camera's would shift the frame a
         // second time over.
         Prop::DateTimeOriginal | Prop::CreateDate | Prop::DateCreated => {}
+        // Text, trimmed as the `.gcd`'s is.
+        Prop::Sublocation | Prop::City | Prop::State | Prop::Country => {
+            if let Some(field) = prop.place() {
+                meta.put_text(field, value);
+                packet.mark(prop);
+            }
+        }
     }
 }
 
@@ -1621,6 +1675,54 @@ fn taken_over(meta: &Meta, said: &Packet, now: &Culled, was: Option<&Culled>) ->
     out
 }
 
+/// The location a packet an earlier build took carries, put into the
+/// parts of it the frame has never set; true when any moved. That build
+/// took the packet under the mark it still has, so it is not read again
+/// whole, and it read no location: without this the location would
+/// never reach the frame, and the next write of the XMP, which takes
+/// out a property of ours the meta does not say, would take it out of
+/// the file. Asked once a mark ([`Adopted::place`]), and parsed only
+/// when the bytes name one of the four by its qualified name.
+fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
+    let open: Vec<Prop> = Prop::PLACE
+        .into_iter()
+        .filter_map(|p| Some((p, p.place()?)))
+        .filter(|&(_, f)| sidecar.meta.text(f).is_empty() && sidecar.meta_at.text(f).is_unset())
+        .map(|(p, _)| p)
+        .collect();
+    // `:City` and the rest as whole local names, as an element or an
+    // attribute: `Iptc4xmpCore:CiAdrCity` or `LocationCreated` are not
+    // them.
+    let named = |p: &Prop| {
+        let name = format!(":{}", p.name());
+        let name = name.as_bytes();
+        bytes.windows(name.len() + 1).any(|w| {
+            w.starts_with(name)
+                && matches!(
+                    w[name.len()],
+                    b'>' | b'=' | b' ' | b'/' | b'\t' | b'\r' | b'\n'
+                )
+        })
+    };
+    if !open.iter().any(named) {
+        return false;
+    }
+    let Ok(packet) = read(&String::from_utf8_lossy(bytes)) else {
+        return false;
+    };
+    let mut moved = false;
+    for prop in open {
+        if packet.has(prop)
+            && let Some(field) = prop.place()
+            && !packet.meta.text(field).is_empty()
+        {
+            sidecar.meta.put_text(field, packet.meta.text(field));
+            moved = true;
+        }
+    }
+    moved
+}
+
 fn adopt_own(
     path: Option<&Path>,
     sidecar: &mut greycard_edit::Sidecar,
@@ -1655,7 +1757,13 @@ fn adopt_own(
         }
     };
     let mark = Adopted::of(path, &bytes);
-    if sidecar.xmp.as_ref() == Some(&mark) {
+    if sidecar.xmp.as_ref().is_some_and(|m| m.same_file(&mark)) {
+        // Taken before by a build that read no location: its location,
+        // once, and the mark is this build's from then on.
+        if sidecar.xmp.as_ref().is_some_and(|m| !m.place) {
+            took.meta |= place_caught_up(&bytes, sidecar);
+            sidecar.xmp = Some(mark);
+        }
         return took;
     }
     let packet = match read(&String::from_utf8_lossy(&bytes)) {
@@ -3355,5 +3463,176 @@ mod tests {
             .unwrap()
             .set_modified(stamp(secs))
             .unwrap();
+    }
+
+    /// The location's four round trip through a fresh packet and a
+    /// rewrite, in IPTC's and Photoshop's places, escaped; a part taken
+    /// off is taken out of the file.
+    #[test]
+    fn the_location_round_trips_where_other_tools_look_for_it() {
+        use greycard_edit::meta::Text;
+        let mut meta = full();
+        meta.set_text(Text::Sublocation, "Bryggen & <quay>");
+        meta.set_text(Text::City, "Bergen");
+        meta.set_text(Text::State, "Vestland");
+        meta.set_text(Text::Country, "Norge \"NO\" 日本");
+        let xml = fresh(&meta, None);
+        assert_eq!(meta_of(&xml), meta, "{xml}");
+        assert!(
+            xml.contains(
+                "<Iptc4xmpCore:Location>Bryggen &amp; &lt;quay&gt;</Iptc4xmpCore:Location>"
+            ),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<photoshop:City>Bergen</photoshop:City>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<photoshop:State>Vestland</photoshop:State>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(&format!("xmlns:Iptc4xmpCore=\"{IPTC_CORE}\"")),
+            "{xml}"
+        );
+        assert_eq!(write(&xml, &meta, None).unwrap(), xml, "unchanged");
+        meta.set_text(Text::City, "");
+        let written = write(&xml, &meta, None).unwrap();
+        assert!(!written.contains("City"), "{written}");
+        assert_eq!(meta_of(&written), meta);
+    }
+
+    /// A packet another tool wrote, its location in attributes and with
+    /// its own prefixes, is read; and taken over a frame, the location
+    /// fills only what it says.
+    #[test]
+    fn another_tools_location_is_read_and_taken_over_the_frame() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:ps="http://ns.adobe.com/photoshop/1.0/" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/" ps:City=" Kyoto " ps:Country="Japan"><Iptc4xmpCore:Location>Gion</Iptc4xmpCore:Location></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let packet = read(xml).unwrap();
+        let mine = Meta {
+            state: "Kansai".into(),
+            title: "Lanterns".into(),
+            ..Meta::default()
+        };
+        let over = packet.over(&mine);
+        assert_eq!(
+            (
+                over.sublocation.as_str(),
+                over.city.as_str(),
+                over.state.as_str(),
+                over.country.as_str()
+            ),
+            ("Gion", "Kyoto", "Kansai", "Japan")
+        );
+        assert_eq!(over.title, "Lanterns");
+        // Rewritten, the attributes keep their form.
+        let written = write(xml, &over, None).unwrap();
+        assert!(written.contains(r#"ps:City="Kyoto""#), "{written}");
+        assert_eq!(read(&written).unwrap().over(&Meta::default()), over);
+    }
+
+    /// An XMP an older build took, under the mark it still has, whose
+    /// location that build never read: the location reaches the frame
+    /// all the same, into the parts it has never set, and the next
+    /// write keeps it in the file. A part set here, then cleared, is
+    /// not put back.
+    #[test]
+    fn a_location_under_an_old_mark_still_reaches_the_frame() {
+        let dir = tempdir("place-mark");
+        let frame = dir.join("IMG_0200.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        let theirs = Meta {
+            rating: 2,
+            city: "Bergen".into(),
+            country: "Norway".into(),
+            ..Meta::default()
+        };
+        let text = fresh(&theirs, None);
+        std::fs::write(short_path(&frame), &text).unwrap();
+        // As the older build left it: the rating taken and marked, the
+        // country cleared here once, the city never seen.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(Adopted {
+                place: false,
+                ..Adopted::of(&short_path(&frame), text.as_bytes())
+            }),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta.set_rating(2);
+        sidecar.meta_at.country = greycard_edit::meta::Set {
+            at: 5,
+            rev: "aa".into(),
+            was: String::new(),
+        };
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.city, "Bergen");
+        assert_eq!(sidecar.meta.country, "", "cleared here, not put back");
+        assert!(!adopt(&frame, &mut sidecar, || None).moved(), "once");
+        assert!(sidecar.xmp.as_ref().is_some_and(|m| m.place), "ours now");
+        save(&frame, &sidecar.meta, None).unwrap();
+        let back = read(&std::fs::read_to_string(short_path(&frame)).unwrap()).unwrap();
+        assert_eq!(back.meta.city, "Bergen");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Another tool's XMP names a city and a title; taken on open, then
+    /// both cleared here and the sidecar saved, with XMP writing off:
+    /// the next open puts neither back. The mark this build took says it
+    /// read the location, so there is nothing to catch up.
+    #[test]
+    fn a_location_cleared_here_stays_cleared_like_the_title() {
+        use greycard_edit::meta::Text;
+        let dir = tempdir("place-cleared");
+        let frame = dir.join("IMG_0300.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        s.meta.set_rating(1);
+        s.save(&frame).unwrap();
+        let theirs = Meta {
+            rating: 1,
+            title: "Their title".into(),
+            city: "Bergen".into(),
+            ..Meta::default()
+        };
+        std::fs::write(short_path(&frame), fresh(&theirs, None)).unwrap();
+        let mut s = greycard_edit::Sidecar::load_as_file(&frame)
+            .unwrap()
+            .unwrap();
+        assert!(adopt(&frame, &mut s, || None).moved());
+        assert_eq!(
+            (s.meta.city.as_str(), s.meta.title.as_str()),
+            ("Bergen", "Their title")
+        );
+        s.meta.set_text(Text::City, "");
+        s.meta.set_text(Text::Title, "");
+        s.save(&frame).unwrap();
+        for _ in 0..2 {
+            let mut s = greycard_edit::Sidecar::load_as_file(&frame)
+                .unwrap()
+                .unwrap();
+            assert!(!adopt(&frame, &mut s, || None).moved());
+            assert_eq!((s.meta.city.as_str(), s.meta.title.as_str()), ("", ""));
+            s.save(&frame).unwrap();
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The location's names only as whole local names: a packet that
+    /// holds `Iptc4xmpCore:CiAdrCity` and `Iptc4xmpExt:LocationCreated`
+    /// and none of the four is not parsed for them, and a frame under an
+    /// earlier build's mark takes nothing from it.
+    #[test]
+    fn only_the_four_names_ask_for_a_parse() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"><Iptc4xmpCore:CreatorContactInfo Iptc4xmpCore:CiAdrCity="Bergen"/><Iptc4xmpExt:LocationCreated>Oslo</Iptc4xmpExt:LocationCreated></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let mut sidecar = greycard_edit::Sidecar::default();
+        assert!(!place_caught_up(xml.as_bytes(), &mut sidecar));
+        assert!(sidecar.meta.is_empty());
+        let named = xml.replace(
+            r#"<rdf:Description rdf:about="""#,
+            r#"<rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="Bergen""#,
+        );
+        assert!(place_caught_up(named.as_bytes(), &mut sidecar));
+        assert_eq!(sidecar.meta.city, "Bergen");
     }
 }

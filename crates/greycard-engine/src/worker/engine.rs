@@ -1013,6 +1013,7 @@ pub(super) fn run(
                                     source: opened_path.clone(),
                                     metadata: metadata.clone(),
                                     time_shift: frame.time_shift,
+                                    said: (*frame.said).clone(),
                                 },
                             )
                         } else {

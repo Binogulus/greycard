@@ -1260,8 +1260,10 @@ fn every_drop_on_develop_remakes_only_the_one_moved() {
 fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
     let _scratch = Scratch::new("everyleft");
     let app = window(3);
+    // Tall enough for every list in view at once: the slots are found
+    // only where they are drawn, and METADATA's eight fields are tall.
     app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 1000.0));
+        .set_size(slint::LogicalSize::new(1500.0, 1300.0));
     install(&app);
     let rows: Vec<crate::FolderRow> = (0..60)
         .map(|i| crate::FolderRow {

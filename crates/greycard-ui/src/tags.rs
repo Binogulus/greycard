@@ -1,5 +1,5 @@
-//! The session's rating, flag, label, keyword and title changes, and
-//! its capture time shifts, for culling's undo.
+//! The session's rating, flag, label, keyword, title, caption, and
+//! location changes, and its capture time shifts, for culling's undo.
 //!
 //! A develop edit has its history in the sidecar; the culling keys'
 //! changes have none there, since a rating is a fact about the frame
@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use greycard_edit::Order;
-use greycard_edit::meta::{Change, Flag, Label, Meta};
+use greycard_edit::meta::{Change, Flag, Label, Meta, Text};
 
 use crate::tr;
 
@@ -34,7 +34,9 @@ pub struct Tags {
     pub flag: Flag,
     pub label: Label,
     pub keywords: Vec<String>,
-    pub title: String,
+    /// Each of `Text::ALL`: the title, the caption, and the location's
+    /// four.
+    pub texts: [String; 6],
     pub time_shift: i64,
 }
 
@@ -45,7 +47,7 @@ impl Tags {
             flag: meta.flag,
             label: meta.label,
             keywords: meta.keywords.clone(),
-            title: meta.title.clone(),
+            texts: Text::ALL.map(|t| meta.text(t).to_string()),
             time_shift: meta.time_shift,
         }
     }
@@ -55,7 +57,9 @@ impl Tags {
         meta.flag = self.flag;
         meta.label = self.label;
         meta.keywords = self.keywords;
-        meta.title = self.title;
+        for (field, text) in Text::ALL.into_iter().zip(self.texts) {
+            meta.put_text(field, &text);
+        }
         meta.set_time_shift(self.time_shift);
     }
 }
@@ -80,10 +84,23 @@ pub fn notice(change: &Change) -> String {
             words = words.join(", ")
         ),
         Change::RemoveKeyword(word) => tr!("No keyword {word}", word = word),
-        Change::Title(text) if text.is_empty() => tr!("No title"),
-        Change::Title(_) => tr!("Titled"),
+        Change::Text(field, text) => text_notice(*field, text.is_empty()),
         Change::TimeShift(by) => tr!("Capture time {}", signed(*by)),
         Change::ClearTimeShift => tr!("Capture time as the camera set it"),
+    }
+}
+
+/// The word over the picture for one of the frame's texts set, or
+/// cleared when `cleared`.
+fn text_notice(field: Text, cleared: bool) -> String {
+    match (field, cleared) {
+        (Text::Title, true) => tr!("No title"),
+        (Text::Title, false) => tr!("Titled"),
+        (Text::Caption, true) => tr!("No caption"),
+        (Text::Caption, false) => tr!("Captioned"),
+        // Any of the location's four, set or cleared.
+        (_, true) => tr!("No location"),
+        (_, false) => tr!("Location set"),
     }
 }
 
@@ -121,8 +138,12 @@ pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) ->
         ),
         Change::AddKeywords(words) => tr!("tagged {}", words.join(", ")),
         Change::RemoveKeyword(word) => tr!("untagged {word}", word = word),
-        Change::Title(text) if text.is_empty() => tr!("untitled"),
-        Change::Title(_) => tr!("titled"),
+        Change::Text(Text::Title, text) if text.is_empty() => tr!("untitled"),
+        Change::Text(Text::Title, _) => tr!("titled"),
+        // No filter reads the caption or the location, so neither can
+        // take a frame out of the list: the notice's own word, should
+        // one ever do so.
+        Change::Text(..) => notice(change),
         Change::TimeShift(_) | Change::ClearTimeShift => tr!("moved in time"),
     };
     if many {
@@ -169,8 +190,8 @@ pub fn between(from: &Tags, to: &Tags) -> Option<Change> {
             .iter()
             .find(|w| !has(&to.keywords, w))
             .map(|w| Change::RemoveKeyword(w.clone()))
-    } else if from.title != to.title {
-        Some(Change::Title(to.title.clone()))
+    } else if let Some(i) = (0..Text::ALL.len()).find(|&i| from.texts[i] != to.texts[i]) {
+        Some(Change::Text(Text::ALL[i], to.texts[i].clone()))
     } else if from.time_shift != to.time_shift {
         Some(match to.time_shift {
             0 => Change::ClearTimeShift,
@@ -519,7 +540,7 @@ mod tests {
             flag,
             label: Label::None,
             keywords: Vec::new(),
-            title: String::new(),
+            texts: Default::default(),
             time_shift: 0,
         }
     }
@@ -604,8 +625,23 @@ mod tests {
             notice(&Change::RemoveKeyword("sea".into())),
             "No keyword sea"
         );
-        assert_eq!(notice(&Change::Title("Dusk".into())), "Titled");
-        assert_eq!(notice(&Change::Title(String::new())), "No title");
+        assert_eq!(notice(&Change::Text(Text::Title, "Dusk".into())), "Titled");
+        assert_eq!(
+            notice(&Change::Text(Text::Title, String::new())),
+            "No title"
+        );
+        assert_eq!(
+            notice(&Change::Text(Text::City, "Oslo".into())),
+            "Location set"
+        );
+        assert_eq!(
+            notice(&Change::Text(Text::Country, String::new())),
+            "No location"
+        );
+        assert_eq!(
+            notice(&Change::Text(Text::Caption, String::new())),
+            "No caption"
+        );
     }
 
     #[test]
@@ -632,7 +668,14 @@ mod tests {
             ..none.clone()
         };
         let titled = Tags {
-            title: "Dusk".into(),
+            texts: [
+                "Dusk".into(),
+                "".into(),
+                "".into(),
+                "".into(),
+                "".into(),
+                "".into(),
+            ],
             ..none.clone()
         };
         assert_eq!(

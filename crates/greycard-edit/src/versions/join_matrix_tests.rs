@@ -567,6 +567,7 @@ fn a_copy_is_at_its_revision_until_it_changes() {
         file: "frame.xmp".into(),
         len: 10,
         hash: "00".into(),
+        place: true,
     });
     assert!(saved.at_its_revision());
 }

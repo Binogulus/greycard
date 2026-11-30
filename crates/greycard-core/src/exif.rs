@@ -24,9 +24,13 @@
 //! over whatever the camera wrote, and the XMP says the same as
 //! `dc:creator` and `dc:rights`. Unsaid, the camera's (when not blank)
 //! travel as the rest of its tags do, and the XMP says nothing of
-//! them. They are the one thing an export with no other metadata still
-//! carries ([`rights_payload`], [`rights_xmp`]): a statement the user
-//! made, not a detail of the exposure.
+//! them. A frame's own title, caption, and location ride with them
+//! ([`Rights::with_frame`]): `dc:title` and `dc:description` (with
+//! `XPTitle` and `ImageDescription` in the EXIF), `photoshop:City`,
+//! `photoshop:State`, `photoshop:Country`, and `Iptc4xmpCore:Location`.
+//! They are what an export with no source's tags still carries
+//! ([`rights_payload`], [`rights_xmp`]): statements the user made, not
+//! details of the exposure.
 
 use std::io::{Cursor, Seek, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -65,8 +69,12 @@ pub struct Provenance<'a> {
 }
 
 /// Who made a picture and who holds its rights, as the user says
-/// them: each none when unsaid, and then the camera's tag, if any,
-/// stands. [`Rights::new`] reads typed text as [`statement`] does.
+/// them, and what the user says the picture is and where it was taken:
+/// each none when unsaid, and then the camera's tag, if any, stands.
+/// [`Rights::new`] reads typed text as [`statement`] does. The author
+/// and the copyright are the settings' (set once for every export); the
+/// rest are a frame's own ([`Rights::with_frame`]), laid over them by
+/// [`Rights::over`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rights {
     /// EXIF `Artist`, XMP `dc:creator`. Several people go in as one
@@ -75,6 +83,17 @@ pub struct Rights {
     pub author: Option<String>,
     /// EXIF `Copyright`, XMP `dc:rights` in its default language.
     pub copyright: Option<String>,
+    /// XMP `dc:title` in its default language, and EXIF `XPTitle`.
+    pub title: Option<String>,
+    /// XMP `dc:description` in its default language, and EXIF
+    /// `ImageDescription`. Its line breaks are kept ([`passage`]).
+    pub caption: Option<String>,
+    /// The location in words, IPTC's: `Iptc4xmpCore:Location`,
+    /// `photoshop:City`, `photoshop:State`, `photoshop:Country`.
+    pub sublocation: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
 }
 
 /// No author and no copyright: a picture the user said nothing of,
@@ -82,6 +101,12 @@ pub struct Rights {
 pub static NO_RIGHTS: Rights = Rights {
     author: None,
     copyright: None,
+    title: None,
+    caption: None,
+    sublocation: None,
+    city: None,
+    state: None,
+    country: None,
 };
 
 impl Rights {
@@ -90,11 +115,70 @@ impl Rights {
             // A list of no names is no author.
             author: statement(author).filter(|a| a.split(';').any(|n| !n.trim().is_empty())),
             copyright: statement(copyright),
+            ..Rights::default()
+        }
+    }
+
+    /// These with a frame's own words: its title, its caption, and
+    /// its location's four (the sublocation, the city, the state or
+    /// province, and the country), each read as [`statement`] does but
+    /// the caption, which is a [`passage`]. An empty one is unsaid.
+    pub fn with_frame(mut self, title: &str, caption: &str, place: [&str; 4]) -> Self {
+        let [sublocation, city, state, country] = place;
+        self.title = statement(title);
+        self.caption = passage(caption);
+        self.sublocation = statement(sublocation);
+        self.city = statement(city);
+        self.state = statement(state);
+        self.country = statement(country);
+        self
+    }
+
+    /// Each field of these, and where one is unsaid, `under`'s: a
+    /// frame's words over the settings' author and copyright.
+    pub fn over(self, under: &Rights) -> Rights {
+        let or = |a: Option<String>, b: &Option<String>| a.or_else(|| b.clone());
+        Rights {
+            author: or(self.author, &under.author),
+            copyright: or(self.copyright, &under.copyright),
+            title: or(self.title, &under.title),
+            caption: or(self.caption, &under.caption),
+            sublocation: or(self.sublocation, &under.sublocation),
+            city: or(self.city, &under.city),
+            state: or(self.state, &under.state),
+            country: or(self.country, &under.country),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.author.is_none() && self.copyright.is_none()
+        *self == NO_RIGHTS
+    }
+
+    /// Whether any `dc:` property is said: the author, the copyright,
+    /// the title, or the caption.
+    fn says_dc(&self) -> bool {
+        self.author.is_some()
+            || self.copyright.is_some()
+            || self.title.is_some()
+            || self.caption.is_some()
+    }
+
+    /// Whether any of the city, the state, and the country is said,
+    /// which are `photoshop:` properties.
+    fn says_photoshop(&self) -> bool {
+        self.city.is_some() || self.state.is_some() || self.country.is_some()
+    }
+
+    /// Only what the EXIF carries: the author, the copyright, the
+    /// title, and the caption. The location has no EXIF tag.
+    fn in_exif(&self) -> Rights {
+        Rights {
+            author: self.author.clone(),
+            copyright: self.copyright.clone(),
+            title: self.title.clone(),
+            caption: self.caption.clone(),
+            ..Rights::default()
+        }
     }
 
     /// The names `author` lists, for `dc:creator`'s sequence.
@@ -134,9 +218,40 @@ pub fn statement(text: &str) -> Option<String> {
             }
         })
         .collect();
-    let mut s = spaced.trim();
-    if s.len() > STATEMENT_MAX {
-        let mut end = STATEMENT_MAX;
+    cut(&spaced, STATEMENT_MAX)
+}
+
+/// The most of a caption kept, in bytes: IPTC's own limit for a
+/// description, and still room in a JPEG's 64 KB segments for the
+/// EXIF's copy and the XMP's.
+pub const PASSAGE_MAX: usize = 2000;
+
+/// A caption the user gave, as it is written: [`statement`]'s rules,
+/// but its line breaks kept, each a line feed (a carriage return before
+/// one dropped), and cut at [`PASSAGE_MAX`] bytes. None for nothing left.
+pub fn passage(text: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
+    let spaced: String = text
+        .chars()
+        .map(|c| {
+            if c == '\n' {
+                c
+            } else if c.is_control() || !xml_char(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    cut(&spaced, PASSAGE_MAX)
+}
+
+/// `s`, trimmed, cut at `max` bytes on a character's boundary; None
+/// when nothing is left.
+fn cut(s: &str, max: usize) -> Option<String> {
+    let mut s = s.trim();
+    if s.len() > max {
+        let mut end = max;
         while !s.is_char_boundary(end) {
             end -= 1;
         }
@@ -147,6 +262,10 @@ pub fn statement(text: &str) -> Option<String> {
 
 /// The Dublin Core namespace, `dc:creator`'s and `dc:rights`'.
 const DC: &str = "http://purl.org/dc/elements/1.1/";
+/// Photoshop's, for the city, the state, and the country.
+const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+/// IPTC Core's, for the sublocation (`Iptc4xmpCore:Location`).
+const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 
 /// The `dc:` properties for `rights`, at the packet's indent; empty for
 /// none.
@@ -168,6 +287,42 @@ fn dc_properties(rights: &Rights) -> String {
         ));
         p.push_str("    </rdf:Alt>\n   </dc:rights>\n");
     }
+    for (name, text) in [("title", &rights.title), ("description", &rights.caption)] {
+        if let Some(t) = text {
+            p.push_str(&format!("   <dc:{name}>\n    <rdf:Alt>\n"));
+            p.push_str(&format!(
+                "     <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n",
+                escape(t)
+            ));
+            p.push_str(&format!("    </rdf:Alt>\n   </dc:{name}>\n"));
+        }
+    }
+    for (name, text) in [
+        ("photoshop:City", &rights.city),
+        ("photoshop:State", &rights.state),
+        ("photoshop:Country", &rights.country),
+        ("Iptc4xmpCore:Location", &rights.sublocation),
+    ] {
+        if let Some(t) = text {
+            p.push_str(&format!("   <{name}>{}</{name}>\n", escape(t)));
+        }
+    }
+    p
+}
+
+/// The namespaces [`dc_properties`] uses for `rights`, each on a line
+/// of its own at the packet's indent.
+fn rights_namespaces(rights: &Rights) -> String {
+    let mut p = String::new();
+    if rights.says_dc() {
+        p.push_str(&format!("\n    xmlns:dc=\"{DC}\""));
+    }
+    if rights.says_photoshop() {
+        p.push_str(&format!("\n    xmlns:photoshop=\"{PHOTOSHOP}\""));
+    }
+    if rights.sublocation.is_some() {
+        p.push_str(&format!("\n    xmlns:Iptc4xmpCore=\"{IPTC_CORE}\""));
+    }
     p
 }
 
@@ -181,18 +336,20 @@ pub fn rights_xmp(rights: &Rights) -> Option<String> {
     p.push_str("<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
     p.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
     p.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
-    p.push_str("  <rdf:Description rdf:about=\"\"\n");
-    p.push_str(&format!("    xmlns:dc=\"{DC}\">\n"));
+    p.push_str("  <rdf:Description rdf:about=\"\"");
+    p.push_str(&rights_namespaces(rights));
+    p.push_str(">\n");
     p.push_str(&dc_properties(rights));
     p.push_str("  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>");
     Some(p)
 }
 
 /// The EXIF payload of an export that carries nothing else, laid out
-/// as [`payload`]'s: `Artist` and `Copyright` in the root directory and
-/// no other tag. None when neither is said.
+/// as [`payload`]'s: `Artist`, `Copyright`, `ImageDescription`, and
+/// `XPTitle` in the root directory, as said, and no other tag. None
+/// when none of them is said; a location alone makes no EXIF.
 pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
-    if rights.is_empty() {
+    if rights.in_exif().is_empty() {
         return Ok(None);
     }
     let mut buffer = Cursor::new(Vec::new());
@@ -206,13 +363,26 @@ pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
 }
 
 /// The said author and copyright into the root directory, over
-/// whatever is there.
+/// whatever is there; and the caption as `ImageDescription` and the
+/// title as Windows' `XPTitle` (UTF-16, little-endian, ended by a NUL).
+/// The location has no EXIF tag of its own.
 fn put_rights(root: &mut DirectoryWriter, rights: &Rights) {
     if let Some(a) = &rights.author {
         root.add_tag(ExifTag::Artist, a.as_str());
     }
     if let Some(c) = &rights.copyright {
         root.add_tag(ExifTag::Copyright, c.as_str());
+    }
+    if let Some(c) = &rights.caption {
+        root.add_tag(ExifTag::ImageDescription, c.as_str());
+    }
+    if let Some(t) = &rights.title {
+        let bytes: Vec<u8> = t
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        root.add_tag(ExifTag::XPTitle, Value::Byte(bytes));
     }
 }
 
@@ -234,11 +404,9 @@ pub fn xmp(provenance: &Provenance<'_>, limit: Option<usize>) -> String {
         p.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
         p.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
         p.push_str("  <rdf:Description rdf:about=\"\"\n");
-        p.push_str("    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n");
-        if !provenance.rights.is_empty() {
-            p.push_str(&format!("    xmlns:dc=\"{DC}\"\n"));
-        }
-        p.push_str(&format!("    xmlns:greycard=\"{NAMESPACE}\">\n"));
+        p.push_str("    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"");
+        p.push_str(&rights_namespaces(provenance.rights));
+        p.push_str(&format!("\n    xmlns:greycard=\"{NAMESPACE}\">\n"));
         p.push_str(&format!(
             "   <xmp:CreatorTool>{}</xmp:CreatorTool>\n",
             escape(provenance.software)
@@ -1480,5 +1648,114 @@ mod tests {
             Value::Byte(b) => assert_eq!(b, &rights_xmp(&r).unwrap().into_bytes()),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A frame's words: hard text, in every script, and a long caption
+    /// of several lines.
+    fn framed() -> Rights {
+        let caption = format!(
+            "Boats & nets at <dusk>, \"the\" last 'one';\r\nline two: 港の夕暮れ, Ελλάδα\n{}",
+            "and the long tail of it. ".repeat(40)
+        );
+        Rights::new("Jo Doe", "").with_frame(
+            " Fish & <chips> \"to go\" ",
+            &caption,
+            ["Bryggen & quay", "Bergen", "Vestland", "Norge \"NO\""],
+        )
+    }
+
+    /// The text of the one property named `name` in `packet`, which a
+    /// strict reader parses; for an `rdf:Alt` its `x-default`.
+    fn property(packet: &str, ns: &str, name: &str) -> Option<String> {
+        let doc = roxmltree::Document::parse(packet).unwrap_or_else(|e| panic!("{e}: {packet}"));
+        let node = doc
+            .descendants()
+            .find(|n| n.tag_name().namespace() == Some(ns) && n.tag_name().name() == name)?;
+        let li = node.descendants().find(|n| n.has_tag_name("li"));
+        if let Some(li) = li.filter(|li| li.parent().is_some_and(|p| p.has_tag_name("Alt"))) {
+            assert_eq!(
+                li.attribute(("http://www.w3.org/XML/1998/namespace", "lang")),
+                Some("x-default")
+            );
+        }
+        li.unwrap_or(node).text().map(str::to_string)
+    }
+
+    /// A frame's title, caption, and location go into the XMP in the
+    /// standard places, escaped, the caption's lines kept, and the title
+    /// and the caption into the EXIF too; in the packet that carries
+    /// the source's tags and in the one that carries nothing else.
+    #[test]
+    fn a_frames_words_go_where_every_reader_looks() {
+        let m = metadata();
+        let r = framed();
+        assert_eq!(r.title.as_deref(), Some("Fish & <chips> \"to go\""));
+        let caption = r.caption.clone().unwrap();
+        assert!(caption.starts_with("Boats & nets at <dusk>, \"the\" last 'one';\nline two:"));
+        assert!(!caption.contains('\r'));
+        assert!(caption.len() > STATEMENT_MAX && caption.len() <= PASSAGE_MAX);
+        let p = Provenance {
+            rights: &r,
+            ..provenance(&m, None)
+        };
+        for packet in [xmp(&p, None), rights_xmp(&r).unwrap()] {
+            assert_eq!(property(&packet, DC, "title"), r.title, "{packet}");
+            assert_eq!(property(&packet, DC, "description"), r.caption);
+            assert_eq!(property(&packet, PHOTOSHOP, "City"), r.city);
+            assert_eq!(property(&packet, PHOTOSHOP, "State"), r.state);
+            assert_eq!(
+                property(&packet, PHOTOSHOP, "Country").as_deref(),
+                Some("Norge \"NO\"")
+            );
+            assert_eq!(
+                property(&packet, IPTC_CORE, "Location").as_deref(),
+                Some("Bryggen & quay")
+            );
+            assert_eq!(property(&packet, DC, "creator").as_deref(), Some("Jo Doe"));
+        }
+        for bytes in [payload(&p).unwrap(), rights_payload(&r).unwrap().unwrap()] {
+            let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+            let root = reader.root_ifd();
+            assert_eq!(text(root, ExifTag::ImageDescription), r.caption);
+            match &root.get_entry(ExifTag::XPTitle).expect("a title").value {
+                Value::Byte(b) => {
+                    let units: Vec<u16> = b
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c))
+                        .collect();
+                    assert_eq!(units.last(), Some(&0));
+                    assert_eq!(String::from_utf16(&units[..units.len() - 1]).ok(), r.title);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // A location alone: no EXIF, and a packet of it alone.
+        let place = Rights::default().with_frame("", " ", ["", "Oslo", "", ""]);
+        assert!(rights_payload(&place).unwrap().is_none());
+        let packet = rights_xmp(&place).unwrap();
+        assert_eq!(
+            property(&packet, PHOTOSHOP, "City").as_deref(),
+            Some("Oslo")
+        );
+        assert!(!packet.contains("xmlns:dc") && !packet.contains("Iptc4xmpCore"));
+    }
+
+    /// The frame's words over the settings': each field the frame says
+    /// is its own, and the rest are the settings'.
+    #[test]
+    fn a_frames_words_go_over_the_settings() {
+        let settings = Rights::new("Jo Doe", "© Jo");
+        let frame = Rights::default().with_frame("Dusk", "", ["", "", "", "Norway"]);
+        let both = frame.over(&settings);
+        assert_eq!(both.author.as_deref(), Some("Jo Doe"));
+        assert_eq!(both.copyright.as_deref(), Some("© Jo"));
+        assert_eq!(both.title.as_deref(), Some("Dusk"));
+        assert_eq!(both.country.as_deref(), Some("Norway"));
+        assert_eq!(both.caption, None);
+        assert!(Rights::default().over(&NO_RIGHTS).is_empty());
+        assert_eq!(passage(" \r\n "), None);
+        assert_eq!(passage("a\r\nb\u{1}").as_deref(), Some("a\nb"));
     }
 }

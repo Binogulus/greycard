@@ -356,6 +356,8 @@ pub(crate) enum Request {
     LabelKey,
     Keyword,
     Title,
+    /// A caption, or a part of the location.
+    Words,
     TimeShift,
     Turn,
     Export,
@@ -378,6 +380,7 @@ impl Request {
             Request::LabelKey => "label key".into(),
             Request::Keyword => "keyword".into(),
             Request::Title => "title".into(),
+            Request::Words => "caption or location".into(),
             Request::TimeShift => "time shift".into(),
             Request::Turn => "turn".into(),
             Request::Export => "export".into(),
@@ -401,6 +404,7 @@ impl Request {
             Request::LabelKey => tr!("the label key"),
             Request::Keyword => tr!("the keyword"),
             Request::Title => tr!("the title"),
+            Request::Words => tr!("the metadata"),
             Request::TimeShift => tr!("the time shift"),
             Request::Turn => tr!("the turn"),
             Request::Export => tr!("the export"),
@@ -424,6 +428,7 @@ impl Request {
             Request::LabelKey => tr!("{n} label key" | "{n} label keys" % n),
             Request::Keyword => tr!("{n} keyword" | "{n} keywords" % n),
             Request::Title => tr!("{n} title" | "{n} titles" % n),
+            Request::Words => tr!("{n} metadata change" | "{n} metadata changes" % n),
             Request::TimeShift => tr!("{n} time shift" | "{n} time shifts" % n),
             Request::Turn => tr!("{n} turn" | "{n} turns" % n),
             Request::Export => tr!("{n} export" | "{n} exports" % n),
@@ -458,6 +463,10 @@ impl Request {
             }
             Request::Title => {
                 tr!("the title was not applied to it" | "the title was not applied to them" % n)
+            }
+            Request::Words => {
+                tr!("the metadata was not applied to it"
+                    | "the metadata was not applied to them" % n)
             }
             Request::TimeShift => tr!("the time shift was not applied to it"
                 | "the time shift was not applied to them" % n),
@@ -587,6 +596,7 @@ impl Loads {
                     | Request::LabelKey
                     | Request::Keyword
                     | Request::Title
+                    | Request::Words
                     | Request::TimeShift
                     | Request::Undo
                     | Request::Redo

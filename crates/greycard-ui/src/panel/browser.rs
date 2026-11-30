@@ -3520,7 +3520,8 @@ pub(crate) fn meta_on_keys(
         meta::Change::AddKeywords(_) | meta::Change::RemoveKeyword(_) => {
             crate::rows::Request::Keyword
         }
-        meta::Change::Title(_) => crate::rows::Request::Title,
+        meta::Change::Text(meta::Text::Title, _) => crate::rows::Request::Title,
+        meta::Change::Text(..) => crate::rows::Request::Words,
         meta::Change::TimeShift(_) | meta::Change::ClearTimeShift => {
             crate::rows::Request::TimeShift
         }

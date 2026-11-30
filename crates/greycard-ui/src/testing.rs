@@ -865,6 +865,17 @@ pub(crate) fn type_text(app: &App, text: &str) {
     }
 }
 
+/// The METADATA section's `field` as typed: `text` in it, and marked
+/// typed in, as a hand at the keys leaves it.
+pub(crate) fn typed_into(app: &App, field: greycard_edit::meta::Text, text: &str) {
+    let mut typed = app.get_texts_typed();
+    *crate::panel::words::text_mut(&mut typed, field) = text.into();
+    app.set_texts_typed(typed);
+    let mut dirty = app.get_texts_dirty();
+    crate::panel::words::set_mark(&mut dirty, field, true);
+    app.set_texts_dirty(dirty);
+}
+
 /// A test's scratch folder removed once the state has let go of what
 /// it holds open under it: the index's reader is closed first, since
 /// the window's callbacks keep their own handle on the state and a

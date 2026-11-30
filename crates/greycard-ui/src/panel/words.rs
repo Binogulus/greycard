@@ -1,36 +1,41 @@
-//! The METADATA section's Title and Keywords fields: what the
-//! selection's frames say, shown, and what is typed written over every
-//! frame chosen, by the culling keys' own path (`meta_on_selection`):
+//! The METADATA section's text fields (Title, Caption, and the
+//! location's Sublocation, City, State/Province, and Country) and its
+//! Keywords field: what the selection's frames say, shown, and what is
+//! typed written over every frame chosen, by the culling keys' own path
+//! (`meta_on_selection`):
 //! the sidecar, the XMP beside it when those are written, the index's
 //! row, the filter's chips, and in culling its undo and its word over
 //! the picture.
 //!
 //! Over a set of frames the fields show what the set says together
 //! (`meta::shared`): every keyword any of them has, those on only some
-//! of them dimmed, and the title they share or none, with "Mixed" in
+//! of them dimmed, and each text they share or none, with "Mixed" in
 //! the field when two differ. A word added goes on all of them, a word
-//! taken off comes off all of them, and a title typed is every frame's,
+//! taken off comes off all of them, and a text typed is every frame's,
 //! as Lightroom has it.
 //!
-//! The Title field's text is the frames' the field was showing when it
+//! A text field's text is the frames' the fields were showing when it
 //! was typed ([`Words::shown_for`]), not whatever is chosen when it is
 //! sent: the selection can move under a field with the focus (a click
 //! in the strip, a right-click, a folder picked), and Slint tells the
 //! field it lost the focus only after the move. So the window keeps
-//! which frames the field shows, and when the selection leaves them
-//! with the field typed in, the text is sent to them, once the state
-//! is free, and the field shows the new frames' title.
+//! which frames the fields show, and when the selection leaves them
+//! with a field typed in, the text is sent to them, once the state is
+//! free, and the fields show the new frames' texts.
+//!
+//! None of it is the edit: a text sent adds no step to the history,
+//! develops nothing again, and leaves the thumbnail as it was.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use greycard_edit::meta::{self, Change};
+use greycard_edit::meta::{self, Change, Text};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::panel::browser::{chosen_frames, chosen_keys, meta_on_keys, meta_on_selection};
 use crate::versions::Key;
 use crate::worker::Worker;
-use crate::{App, KeywordChip, Shared, State};
+use crate::{App, FrameMarks, FrameTexts, KeywordChip, Shared, State};
 
 /// How many completions the Keywords field offers at once.
 pub(crate) const OFFERED: usize = 8;
@@ -38,19 +43,19 @@ pub(crate) const OFFERED: usize = 8;
 /// The METADATA section's part of the window's state.
 #[derive(Debug, Default)]
 pub(crate) struct Words {
-    /// The frames the fields show, by key: the ones a title typed is
+    /// The frames the fields show, by key: the ones a text typed is
     /// for, whatever has been chosen since.
     pub(crate) shown_for: Vec<Key>,
-    /// Whether the Title field showed Mixed over them: an empty title
-    /// sent then is a field typed in and erased, not a title to put on
-    /// every frame.
-    shown_mixed: bool,
+    /// Which text fields showed Mixed over them: an empty text sent
+    /// then is a field typed in and erased, not a text to put on every
+    /// frame.
+    shown_mixed: [bool; 6],
     /// The keywords every one of them has, folded ([`meta::fold`]),
     /// which the completions leave out.
     on_all: HashSet<String>,
-    /// Titles typed for frames the selection has since left, each
-    /// with the frames it is for, to be sent once the state is free.
-    pending: Vec<(Vec<Key>, String)>,
+    /// Texts typed for frames the selection has since left, each with
+    /// the frames it is for, to be sent once the state is free.
+    pending: Vec<(Vec<Key>, Change)>,
     /// The words the Keywords field completes from, the most held
     /// first; read when the field is first wanted, and again after a
     /// pass of the index's, which can bring words the window never
@@ -66,18 +71,64 @@ struct Word {
     count: usize,
 }
 
-/// Put the selection's title and keywords on the window, for the
+/// One of the window's texts, by field.
+pub(crate) fn text_of(texts: &FrameTexts, field: Text) -> &slint::SharedString {
+    match field {
+        Text::Title => &texts.title,
+        Text::Caption => &texts.caption,
+        Text::Sublocation => &texts.sublocation,
+        Text::City => &texts.city,
+        Text::State => &texts.state,
+        Text::Country => &texts.country,
+    }
+}
+
+pub(crate) fn text_mut(texts: &mut FrameTexts, field: Text) -> &mut slint::SharedString {
+    match field {
+        Text::Title => &mut texts.title,
+        Text::Caption => &mut texts.caption,
+        Text::Sublocation => &mut texts.sublocation,
+        Text::City => &mut texts.city,
+        Text::State => &mut texts.state,
+        Text::Country => &mut texts.country,
+    }
+}
+
+/// One of the window's marks, by field.
+pub(crate) fn mark_of(marks: &FrameMarks, field: Text) -> bool {
+    match field {
+        Text::Title => marks.title,
+        Text::Caption => marks.caption,
+        Text::Sublocation => marks.sublocation,
+        Text::City => marks.city,
+        Text::State => marks.state,
+        Text::Country => marks.country,
+    }
+}
+
+pub(crate) fn set_mark(marks: &mut FrameMarks, field: Text, on: bool) {
+    match field {
+        Text::Title => marks.title = on,
+        Text::Caption => marks.caption = on,
+        Text::Sublocation => marks.sublocation = on,
+        Text::City => marks.city = on,
+        Text::State => marks.state = on,
+        Text::Country => marks.country = on,
+    }
+}
+
+/// Put the selection's texts and keywords on the window, for the
 /// METADATA section. The keywords are every frame's, read or standing
-/// in, since a row carries them; the title is only the frames' whose
-/// sidecars are read, since a row does not, and a title not yet read
-/// would otherwise show as none. Each property is set only when it
-/// moved, so a chip row that did not change is not built again.
+/// in, since a row carries them; the texts are only the frames' whose
+/// sidecars are read, since a row does not carry them, and a text not
+/// yet read would otherwise show as none. Each property is set only
+/// when it moved, so a chip row that did not change is not built again.
 ///
-/// When the selection is no longer the frames the fields show, a
-/// title typed for those and not yet sent goes to them (on the next
-/// turn of the event loop, since the state is borrowed here), and the
-/// fields start again on the new frames: the title theirs, the
-/// keyword half typed dropped.
+/// When the selection is no longer the frames the fields show, a text
+/// typed for those and not yet sent goes to them (on the next turn of
+/// the event loop, since the state is borrowed here), and the fields
+/// start again on the new frames: the texts theirs, the keyword half
+/// typed dropped.
 pub(crate) fn show_frame_words(st: &State, app: &App) {
     let cells = chosen_frames(st);
     let keys: Vec<Key> = cells.iter().filter_map(|&c| st.key_of(c)).collect();
@@ -90,23 +141,34 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
             .map(|s| &s.meta)
     };
     let keywords = meta::shared(metas(false)).keywords;
-    let (title, mixed) = match meta::shared(metas(true)).title {
-        Some(title) => (title, false),
-        None => (String::new(), true),
-    };
+    let read = meta::shared(metas(true));
+    let mut shown = FrameTexts::default();
+    let mut mixed = FrameMarks::default();
+    for field in Text::ALL {
+        match read.text(field) {
+            Some(text) => *text_mut(&mut shown, field) = text.into(),
+            None => set_mark(&mut mixed, field, true),
+        }
+    }
     let mut words = st.views.words.borrow_mut();
+    let dirty = app.get_texts_dirty();
     if !same_frames(&words.shown_for, &keys) {
-        if app.get_title_dirty() {
-            let text = app.get_title_text().to_string();
-            let was = std::mem::take(&mut words.shown_for);
-            if !was.is_empty() && !(words.shown_mixed && text.trim().is_empty()) {
-                words.pending.push((was, text));
-                send_pending_later(app);
+        let typed = app.get_texts_typed();
+        let was = std::mem::take(&mut words.shown_for);
+        let mut handed = false;
+        for field in Text::ALL.into_iter().filter(|&f| mark_of(&dirty, f)) {
+            let text = text_of(&typed, field).to_string();
+            if !was.is_empty() && !(words.shown_mixed[field.index()] && text.trim().is_empty()) {
+                words.pending.push((was.clone(), Change::Text(field, text)));
+                handed = true;
             }
         }
+        if handed {
+            send_pending_later(app);
+        }
         words.shown_for = keys;
-        app.set_title_dirty(false);
-        app.set_title_text(title.as_str().into());
+        app.set_texts_dirty(FrameMarks::default());
+        app.set_texts_typed(shown.clone());
         if !app.get_keyword_text().is_empty() {
             app.set_keyword_text("".into());
         }
@@ -114,10 +176,22 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
             app.set_keyword_completions(ModelRc::default());
         }
         app.set_keyword_pick(-1);
-    } else if !app.get_title_dirty() && app.get_title_text() != title.as_str() {
-        app.set_title_text(title.as_str().into());
+    } else {
+        // Each field not typed in shows the frames' own again; one
+        // typed in keeps what is typed.
+        let mut typed = app.get_texts_typed();
+        let mut moved = false;
+        for field in Text::ALL {
+            if !mark_of(&dirty, field) && text_of(&typed, field) != text_of(&shown, field) {
+                *text_mut(&mut typed, field) = text_of(&shown, field).clone();
+                moved = true;
+            }
+        }
+        if moved {
+            app.set_texts_typed(typed);
+        }
     }
-    words.shown_mixed = mixed;
+    words.shown_mixed = Text::ALL.map(|f| mark_of(&mixed, f));
     words.on_all = keywords
         .iter()
         .filter(|(_, all)| *all)
@@ -128,11 +202,11 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     if app.get_frame_meta_on() != on {
         app.set_frame_meta_on(on);
     }
-    if app.get_frame_title() != title.as_str() {
-        app.set_frame_title(title.into());
+    if app.get_frame_texts() != shown {
+        app.set_frame_texts(shown);
     }
-    if app.get_frame_title_mixed() != mixed {
-        app.set_frame_title_mixed(mixed);
+    if app.get_frame_texts_mixed() != mixed {
+        app.set_frame_texts_mixed(mixed);
     }
     let chips: Vec<KeywordChip> = keywords
         .into_iter()
@@ -152,7 +226,7 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     }
 }
 
-/// The titles left pending sent, on the next turn of the event loop.
+/// The texts left pending sent, on the next turn of the event loop.
 fn send_pending_later(app: &App) {
     let weak = app.as_weak();
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
@@ -167,16 +241,16 @@ fn send_pending_later(app: &App) {
     });
 }
 
-/// Each title left pending, onto the frames it was typed for.
+/// Each text left pending, onto the frames it was typed for.
 fn send_pending(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
     let pending = std::mem::take(&mut state.borrow().views.words.borrow_mut().pending);
-    for (keys, text) in pending {
-        meta_on_keys(state, app, worker, keys, Change::Title(text));
+    for (keys, change) in pending {
+        meta_on_keys(state, app, worker, keys, change);
     }
 }
 
-/// Whatever title is typed and not yet sent, written now: the pending
-/// ones, and the field's own text when it was typed in. For the quit,
+/// Whatever text is typed and not yet sent, written now: the pending
+/// ones, and each field's own text when it was typed in. For the quit,
 /// which closes the window before a click away or Enter could send it,
 /// and runs once the event loop has ended: so nothing waits for a turn
 /// of it. A frame still standing in from its row is read here and
@@ -184,30 +258,34 @@ fn send_pending(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
 /// queued for a read that could only land on a loop that is over.
 /// Called before the worker stops and the index closes, so the saves
 /// are told to the index as any other.
-pub(crate) fn send_title(state: &Rc<Shared>, app: &App) {
+pub(crate) fn send_texts(state: &Rc<Shared>, app: &App) {
     let mut sends = std::mem::take(&mut state.borrow().views.words.borrow_mut().pending);
-    if app.get_title_dirty() {
-        app.set_title_dirty(false);
-        let text = app.get_title_text().to_string();
-        if let Some(keys) = shown_keys(&state.borrow(), &text) {
-            sends.push((keys, text));
+    let dirty = app.get_texts_dirty();
+    if dirty != FrameMarks::default() {
+        app.set_texts_dirty(FrameMarks::default());
+        let typed = app.get_texts_typed();
+        for field in Text::ALL.into_iter().filter(|&f| mark_of(&dirty, f)) {
+            let text = text_of(&typed, field).to_string();
+            if let Some(keys) = shown_keys(&state.borrow(), field, &text) {
+                sends.push((keys, Change::Text(field, text)));
+            }
         }
     }
     let mut st = state.borrow_mut();
-    for (keys, text) in sends {
+    for (keys, change) in sends {
         let cells: Vec<usize> = crate::rows::resolve(&st, &keys, crate::rows::Scope::File)
             .into_iter()
             .flatten()
             .collect();
-        crate::panel::browser::set_meta(&mut st, app, &cells, Change::Title(text));
+        crate::panel::browser::set_meta(&mut st, app, &cells, change);
     }
 }
 
-/// The frames a title `text` from the field is for: the ones it shows,
-/// or none when it is an empty field over a Mixed set.
-fn shown_keys(st: &State, text: &str) -> Option<Vec<Key>> {
+/// The frames a `field`'s `text` from the window is for: the ones the
+/// fields show, or none when it is an empty field over a Mixed set.
+fn shown_keys(st: &State, field: Text, text: &str) -> Option<Vec<Key>> {
     let words = st.views.words.borrow();
-    if words.shown_mixed && text.trim().is_empty() {
+    if words.shown_mixed[field.index()] && text.trim().is_empty() {
         return None;
     }
     // Nothing shown yet (no selection has been put out): the
@@ -219,13 +297,13 @@ fn shown_keys(st: &State, text: &str) -> Option<Vec<Key>> {
     })
 }
 
-/// `text` as the title of the frames the field shows, unless it is an
-/// empty field over a Mixed set.
-fn title_to_shown(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, text: String) {
-    let Some(keys) = shown_keys(&state.borrow(), &text) else {
+/// `text` as the `field` of the frames the fields show, unless it is
+/// an empty field over a Mixed set.
+fn text_to_shown(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, field: Text, text: String) {
+    let Some(keys) = shown_keys(&state.borrow(), field, &text) else {
         return;
     };
-    meta_on_keys(state, app, worker, keys, Change::Title(text));
+    meta_on_keys(state, app, worker, keys, Change::Text(field, text));
 }
 
 /// Whether `a` and `b` name the same frames, in whatever order: a
@@ -459,15 +537,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
-    // The title, once the field is done with: Enter, the focus gone
+    // A text, once its field is done with: Enter, the focus gone
     // elsewhere with the text changed, or a click on a frame. It is the
-    // frames' the field shows, which a click in the strip has not moved
+    // frames' the fields show, which a click in the strip has not moved
     // yet when it sends.
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-        app.on_title_edited(move |text| {
-            if let Some(app) = app_weak.upgrade() {
-                title_to_shown(&state, &app, &worker, text.into());
+        app.on_text_edited(move |at, text| {
+            let field = usize::try_from(at).ok().and_then(Text::at);
+            if let (Some(app), Some(field)) = (app_weak.upgrade(), field) {
+                text_to_shown(&state, &app, &worker, field, text.into());
             }
         });
     }
@@ -553,15 +632,15 @@ mod tests {
         let (app, state, _worker) = chosen(2);
         state.borrow_mut().sidecars[1].meta.set_title("Dawn");
         crate::panel::browser::show_frame_tags(&state.borrow(), &app);
-        assert!(app.get_frame_title_mixed());
-        assert_eq!(app.get_frame_title(), "");
+        assert!(app.get_frame_texts_mixed().title);
+        assert_eq!(app.get_frame_texts().title, "");
 
-        app.invoke_title_edited("  Dusk ".into());
+        app.invoke_text_edited(0, "  Dusk ".into());
         for i in 0..2 {
             assert_eq!(state.borrow().sidecars[i].meta.title, "Dusk");
         }
-        assert!(!app.get_frame_title_mixed());
-        assert_eq!(app.get_frame_title(), "Dusk");
+        assert!(!app.get_frame_texts_mixed().title);
+        assert_eq!(app.get_frame_texts().title, "Dusk");
 
         // One frame alone: its own title.
         app.invoke_select(1);
@@ -570,7 +649,7 @@ mod tests {
             st.views.picked.clear();
             show_set(&mut st, &app);
         }
-        app.invoke_title_edited("".into());
+        app.invoke_text_edited(0, "".into());
         assert_eq!(state.borrow().sidecars[1].meta.title, "");
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
     }
@@ -670,7 +749,7 @@ mod tests {
         }
         app.invoke_keyword_added("sea".into());
         assert_eq!(app.get_notice(), "Keyword sea");
-        app.invoke_title_edited("Dusk".into());
+        app.invoke_text_edited(0, "Dusk".into());
         assert_eq!(state.borrow().current, Some(0), "not moved on");
         assert_eq!(keywords_of(&state.borrow(), 0), ["sea"]);
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
@@ -678,7 +757,7 @@ mod tests {
         app.invoke_undo();
         assert_eq!(state.borrow().sidecars[0].meta.title, "");
         assert_eq!(app.get_notice(), "Undo: No title");
-        assert_eq!(app.get_frame_title(), "");
+        assert_eq!(app.get_frame_texts().title, "");
         app.invoke_undo();
         assert!(keywords_of(&state.borrow(), 0).is_empty());
         assert!(chips(&app).is_empty(), "the chip went with it");
@@ -739,7 +818,7 @@ mod tests {
             show_set(&mut st, &app);
         }
         app.invoke_keyword_added("Harbor".into());
-        app.invoke_title_edited("Dusk".into());
+        app.invoke_text_edited(0, "Dusk".into());
         for f in &files {
             let s = greycard_edit::Sidecar::load_as_file(f)
                 .unwrap()
@@ -846,7 +925,7 @@ mod tests {
         type_text(&app, "x");
         press(&app, Key::Escape);
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
-        assert_eq!(app.get_title_text(), "Dusk", "what was there, back");
+        assert_eq!(app.get_texts_typed().title, "Dusk", "what was there, back");
         press(&app, "4");
         assert_eq!(state.borrow().sidecars[0].meta.rating, 4);
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
@@ -936,11 +1015,11 @@ mod tests {
         assert_eq!(state.borrow().current, Some(1), "the click chose it");
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
         assert_eq!(state.borrow().sidecars[1].meta.title, "");
-        assert_eq!(app.get_frame_title(), "");
+        assert_eq!(app.get_frame_texts().title, "");
         // The field shows the frame clicked, untyped: the next key is
         // a title of its own, not "Dusk" and more.
-        assert_eq!(app.get_title_text(), "");
-        assert!(!app.get_title_dirty());
+        assert_eq!(app.get_texts_typed().title, "");
+        assert!(!app.get_texts_dirty().title);
         let (at, size) = testing::by_id(&app, "MetaSection::title-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "x");
@@ -985,8 +1064,8 @@ mod tests {
         assert_eq!(state.borrow().current, Some(2), "the right-click opened it");
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
         assert_eq!(state.borrow().sidecars[2].meta.title, "");
-        assert_eq!(app.get_title_text(), "");
-        assert!(!app.get_title_dirty());
+        assert_eq!(app.get_texts_typed().title, "");
+        assert!(!app.get_texts_dirty().title);
     }
 
     /// The selection moved by a path that sends nothing first, two
@@ -999,18 +1078,17 @@ mod tests {
         let app = window(2);
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_title_text("Dusk".into());
-        app.set_title_dirty(true);
+        crate::testing::typed_into(&app, greycard_edit::meta::Text::Title, "Dusk");
         app.set_keyword_text("har".into());
         app.invoke_select(1);
-        assert_eq!(app.get_title_text(), "", "the new frame's");
-        assert!(!app.get_title_dirty());
+        assert_eq!(app.get_texts_typed().title, "", "the new frame's");
+        assert!(!app.get_texts_dirty().title);
         assert_eq!(app.get_keyword_text(), "");
         settle();
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
         assert_eq!(state.borrow().sidecars[1].meta.title, "");
         // A blur that comes late sends nothing more.
-        app.invoke_title_edited("".into());
+        app.invoke_text_edited(0, "".into());
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
     }
 
@@ -1032,15 +1110,14 @@ mod tests {
         assert!(!same_frames(std::slice::from_ref(&a), &[a.clone(), b]));
 
         let (app, state, _worker) = chosen(3);
-        app.set_title_text("Dus".into());
-        app.set_title_dirty(true);
+        crate::testing::typed_into(&app, greycard_edit::meta::Text::Title, "Dus");
         {
             let mut st = state.borrow_mut();
             st.views.picked = vec![2, 1, 0];
             show_set(&mut st, &app);
         }
-        assert!(app.get_title_dirty(), "still being typed");
-        assert_eq!(app.get_title_text(), "Dus");
+        assert!(app.get_texts_dirty().title, "still being typed");
+        assert_eq!(app.get_texts_typed().title, "Dus");
     }
 
     /// Over a Mixed set, a field typed in and erased is not a title:
@@ -1050,17 +1127,16 @@ mod tests {
         let (app, state, _worker) = chosen(2);
         state.borrow_mut().sidecars[0].meta.set_title("Dawn");
         crate::panel::browser::show_frame_tags(&state.borrow(), &app);
-        assert!(app.get_frame_title_mixed());
-        app.invoke_title_edited("  ".into());
+        assert!(app.get_frame_texts_mixed().title);
+        app.invoke_text_edited(0, "  ".into());
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dawn");
         // Typed and erased, then the selection gone: nothing either.
-        app.set_title_dirty(true);
-        app.set_title_text("".into());
+        crate::testing::typed_into(&app, greycard_edit::meta::Text::Title, "");
         app.invoke_select(1);
         settle();
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dawn");
         // Over a set that shares one, an empty title is a title.
-        app.invoke_title_edited("".into());
+        app.invoke_text_edited(0, "".into());
         assert_eq!(state.borrow().sidecars[1].meta.title, "");
     }
 
@@ -1124,11 +1200,10 @@ mod tests {
             show_set(&mut st, &app);
             assert!(!crate::rows::is_loaded(&st, 1), "b still stands in");
         }
-        app.set_title_text("Dusk".into());
-        app.set_title_dirty(true);
+        crate::testing::typed_into(&app, greycard_edit::meta::Text::Title, "Dusk");
 
         // The quit, after the event loop: no turn of it is left.
-        send_title(&state, &app);
+        send_texts(&state, &app);
         crate::panel::import::leave(
             &mut state.borrow_mut().import,
             crate::panel::import::CLOSE_WAIT,
@@ -1141,7 +1216,7 @@ mod tests {
                 indexer.stop(crate::worker::LEAVING);
             }
         }
-        assert!(!app.get_title_dirty());
+        assert!(!app.get_texts_dirty().title);
         for f in &files {
             let s = greycard_edit::Sidecar::load_as_file(f)
                 .unwrap()
@@ -1193,5 +1268,203 @@ mod tests {
         app.invoke_keyword_removed("Harbor".into());
         app.invoke_select(0);
         assert_eq!(completions(&state.borrow(), "har"), ["Harvest"]);
+    }
+
+    /// The fields below the title, by their ids, with the field each is
+    /// and what a hand types into it: hard text, and a digit that would
+    /// be a rating key outside a field.
+    const TYPED: [(&str, Text, &str); 5] = [
+        (
+            "MetaSection::caption-field",
+            Text::Caption,
+            "Boats & <nets>, \"5\" left",
+        ),
+        (
+            "MetaSection::sublocation-field",
+            Text::Sublocation,
+            "Bryggen 3",
+        ),
+        ("MetaSection::city-field", Text::City, "Bergen"),
+        ("MetaSection::state-field", Text::State, "Vestland"),
+        ("MetaSection::country-field", Text::Country, "Norge 日本"),
+    ];
+
+    /// The caption and the location's four typed in, as a hand does: a
+    /// click in each field, its text, Enter. Each is the frame's, the
+    /// keys typed are no rating, and none of it is a step of the edit
+    /// or a develop. Another frame shows its own (none), and back on the
+    /// first the fields show what was typed.
+    #[test]
+    fn the_caption_and_the_location_are_typed_kept_and_shown_again() {
+        let app = window(2);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 2400.0));
+        let (state, _worker) = state_for(&app, folder(2));
+        app.invoke_select(0);
+        app.set_panel_tab("Develop".into());
+        app.set_collapsed_metadata(false);
+        testing::settle(&app);
+        let (steps, generation) = {
+            let st = state.borrow();
+            (st.line(0).map(|l| l.history.len()), st.develop.generation)
+        };
+        for (id, _, text) in TYPED {
+            let (at, size) = testing::by_id(&app, id);
+            testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+            type_text(&app, text);
+            press(&app, Key::Return);
+        }
+        {
+            let st = state.borrow();
+            for (_, field, text) in TYPED {
+                assert_eq!(st.sidecars[0].meta.text(field), text, "{field:?}");
+                assert_eq!(st.sidecars[1].meta.text(field), "", "{field:?}");
+            }
+            assert_eq!(st.sidecars[0].meta.rating, 0, "typed, not rated");
+            assert_eq!(st.line(0).map(|l| l.history.len()), steps, "no step");
+            assert_eq!(st.develop.generation, generation, "no develop");
+        }
+        assert_eq!(app.get_texts_dirty(), FrameMarks::default());
+
+        // Escape puts back what the frame says.
+        let (at, size) = testing::by_id(&app, "MetaSection::city-field");
+        testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        type_text(&app, "x");
+        press(&app, Key::Escape);
+        assert_eq!(app.get_texts_typed().city, "Bergen");
+        assert_eq!(state.borrow().sidecars[0].meta.city, "Bergen");
+
+        app.invoke_select(1);
+        let typed = app.get_texts_typed();
+        for (_, field, _) in TYPED {
+            assert_eq!(text_of(&typed, field), "", "{field:?} on the other frame");
+        }
+        app.invoke_select(0);
+        let typed = app.get_texts_typed();
+        let shown = app.get_frame_texts();
+        for (_, field, text) in TYPED {
+            assert_eq!(text_of(&typed, field), text, "{field:?} back");
+            assert_eq!(text_of(&shown, field), text, "{field:?} back");
+        }
+    }
+
+    /// A part of the location typed over two frames is both frames';
+    /// over frames whose cities differ the field reads Mixed, and an
+    /// erased field over them clears nothing.
+    #[test]
+    fn a_location_is_every_frames_and_a_mixed_one_says_so() {
+        let (app, state, _worker) = chosen(2);
+        app.invoke_text_edited(Text::City.index() as i32, " Oslo ".into());
+        for i in 0..2 {
+            assert_eq!(state.borrow().sidecars[i].meta.city, "Oslo");
+        }
+        assert_eq!(app.get_frame_texts().city, "Oslo");
+        state.borrow_mut().sidecars[1]
+            .meta
+            .set_text(Text::Country, "Norway");
+        crate::panel::browser::show_frame_tags(&state.borrow(), &app);
+        assert!(app.get_frame_texts_mixed().country);
+        assert!(!app.get_frame_texts_mixed().city);
+        app.invoke_text_edited(Text::Country.index() as i32, "".into());
+        assert_eq!(state.borrow().sidecars[1].meta.country, "Norway");
+        app.invoke_text_edited(Text::Caption.index() as i32, "Both".into());
+        for i in 0..2 {
+            assert_eq!(state.borrow().sidecars[i].meta.caption, "Both");
+        }
+    }
+
+    /// A caption typed and not yet sent is the frame's it was typed for
+    /// when the selection moves under it, as a title is.
+    #[test]
+    fn a_caption_typed_goes_to_its_frame_when_the_selection_moves() {
+        let app = window(2);
+        let (state, _worker) = state_for(&app, folder(2));
+        app.invoke_select(0);
+        crate::testing::typed_into(&app, Text::Caption, "Low tide");
+        crate::testing::typed_into(&app, Text::Country, "Norway");
+        app.invoke_select(1);
+        assert_eq!(app.get_texts_typed().caption, "");
+        assert_eq!(app.get_texts_dirty(), FrameMarks::default());
+        settle();
+        assert_eq!(state.borrow().sidecars[0].meta.caption, "Low tide");
+        assert_eq!(state.borrow().sidecars[0].meta.country, "Norway");
+        assert_eq!(state.borrow().sidecars[1].meta.caption, "");
+    }
+
+    /// The caption and the location reach the sidecar and the XMP
+    /// beside it as the title does.
+    #[test]
+    fn the_caption_and_the_location_reach_the_sidecar_and_the_xmp() {
+        use greycard_library::fixture::{R5, write_frame};
+        let dir = testing::scratch_dir("words-place-disk");
+        let file = dir.join("a.tif");
+        write_frame(&file, &R5, 1);
+        let app = window(1);
+        let (state, worker) = state_for(&app, vec![file.clone()]);
+        {
+            let mut st = state.borrow_mut();
+            st.window.write_sidecars = true;
+            st.window.xmp_sidecars = true;
+        }
+        app.invoke_select(0);
+        for (_, field, text) in TYPED {
+            app.invoke_text_edited(field.index() as i32, text.into());
+        }
+        let s = greycard_edit::Sidecar::load_as_file(&file)
+            .unwrap()
+            .expect("a sidecar");
+        let xmp = greycard_edit_io::xmp::path_of(&file).expect("an XMP");
+        let packet = greycard_edit_io::xmp::read(&std::fs::read_to_string(&xmp).unwrap()).unwrap();
+        for (_, field, text) in TYPED {
+            assert_eq!(s.meta.text(field), text, "{field:?}");
+            assert_eq!(packet.meta.text(field), text, "{field:?} in the XMP");
+        }
+        drop(worker);
+        testing::remove_scratch(state, &dir);
+    }
+
+    /// The METADATA section with every field filled, in the Charcoal
+    /// and the Light themes, cut from the window as drawn, into
+    /// `GREYCARD_METADATA_CAPTURES` (a folder): one picture a theme. Run
+    /// with that set and `--ignored`.
+    #[test]
+    #[ignore]
+    fn capture_the_metadata_fields() {
+        let Some(dir) = std::env::var_os("GREYCARD_METADATA_CAPTURES") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        testing::drawing_backend();
+        let app = window(2);
+        let (w, h) = (1500.0f32, 2400.0f32);
+        app.window().set_size(slint::LogicalSize::new(w, h));
+        let (state, _worker) = state_for(&app, folder(2));
+        app.invoke_select(0);
+        app.set_panel_tab("Develop".into());
+        app.set_collapsed_metadata(false);
+        app.invoke_text_edited(Text::Title.index() as i32, "Fish & chips".into());
+        for (_, field, text) in TYPED {
+            app.invoke_text_edited(field.index() as i32, text.into());
+        }
+        app.invoke_keyword_added("harbor, dusk".into());
+        drop(state);
+        for theme in ["Charcoal", "Light"] {
+            app.global::<crate::Theme>().set_name(theme.into());
+            testing::settle(&app);
+            testing::settle(&app);
+            let (top, _) = testing::by_id(&app, "MetaSection::title-field");
+            let (last, size) = testing::by_id(&app, "MetaSection::country-field");
+            let s = app.window().take_snapshot().expect("a drawing backend");
+            let img =
+                image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec()).unwrap();
+            let x = (top.x - 16.0).max(0.0) as u32;
+            let y = (top.y - 64.0).max(0.0) as u32;
+            let right = ((last.x + size.width + 16.0) as u32).min(img.width());
+            let bottom = ((last.y + size.height + 16.0) as u32).min(img.height());
+            let cut = image::imageops::crop_imm(&img, x, y, right - x, bottom - y).to_image();
+            cut.save(dir.join(format!("metadata-{}.png", theme.to_lowercase())))
+                .unwrap();
+        }
     }
 }

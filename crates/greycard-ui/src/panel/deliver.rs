@@ -1998,6 +1998,23 @@ fn time_shift_of(st: &State, source: &Path) -> i64 {
     }
 }
 
+/// The title, caption, and location of the file at `source`, as an
+/// export carries them (`export::said_of`): the meta the window holds
+/// for a file it lists and has read, and otherwise the sidecar beside
+/// it, since a row standing in for an unread sidecar carries no title,
+/// caption, or location. Taken as the set starts, as the shift is.
+fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
+    let read = |f: usize| st.from_row.get(f).is_none_or(|r| r.read);
+    match st.file_by_path(source) {
+        Some(f) if read(f) => greycard_render::export::said_of(&st.sidecars[f].meta),
+        _ => greycard_edit::Sidecar::load_as_file(source)
+            .ok()
+            .flatten()
+            .map(|s| greycard_render::export::said_of(&s.meta))
+            .unwrap_or_default(),
+    }
+}
+
 /// The version cell `c` is, as an export names it: none for the file's
 /// own.
 pub(crate) fn frame_version(st: &State, c: usize) -> Option<queue::Version> {
@@ -2220,6 +2237,7 @@ pub(crate) fn start_set(
         .map(
             |((source, edit, turn, seed_blend, version), (out, moved_from))| queue::Frame {
                 time_shift: time_shift_of(st, &source),
+                said: Box::new(said_of(st, &source)),
                 source,
                 edit,
                 version,

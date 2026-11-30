@@ -12,6 +12,7 @@ fn mark() -> crate::xmp::Adopted {
         file: "IMG_0001.xmp".into(),
         len: 1,
         hash: "m".into(),
+        place: true,
     }
 }
 

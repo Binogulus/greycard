@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
-import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, QueueRow, Panes, TabPanes } from "structs.slint";
+import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
@@ -804,23 +804,44 @@ export component App inherits Window {
         if (!root.develop-view) { root.badge-flash = false; }
     }
     /// The METADATA section (`panel/words.rs`): whether a frame is
-    /// chosen, the title the selection shares (empty, and mixed, when
-    /// two differ) and its keywords, each marked for whether every
-    /// frame chosen has it.
+    /// chosen, the texts the selection shares (each empty, and mixed,
+    /// when two differ: the title, the caption, and the location's
+    /// four) and its keywords, each marked for whether every frame
+    /// chosen has it.
     in property <bool> frame-meta-on: false;
-    in property <string> frame-title: "";
-    in property <bool> frame-title-mixed: false;
+    in property <FrameTexts> frame-texts;
+    in property <FrameMarks> frame-texts-mixed;
     in property <[KeywordChip]> frame-keywords: [];
-    /// The Title field's text and whether it was typed in since Rust
-    /// last put it out (`panel/words.rs` owns both, and which frames
-    /// the text is for). A click on a frame, a folder or a collection
+    /// The text fields' texts and which were typed in since Rust last
+    /// put them out (`panel/words.rs` owns both, and which frames the
+    /// texts are for). A click on a frame, a folder or a collection
     /// sends what was typed before the selection moves under it.
-    in-out property <string> title-text: "";
-    in-out property <bool> title-dirty: false;
-    function commit-title() {
-        if (root.title-dirty) {
-            root.title-dirty = false;
-            root.title-edited(root.title-text);
+    in-out property <FrameTexts> texts-typed;
+    in-out property <FrameMarks> texts-dirty;
+    function commit-texts() {
+        if (root.texts-dirty.title) {
+            root.texts-dirty.title = false;
+            root.text-edited(0, root.texts-typed.title);
+        }
+        if (root.texts-dirty.caption) {
+            root.texts-dirty.caption = false;
+            root.text-edited(1, root.texts-typed.caption);
+        }
+        if (root.texts-dirty.sublocation) {
+            root.texts-dirty.sublocation = false;
+            root.text-edited(2, root.texts-typed.sublocation);
+        }
+        if (root.texts-dirty.city) {
+            root.texts-dirty.city = false;
+            root.text-edited(3, root.texts-typed.city);
+        }
+        if (root.texts-dirty.state) {
+            root.texts-dirty.state = false;
+            root.text-edited(4, root.texts-typed.state);
+        }
+        if (root.texts-dirty.country) {
+            root.texts-dirty.country = false;
+            root.text-edited(5, root.texts-typed.country);
         }
     }
     /// The Keywords field's text, the completions offered for it and
@@ -829,7 +850,8 @@ export component App inherits Window {
     in-out property <[string]> keyword-completions: [];
     in-out property <int> keyword-pick: -1;
     in-out property <bool> collapsed-metadata: false;
-    callback title-edited(string);
+    /// A text field sent: its place in `meta::Text::ALL`, and its text.
+    callback text-edited(int, string);
     callback keyword-typed(string);
     callback keyword-added(string);
     callback keyword-removed(string);
@@ -4620,10 +4642,10 @@ export component App inherits Window {
                                     reorder-ended(commit) => { return cull-stack.end(commit); }
                                     one-of-panel: !root.grid-open;
                                     frame-meta-on: root.frame-meta-on;
-                                    frame-title: root.frame-title;
-                                    frame-title-mixed: root.frame-title-mixed;
-                                    title-text <=> root.title-text;
-                                    title-dirty <=> root.title-dirty;
+                                    frame-texts: root.frame-texts;
+                                    frame-texts-mixed: root.frame-texts-mixed;
+                                    texts-typed <=> root.texts-typed;
+                                    texts-dirty <=> root.texts-dirty;
                                     frame-keywords: root.frame-keywords;
                                     keyword-text <=> root.keyword-text;
                                     keyword-completions <=> root.keyword-completions;
@@ -4631,7 +4653,7 @@ export component App inherits Window {
                                     set-count: root.set-count;
                                     collapsed-metadata <=> root.collapsed-metadata;
                                     opened-alone => { root.alone-with-cull(); }
-                                    title-edited(t) => { root.title-edited(t); }
+                                    text-edited(field, t) => { root.text-edited(field, t); }
                                     keyword-typed(t) => { root.keyword-typed(t); }
                                     keyword-added(t) => { root.keyword-added(t); }
                                     keyword-removed(t) => { root.keyword-removed(t); }
@@ -5373,10 +5395,10 @@ export component App inherits Window {
                                     reorder-ended(commit) => { return develop-stack.end(commit); }
                                     one-of-panel: !root.grid-open;
                                     frame-meta-on: root.frame-meta-on;
-                                    frame-title: root.frame-title;
-                                    frame-title-mixed: root.frame-title-mixed;
-                                    title-text <=> root.title-text;
-                                    title-dirty <=> root.title-dirty;
+                                    frame-texts: root.frame-texts;
+                                    frame-texts-mixed: root.frame-texts-mixed;
+                                    texts-typed <=> root.texts-typed;
+                                    texts-dirty <=> root.texts-dirty;
                                     frame-keywords: root.frame-keywords;
                                     keyword-text <=> root.keyword-text;
                                     keyword-completions <=> root.keyword-completions;
@@ -5384,7 +5406,7 @@ export component App inherits Window {
                                     set-count: root.set-count;
                                     collapsed-metadata <=> root.collapsed-metadata;
                                     opened-alone => { root.alone-with-cull(); }
-                                    title-edited(t) => { root.title-edited(t); }
+                                    text-edited(field, t) => { root.text-edited(field, t); }
                                     keyword-typed(t) => { root.keyword-typed(t); }
                                     keyword-added(t) => { root.keyword-added(t); }
                                     keyword-removed(t) => { root.keyword-removed(t); }
@@ -5636,7 +5658,7 @@ export component App inherits Window {
             thumbs: root.thumbs;
             cells: root.strip-cells;
             selected <=> root.selected;
-            frame-clicked(a, b, c) => { root.commit-title(); root.frame-clicked(a, b, c); }
+            frame-clicked(a, b, c) => { root.commit-texts(); root.frame-clicked(a, b, c); }
             frame-middle-clicked(r) => {
                 if (!root.sheet-open()) { root.frame-sync-asked(r); }
             }
@@ -5827,7 +5849,7 @@ export component App inherits Window {
         thumbs: root.thumbs;
         cells: root.grid-cells;
         selected <=> root.selected;
-        frame-clicked(a, b, c) => { root.commit-title(); root.frame-clicked(a, b, c); }
+        frame-clicked(a, b, c) => { root.commit-texts(); root.frame-clicked(a, b, c); }
         frame-middle-clicked(r) => {
             if (!root.sheet-open()) { root.frame-sync-asked(r); }
         }
@@ -5882,7 +5904,7 @@ export component App inherits Window {
         grid-row-at(a, b, c, d, e, f) => { return root.grid-row-at(a, b, c, d, e, f); }
         // No folder tiles in the lightbox: frames alone.
         tiles: root.lightbox ? [] : root.grid-tiles;
-        tile-picked(i) => { root.commit-title(); root.grid-tile-picked(i); }
+        tile-picked(i) => { root.commit-texts(); root.grid-tile-picked(i); }
         tile-reveal(i) => { root.grid-tile-reveal(i); }
         menu-done => { root.menu-done(); }
         grid-wheel(a, b) => { root.grid-wheel(a, b); }
@@ -6260,7 +6282,7 @@ export component App inherits Window {
                             empty-note: root.library-note;
                             ctrl-click-menu: root.ctrl-click-menu;
                             collapsed-roots <=> root.collapsed-roots;
-                            picked(p) => { root.commit-title(); root.library-root-picked(p); }
+                            picked(p) => { root.commit-texts(); root.library-root-picked(p); }
                             removed(p) => { root.library-root-removed(p); }
                             add => { root.library-root-add(); }
                             add-open => { root.library-root-add-open(); }
@@ -6304,7 +6326,7 @@ export component App inherits Window {
                                 subfolders <=> root.folder-tree-subfolders;
                                 collapsed-folders <=> root.collapsed-folders;
                                 animated <=> root.folders-animated;
-                                picked(p) => { root.commit-title(); root.folder-tree-picked(p); }
+                                picked(p) => { root.commit-texts(); root.folder-tree-picked(p); }
                                 folded(p) => { root.folder-tree-folded(p); }
                                 subfolders-changed => { root.folder-tree-subfolders-changed(); }
                                 focus-keys => { keys.focus(); }
@@ -6336,7 +6358,7 @@ export component App inherits Window {
                                 collections: root.collections;
                                 ctrl-click-menu: root.ctrl-click-menu;
                                 collapsed-collections <=> root.collapsed-collections;
-                                picked(id) => { root.commit-title(); root.collection-picked(id); }
+                                picked(id) => { root.commit-texts(); root.collection-picked(id); }
                                 rename(id) => { root.collection-rename(id); }
                                 delete(id) => { root.collection-delete(id); }
                                 capture-toggled(id) => { root.collection-capture(id); }
@@ -6364,7 +6386,7 @@ export component App inherits Window {
                             count: root.queue-view-count;
                             on: root.queue-view-on;
                             menu-shown => { return root.menu-shown(); }
-                            clicked => { root.commit-title(); root.queue-view-picked(); keys.focus(); }
+                            clicked => { root.commit-texts(); root.queue-view-picked(); keys.focus(); }
                         }
                         // The selection's title and keywords, over the grid,
                         // which covers the panel where they are otherwise:
@@ -6378,17 +6400,17 @@ export component App inherits Window {
                             reorder-ended(commit) => { return left-stack.end(commit); }
                             vertical-stretch: 0;
                             frame-meta-on: root.frame-meta-on;
-                            frame-title: root.frame-title;
-                            frame-title-mixed: root.frame-title-mixed;
-                            title-text <=> root.title-text;
-                            title-dirty <=> root.title-dirty;
+                            frame-texts: root.frame-texts;
+                            frame-texts-mixed: root.frame-texts-mixed;
+                            texts-typed <=> root.texts-typed;
+                            texts-dirty <=> root.texts-dirty;
                             frame-keywords: root.frame-keywords;
                             keyword-text <=> root.keyword-text;
                             keyword-completions <=> root.keyword-completions;
                             keyword-pick <=> root.keyword-pick;
                             set-count: root.set-count;
                             collapsed-metadata <=> root.collapsed-metadata;
-                            title-edited(t) => { root.title-edited(t); }
+                            text-edited(field, t) => { root.text-edited(field, t); }
                             keyword-typed(t) => { root.keyword-typed(t); }
                             keyword-added(t) => { root.keyword-added(t); }
                             keyword-removed(t) => { root.keyword-removed(t); }

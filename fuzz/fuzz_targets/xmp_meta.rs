@@ -1,8 +1,8 @@
 //! The XMP sidecar beside a frame, as the rating, flag, label,
-//! keywords, title, caption, and time shift are read from it: the meta
-//! read goes into an edit sidecar that reads back with it, and written
-//! into a fresh packet, or back into the one it came from, it reads
-//! back the same.
+//! keywords, title, caption, location, and time shift are read from
+//! it: the meta read goes into an edit sidecar that reads back with
+//! it, and written into a fresh packet, or back into the one it came
+//! from, it reads back the same.
 #![no_main]
 
 use greycard_edit::Sidecar;

@@ -271,8 +271,7 @@ fn a_folder_picked_under_a_typed_title_puts_nothing_on_its_frames() {
     // Typed for d1, not sent: the pick's own path, which the field
     // hears of only after the list has moved, and both frames'
     // titles empty, so nothing about the title itself moves.
-    app.set_title_text("Dusk".into());
-    app.set_title_dirty(true);
+    crate::testing::typed_into(&app, greycard_edit::meta::Text::Title, "Dusk");
     pick(&app, "archive");
     land_sent(&state, &app, &worker);
     slint::platform::update_timers_and_animations();
@@ -281,8 +280,8 @@ fn a_folder_picked_under_a_typed_title_puts_nothing_on_its_frames() {
     app.invoke_select(0);
     land_sent(&state, &app, &worker);
     assert_eq!(state.borrow().sidecars[0].meta.title, "", "not on r.tif");
-    assert_eq!(app.get_title_text(), "");
-    assert!(!app.get_title_dirty(), "the field starts clean");
+    assert_eq!(app.get_texts_typed().title, "");
+    assert!(!app.get_texts_dirty().title, "the field starts clean");
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -518,7 +517,7 @@ fn a_click_on_a_folder_sends_the_title_typed_to_its_own_frame() {
     let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");
     click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     crate::testing::type_text(&app, "Dusk");
-    assert!(app.get_title_dirty());
+    assert!(app.get_texts_dirty().title);
     // The root's own row, at the head of its tree.
     let root = dir.join("archive");
     crate::testing::click_key(&app, FOLDER_LINE, key(&root));
@@ -531,7 +530,7 @@ fn a_click_on_a_folder_sends_the_title_typed_to_its_own_frame() {
         .expect("d1's sidecar");
     assert_eq!(s.meta.title, "Dusk");
     assert_eq!(state.borrow().sidecars[0].meta.title, "", "not on r.tif");
-    assert_eq!(app.get_title_text(), "");
+    assert_eq!(app.get_texts_typed().title, "");
     crate::testing::remove_scratch(state, &dir);
 }
 

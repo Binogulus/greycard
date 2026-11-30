@@ -35,6 +35,7 @@ use crate::{Line, Sidecar};
 ///
 /// [`Line::cleared`]: crate::Line::cleared
 pub fn check(a: &Sidecar, b: &Sidecar) {
+    meta_said_once_survives(a, b);
     holds_each_once("a", &filled(a));
     holds_each_once("b", &filled(b));
     let ab = join(a, b);
@@ -97,6 +98,38 @@ pub fn check(a: &Sidecar, b: &Sidecar) {
 
 /// No state of the join's lines that either copy's line of that id
 /// cleared, but a first state or a current one of either copy's.
+/// A meta field one copy holds with a save's stamp behind it, and the
+/// other holds empty with no stamp at all, is the first copy's in the
+/// join, from either side: a copy with no stamp for a field never wrote
+/// it (a build that does not know the field drops it and its time), so
+/// it cannot have gone on from the other's write. Not asked of a copy
+/// with no revisions and a file's time, whose cleared fields take that
+/// time for the join (a build from before §233).
+fn meta_said_once_survives(a: &Sidecar, b: &Sidecar) {
+    for (said, empty) in [(a, b), (b, a)] {
+        if empty.revisions.is_empty() && empty.modified.is_some() {
+            continue;
+        }
+        let (fs, fe) = (said.facts(), empty.facts());
+        for field in crate::meta::Field::ALL {
+            let (ss, se) = (field.of(&said.meta_at), field.of(&empty.meta_at));
+            if field.is_default(&fs)
+                || ss.rev.is_empty()
+                || !field.is_default(&fe)
+                || !se.is_unset()
+            {
+                continue;
+            }
+            for j in [join(said, empty), join(empty, said)] {
+                assert!(
+                    field.same(&j.facts(), &fs),
+                    "{field:?}: the value only one copy said, with its stamp, lost"
+                );
+            }
+        }
+    }
+}
+
 fn nothing_cleared_comes_back(why: &str, a: &Sidecar, b: &Sidecar, j: &Sidecar) {
     let (a, b) = (filled(a), filled(b));
     for line in j.lines().filter(|l| !l.line_id.is_empty()) {
@@ -582,6 +615,27 @@ mod tests {
             if below(8) == 0 {
                 seeds.push(two[below(2)].clone());
             }
+        }
+    }
+
+    /// A copy that set the location, the city changed once, beside one
+    /// an older build wrote over after it (the location and its times
+    /// dropped, the stars changed, the caption cleared): the join holds
+    /// what a join must, from either side, keeps the location the older
+    /// build never knew, and takes the older build's stars and its clear.
+    #[test]
+    fn a_join_keeps_each_copys_caption_and_location() {
+        let text = include_str!("../../../../fuzz/corpus/join_json/seed-meta-location");
+        let (a, b) = text.split_once('\0').expect("two copies");
+        let (a, b) = (read(a), read(b));
+        check(&a, &b);
+        for j in [super::join(&a, &b), super::join(&b, &a)] {
+            assert_eq!(j.meta.city, "Oslo", "changed, and never written by b");
+            assert_eq!(j.meta.sublocation, "Bryggen");
+            assert_eq!(j.meta.state, "Vestland");
+            assert_eq!(j.meta.rating, 5, "b went on from a's stars");
+            assert_eq!(j.meta.caption, "", "b's clear, made after a's");
+            assert_eq!(j.meta.title, "Dusk");
         }
     }
 }

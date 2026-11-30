@@ -337,6 +337,28 @@ export struct KeywordChip {
     all: bool,
 }
 
+/// The METADATA section's text fields, one text each, in the order of
+/// `meta::Text::ALL`: what the selection shares, or what is typed.
+export struct FrameTexts {
+    title: string,
+    caption: string,
+    sublocation: string,
+    city: string,
+    state: string,
+    country: string,
+}
+
+/// One mark for each of the METADATA section's text fields, as
+/// `FrameTexts` has them: whether it reads Mixed, or was typed in.
+export struct FrameMarks {
+    title: bool,
+    caption: bool,
+    sublocation: bool,
+    city: bool,
+    state: bool,
+    country: bool,
+}
+
 /// One chip of an EXIF facet: what it shows, the value it hands
 /// back when pressed, how many frames hold that value among the
 /// frames the other tests leave, and whether it is on. The count is

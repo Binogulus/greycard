@@ -25,6 +25,14 @@ pub struct Adopted {
     /// FNV-1a over the packet's bytes, in hex. Not a cryptographic
     /// question: nobody is trying to forge a sidecar.
     pub hash: String,
+    /// Whether the packet was taken by a build that reads the location
+    /// (`photoshop:City` and the rest), as every mark this build makes
+    /// says. A mark without it was taken by an earlier build, which read
+    /// no location from the packet: its location is still to be taken,
+    /// once. An earlier build writing the sidecar again drops the key,
+    /// and so says the same of its own mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place: bool,
 }
 
 impl Adopted {
@@ -42,7 +50,14 @@ impl Adopted {
                 .unwrap_or_default(),
             len: bytes.len() as u64,
             hash: format!("{hash:016x}"),
+            place: true,
         }
+    }
+
+    /// Whether `self` and `other` mark the same bytes of the same file,
+    /// whichever build took them.
+    pub fn same_file(&self, other: &Adopted) -> bool {
+        (&self.file, self.len, &self.hash) == (&other.file, other.len, &other.hash)
     }
 }
 

@@ -1,6 +1,7 @@
 //! What a frame is worth and what it is called: the rating, the
 //! pick or reject flag, the color label, the keywords, the title and
-//! the caption; and when it was taken, where the camera's clock was
+//! the caption, and where it was taken in words (the sublocation, the
+//! city, the state or province, and the country); and when it was taken, where the camera's clock was
 //! off, as a shift of the time the camera wrote.
 //!
 //! This is not part of the edit and never goes through its history.
@@ -207,6 +208,18 @@ pub struct Meta {
     pub title: String,
     #[serde(deserialize_with = "text")]
     pub caption: String,
+    /// Where the frame was taken, in words, as IPTC's location has it:
+    /// the place within the city (a park, a street), the city, the
+    /// state or province, and the country. Left out when empty, so a
+    /// sidecar that says none writes as it did before they were added.
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub sublocation: String,
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub city: String,
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub country: String,
     /// How far the camera's clock was off, in seconds: what is added
     /// to the capture time the file's EXIF gives, for every list,
     /// filter and export to read as when the frame was taken. A second
@@ -278,7 +291,8 @@ impl Laid {
     /// `theirs` laid over `ours` where the field is Lightroom's (laid,
     /// and still at the value laid) or empty in `ours`, and `ours` kept
     /// everywhere else; and what that laid, to record in its place.
-    /// The capture time's shift is `ours`, always.
+    /// The capture time's shift and the location are `ours`, always: an
+    /// import lays neither.
     pub fn over(&self, ours: &Meta, theirs: &Meta) -> (Meta, Laid) {
         fn pick<T: PartialEq + Clone + Default>(
             laid: &Option<T>,
@@ -309,6 +323,7 @@ impl Laid {
                 title,
                 caption,
                 time_shift: ours.time_shift,
+                ..ours.clone()
             },
             Laid {
                 rating: r,
@@ -375,6 +390,66 @@ fn normalize(words: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The frame's words that are one text each: what the METADATA
+/// section's text fields set, one [`Change::Text`] a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Text {
+    Title,
+    Caption,
+    Sublocation,
+    City,
+    /// The state or province.
+    State,
+    Country,
+}
+
+impl Text {
+    pub const ALL: [Text; 6] = [
+        Text::Title,
+        Text::Caption,
+        Text::Sublocation,
+        Text::City,
+        Text::State,
+        Text::Country,
+    ];
+
+    /// Its place in [`Text::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The field at `index` in [`Text::ALL`].
+    pub fn at(index: usize) -> Option<Text> {
+        Text::ALL.get(index).copied()
+    }
+
+    /// Whether the field is one of the location's four.
+    pub fn is_place(self) -> bool {
+        matches!(
+            self,
+            Text::Sublocation | Text::City | Text::State | Text::Country
+        )
+    }
+}
+
+/// `text` as a typed field is kept: trimmed, and every control
+/// character a space, but the caption's line breaks, which it keeps as
+/// line feeds. A field is one line in the window, which turns a pasted
+/// line feed into a space itself; a carriage return or a tab pasted
+/// would otherwise ride into the file and every export.
+pub fn typed(field: Text, text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let flat: String = text
+        .chars()
+        .map(|c| match c {
+            '\n' if field == Text::Caption => '\n',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    flat.trim().to_string()
+}
+
 impl Meta {
     /// Nothing said about this frame at all.
     pub fn is_empty(&self) -> bool {
@@ -414,6 +489,40 @@ impl Meta {
     /// Set the caption, trimmed as a file's is.
     pub fn set_caption(&mut self, text: &str) {
         self.caption = text.trim().to_string();
+    }
+
+    /// One of the frame's words.
+    pub fn text(&self, field: Text) -> &str {
+        match field {
+            Text::Title => &self.title,
+            Text::Caption => &self.caption,
+            Text::Sublocation => &self.sublocation,
+            Text::City => &self.city,
+            Text::State => &self.state,
+            Text::Country => &self.country,
+        }
+    }
+
+    /// Set one of the frame's words as typed: [`typed`]'s form, trimmed.
+    pub fn set_text(&mut self, field: Text, text: &str) {
+        *self.text_mut(field) = typed(field, text);
+    }
+
+    /// Set one of the frame's words as a file gives it: trimmed, and
+    /// nothing else, as the `.gcd`'s own are read.
+    pub fn put_text(&mut self, field: Text, text: &str) {
+        *self.text_mut(field) = text.trim().to_string();
+    }
+
+    fn text_mut(&mut self, field: Text) -> &mut String {
+        match field {
+            Text::Title => &mut self.title,
+            Text::Caption => &mut self.caption,
+            Text::Sublocation => &mut self.sublocation,
+            Text::City => &mut self.city,
+            Text::State => &mut self.state,
+            Text::Country => &mut self.country,
+        }
     }
 
     /// Replace the keywords, normalized as a file's are.
@@ -543,6 +652,14 @@ pub struct Times {
     #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
     pub caption: Set,
     #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub sublocation: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub city: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub state: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub country: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
     pub turn: Set,
     #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
     pub time_shift: Set,
@@ -558,6 +675,10 @@ pub enum Field {
     Keywords,
     Title,
     Caption,
+    Sublocation,
+    City,
+    State,
+    Country,
     Turn,
     /// The capture time's shift: a field of its own, joined between
     /// two copies of a frame as any other is. It is the frame's alone
@@ -567,19 +688,23 @@ pub enum Field {
 }
 
 impl Field {
-    pub const ALL: [Field; 8] = [
+    pub const ALL: [Field; 12] = [
         Field::Rating,
         Field::Flag,
         Field::Label,
         Field::Keywords,
         Field::Title,
         Field::Caption,
+        Field::Sublocation,
+        Field::City,
+        Field::State,
+        Field::Country,
         Field::Turn,
         Field::TimeShift,
     ];
 
     /// Whether `a` and `b` say the same for this field.
-    fn same(self, a: &Facts, b: &Facts) -> bool {
+    pub(crate) fn same(self, a: &Facts, b: &Facts) -> bool {
         match self {
             Field::Rating => a.meta.rating == b.meta.rating,
             Field::Flag => a.meta.flag == b.meta.flag,
@@ -587,13 +712,17 @@ impl Field {
             Field::Keywords => a.meta.keywords == b.meta.keywords,
             Field::Title => a.meta.title == b.meta.title,
             Field::Caption => a.meta.caption == b.meta.caption,
+            Field::Sublocation => a.meta.sublocation == b.meta.sublocation,
+            Field::City => a.meta.city == b.meta.city,
+            Field::State => a.meta.state == b.meta.state,
+            Field::Country => a.meta.country == b.meta.country,
             Field::Turn => a.turn == b.turn,
             Field::TimeShift => a.meta.time_shift == b.meta.time_shift,
         }
     }
 
     /// Whether `facts` says nothing for this field.
-    fn is_default(self, facts: &Facts) -> bool {
+    pub(crate) fn is_default(self, facts: &Facts) -> bool {
         self.same(facts, &Facts::default())
     }
 
@@ -606,6 +735,10 @@ impl Field {
             Field::Keywords => into.meta.keywords = from.meta.keywords.clone(),
             Field::Title => into.meta.title = from.meta.title.clone(),
             Field::Caption => into.meta.caption = from.meta.caption.clone(),
+            Field::Sublocation => into.meta.sublocation = from.meta.sublocation.clone(),
+            Field::City => into.meta.city = from.meta.city.clone(),
+            Field::State => into.meta.state = from.meta.state.clone(),
+            Field::Country => into.meta.country = from.meta.country.clone(),
             Field::Turn => into.turn = from.turn,
             Field::TimeShift => into.meta.time_shift = from.meta.time_shift,
         }
@@ -623,6 +756,10 @@ impl Field {
             Field::Keywords => serde_json::to_string(&facts.meta.keywords),
             Field::Title => serde_json::to_string(&facts.meta.title),
             Field::Caption => serde_json::to_string(&facts.meta.caption),
+            Field::Sublocation => serde_json::to_string(&facts.meta.sublocation),
+            Field::City => serde_json::to_string(&facts.meta.city),
+            Field::State => serde_json::to_string(&facts.meta.state),
+            Field::Country => serde_json::to_string(&facts.meta.country),
             // By where it stands: a baseline a whole turn round
             // (`Sidecar::owed_taken_off`) was the turn it stands at.
             Field::Turn => serde_json::to_string(&(facts.turn % 4)),
@@ -632,7 +769,7 @@ impl Field {
         blake3::hash(json.as_bytes()).to_hex()[..8].to_string()
     }
 
-    fn of(self, times: &Times) -> &Set {
+    pub(crate) fn of(self, times: &Times) -> &Set {
         match self {
             Field::Rating => &times.rating,
             Field::Flag => &times.flag,
@@ -640,6 +777,10 @@ impl Field {
             Field::Keywords => &times.keywords,
             Field::Title => &times.title,
             Field::Caption => &times.caption,
+            Field::Sublocation => &times.sublocation,
+            Field::City => &times.city,
+            Field::State => &times.state,
+            Field::Country => &times.country,
             Field::Turn => &times.turn,
             Field::TimeShift => &times.time_shift,
         }
@@ -653,6 +794,10 @@ impl Field {
             Field::Keywords => &mut times.keywords,
             Field::Title => &mut times.title,
             Field::Caption => &mut times.caption,
+            Field::Sublocation => &mut times.sublocation,
+            Field::City => &mut times.city,
+            Field::State => &mut times.state,
+            Field::Country => &mut times.country,
             Field::Turn => &mut times.turn,
             Field::TimeShift => &mut times.time_shift,
         }
@@ -660,6 +805,19 @@ impl Field {
 }
 
 impl Times {
+    /// When one of the frame's words was last set.
+    pub fn text(&self, field: Text) -> &Set {
+        let field = match field {
+            Text::Title => Field::Title,
+            Text::Caption => Field::Caption,
+            Text::Sublocation => Field::Sublocation,
+            Text::City => Field::City,
+            Text::State => Field::State,
+            Text::Country => Field::Country,
+        };
+        field.of(self)
+    }
+
     /// No field ever stamped.
     pub fn is_empty(&self) -> bool {
         *self == Times::default()
@@ -743,7 +901,10 @@ pub struct Side<'a> {
 /// exactly the value the stamp replaced, wins: the other copy carries
 /// the old value, whatever its file's time says. A value whose
 /// stamping revision the other copy carries is known there, and loses
-/// to the other copy's, since that copy went on from it. Otherwise,
+/// to the other copy's, since that copy went on from it, when that copy
+/// has a stamp of its own for the field (one with none never wrote it:
+/// an older build that does not know the field drops it on a save, and
+/// its lineage says nothing of it). Otherwise,
 /// both having set the field since they were last the same, or
 /// neither side knowing which save set it, the later time wins; on a
 /// tie a value over none, and then `a`'s, so the caller puts the
@@ -764,8 +925,14 @@ pub fn join(a: Side, b: Side) -> (Facts, Times) {
             && !sb.rev.is_empty()
             && !sb.was.is_empty()
             && sb.was == field.value_hash(a.facts);
-        let a_knows_b = !sb.rev.is_empty() && a.knows.contains(&sb.rev.as_str());
-        let b_knows_a = !sa.rev.is_empty() && b.knows.contains(&sa.rev.as_str());
+        // A copy that went on from the other's write wrote the field
+        // itself since: a stamp of its own. One with none never wrote
+        // the field at all (a clear stamps like any other value, and a
+        // value from before the times is pinned), so it has gone on from
+        // nothing: a build that does not know the field dropped it with
+        // its time, and the lineage it carries says nothing of it.
+        let a_knows_b = !sa.is_unset() && !sb.rev.is_empty() && a.knows.contains(&sb.rev.as_str());
+        let b_knows_a = !sb.is_unset() && !sa.rev.is_empty() && b.knows.contains(&sa.rev.as_str());
         let b_wins = match (b_carries_old, a_carries_old, a_knows_b, b_knows_a) {
             (true, _, _, _) => false,
             (false, true, _, _) => true,
@@ -787,7 +954,7 @@ pub fn join(a: Side, b: Side) -> (Facts, Times) {
     (facts, times)
 }
 
-/// What one key press, or one entry in the panel's Title and Keywords
+/// What one key press, or one entry in the panel's text and Keywords
 /// fields, does to the meta of the frames it is aimed at.
 ///
 /// A change carries a whole selection: every frame chosen takes it,
@@ -804,8 +971,9 @@ pub enum Change {
     AddKeywords(Vec<String>),
     /// A keyword taken off every frame, whatever its case there.
     RemoveKeyword(String),
-    /// The title, the same on every frame; empty for none.
-    Title(String),
+    /// One of the frame's words (a title, a caption, a part of the
+    /// location), the same on every frame; empty for none.
+    Text(Text, String),
     /// Move the capture time by this many seconds, on top of whatever
     /// shift each frame already carries: a selection of frames from
     /// one body, some shifted before and some not, all move by the
@@ -861,7 +1029,7 @@ impl Change {
             Change::Label(label) => label,
             Change::AddKeywords(words) => return Change::AddKeywords(normalize(words)),
             Change::RemoveKeyword(word) => return Change::RemoveKeyword(word.trim().to_string()),
-            Change::Title(text) => return Change::Title(text.trim().to_string()),
+            Change::Text(field, text) => return Change::Text(field, typed(field, &text)),
             _ => return self,
         };
         if label == Label::None {
@@ -900,10 +1068,10 @@ impl Change {
                 moved
             }
             Change::RemoveKeyword(word) => meta.remove_keyword(word),
-            Change::Title(text) => {
-                let was = std::mem::take(&mut meta.title);
-                meta.set_title(text);
-                meta.title != was
+            Change::Text(field, text) => {
+                let was = meta.text(*field).to_string();
+                meta.set_text(*field, text);
+                meta.text(*field) != was
             }
             Change::TimeShift(by) => {
                 let was = meta.time_shift;
@@ -921,16 +1089,23 @@ impl Change {
     }
 }
 
-/// What a selection's frames say together, for the panel's Title and
+/// What a selection's frames say together, for the panel's text and
 /// Keywords fields over all of them at once.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Shared {
     /// Every keyword on any of the frames, once whatever its case, in
     /// the order first met, with whether every frame carries it.
     pub keywords: Vec<(String, bool)>,
-    /// The title they all have, empty included; `None` when two of
-    /// them differ.
-    pub title: Option<String>,
+    /// Each of [`Text::ALL`] as they all have it, empty included;
+    /// `None` when two of them differ.
+    pub texts: [Option<String>; 6],
+}
+
+impl Shared {
+    /// The `field` they all have, or `None` when two differ.
+    pub fn text(&self, field: Text) -> Option<&str> {
+        self.texts[field.index()].as_deref()
+    }
 }
 
 /// What `frames` say together ([`Shared`]). No frames at all share an
@@ -944,7 +1119,7 @@ pub fn shared<'a>(frames: impl IntoIterator<Item = &'a Meta>) -> Shared {
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut words: Vec<(String, usize)> = Vec::new();
     let mut count = 0usize;
-    let mut title: Option<Option<&str>> = None;
+    let mut texts: [Option<Option<&str>>; 6] = [None; 6];
     for meta in frames {
         count += 1;
         for word in &meta.keywords {
@@ -956,17 +1131,21 @@ pub fn shared<'a>(frames: impl IntoIterator<Item = &'a Meta>) -> Shared {
                 }
             }
         }
-        title = Some(match title {
-            None => Some(meta.title.as_str()),
-            Some(t) => t.filter(|t| *t == meta.title),
-        });
+        for field in Text::ALL {
+            let slot = &mut texts[field.index()];
+            let theirs = meta.text(field);
+            *slot = Some(match *slot {
+                None => Some(theirs),
+                Some(t) => t.filter(|t| *t == theirs),
+            });
+        }
     }
     Shared {
         keywords: words
             .into_iter()
             .map(|(word, n)| (word, n == count))
             .collect(),
-        title: title.map_or(Some(String::new()), |t| t.map(str::to_string)),
+        texts: texts.map(|t| t.map_or(Some(String::new()), |t| t.map(str::to_string))),
     }
 }
 
@@ -1285,12 +1464,12 @@ mod tests {
         assert_eq!(meta.keywords, ["sea"]);
         assert!(!Change::RemoveKeyword("harbor".into()).apply(&mut meta));
 
-        let title = Change::Title("  Evening tide ".into()).settled(std::iter::empty());
-        assert_eq!(title, Change::Title("Evening tide".into()));
+        let title = Change::Text(Text::Title, "  Evening tide ".into()).settled(std::iter::empty());
+        assert_eq!(title, Change::Text(Text::Title, "Evening tide".into()));
         assert!(title.apply(&mut meta));
         assert_eq!(meta.title, "Evening tide");
         assert!(!title.apply(&mut meta));
-        assert!(Change::Title(String::new()).apply(&mut meta));
+        assert!(Change::Text(Text::Title, String::new()).apply(&mut meta));
         assert_eq!(meta.title, "");
 
         // Only the culling keys' changes are keys.
@@ -1322,16 +1501,279 @@ mod tests {
                 ("boat".to_string(), false)
             ]
         );
-        assert_eq!(s.title.as_deref(), Some("Dusk"));
+        assert_eq!(s.text(Text::Title), Some("Dusk"));
+        assert_eq!(s.text(Text::City), Some(""), "none on either is shared");
 
-        let frames = [frame(&[], "Dusk"), frame(&[], "")];
-        assert_eq!(shared(frames.iter()).title, None, "mixed");
+        let mut frames = [frame(&[], "Dusk"), frame(&[], "")];
+        assert_eq!(shared(frames.iter()).text(Text::Title), None, "mixed");
+        frames[0].set_text(Text::City, "Oslo");
+        frames[1].set_text(Text::City, "Oslo");
+        frames[1].set_text(Text::Country, "Norway");
+        let s = shared(frames.iter());
+        assert_eq!(s.text(Text::City), Some("Oslo"));
+        assert_eq!(s.text(Text::Country), None);
         assert_eq!(
             shared(std::iter::empty()),
             Shared {
                 keywords: Vec::new(),
-                title: Some(String::new()),
+                texts: std::array::from_fn(|_| Some(String::new())),
             }
         );
+    }
+
+    /// The location's four are kept beside the title and the caption,
+    /// read loosely and trimmed as they are, and left out of the file
+    /// when empty, so a meta that says none writes as it did before
+    /// they were added.
+    #[test]
+    fn the_location_is_kept_and_left_out_when_empty() {
+        let meta = Meta {
+            rating: 2,
+            title: "Low tide".into(),
+            ..Meta::default()
+        };
+        let json = serde_json::to_string(&meta).unwrap();
+        assert_eq!(
+            json,
+            r#"{"rating":2,"flag":"none","label":"none","keywords":[],"title":"Low tide","caption":""}"#
+        );
+        let mut meta = meta;
+        meta.set_text(Text::Sublocation, " Aker Brygge ");
+        meta.set_text(Text::City, "Oslo");
+        meta.set_text(Text::State, "Oslo");
+        meta.set_text(Text::Country, "Norge & \"Noreg\" <NO>");
+        let json = serde_json::to_string(&meta).unwrap();
+        assert!(json.contains(r#""sublocation":"Aker Brygge""#), "{json}");
+        let back: Meta = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, meta);
+        assert_eq!(back.text(Text::Country), "Norge & \"Noreg\" <NO>");
+        // Not text: that field none, the rest standing.
+        let meta: Meta = serde_json::from_str(r#"{"city":7,"country":" Japan "}"#).unwrap();
+        assert_eq!((meta.city.as_str(), meta.country.as_str()), ("", "Japan"));
+    }
+
+    /// A typed field is one line, but the caption, which keeps its line
+    /// breaks; a control character is a space either way.
+    #[test]
+    fn a_typed_field_is_one_line_but_the_caption() {
+        assert_eq!(typed(Text::Title, " a\tb\r\nc "), "a b c");
+        assert_eq!(typed(Text::City, "a\nb"), "a b");
+        assert_eq!(
+            typed(Text::Caption, "one\r\ntwo\n\nthree\u{0}"),
+            "one\ntwo\n\nthree"
+        );
+        let mut meta = Meta::default();
+        let caption =
+            Change::Text(Text::Caption, " Rocks,\nat dusk ".into()).settled(std::iter::empty());
+        assert!(caption.apply(&mut meta));
+        assert_eq!(meta.caption, "Rocks,\nat dusk");
+        assert!(!caption.apply(&mut meta), "nothing new the second time");
+        assert!(!caption.is_key());
+        assert_eq!(Text::at(Text::Country.index()), Some(Text::Country));
+        assert!(Text::State.is_place() && !Text::Caption.is_place());
+    }
+
+    /// Two copies of a frame join each of the location's four as a
+    /// field of its own: one machine's city and the other's country
+    /// both stand, and where both set the city the later one wins, as
+    /// for the title.
+    #[test]
+    fn two_copies_join_each_part_of_the_location_on_its_own() {
+        let facts = |city: &str, country: &str| Facts {
+            meta: Meta {
+                city: city.into(),
+                country: country.into(),
+                ..Meta::default()
+            },
+            turn: 0,
+        };
+        let (a, b) = (facts("Oslo", ""), facts("", "Norway"));
+        let mut a_times = Times::default();
+        a_times.stamp(&Facts::default(), &a, 200, "aa");
+        let mut b_times = Times::default();
+        b_times.stamp(&Facts::default(), &b, 100, "bb");
+        assert!(a_times.country.is_unset() && b_times.city.is_unset());
+        let side = |facts, times| Side {
+            facts,
+            times,
+            knows: &[],
+        };
+        let (joined, _) = join(side(&a, &a_times), side(&b, &b_times));
+        assert_eq!(
+            (joined.meta.city.as_str(), joined.meta.country.as_str()),
+            ("Oslo", "Norway")
+        );
+
+        // Both set the city since they were last the same: the later,
+        // whichever side it is on.
+        let (c, d) = (facts("Bergen", ""), facts("Oslo", ""));
+        let mut c_times = Times::default();
+        c_times.stamp(&Facts::default(), &c, 300, "cc");
+        let mut d_times = Times::default();
+        d_times.stamp(&Facts::default(), &d, 400, "dd");
+        let (one, _) = join(side(&c, &c_times), side(&d, &d_times));
+        let (two, _) = join(side(&d, &d_times), side(&c, &c_times));
+        assert_eq!(
+            (one.meta.city.as_str(), two.meta.city.as_str()),
+            ("Oslo", "Oslo")
+        );
+        // The times are written under the field's own key.
+        let json = serde_json::to_string(&a_times).unwrap();
+        assert!(json.contains(r#""city":"200 aa"#), "{json}");
+    }
+
+    /// A copy an older build wrote over, which knows no location and so
+    /// dropped the city and its time, joined with a copy that set the
+    /// city: the older copy carries the value the stamp replaced, with
+    /// nothing behind it, so the city stands, whatever the older copy's
+    /// times say of the rest.
+    #[test]
+    fn a_city_an_older_build_dropped_comes_back_from_the_other_copy() {
+        let ours = Facts {
+            meta: Meta {
+                rating: 3,
+                city: "Oslo".into(),
+                ..Meta::default()
+            },
+            turn: 0,
+        };
+        let mut our_times = Times::default();
+        our_times.stamp(&Facts::default(), &ours, 100, "aa");
+        // The older build's rewrite: the rating moved there later, the
+        // city and its time gone with the keys it does not know.
+        let older = Facts {
+            meta: Meta {
+                rating: 5,
+                ..Meta::default()
+            },
+            turn: 0,
+        };
+        let mut older_times = our_times.clone();
+        older_times.city = Set::default();
+        let mut as_it_read = ours.clone();
+        as_it_read.meta.city.clear();
+        older_times.stamp(&as_it_read, &older, 200, "bb");
+        let json: serde_json::Value = serde_json::to_value(&older_times).unwrap();
+        assert!(json.get("city").is_none(), "{json}");
+        for (a, b) in [
+            (
+                Side {
+                    facts: &ours,
+                    times: &our_times,
+                    knows: &["aa"],
+                },
+                Side {
+                    facts: &older,
+                    times: &older_times,
+                    knows: &["aa", "bb"],
+                },
+            ),
+            (
+                Side {
+                    facts: &older,
+                    times: &older_times,
+                    knows: &["aa", "bb"],
+                },
+                Side {
+                    facts: &ours,
+                    times: &our_times,
+                    knows: &["aa"],
+                },
+            ),
+        ] {
+            let (joined, _) = join(a, b);
+            assert_eq!(joined.meta.rating, 5, "the older build's rating");
+            assert_eq!(joined.meta.city, "Oslo", "the city back");
+        }
+    }
+
+    /// The four location parts, each set, then changed, on this build
+    /// (two saves), beside a copy an older build wrote over after both,
+    /// which dropped the part and its time and rated the frame: the
+    /// changed value stands from either side, and the older build's
+    /// stars too. An older copy carries every revision of ours, so only
+    /// its having no stamp of its own for the part says it never wrote
+    /// it.
+    #[test]
+    fn a_changed_location_an_older_build_dropped_stands_from_either_side() {
+        for field in [
+            Field::Sublocation,
+            Field::City,
+            Field::State,
+            Field::Country,
+        ] {
+            let with = |text: &str| {
+                let mut f = Facts::default();
+                let mut meta = Meta::default();
+                for t in Text::ALL {
+                    if format!("{t:?}") == format!("{field:?}") {
+                        meta.set_text(t, text);
+                    }
+                }
+                f.meta = meta;
+                f
+            };
+            let (first, changed) = (with("Bergen"), with("Oslo"));
+            let mut ours = Times::default();
+            ours.stamp(&Facts::default(), &first, 100, "r1");
+            ours.stamp(&first, &changed, 200, "r2");
+            // The older build: read the file without the part, rated.
+            let mut older = Facts::default();
+            older.meta.rating = 5;
+            let mut older_times = ours.clone();
+            *field.of_mut(&mut older_times) = Set::default();
+            older_times.stamp(&Facts::default(), &older, 300, "r3");
+            let ours_side = Side {
+                facts: &changed,
+                times: &ours,
+                knows: &["r1", "r2"],
+            };
+            let older_side = Side {
+                facts: &older,
+                times: &older_times,
+                knows: &["r1", "r2", "r3"],
+            };
+            for (joined, _) in [
+                join(Side { ..ours_side }, Side { ..older_side }),
+                join(older_side, ours_side),
+            ] {
+                assert!(field.same(&joined, &changed), "{field:?}");
+                assert_eq!(joined.meta.rating, 5, "{field:?}: the older build's stars");
+            }
+        }
+    }
+
+    /// A part erased on a current build, which knows the other copy's
+    /// write, still wins from either side: the clear is stamped.
+    #[test]
+    fn a_location_erased_on_a_current_build_wins() {
+        let set = Facts {
+            meta: Meta {
+                city: "Oslo".into(),
+                ..Meta::default()
+            },
+            turn: 0,
+        };
+        let mut set_times = Times::default();
+        set_times.stamp(&Facts::default(), &set, 100, "r1");
+        let cleared = Facts::default();
+        let mut cleared_times = set_times.clone();
+        cleared_times.stamp(&set, &cleared, 50, "r2");
+        let a = Side {
+            facts: &set,
+            times: &set_times,
+            knows: &["r1"],
+        };
+        let b = Side {
+            facts: &cleared,
+            times: &cleared_times,
+            knows: &["r1", "r2"],
+        };
+        for (joined, _) in [join(Side { ..a }, Side { ..b }), join(b, a)] {
+            assert_eq!(
+                joined.meta.city, "",
+                "the clear, though its clock is behind"
+            );
+        }
     }
 }

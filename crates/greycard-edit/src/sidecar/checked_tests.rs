@@ -1222,6 +1222,7 @@ fn mark() -> xmp::Adopted {
         file: "IMG_0001.xmp".into(),
         len: 10,
         hash: "abc".into(),
+        place: true,
     }
 }
 

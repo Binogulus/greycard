@@ -2386,6 +2386,52 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// The caption and the location ride in the meta as the title does:
+    /// saved and read back, each stamped in `meta_at` under its own key,
+    /// and never a state of the edit.
+    #[test]
+    fn the_caption_and_the_location_round_trip_beside_the_edit() {
+        use meta::Text;
+        let dir = std::env::temp_dir().join(format!("greycard-location-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0003.CR3");
+        let mut sidecar = Sidecar::default();
+        let mut e = Edit::default();
+        e.light.exposure = 0.5;
+        assert!(sidecar.record(e));
+        sidecar.save(&raw).unwrap();
+        let states = sidecar.states();
+        let history = sidecar.history.len();
+        let caption = "Boats & nets at <dusk>, \"the\" last;\nsecond line: 港の夕暮れ";
+        for (field, text) in [
+            (Text::Caption, caption),
+            (Text::Sublocation, "Bryggen"),
+            (Text::City, "Bergen"),
+            (Text::State, "Vestland"),
+            (Text::Country, "Norway"),
+        ] {
+            sidecar.meta.set_text(field, text);
+        }
+        assert_eq!(sidecar.states(), states, "no state");
+        assert_eq!(sidecar.history.len(), history, "no step");
+        sidecar.save(&raw).unwrap();
+        let back = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert_eq!(back.meta, sidecar.meta);
+        assert_eq!(back.meta.caption, caption);
+        assert_eq!(back.meta.text(Text::State), "Vestland");
+        for set in [
+            &back.meta_at.caption,
+            &back.meta_at.sublocation,
+            &back.meta_at.city,
+            &back.meta_at.state,
+            &back.meta_at.country,
+        ] {
+            assert!(!set.rev.is_empty(), "stamped by the save: {set:?}");
+        }
+        assert!(back.meta_at.title.is_unset(), "the title was never set");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn a_meta_that_says_nothing_is_not_written_and_a_bad_one_costs_no_edit() {
         // A developed frame nobody has rated: no meta block at all.
@@ -2857,6 +2903,8 @@ mod before_versions {
             file: "IMG_0001.xmp".into(),
             len: 1234,
             hash: "0123456789abcdef".into(),
+            // A mark from before the location was read.
+            place: false,
         });
         s.absorbed = vec!["00112233445566778899aabbccddeeff".into()];
         s.advance(&sync::Stamp {

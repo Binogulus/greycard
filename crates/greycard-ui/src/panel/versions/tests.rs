@@ -422,6 +422,7 @@ fn an_export_from_a_version_is_named_for_it() {
         version: frames[1].4.clone(),
         turn: 0,
         time_shift: 0,
+        said: Default::default(),
         seed_blend: false,
         out: named[1].0.clone(),
         moved_from: None,

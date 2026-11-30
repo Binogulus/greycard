@@ -1515,13 +1515,28 @@ pub fn fit_exact_plane(
 }
 
 /// What an export says about itself beyond the source's tags: where
-/// it came from and the edit that made it, both into the XMP.
+/// it came from and the edit that made it, both into the XMP; and the
+/// frame's own words, over the settings' rights.
 #[derive(Debug, Clone, Default)]
 pub struct Origin {
     /// The source file's name.
     pub source_name: Option<String>,
     /// The edit, as the sidecar writes it.
     pub edit: Option<String>,
+    /// The frame's title, caption, and location ([`said_of`]), each
+    /// over the settings' [`Settings::rights`] where it is said.
+    pub said: Rights,
+}
+
+/// What a frame's meta says for its exports: its title, its caption,
+/// and its location, as [`Rights::with_frame`] reads them. The author
+/// and the copyright are the settings'.
+pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
+    Rights::default().with_frame(
+        &meta.title,
+        &meta.caption,
+        [&meta.sublocation, &meta.city, &meta.state, &meta.country],
+    )
 }
 
 impl Settings {
@@ -1593,9 +1608,9 @@ impl Settings {
 
 /// Write a rendered picture to `path` in the settings' format, with
 /// the source's EXIF carried over when `source` gives it, and the
-/// export's own account of itself in the XMP; the settings' rights
-/// over the source's, or alone when there is nothing else to carry.
-/// Under [`Metadata::None`], neither.
+/// export's own account of itself in the XMP; the frame's words and the
+/// settings' rights over the source's, or alone when there is nothing
+/// else to carry. Under [`Metadata::None`], none of them.
 pub fn write(
     rendered: &Rendered,
     settings: &Settings,
@@ -1637,6 +1652,7 @@ pub fn write(
         None
     };
     let (w, h) = (rendered.width, rendered.height);
+    let rights = origin.said.clone().over(&settings.rights);
     let source = source.filter(|_| settings.metadata != Metadata::None);
     let edit = origin
         .edit
@@ -1652,15 +1668,13 @@ pub fn write(
         source_name: origin.source_name.as_deref(),
         output: Some(&output),
         edit,
-        rights: &settings.rights,
+        rights: &rights,
     });
-    // With no source's tags to carry, the user's rights alone, when
-    // said; under Metadata None nothing, theirs included.
+    // With no source's tags to carry, the user's rights and words alone,
+    // when said; under Metadata None nothing, theirs included.
     let tags = match &provenance {
         Some(p) => Tags::Provenance(p),
-        None if settings.metadata != Metadata::None && !settings.rights.is_empty() => {
-            Tags::Rights(&settings.rights)
-        }
+        None if settings.metadata != Metadata::None && !rights.is_empty() => Tags::Rights(&rights),
         None => Tags::Nothing,
     };
     let payload = match tags {
@@ -3058,6 +3072,7 @@ mod tests {
             let origin = Origin {
                 source_name: Some("IMG_0001.CR3".into()),
                 edit: Some(edit.to_json()),
+                ..Default::default()
             };
             write(&rendered, &settings, &path, Some(&metadata), &origin).unwrap();
             let bytes = std::fs::read(&path).unwrap();
@@ -3286,6 +3301,7 @@ mod tests {
         let origin = Origin {
             source_name: Some("IMG_0001.CR3".into()),
             edit: Some(edit.to_json()),
+            ..Default::default()
         };
         for (policy, format) in Metadata::ALL
             .into_iter()
@@ -3372,6 +3388,7 @@ mod tests {
         let origin = Origin {
             source_name: Some("IMG_0001.CR3".into()),
             edit: Some(edit.to_json()),
+            ..Default::default()
         };
         let mine = Rights::new("Zoë Ångström", "© 2026 Zoë Ångström");
         for (said, policy, format) in [false, true].into_iter().flat_map(|said| {
@@ -3533,9 +3550,13 @@ mod tests {
         );
         let carries =
             |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+        let origin = Origin {
+            said: framed(),
+            ..Origin::default()
+        };
         for (i, source) in [Some(&metadata), None].into_iter().enumerate() {
             let path = dir.join(format!("none-{i}.{}", format.extension()));
-            write(&rendered, &settings, &path, source, &Origin::default()).unwrap();
+            write(&rendered, &settings, &path, source, &origin).unwrap();
             let what = format!("{} from source {}", format.name(), source.is_some());
             let bytes = std::fs::read(&path).unwrap();
             for word in [
@@ -3545,6 +3566,12 @@ mod tests {
                 "dc:creator",
                 "dc:rights",
                 "x:xmpmeta",
+                "Fish",
+                "Boats",
+                "Bergen",
+                "Bryggen",
+                "Vestland",
+                "Norge",
             ] {
                 assert!(!carries(&bytes, word), "{what}: {word}");
             }
@@ -3568,6 +3595,111 @@ mod tests {
                     "{what}"
                 );
             }
+        }
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame's words as hard as they come: XML's specials, quotes,
+    /// non-Latin text, and a long caption of several lines.
+    fn framed() -> Rights {
+        Rights::default().with_frame(
+            "Fish & <chips> \"to go\"",
+            &format!(
+                "Boats & nets at <dusk>;\nline two: 港の夕暮れ, Ελλάδα\n{}",
+                "and the long tail of it. ".repeat(30)
+            ),
+            ["Bryggen & quay", "Bergen", "Vestland", "Norge \"NO\""],
+        )
+    }
+
+    /// A frame's title, caption, and location in every format, under
+    /// All and No edit, from a source and from none: in the XMP, escaped
+    /// and in the standard places, and the caption in the EXIF too; the
+    /// settings' author beside them.
+    #[test]
+    fn a_frames_words_are_in_every_format() {
+        let (w, h) = (24usize, 16usize);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.2; w * h * 3],
+        };
+        let metadata = RawMetadata {
+            exif: Default::default(),
+            model: "EOS R6m2".into(),
+            make: "Canon".into(),
+            lens: None,
+            unique_image_id: None,
+            rating: None,
+        };
+        let edit = greycard_edit::Edit::default();
+        let dir = scratch("frame-words");
+        let carries =
+            |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+        let said = framed();
+        let caption = said.caption.clone().unwrap();
+        let origin = Origin {
+            source_name: Some("IMG_0001.CR3".into()),
+            edit: Some(edit.to_json()),
+            said: said.clone(),
+        };
+        let escaped = caption
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        for (policy, format, from) in [Metadata::All, Metadata::NoEdit]
+            .into_iter()
+            .flat_map(|p| Format::ALL.map(|f| (p, f)))
+            .flat_map(|(p, f)| [(p, f, true), (p, f, false)])
+        {
+            let settings = Settings {
+                metadata: policy,
+                format,
+                rights: Rights::new("Jo Doe", ""),
+                ..Settings::default()
+            };
+            let rendered = render(
+                &image,
+                &edit,
+                &greycard_edit::NoStores,
+                (w as u32, h as u32),
+                &settings,
+                &Default::default(),
+                1.0,
+                None,
+                finish::Source::SCENE,
+                None,
+                None,
+            );
+            let what = format!("{} {} from source {from}", policy.name(), format.name());
+            let path = dir.join(format!("w-{}-{from}.{}", policy.name(), format.extension()));
+            let source = from.then_some(&metadata);
+            write(&rendered, &settings, &path, source, &origin).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            for word in [
+                "<dc:title>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">Fish &amp; &lt;chips&gt; \"to go\"</rdf:li>",
+                &format!(
+                    "<dc:description>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{escaped}</rdf:li>"
+                ),
+                "<photoshop:City>Bergen</photoshop:City>",
+                "<photoshop:State>Vestland</photoshop:State>",
+                "<photoshop:Country>Norge \"NO\"</photoshop:Country>",
+                "<Iptc4xmpCore:Location>Bryggen &amp; quay</Iptc4xmpCore:Location>",
+                "xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"",
+                "xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"",
+                "<rdf:li>Jo Doe</rdf:li>",
+                // The EXIF's `ImageDescription`, as written.
+                &caption,
+            ] {
+                assert!(carries(&bytes, word), "{what}: {word}");
+            }
+            let back = greycard_core::picture::decode_picture_path(&path)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(
+                back.metadata.exif.artist.as_deref(),
+                Some("Jo Doe"),
+                "{what}"
+            );
         }
         crate::testing::remove_dir_retry(&dir);
     }
@@ -3617,6 +3749,7 @@ mod tests {
         let origin = Origin {
             source_name: Some("IMG_0001.CR3".into()),
             edit: None,
+            ..Default::default()
         };
         let dir = scratch("webp");
         let carries = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).any(|w| w == what);

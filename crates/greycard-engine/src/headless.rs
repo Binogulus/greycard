@@ -89,6 +89,7 @@ impl Request {
                 Some(_) => given.copyright,
                 None => kept.copyright,
             },
+            ..export::Rights::default()
         }
     }
 }
@@ -391,6 +392,7 @@ pub fn plan(
             version: frame_version,
             turn: sidecar.turn,
             time_shift: sidecar.meta.time_shift,
+            said: Box::new(export::said_of(&sidecar.meta)),
             seed_blend: seed,
             out: PathBuf::new(),
             moved_from: None,
@@ -2117,6 +2119,9 @@ mod tests {
         };
         sidecar.meta.set_time_shift(300);
         sidecar
+            .meta
+            .set_text(greycard_edit::meta::Text::City, "Bergen");
+        sidecar
             .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
         let out = scratch.0.join("out.jpg");
@@ -2126,6 +2131,8 @@ mod tests {
         };
         let planned = plan(&req, &Shared::default(), None, None).unwrap();
         assert_eq!(planned.frames[0].time_shift, 300);
+        // The frame's words ride with it, as its shift does.
+        assert_eq!(planned.frames[0].said.city.as_deref(), Some("Bergen"));
         assert!(run(planned, lent()).succeeded());
         let taken = |path: &Path| greycard_core::picture::probe_path(path).unwrap().taken;
         assert_eq!(taken(&out).as_deref(), Some("2024:08:24 15:37:39"));

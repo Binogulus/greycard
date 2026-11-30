@@ -275,7 +275,7 @@ mod tests {
         assert!(!app.get_right_hidden(), "the field keeps F8");
         press(&app, Key::F11);
         assert!(!full(&app), "the field keeps F11");
-        assert_eq!(app.get_title_text(), "Du", "nothing typed");
+        assert_eq!(app.get_texts_typed().title, "Du", "nothing typed");
         press(&app, Key::Escape);
         press(&app, Key::F11);
         assert!(full(&app), "the window's again");

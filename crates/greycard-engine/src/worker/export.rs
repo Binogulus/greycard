@@ -107,13 +107,14 @@ fn unless_stopped(stop: &greycard_core::stop::Stop) -> Result<(), String> {
 
 /// Where and how an export's file is written: the sheet's `settings`,
 /// at `path`, with the source's EXIF from `metadata`, its capture times
-/// moved by the frame's `time_shift`.
+/// moved by the frame's `time_shift`, and the frame's own words, `said`.
 pub(super) struct Written {
     pub settings: greycard_render::export::Settings,
     pub path: PathBuf,
     pub source: Option<PathBuf>,
     pub metadata: Option<Arc<greycard_core::decode::RawMetadata>>,
     pub time_shift: i64,
+    pub said: greycard_render::export::Rights,
 }
 
 /// A frame's file, its pixels finished and not yet written: all of it
@@ -256,6 +257,7 @@ pub(super) fn export_other(
             source: Some(frame.source.clone()),
             metadata: Some(Arc::new(metadata)),
             time_shift: frame.time_shift,
+            said: (*frame.said).clone(),
         },
         lens,
         developed,
@@ -471,6 +473,7 @@ fn write_rendered(
             .and_then(|s| s.file_name())
             .map(|n| n.to_string_lossy().into_owned()),
         edit: Some(edit.to_json()),
+        said: written.said.clone(),
     };
     let started = Instant::now();
     greycard_render::export::write(
@@ -519,6 +522,7 @@ mod tests {
                 source: None,
                 metadata: None,
                 time_shift: 0,
+                said: Default::default(),
             },
             lens: None,
             developed: 61_000_000,
@@ -585,6 +589,7 @@ mod tests {
                     source: None,
                     metadata: Some(Arc::new(metadata)),
                     time_shift: 0,
+                    said: Default::default(),
                 },
                 Some(picked.clone()),
             )

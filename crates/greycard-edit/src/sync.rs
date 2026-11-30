@@ -4507,6 +4507,7 @@ mod tests {
             file: "IMG_0001.xmp".into(),
             len: 1,
             hash: "0".into(),
+            place: true,
         };
         l.xmp = Some(mark.clone());
         l.turn_owed = None;

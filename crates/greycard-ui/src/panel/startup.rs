@@ -1910,7 +1910,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // is the frames' it was typed for, as a click away would have
     // made it. First, while the index is open to hear of the saves;
     // a frame still standing in is read for it here.
-    crate::panel::words::send_title(&state, &app);
+    crate::panel::words::send_texts(&state, &app);
     // A batch of sidecars still being saved is waited for while it
     // moves, and landed while the index and the worker are there to
     // hear of it.

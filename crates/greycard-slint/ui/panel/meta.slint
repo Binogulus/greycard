@@ -1,10 +1,10 @@
-// The METADATA section: the selection's title and keywords, typed in
-// the window and written to every frame chosen, as a rating key
-// writes its stars (`panel/words.rs`).
+// The METADATA section: the selection's title, caption, keywords, and
+// location, typed in the window and written to every frame chosen, as
+// a rating key writes its stars (`panel/words.rs`).
 
 import { LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { KeywordChip } from "../structs.slint";
+import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
 import { Section, Typing } from "../controls.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
@@ -66,17 +66,65 @@ component WordChip inherits Rectangle {
     }
 }
 
+// One of the section's text fields: what the frames chosen say, or
+// Mixed over frames that differ. Enter sends it and gives the keys
+// back; the focus going elsewhere sends it too; Esc puts back what the
+// frames say and gives the keys back, so the next 1 to 5 is a rating
+// again. One line: a line feed pasted is a space (Slint's own), and a
+// caption read from a file keeps its lines until it is typed over.
+component WordField inherits LineEdit {
+    /// What the frames chosen say, which Esc puts back.
+    in property <string> shown;
+    in property <bool> mixed;
+    /// Typed in since it was last put out or sent.
+    in-out property <bool> dirty;
+    callback sent(string);
+    callback focus-keys();
+
+    function send() {
+        if (root.dirty) {
+            root.dirty = false;
+            root.sent(root.text);
+        }
+    }
+    // Metadata: the Title hint when the chosen frames' titles differ
+    placeholder-text: root.mixed ? @tr("Mixed") : "";
+    edited(t) => { root.dirty = true; }
+    accepted(t) => { root.send(); root.focus-keys(); }
+    changed has-focus => {
+        Typing.box-focus(self.has-focus);
+        if (!self.has-focus) { root.send(); }
+    }
+    key-pressed(e) => {
+        if (e.text == Key.Escape) {
+            root.text = root.shown;
+            root.dirty = false;
+            root.focus-keys();
+            return accept;
+        }
+        return reject;
+    }
+}
+
+// A field's name, over it.
+component FieldName inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-sm;
+    vertical-alignment: center;
+}
+
 export component MetaSection inherits Section {
     /// Whether a frame is chosen at all: the fields are dead without.
     in property <bool> frame-meta-on;
-    /// The title every frame chosen has, empty when they differ.
-    in property <string> frame-title;
-    in property <bool> frame-title-mixed;
-    /// The field's text and whether it was typed in since it was last
+    /// Each text every frame chosen has, empty when they differ, and
+    /// which of them differ.
+    in property <FrameTexts> frame-texts;
+    in property <FrameMarks> frame-texts-mixed;
+    /// The fields' texts and which were typed in since they were last
     /// put out or sent; the window's own, so a click on a frame can
-    /// send it first (`commit-title` in app.slint).
-    in-out property <string> title-text;
-    in-out property <bool> title-dirty;
+    /// send them first (`commit-texts` in app.slint).
+    in-out property <FrameTexts> texts-typed;
+    in-out property <FrameMarks> texts-dirty;
     in property <[KeywordChip]> frame-keywords;
     in-out property <string> keyword-text;
     in-out property <[string]> keyword-completions;
@@ -84,7 +132,8 @@ export component MetaSection inherits Section {
     in-out property <int> keyword-pick;
     in property <int> set-count;
     in-out property <bool> collapsed-metadata;
-    callback title-edited(string);
+    /// A field sent: its place in `meta::Text::ALL`, and its text.
+    callback text-edited(int, string);
     callback keyword-typed(string);
     callback keyword-added(string);
     callback keyword-removed(string);
@@ -95,12 +144,6 @@ export component MetaSection inherits Section {
     icon: @image-url("../icons/pencil.svg");
     collapsed <=> root.collapsed-metadata;
 
-    function send-title() {
-        if (root.title-dirty) {
-            root.title-dirty = false;
-            root.title-edited(root.title-text);
-        }
-    }
     // The completion `i` or, below zero, what is typed: put on and
     // the field emptied for the next.
     function take(i: int) {
@@ -117,38 +160,30 @@ export component MetaSection inherits Section {
     // Each name over its field rather than beside it: the left pane,
     // where the section is over the grid, is narrower than the panel,
     // and a field there beside its name would run past its edge.
-    Text {
-        text: @tr("Title");
-        color: Theme.text;
-        font-size: Theme.font-sm;
-        vertical-alignment: center;
-    }
+    FieldName { text: @tr("Title"); }
     Rectangle { height: Theme.space-1; }
-    title-field := LineEdit {
-        text <=> root.title-text;
+    title-field := WordField {
+        text <=> root.texts-typed.title;
+        dirty <=> root.texts-dirty.title;
+        shown: root.frame-texts.title;
+        mixed: root.frame-texts-mixed.title;
         accessible-label: @tr("Frame title");
         enabled: root.frame-meta-on;
-        // Metadata: the Title hint when the chosen frames' titles differ
-        placeholder-text: root.frame-title-mixed ? @tr("Mixed") : "";
-        edited(t) => { root.title-dirty = true; }
-        // Enter sends it and gives the keys back; the focus going
-        // elsewhere sends it too.
-        accepted(t) => { root.send-title(); root.focus-keys(); }
-        changed has-focus => {
-            Typing.box-focus(self.has-focus);
-            if (!self.has-focus) { root.send-title(); }
-        }
-        key-pressed(e) => {
-            // Esc puts the title back as it was and gives the keys
-            // back, so the next 1 to 5 is a rating again.
-            if (e.text == Key.Escape) {
-                root.title-text = root.frame-title;
-                root.title-dirty = false;
-                root.focus-keys();
-                return accept;
-            }
-            return reject;
-        }
+        sent(t) => { root.text-edited(0, t); }
+        focus-keys => { root.focus-keys(); }
+    }
+    Rectangle { height: Theme.space-1; }
+    FieldName { text: @tr("Caption"); }
+    Rectangle { height: Theme.space-1; }
+    caption-field := WordField {
+        text <=> root.texts-typed.caption;
+        dirty <=> root.texts-dirty.caption;
+        shown: root.frame-texts.caption;
+        mixed: root.frame-texts-mixed.caption;
+        accessible-label: @tr("Caption");
+        enabled: root.frame-meta-on;
+        sent(t) => { root.text-edited(1, t); }
+        focus-keys => { root.focus-keys(); }
     }
     Rectangle { height: Theme.space-1; }
     Text {
@@ -261,6 +296,58 @@ export component MetaSection inherits Section {
                 }
             }
         }
+    }
+    Rectangle { height: Theme.space-1; }
+    FieldName { text: @tr("Sublocation"); }
+    Rectangle { height: Theme.space-1; }
+    sublocation-field := WordField {
+        text <=> root.texts-typed.sublocation;
+        dirty <=> root.texts-dirty.sublocation;
+        shown: root.frame-texts.sublocation;
+        mixed: root.frame-texts-mixed.sublocation;
+        accessible-label: @tr("Sublocation");
+        enabled: root.frame-meta-on;
+        sent(t) => { root.text-edited(2, t); }
+        focus-keys => { root.focus-keys(); }
+    }
+    Rectangle { height: Theme.space-1; }
+    FieldName { text: @tr("City"); }
+    Rectangle { height: Theme.space-1; }
+    city-field := WordField {
+        text <=> root.texts-typed.city;
+        dirty <=> root.texts-dirty.city;
+        shown: root.frame-texts.city;
+        mixed: root.frame-texts-mixed.city;
+        accessible-label: @tr("City");
+        enabled: root.frame-meta-on;
+        sent(t) => { root.text-edited(3, t); }
+        focus-keys => { root.focus-keys(); }
+    }
+    Rectangle { height: Theme.space-1; }
+    FieldName { text: @tr("State/Province"); }
+    Rectangle { height: Theme.space-1; }
+    state-field := WordField {
+        text <=> root.texts-typed.state;
+        dirty <=> root.texts-dirty.state;
+        shown: root.frame-texts.state;
+        mixed: root.frame-texts-mixed.state;
+        accessible-label: @tr("State/Province");
+        enabled: root.frame-meta-on;
+        sent(t) => { root.text-edited(4, t); }
+        focus-keys => { root.focus-keys(); }
+    }
+    Rectangle { height: Theme.space-1; }
+    FieldName { text: @tr("Country"); }
+    Rectangle { height: Theme.space-1; }
+    country-field := WordField {
+        text <=> root.texts-typed.country;
+        dirty <=> root.texts-dirty.country;
+        shown: root.frame-texts.country;
+        mixed: root.frame-texts-mixed.country;
+        accessible-label: @tr("Country");
+        enabled: root.frame-meta-on;
+        sent(t) => { root.text-edited(5, t); }
+        focus-keys => { root.focus-keys(); }
     }
     if root.set-count > 1: Text {
         text: @tr("What is typed goes on all {n} frame chosen; a dimmed word is on some of them." | "What is typed goes on all {n} frames chosen; a dimmed word is on some of them." % root.set-count);
