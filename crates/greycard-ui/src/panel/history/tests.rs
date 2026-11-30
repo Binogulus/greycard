@@ -2504,15 +2504,20 @@ fn a_switch_flipped_back_leaves_the_history_as_it_was() {
     let n = states();
     let shown = history_rows(&app).0;
     assert!(shown < n, "the list scrolls: {shown} of {n} rows built");
+    // Wheeled at the middle of the rows built, which is inside the
+    // list: the first row built can lie mostly above the list's top,
+    // clipped, and a wheel at its own middle then misses the list.
     let wheel = |app: &App, dy: f32| {
         let rows = crate::testing::all_by_id(app, "HistorySection::history-row");
-        let (at, size) = (rows[0].absolute_position(), rows[0].size());
+        let (first, last) = (&rows[0], &rows[rows.len() - 1]);
+        let (at, size) = (first.absolute_position(), first.size());
+        let foot = last.absolute_position().y + last.size().height;
         for _ in 0..40 {
             app.window()
                 .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
                     position: slint::LogicalPosition::new(
                         at.x + size.width / 2.0,
-                        at.y + size.height / 2.0,
+                        (at.y + foot) / 2.0,
                     ),
                     delta_x: 0.0,
                     delta_y: dy,
