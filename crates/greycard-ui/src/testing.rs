@@ -262,6 +262,19 @@ pub(crate) fn state_with(
     worker: Rc<Worker>,
 ) -> Rc<Shared> {
     let state = Rc::new(Shared::new(State::empty(files, app)));
+    // Held as read, as a sidecar read holds them: each line with no
+    // state carries its frame's lift (`on_disk::lift_unrecorded`).
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        for (path, sidecar) in st.files.iter().zip(st.sidecars.iter_mut()) {
+            greycard_edit_io::on_disk::lift_unrecorded(
+                path,
+                sidecar,
+                greycard_edit_io::on_disk::Lift::Read,
+            );
+        }
+    }
     // What culling asks of its decode threads, kept for the tests to
     // read; a shipping build keeps none of it.
     state.borrow().culling.prefetch.record();

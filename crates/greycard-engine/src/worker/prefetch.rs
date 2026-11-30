@@ -510,7 +510,8 @@ pub(super) fn read_first(n: &Neighbor, peeks: &mut Peeks, asked: &dyn Fn() -> bo
     }
     let started = Instant::now();
     touched();
-    let (sidecar, trouble) = greycard_edit_io::on_disk::peek_sidecar(&n.path);
+    let (sidecar, trouble) =
+        greycard_edit_io::on_disk::peek_sidecar(&n.path, greycard_edit_io::on_disk::Lift::Read);
     let why = match trouble {
         Some(greycard_edit_io::on_disk::Trouble::Missing) => {
             Some("its sidecar is not there".to_string())

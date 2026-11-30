@@ -4481,9 +4481,16 @@ fn display_curve_parity(
         ..Default::default()
     };
     // At the default baseline and at a body's own, whose display white
-    // and AgX's fit reach the shader through its uniforms.
+    // and AgX's fit reach the shader through its uniforms; and with a
+    // DR400 frame's lift (`Edit::lift`), two stops on the body's zero,
+    // which reaches it through the source the edit lifts.
     let (make, model) = greycard_render::testing::GFX;
-    for source in [Source::SCENE, Source::raw(make, model)] {
+    for (source, zero) in [
+        (Source::SCENE, None),
+        (Source::raw(make, model), None),
+        (Source::raw(make, model), Some(2.0)),
+    ] {
+        edit.lift = zero;
         let mut worst = (0.0f32, [0.0f32; 3], [0.0f32; 3], [0.0f32; 3], 0.0f32);
         // The signed difference's mean and its root mean square over
         // the channels not at either end, in levels: the GPU is read
@@ -4498,7 +4505,7 @@ fn display_curve_parity(
                 center: (w as f32 / 2.0, h as f32 / 2.0),
                 plane: (w as f32, h as f32),
                 frame_size: (w as f32, h as f32),
-                source,
+                source: source.lifted(&edit),
                 profile_tone: profile_tone.clone(),
                 ..View::with_look(&edit)
             };
@@ -4528,11 +4535,11 @@ fn display_curve_parity(
             }
         }
         eprintln!(
-            "{what} from {source:?}, GPU against CPU: {worst:?}; over {n} channels mean {:+.4} levels, rms {:.3}",
+            "{what} from {source:?} at {zero:?}, GPU against CPU: {worst:?}; over {n} channels mean {:+.4} levels, rms {:.3}",
             sum / n as f64,
             (sq / n as f64).sqrt()
         );
-        assert!(worst.0 < 1.5 / 255.0, "{source:?}: {worst:?}");
+        assert!(worst.0 < 1.5 / 255.0, "{source:?} at {zero:?}: {worst:?}");
     }
 }
 
@@ -7453,6 +7460,10 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         adjustments,
         // The develop's, before the finish.
         retouch: _,
+        // Reaches the finish through the source the edit lifts
+        // (`Source::lifted`), as the window's view and the export both
+        // take it; covered by `display_curve_parity`.
+        lift: _,
         // Where a state as written was placed; a copy shown has none.
         placed_under: _,
         // A mark on a copy that waits on the frame's shape, never

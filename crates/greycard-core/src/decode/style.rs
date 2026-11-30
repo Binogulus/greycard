@@ -1035,6 +1035,7 @@ const FUJI_COLOR: u16 = 0x1003;
 const FUJI_FILM_MODE: u16 = 0x1401;
 const FUJI_DYNAMIC_RANGE_SETTING: u16 = 0x1402;
 const FUJI_DEVELOPMENT_DYNAMIC_RANGE: u16 = 0x1403;
+const FUJI_AUTO_DYNAMIC_RANGE: u16 = 0x140b;
 const FUJI_D_RANGE_PRIORITY: u16 = 0x1443;
 
 /// A FilmMode code by the film's name, after exiv2's table.
@@ -1077,13 +1078,82 @@ fn fujifilm_mono_name(code: i64) -> Option<&'static str> {
     })
 }
 
-fn fujifilm_raf(mut file: impl Read + Seek) -> Result<CameraStyle> {
+fn fujifilm_raf(file: impl Read + Seek) -> Result<CameraStyle> {
+    fujifilm_from_jpeg(&raf_jpeg_head(file)?)
+}
+
+/// The head of the JPEG a RAF embeds, as [`jpeg_head`] reads it.
+fn raf_jpeg_head(mut file: impl Read + Seek) -> Result<Vec<u8>> {
     let mut header = [0u8; 92];
     file.read_exact(&mut header)?;
     let offset = be_u32_at(&header, 84);
     let len = be_u32_at(&header, 88);
-    let head = jpeg_head(&mut file, offset, len)?;
-    fujifilm_from_jpeg(&head)
+    Ok(jpeg_head(&mut file, offset, len)?)
+}
+
+/// The stops a raw was exposed under the brightness its camera's own
+/// rendering is meant at, by a dynamic-range setting whose amount the
+/// file states: a Fujifilm frame's DR200 one stop, DR400 two, DR100
+/// none (`Some(0.0)`). `None` for a file that is not a RAF, and for a
+/// RAF that does not say by how much (no maker note, a setting or a
+/// value the reader cannot name). Read from the RAF's head alone: its
+/// header and its JPEG's EXIF.
+pub fn exposure_lift_stream(mut file: impl Read + Seek) -> Result<Option<f32>> {
+    exposure_lift_unguarded(&mut file)
+}
+
+/// [`exposure_lift_stream`] of the file at `path`, reading its head
+/// alone, and only a RAF's: any other file is not opened. A RAF whose
+/// head will not read says so in the log and has no lift.
+pub fn exposure_lift_path(path: &Path) -> Option<f32> {
+    let raf = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("raf"));
+    if !raf {
+        return None;
+    }
+    #[cfg(any(test, feature = "testing"))]
+    LIFT_HEAD_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.to_path_buf());
+    let read = guarded(
+        || half_copy_at(path),
+        || exposure_lift_unguarded(&mut BufReader::new(File::open(path)?)),
+    );
+    read.unwrap_or_else(|e| {
+        log::debug!("{}: the dynamic range's lift: {e}", path.display());
+        None
+    })
+}
+
+/// The RAF heads [`exposure_lift_path`] opened, on any thread, for the
+/// tests that say a path reads none ([`lift_heads_read_under`]).
+#[cfg(any(test, feature = "testing"))]
+pub static LIFT_HEAD_READS: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// How many RAF heads under `dir` [`exposure_lift_path`] has opened: a
+/// test's own folder, whatever other tests read meanwhile.
+#[cfg(any(test, feature = "testing"))]
+pub fn lift_heads_read_under(dir: &Path) -> usize {
+    LIFT_HEAD_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|p| p.starts_with(dir))
+        .count()
+}
+
+fn exposure_lift_unguarded(mut file: impl Read + Seek) -> Result<Option<f32>> {
+    let mut head = [0u8; 16];
+    let n = read_up_to(&mut file, &mut head)?;
+    if !head[..n].starts_with(RAF_MAGIC) {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let jpeg = raf_jpeg_head(file)?;
+    Ok(fujifilm_note(&jpeg, fujifilm_lift_of_note)?.flatten())
 }
 
 /// How much of a JPEG's head its EXIF is looked for in: the EXIF
@@ -1149,8 +1219,15 @@ pub(super) fn jpeg_head(
 
 /// The settings from the head of a Fujifilm camera JPEG.
 fn fujifilm_from_jpeg(jpeg: &[u8]) -> Result<CameraStyle> {
+    Ok(fujifilm_note(jpeg, fujifilm_from_note)?
+        .unwrap_or_else(|| CameraStyle::bare(Maker::Fujifilm)))
+}
+
+/// `read` of the maker note in the head of a Fujifilm camera JPEG;
+/// `None` for a head with no EXIF or no note in it.
+fn fujifilm_note<T>(jpeg: &[u8], read: impl FnOnce(&[u8]) -> Result<T>) -> Result<Option<T>> {
     let Some(tiff) = jpeg_exif(jpeg) else {
-        return Ok(CameraStyle::bare(Maker::Fujifilm));
+        return Ok(None);
     };
     let root = IFD::new_root(&mut Cursor::new(tiff), 0).map_err(note_error)?;
     let note = root
@@ -1160,9 +1237,59 @@ fn fujifilm_from_jpeg(jpeg: &[u8]) -> Result<CameraStyle> {
             Value::Undefined(data) => Some(data.as_slice()),
             _ => None,
         });
-    match note {
-        Some(note) => fujifilm_from_note(note),
-        None => Ok(CameraStyle::bare(Maker::Fujifilm)),
+    note.map(read).transpose()
+}
+
+/// A Fujifilm maker note's IFD, `FUJIFILM` header and all; `None` for
+/// a note without the header.
+fn fujifilm_note_ifd(note: &[u8]) -> Result<Option<IFD>> {
+    if note.len() < 12 || !note.starts_with(b"FUJIFILM") {
+        return Ok(None);
+    }
+    let start = u32::from_le_bytes(note[8..12].try_into().unwrap());
+    IFD::new(&mut Cursor::new(note), start, 0, 0, Endian::Little, &[])
+        .map(Some)
+        .map_err(note_error)
+}
+
+/// [`exposure_lift_stream`] of a Fujifilm maker note.
+fn fujifilm_lift_of_note(note: &[u8]) -> Result<Option<f32>> {
+    let Some(ifd) = fujifilm_note_ifd(note)? else {
+        return Ok(None);
+    };
+    Ok(fujifilm_lift(|tag| {
+        ifd.get_entry(tag).and_then(|e| int_first(&e.value))
+    }))
+}
+
+/// The stops a Fujifilm body exposed its raw under its rendering for
+/// its Dynamic Range setting. At DR200 and DR400 the camera meters as
+/// at DR100, exposes the raw one or two stops under to keep that much
+/// more highlight, and lifts the rest back in its own rendering; the
+/// percentage is the range kept over DR100's, so the stops are its
+/// log2 over 100. Which tag says the percentage the camera applied
+/// depends on the setting (exiv2's Fujifilm tags):
+/// DynamicRangeSetting Manual (1), or none on a body that writes only
+/// the result, is DevelopmentDynamicRange; Auto (0) is what the camera
+/// chose, AutoDynamicRange; Standard (256) is DR100. The wide modes
+/// (512 and 513, of older bodies, whose raw is not known to be exposed
+/// under), the film simulation mode (32768), a percentage other than
+/// 100, 200 or 400, and Auto with no AutoDynamicRange say no amount,
+/// and are `None`: the frame takes no lift, as before. D-Range
+/// Priority is not read for an amount: no file we have shows what it
+/// writes, so a frame with it on takes what these tags say.
+fn fujifilm_lift(get: impl Fn(u16) -> Option<i64>) -> Option<f32> {
+    let percent = match get(FUJI_DYNAMIC_RANGE_SETTING) {
+        Some(1) | None => get(FUJI_DEVELOPMENT_DYNAMIC_RANGE)?,
+        Some(0) => get(FUJI_AUTO_DYNAMIC_RANGE)?,
+        Some(256) => 100,
+        _ => return None,
+    };
+    match percent {
+        100 => Some(0.0),
+        200 => Some(1.0),
+        400 => Some(2.0),
+        _ => None,
     }
 }
 
@@ -1193,12 +1320,9 @@ pub(super) fn jpeg_exif(jpeg: &[u8]) -> Option<&[u8]> {
 /// The settings in a Fujifilm maker note, `FUJIFILM` header and all.
 fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     let mut style = CameraStyle::bare(Maker::Fujifilm);
-    if note.len() < 12 || !note.starts_with(b"FUJIFILM") {
+    let Some(ifd) = fujifilm_note_ifd(note)? else {
         return Ok(style);
-    }
-    let start = u32::from_le_bytes(note[8..12].try_into().unwrap());
-    let ifd =
-        IFD::new(&mut Cursor::new(note), start, 0, 0, Endian::Little, &[]).map_err(note_error)?;
+    };
     let get = |tag: u16| ifd.get_entry(tag).and_then(|e| int_first(&e.value));
 
     if let Some(code) = get(FUJI_FILM_MODE) {
@@ -2578,11 +2702,10 @@ mod tests {
         assert_eq!(unknown.group_key(), None);
     }
 
-    #[test]
-    fn fujifilm_note_is_found_through_the_jpeg_exif() {
-        let note = fuji_note(&[short(FUJI_FILM_MODE, 0xb00)]);
-        // IFD0 at 8 with one entry, the ExifIFD pointer; the Exif IFD
-        // right after it, holding the maker note.
+    /// A camera JPEG's head holding `note` as its EXIF's maker note:
+    /// IFD0 at 8 with one entry, the ExifIFD pointer, and the Exif IFD
+    /// right after it.
+    fn fuji_jpeg(note: Vec<u8>) -> Vec<u8> {
         let exif_at = 8 + 2 + 12 + 4;
         let mut body = b"II*\0".to_vec();
         body.extend_from_slice(&8u32.to_le_bytes());
@@ -2608,9 +2731,107 @@ mod tests {
         jpeg.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
         jpeg.extend(app1);
         jpeg.extend_from_slice(&[0xff, 0xda, 0x00, 0x02]);
+        jpeg
+    }
 
+    /// A RAF's head, scrubbed: the magic and a model in the header,
+    /// the JPEG's offset and length at 84 and 88, and the JPEG of
+    /// [`fuji_jpeg`] after it; no sensor data.
+    pub(crate) fn fuji_raf(entries: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
+        let jpeg = fuji_jpeg(fuji_note(entries));
+        let mut raf = vec![0u8; 160];
+        raf[..16].copy_from_slice(RAF_MAGIC);
+        raf[28..38].copy_from_slice(b"GFX100S II");
+        raf[84..88].copy_from_slice(&160u32.to_be_bytes());
+        raf[88..92].copy_from_slice(&(jpeg.len() as u32).to_be_bytes());
+        raf.extend(jpeg);
+        raf
+    }
+
+    /// The tags of a frame at a Dynamic Range setting, as exiv2 names
+    /// them: DynamicRangeSetting, DevelopmentDynamicRange and
+    /// AutoDynamicRange, each left out at `None`.
+    pub(crate) fn fuji_dr(
+        setting: Option<u16>,
+        development: Option<u16>,
+        auto: Option<u16>,
+    ) -> Vec<(u16, u16, u32, Vec<u8>)> {
+        let mut entries = vec![short(FUJI_FILM_MODE, 0xb00)];
+        for (tag, v) in [
+            (FUJI_DYNAMIC_RANGE_SETTING, setting),
+            (FUJI_DEVELOPMENT_DYNAMIC_RANGE, development),
+            (FUJI_AUTO_DYNAMIC_RANGE, auto),
+        ] {
+            if let Some(v) = v {
+                entries.push(short(tag, v));
+            }
+        }
+        entries
+    }
+
+    #[test]
+    fn fujifilm_note_is_found_through_the_jpeg_exif() {
+        let jpeg = fuji_jpeg(fuji_note(&[short(FUJI_FILM_MODE, 0xb00)]));
         let s = fujifilm_from_jpeg(&jpeg).unwrap();
         assert_eq!(s.style.as_deref(), Some("Reala Ace"));
+    }
+
+    /// The stops each Dynamic Range setting says the raw was exposed
+    /// under: the percentage the camera applied, by the tag the setting
+    /// puts it in, and none where no tag says it.
+    #[test]
+    fn fujifilm_lift_is_the_dr_the_camera_applied() {
+        let lift = |setting, development, auto| {
+            fujifilm_lift_of_note(&fuji_note(&fuji_dr(setting, development, auto))).unwrap()
+        };
+        // Manual: DevelopmentDynamicRange.
+        assert_eq!(lift(Some(1), Some(100), None), Some(0.0));
+        assert_eq!(lift(Some(1), Some(200), None), Some(1.0));
+        assert_eq!(lift(Some(1), Some(400), None), Some(2.0));
+        // Manual's percentage and not Auto's, should both be there.
+        assert_eq!(lift(Some(1), Some(400), Some(100)), Some(2.0));
+        // A body that writes only the result.
+        assert_eq!(lift(None, Some(200), None), Some(1.0));
+        // Auto: what the camera chose.
+        assert_eq!(lift(Some(0), None, Some(400)), Some(2.0));
+        assert_eq!(lift(Some(0), Some(100), Some(200)), Some(1.0));
+        assert_eq!(lift(Some(0), Some(100), Some(100)), Some(0.0));
+        assert_eq!(lift(Some(0), Some(400), None), None);
+        // Standard is DR100.
+        assert_eq!(lift(Some(256), None, None), Some(0.0));
+        // No amount: the wide modes, the film simulation mode, a code
+        // or a percentage the reader cannot name, no tag at all.
+        for setting in [512, 513, 32768, 2] {
+            assert_eq!(lift(Some(setting), Some(400), Some(400)), None, "{setting}");
+        }
+        assert_eq!(lift(Some(1), Some(300), None), None);
+        assert_eq!(lift(Some(1), None, None), None);
+        assert_eq!(lift(None, None, None), None);
+        assert_eq!(fujifilm_lift_of_note(b"NOTFUJI\0\0\0\0\0").unwrap(), None);
+    }
+
+    /// The lift read from a RAF's head, as the decoder and the probe
+    /// read it; nothing for a file that is not a RAF.
+    #[test]
+    fn a_rafs_head_says_its_lift() {
+        let at = |entries: &[(u16, u16, u32, Vec<u8>)]| {
+            exposure_lift_stream(Cursor::new(fuji_raf(entries))).unwrap()
+        };
+        assert_eq!(at(&fuji_dr(Some(1), Some(400), None)), Some(2.0));
+        assert_eq!(at(&fuji_dr(Some(1), Some(200), None)), Some(1.0));
+        assert_eq!(at(&fuji_dr(Some(1), Some(100), None)), Some(0.0));
+        assert_eq!(at(&fuji_dr(Some(0), None, Some(400))), Some(2.0));
+        assert_eq!(at(&fuji_dr(Some(32768), None, None)), None);
+        // The style reads the same head.
+        let style = read_stream(Cursor::new(fuji_raf(&fuji_dr(Some(1), Some(400), None))))
+            .unwrap()
+            .unwrap();
+        assert_eq!(style.adaptive[0], Adaptive::known("Dynamic Range", true));
+        assert_eq!(
+            exposure_lift_stream(Cursor::new(b"II*\0\x08\0\0\0")).unwrap(),
+            None
+        );
+        assert_eq!(exposure_lift_stream(Cursor::new(b"")).unwrap(), None);
     }
 
     #[test]

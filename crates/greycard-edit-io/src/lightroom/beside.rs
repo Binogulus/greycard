@@ -518,6 +518,7 @@ pub(crate) mod tests {
             sidecars,
             Fresh::default(),
             crate::on_disk::frame_shape,
+            crate::on_disk::Lift::Read,
         )
     }
 
@@ -644,7 +645,7 @@ pub(crate) mod tests {
         assert!(off.line.history.is_empty());
         assert!(Sidecar::find(&other).is_none());
         // A reader that does not know where sidecars go takes nothing.
-        let (read, _) = read_sidecar_said(&other);
+        let (read, _) = read_sidecar_said(&other, crate::on_disk::Lift::Read);
         assert!(read.line.history.is_empty());
         assert_eq!(read.meta.rating, 3, "the meta adopted as before");
         assert!(Sidecar::find(&other).is_none());
@@ -711,7 +712,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 13}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 14}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);

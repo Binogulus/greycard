@@ -3120,6 +3120,7 @@ fn an_xmp_turn_on_a_frame_with_a_mask_is_made_in_the_window() {
         Some(greycard_edit::Placement::Beside),
         Default::default(),
         |_, _| None,
+        greycard_edit_io::on_disk::Lift::Read,
     )
     .sidecar;
     assert_eq!((owed.turn, owed.turn_owed), (0, Some(turn)));

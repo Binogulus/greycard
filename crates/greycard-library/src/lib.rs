@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 21;
+pub const SCHEMA_VERSION: i32 = 22;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -218,7 +218,13 @@ macro_rules! taken_at {
 /// every Leica DNG row with no maker is marked unread and the next
 /// pass reads its tags, as schema 19's step did; the reader holds the
 /// style to the M11's own DNG, so the others read as before, with
-/// their maker now named.
+/// their maker now named. Schema 22 adds the
+/// lift a frame's capture gives a new edit of it (`lift`, stops,
+/// `Probe::exposure_lift`: a Fujifilm DR200 or DR400 frame's; 0 for
+/// none, NULL not read yet), which a listing gives a frame's start
+/// without opening its raw; a schema 21 row that is not a RAF has none
+/// and is marked read, and a RAF row's next pass reads the file's head
+/// for it, once, and nothing else.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -319,6 +325,10 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET style_read = 0 WHERE maker IS NULL AND make LIKE 'Leica%'
              AND lower(name) LIKE '%.dng';",
     ),
+    (
+        21,
+        "UPDATE files SET lift = 0 WHERE lower(name) NOT LIKE '%.raf';",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -326,7 +336,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
 /// step met again (a library a build of this schema wrote and an older
 /// one marked back) adds nothing twice. The steps before these add
 /// theirs in their statements.
-const COLUMNS_ADDED: &[(i32, &str, &str)] = &[(16, "camera_frame", "TEXT")];
+const COLUMNS_ADDED: &[(i32, &str, &str)] = &[(16, "camera_frame", "TEXT"), (21, "lift", "REAL")];
 
 /// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
 /// lacks it.
@@ -486,7 +496,8 @@ CREATE TABLE IF NOT EXISTS files (
     taken_at!(),
     ") VIRTUAL,
     focus         REAL,
-    camera_frame  TEXT
+    camera_frame  TEXT,
+    lift          REAL
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -581,7 +592,7 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.rating, files.flag, files.label, files.keywords, files.missing_since, \
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
-    files.camera_frame";
+    files.camera_frame, files.lift";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -591,7 +602,8 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
     (SELECT json_group_array(json_array(v.version, v.name, v.made, v.edited, v.exported, \
      v.develop_key) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
-    files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END";
+    files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
+    files.lift";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -723,6 +735,9 @@ pub struct Exif {
     /// ([`FOCUS_SQL`]); `None` for a file not scored yet, one with no
     /// preview, and one that would not read.
     pub focus: Option<f32>,
+    /// The lift the frame's capture gives a new edit of it, in stops
+    /// (`Probe::exposure_lift`), read with the EXIF; `None` for none.
+    pub lift: Option<f32>,
 }
 
 /// A row's focus score in SQL, over a `files` row: nought to one, the
@@ -851,6 +866,7 @@ impl Exif {
             style: StyleTags::default(),
             mosaic: None,
             focus: None,
+            lift: greycard_edit::baseline::lift(probe.exposure_lift),
         }
     }
 
@@ -867,6 +883,9 @@ impl Exif {
             exposure_time: self.shutter.map(|v| v as f32),
             camera_frame: self.style.camera_frame,
             focus_point: None,
+            // The index keeps it for a frame's start (`RowMeta::lift`),
+            // not for the exposure the panel shows.
+            exposure_lift: None,
         }
     }
 }
@@ -1040,6 +1059,12 @@ pub struct RowMeta {
     /// be read from the file's head), `Some(None)` where they say the
     /// camera framed the whole.
     pub camera_frame: Option<Option<greycard_core::raw::CameraFrame>>,
+    /// The lift the frame's capture gives a new edit of it
+    /// (`Edit::lift`), as the index read it from the file's head: what
+    /// a listing gives the frame's start without opening the raw.
+    /// `Some(None)` for none; `None` for a RAF row not read yet, until a
+    /// pass fills it, which a load of the frame reads for itself.
+    pub lift: Option<Option<f32>>,
 }
 
 /// One version of a file as the index mirrors it from the sidecar: what
@@ -3086,6 +3111,7 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 .as_deref()
                 .and_then(FileMosaic::from_text),
             focus: focus_of_column(row.get(31)?),
+            lift: greycard_edit::baseline::lift(row.get::<_, Option<f64>>(33)?.map(|v| v as f32)),
         },
         meta,
         sidecar: row
@@ -3128,6 +3154,9 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
         camera_frame: row
             .get::<_, Option<String>>(from + 18)?
             .map(|t| camera_frame_of_column(Some(t))),
+        lift: row
+            .get::<_, Option<f64>>(from + 19)?
+            .map(|v| greycard_edit::baseline::lift(Some(v as f32))),
     })
 }
 

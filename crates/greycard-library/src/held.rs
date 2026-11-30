@@ -6,13 +6,13 @@
 use std::path::Path;
 
 use greycard_edit::Sidecar;
-use greycard_edit_io::on_disk::{FrameShape, Fresh, Trouble, load_sidecar_said};
+use greycard_edit_io::on_disk::{FrameShape, Fresh, Lift, Trouble, load_sidecar_said};
 
 use crate::RowMeta;
 
 /// What a frame's row stands in for while its sidecar has not been
 /// read, kept beside the sidecar in `State::from_row`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FromRow {
     /// The sidecar was read from disk, or there is none to read
     /// (`--no-sidecars`): the row stands in for nothing, and the
@@ -53,6 +53,10 @@ pub struct FromRow {
     /// The versions the row says the sidecar keeps, each with its own
     /// marks and key: what a version's cell stands in with.
     pub versions: Vec<crate::VersionRow>,
+    /// The frame's capture lift as the row has it (`RowMeta::lift`),
+    /// `None` for a row not read for it: what a read of the sidecar
+    /// gives its lines with no state, or reads for itself.
+    pub lift: Option<Option<f32>>,
 }
 
 impl FromRow {
@@ -69,7 +73,14 @@ impl FromRow {
             unread: None,
             develop_key: None,
             versions: Vec::new(),
+            lift: None,
         }
+    }
+
+    /// What a read of the frame's sidecar knows of its lift: the row's,
+    /// or none, to read from the file.
+    pub fn lift(&self) -> Lift {
+        self.lift.map_or(Lift::Read, Lift::Known)
     }
 
     /// A frame standing in from `row`.
@@ -85,6 +96,7 @@ impl FromRow {
             unread: None,
             develop_key: row.develop_key.filter(|&k| k != 0),
             versions: row.versions.clone(),
+            lift: row.lift,
         }
     }
 
@@ -152,15 +164,21 @@ pub static DISK_READS: std::sync::Mutex<Vec<std::path::PathBuf>> =
     std::sync::Mutex::new(Vec::new());
 
 /// A stand-in for `path`'s sidecar from its row: the row's meta, the
-/// frame's default edit, nothing read. With sidecars off there is
-/// nothing to stand in for, and the frame is held as read. `fresh` is
+/// frame's default edit with the lift its row holds (none while the
+/// row is not read for it: the frame's load reads it), nothing read.
+/// With sidecars off there is nothing to stand in for, and the frame is
+/// held as read, its lift the row's, or read from a RAF's head while a
+/// pass has not filled the row. `fresh` is
 /// what a raw's new edit starts with, as the sidecar read will start it
 /// when there is none.
 pub fn from_row(path: &Path, row: &RowMeta, write_sidecars: bool, fresh: Fresh) -> Held {
     if !write_sidecars {
-        return from_nothing(path, fresh);
+        return from_nothing(path, fresh, row.lift.map_or(Lift::Read, Lift::Known));
     }
-    let default = || greycard_edit_io::on_disk::fresh_sidecar(path, fresh).line;
+    // The start as the row knows it, its capture's lift and all: a
+    // listing opens no raw.
+    let lift = Lift::Known(row.lift.flatten());
+    let default = || greycard_edit_io::on_disk::fresh_sidecar_lifted(path, fresh, lift).line;
     Held {
         sidecar: Sidecar {
             line: default(),
@@ -182,22 +200,24 @@ pub fn from_row(path: &Path, row: &RowMeta, write_sidecars: bool, fresh: Fresh) 
 /// raw with no edit of ours is taken and written there. `fresh` is
 /// what a raw with no sidecar starts with; `shape` says the frame's
 /// shape where a state waits on it (`on_disk::frame_shape` off the
-/// window's thread).
+/// window's thread); `lift` what is known of the frame's capture lift,
+/// which its lines with no state carry from here.
 pub fn from_disk(
     path: &Path,
     sidecars: Option<greycard_edit::Placement>,
     fresh: Fresh,
     shape: FrameShape,
+    lift: Lift,
 ) -> Held {
     let Some(placement) = sidecars else {
-        return from_nothing(path, fresh);
+        return from_nothing(path, fresh, lift);
     };
     #[cfg(any(test, feature = "fixtures"))]
     DISK_READS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(path.to_path_buf());
-    let (sidecar, trouble) = load_sidecar_said(path, Some(placement), fresh, shape);
+    let (sidecar, trouble) = load_sidecar_said(path, Some(placement), fresh, shape, lift);
     Held {
         sidecar,
         from_row: FromRow::read(),
@@ -208,10 +228,10 @@ pub fn from_disk(
 
 /// A frame with sidecars off: its default (a picture's own, as a
 /// sidecar read would start it), a raw's lens section as `fresh`
-/// says, and nothing to read.
-pub fn from_nothing(path: &Path, fresh: Fresh) -> Held {
+/// says, and its lift as `lift` knows it.
+pub fn from_nothing(path: &Path, fresh: Fresh, lift: Lift) -> Held {
     Held {
-        sidecar: greycard_edit_io::on_disk::fresh_sidecar(path, fresh),
+        sidecar: greycard_edit_io::on_disk::fresh_sidecar_lifted(path, fresh, lift),
         from_row: FromRow::read(),
         id: None,
         trouble: None,

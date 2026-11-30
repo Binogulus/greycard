@@ -25,7 +25,7 @@ pub(crate) const LABEL: &str = "Reset to Original";
 /// holds, seeded blend and all; else, the earliest state being one a
 /// long history kept in its place, the frame's default afresh, a raw's
 /// with its ISO's learned blend (the earliest state's when the ISO is
-/// not known).
+/// not known) and its capture's lift.
 pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
     let line = st.line(c)?;
     let path = st.path_at(c)?;
@@ -40,7 +40,11 @@ pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
     if greycard_core::picture::is_picture_path(path) {
         return Some(Edit::for_picture());
     }
-    let mut edit = Edit::default();
+    let mut edit = Edit {
+        // The frame's own lift, as its start has it (`on_disk::frame_lift`).
+        lift: greycard_edit_io::on_disk::frame_lift(path),
+        ..Edit::default()
+    };
     edit.noise.learned_strength = match iso {
         Some(iso) => greycard_edit::Noise::blend_for_iso(iso),
         None => first.noise.learned_strength,

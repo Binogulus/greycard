@@ -1608,6 +1608,19 @@ impl Line {
         self.current != was
     }
 
+    /// The start of a line nobody developed given its frame's capture
+    /// lift ([`Edit::lift`]): part of the start as the frame makes it,
+    /// not a seed, so the seed flag is left as it is. A line with a
+    /// recorded state is never touched. True when the start changed.
+    pub fn lift_start(&mut self, lift: Option<f32>) -> bool {
+        let lift = crate::baseline::lift(lift);
+        if self.recorded || self.current.lift == lift {
+            return false;
+        }
+        self.current.lift = lift;
+        true
+    }
+
     /// The start of a line nobody developed (§724), as its reader makes
     /// it from the settings and the frame; one with a recorded state is
     /// left as it is, unless a build before version 10 wrote it untouched

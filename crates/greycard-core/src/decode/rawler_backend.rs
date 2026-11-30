@@ -1128,6 +1128,10 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         .crop
         .map_or((frame.width, frame.height), |c| (c.width, c.height));
     frame.shot.focus_point = focus_point_of(source, area);
+    frame.shot.exposure_lift = exposure_lift_of(source);
+    if let Some(stops) = frame.shot.exposure_lift.filter(|s| *s != 0.0) {
+        log::info!("exposed {stops:.1} stops under its rendering by its dynamic range");
+    }
     // After the shot: the table reads its ISO and exposure, and the
     // maker note's capture modes.
     if decoder.format_hint() == ::rawler::decoders::FormatHint::CR3 {
@@ -1447,6 +1451,23 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         exposure_time: exif.exposure_time.as_ref().and_then(rational),
         camera_frame: None,
         focus_point: None,
+        exposure_lift: None,
+    }
+}
+
+/// [`Shot::exposure_lift`] of `source`: a RAF's, read from its head;
+/// nothing for any other file, or for one whose maker note will not
+/// read (said in the log).
+fn exposure_lift_of(source: &RawSource) -> Option<f32> {
+    if !source.buf().starts_with(RAF_MAGIC) {
+        return None;
+    }
+    match super::style::exposure_lift_stream(std::io::Cursor::new(source.buf())) {
+        Ok(lift) => lift,
+        Err(e) => {
+            log::debug!("the dynamic range's lift: {e}");
+            None
+        }
     }
 }
 
@@ -5166,6 +5187,10 @@ pub struct Probe {
     /// The EXIF orientation tag, the file's own; `Normal` when it
     /// carries none or one this build does not know.
     pub orientation: Orientation,
+    /// The stops a dynamic-range setting exposed the raw under its
+    /// camera's rendering, where the file says; see
+    /// [`Shot::exposure_lift`].
+    pub exposure_lift: Option<f32>,
 }
 
 impl Probe {
@@ -5204,6 +5229,16 @@ impl Probe {
                 .orientation
                 .and_then(Orientation::from_exif)
                 .unwrap_or_default(),
+            exposure_lift: None,
+        }
+    }
+
+    /// [`Probe::from_metadata`] of a raw, with what its head says
+    /// beside the metadata ([`Probe::exposure_lift`]).
+    fn of_source(metadata: &RawMetadata, source: &RawSource) -> Probe {
+        Probe {
+            exposure_lift: exposure_lift_of(source),
+            ..Probe::from_metadata(metadata)
         }
     }
 }
@@ -5507,7 +5542,7 @@ fn probe_and_mosaic_source(
     let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
-    let probe = Probe::from_metadata(&metadata);
+    let probe = Probe::of_source(&metadata, source);
     let mosaic = described(|| {
         if is_dng(path) {
             dng_mosaic(source)
@@ -5759,7 +5794,7 @@ fn probe_source(source: &RawSource) -> Result<Probe> {
     let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
     let metadata = metadata_of(decoder.as_ref(), source, &RawDecodeParams::default())
         .map_err(decoder_error)?;
-    Ok(Probe::from_metadata(&metadata))
+    Ok(Probe::of_source(&metadata, source))
 }
 
 /// [`probe_path`] from the file's two ends, not the whole of it.
@@ -6055,7 +6090,7 @@ fn probe_and_stance_said(
     let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
-    let probe = Probe::from_metadata(&metadata);
+    let probe = Probe::of_source(&metadata, source);
     let described = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         decoder.raw_image(source, &params, true)
     }));

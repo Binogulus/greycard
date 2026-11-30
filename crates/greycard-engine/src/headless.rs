@@ -308,6 +308,7 @@ pub fn plan(
             write_sidecars.then_some(placement),
             remembered.fresh(),
             greycard_edit_io::on_disk::frame_shape,
+            greycard_edit_io::on_disk::Lift::Read,
         );
         let unreadable = matches!(
             held.trouble,
@@ -1942,7 +1943,10 @@ mod tests {
         std::fs::write(&gcd, format!(r#"{{"current":{v3},"history":[{v3}]}}"#)).unwrap();
         // Read as a reader off the window's thread reads it, the frame's
         // header says the shape.
-        let (beside, _) = greycard_edit_io::on_disk::read_sidecar_said(&source);
+        let (beside, _) = greycard_edit_io::on_disk::read_sidecar_said(
+            &source,
+            greycard_edit_io::on_disk::Lift::Read,
+        );
         assert!(!beside.needs_frame());
         let read = Sidecar::from_json(
             &std::fs::read_to_string(&gcd).unwrap(),

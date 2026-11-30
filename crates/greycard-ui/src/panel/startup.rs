@@ -1490,7 +1490,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         guide.picture.as_ref().filter(|_| own),
                         sh / sw.max(1.0),
                         edit.light.exposure,
-                        st.develop.drawn_kind.baseline(&edit.light) + edit.light.exposure,
+                        st.develop.drawn_kind.lifted(&edit).baseline(&edit.light)
+                            + edit.light.exposure,
                     );
                     if crate::panel::mask::picture_wanted(st, &edit) {
                         let generation = st.develop.drawn_generation;
@@ -2853,7 +2854,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         mask_alone: false,
         weigh_by: None,
         canvas: render::canvas_rgb(app.get_canvas_choice()),
-        source: d.kind,
+        source: d.kind.lifted(edit),
         display_curve,
         profile_tone: d.tone,
         source_turn: d.lag,

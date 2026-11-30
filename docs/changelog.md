@@ -7,6 +7,10 @@ design note behind it.
 
 ### Develop
 
+- A Fujifilm frame shot at DR200 or DR400 opens at the brightness the
+  camera meant, one or two stops up; edits already made stay as they
+  were (issue 272,
+  [§775](https://github.com/jessolmstead/greycard/blob/master/docs/notes/775-a-fujifilm-frame-at-its-meant-brightness.md)).
 - Grain's **Amount** runs to 200%, and a new **Roughness** makes its
   clusters more or less even (issue 169).
 - With a brush in hand, a click then a Shift+click draws a straight

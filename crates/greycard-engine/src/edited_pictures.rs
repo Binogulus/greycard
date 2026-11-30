@@ -1077,7 +1077,8 @@ enum Read {
 /// frame was listed) is no edit.
 fn read_key(frame: &Key, iso: Iso, key_of: impl Fn(&Edit) -> u64) -> Read {
     let path = frame.path.as_path();
-    let (sidecar, trouble) = greycard_edit_io::on_disk::read_sidecar_said(path);
+    let (sidecar, trouble) =
+        greycard_edit_io::on_disk::read_sidecar_said(path, greycard_edit_io::on_disk::Lift::Left);
     if trouble.is_some() {
         return Read::Unread;
     }

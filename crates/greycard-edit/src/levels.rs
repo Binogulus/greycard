@@ -50,6 +50,14 @@ pub const LEVELS: &[Level] = &[
                 .any(|c| c.shape.is_depth())
         },
     },
+    // 2026-11-30: the lift a frame's capture gives its edit (a Fujifilm
+    // DR200 or DR400 frame's stops). A build at 12 reads the edit
+    // without it, draws the frame that much dark, and would drop it.
+    Level {
+        level: 13,
+        name: "lift",
+        holds: |e| e.lift.is_some(),
+    },
 ];
 
 /// The highest level this build reads and writes under: the table's
@@ -126,6 +134,22 @@ mod tests {
         edit.grain.roughness = 0.8;
         assert_eq!(write_floor([&edit]), 12);
         edit.adjustments.clear();
+        assert_eq!(write_floor([&edit]), 11);
+    }
+
+    /// An edit with a frame's lift holds level 13, with a Depth shape
+    /// besides still 13; one without, less.
+    #[test]
+    fn a_lift_holds_level_13() {
+        let mut edit = Edit {
+            lift: Some(2.0),
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 13);
+        assert!((LEVELS[2].holds)(&edit));
+        edit.grain.roughness = 0.8;
+        assert_eq!(write_floor([&Edit::default(), &edit]), 13);
+        edit.lift = None;
         assert_eq!(write_floor([&edit]), 11);
     }
 }

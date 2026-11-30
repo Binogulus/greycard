@@ -450,7 +450,8 @@ pub(super) fn masks_for(
     let started = Instant::now();
     // A short met on the frame before is not this one's.
     ai.clear_shorts();
-    let (mut sidecar, trouble) = greycard_edit_io::on_disk::read_sidecar_said(path);
+    let (mut sidecar, trouble) =
+        greycard_edit_io::on_disk::read_sidecar_said(path, greycard_edit_io::on_disk::Lift::Read);
     if trouble.is_some() {
         tracing::info!("the masks of {name}: its sidecar could not be read");
         return MasksMade::Short;

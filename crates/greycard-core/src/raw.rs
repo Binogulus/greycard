@@ -836,6 +836,13 @@ pub struct Shot {
     pub camera_frame: Option<CameraFrame>,
     /// Where the camera focused, when it says and focused itself.
     pub focus_point: Option<FocusPoint>,
+    /// The stops the camera exposed the raw under the brightness its
+    /// own rendering is meant at, by a dynamic-range setting whose
+    /// amount the file states (a Fujifilm frame's DR200 and DR400;
+    /// `decode::style::exposure_lift_stream`): `Some(0.0)` for DR100,
+    /// none where the file does not say. What a new edit's baseline
+    /// adds (`greycard_edit::baseline::seeded`).
+    pub exposure_lift: Option<f32>,
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -1159,6 +1166,7 @@ mod tests {
             focus_distance: Some(2.0),
             camera_frame: None,
             focus_point: None,
+            exposure_lift: None,
         };
         let s = shot.summary("Canon", "Canon EOS R5");
         assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF50mm F1.2 L USM");

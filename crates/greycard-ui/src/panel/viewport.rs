@@ -720,6 +720,7 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
         return;
     };
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    let kind = kind.lifted(&edit);
     let baseline = kind.baseline(&edit.light);
     let headroom = kind.auto_headroom(&st.develop.drawn_guide);
     let histogram = greycard_edit::auto::Histogram::of_pixels(&grid);
@@ -1350,7 +1351,7 @@ fn pick_through(
         &edit.bw,
         &edit.tint,
         &edit.curves.bake_with(&edit.grading),
-        drawn_kind(st),
+        drawn_kind(st).lifted(edit),
         edit.display_curve,
         crate::panel::startup::profile_tone(st, edit).as_ref(),
         st.develop.drawn_guide.frame_range(),

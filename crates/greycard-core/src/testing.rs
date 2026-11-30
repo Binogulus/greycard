@@ -5,6 +5,7 @@
 //! which the core's tests run too.
 
 pub mod dcp;
+pub mod raf;
 
 /// A test's folder removed, tried again for a while when the system
 /// refuses: on Windows a file a thread has just let go of can still be

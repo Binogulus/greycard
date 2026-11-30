@@ -94,6 +94,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
         "(unread)",
     ),
     ("enum Shape::Depth {..}", 12, "variant"),
+    ("lift", 13, "null"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -438,6 +439,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         camera => camera_tree,
         adjustments => list_of(adjustment_tree),
         retouch => retouch_tree,
+        lift,
         placed_under,
     } never { unturned })
 }
@@ -952,6 +954,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
+    e.lift = Some(2.0);
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -1498,4 +1501,20 @@ fn write_the_filled_defaults() {
     }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/filled-at-10.txt");
     std::fs::write(path, filled_text()).unwrap();
+}
+
+/// No edit without a frame's lift is held at the lift's level or writes
+/// it: the golden edits and the census's own, their lift taken out,
+/// write at the floor they wrote at before it, and say nothing of it.
+#[test]
+fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
+    for (name, mut e) in edits() {
+        e.lift = None;
+        assert!(crate::levels::write_floor([&e]) < 13, "{name}");
+        let json = serde_json::to_value(&e).unwrap();
+        assert!(json.get("lift").is_none(), "{name}");
+        let mut s = crate::Sidecar::default();
+        s.record(e);
+        assert!(!s.to_json().contains("\"lift\""), "{name}");
+    }
 }

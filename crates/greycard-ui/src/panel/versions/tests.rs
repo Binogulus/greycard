@@ -947,6 +947,7 @@ fn a_row_with_other_versions_moves_the_cells() {
         edited_at: None,
         focus: None,
         camera_frame: None,
+        lift: None,
     };
     let mut st = state.borrow_mut();
     assert!(crate::rows::apply_row(&mut st, 0, &row));

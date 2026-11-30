@@ -1139,8 +1139,12 @@ fn run_develop(
     let settings = &DevelopSettings {
         demosaic: demosaic_for(&frame.layout, demosaic_asked)?,
         // A DCP's look table is read where the editor's default
-        // develop of this body reads it.
-        look_baseline: greycard_edit::Edit::default().look_baseline(
+        // develop of this body reads it, its capture's lift and all.
+        look_baseline: greycard_edit::Edit {
+            lift: greycard_edit::baseline::lift(frame.shot.exposure_lift),
+            ..Default::default()
+        }
+        .look_baseline(
             &frame.make,
             &frame.model,
             greycard_edit::baseline::headroom(&frame),

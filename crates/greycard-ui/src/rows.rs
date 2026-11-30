@@ -57,9 +57,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
 use greycard_edit::Sidecar;
-use greycard_edit_io::on_disk::{Trouble, line_never_developed};
+use greycard_edit_io::on_disk::{Lift, Trouble, line_never_developed};
 use greycard_library::RowMeta;
 #[cfg(test)]
 pub(crate) use greycard_library::held::{DISK_READS, from_nothing};
@@ -69,13 +68,67 @@ pub(crate) use greycard_library::held::{FromRow, Held, from_row, versions_of_row
 /// its own thread: what waits on the frame's shape asks the frame's
 /// header through a memory map (`browser::header_shape`), as the window
 /// measures a frame, never the unmapped read that takes a raw whole
-/// (§724).
+/// (§724). The frame's lift is read for a line holding no state
+/// ([`from_disk_lifted`] with what is known of it).
+#[cfg(test)]
 pub(crate) fn from_disk(
     path: &std::path::Path,
     sidecars: Option<greycard_edit::Placement>,
     fresh: greycard_edit_io::on_disk::Fresh,
 ) -> Held {
-    greycard_library::held::from_disk(path, sidecars, fresh, crate::panel::browser::header_shape)
+    from_disk_lifted(path, sidecars, fresh, Lift::Read)
+}
+
+/// File `file`, standing in from a row a pass has not read for its
+/// lift (a row from before the column), given the lift read from its
+/// head now, once, and kept for its sidecar's read: for an open, whose
+/// panel and first develop take the stand-in's edit before that read
+/// lands. Nothing for a loaded frame, nor for a row that knows it.
+pub(crate) fn lift_standing_in(st: &mut State, file: usize) {
+    let (Some(row), Some(path)) = (st.from_row.get(file), st.files.get(file)) else {
+        return;
+    };
+    if row.read || row.lift.is_some() {
+        return;
+    }
+    let lift = greycard_edit_io::on_disk::frame_lift(path);
+    let path = path.clone();
+    st.from_row[file].lift = Some(lift);
+    greycard_edit_io::on_disk::lift_unrecorded(&path, &mut st.sidecars[file], Lift::Known(lift));
+}
+
+/// [`from_disk`] with what is known of the frame's capture lift: its
+/// row's (`FromRow::lift`), so a frame whose row has it opens nothing.
+pub(crate) fn from_disk_lifted(
+    path: &std::path::Path,
+    sidecars: Option<greycard_edit::Placement>,
+    fresh: greycard_edit_io::on_disk::Fresh,
+    lift: Lift,
+) -> Held {
+    greycard_library::held::from_disk(
+        path,
+        sidecars,
+        fresh,
+        crate::panel::browser::header_shape,
+        lift,
+    )
+}
+
+/// `sidecar`, about to become file `file`'s in place of what memory
+/// holds (another writer's copy, a join), with its lines that hold no
+/// state given the frame's lift: the one memory's own line holds, when
+/// that holds no state either, else the row's, else read from the file.
+pub(crate) fn lifted(st: &State, file: usize, sidecar: &mut Sidecar) {
+    let Some(path) = st.files.get(file) else {
+        return;
+    };
+    let line = st.sidecars.get(file).map(|s| &s.line);
+    let lift = match (line, st.from_row.get(file)) {
+        (Some(l), _) if !l.recorded() => Lift::Known(l.current().lift),
+        (_, Some(row)) => row.lift(),
+        _ => Lift::Read,
+    };
+    greycard_edit_io::on_disk::lift_unrecorded(path, sidecar, lift);
 }
 
 use crate::panel::browser::file_name;
@@ -154,13 +207,63 @@ pub(crate) fn bring(
                 from_row(path, row, sidecars.is_some(), fresh)
             }
             None => {
-                let mut held = greycard_library::held::from_disk(path, sidecars, fresh, shape);
+                // No row: the frame's lift read from a RAF's head, for a
+                // line holding no state.
+                let mut held =
+                    greycard_library::held::from_disk(path, sidecars, fresh, shape, Lift::Read);
                 hold_unreadable(&mut held, path);
                 if let Some(read) = read {
                     read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 held
             }
+        })
+        .collect()
+}
+
+/// Each of `paths` read from disk on the rayon pool, as [`bring`] reads
+/// a file with no row, with what its row knows of its lift (`lifts`,
+/// one a path: [`lifts_of`]).
+pub(crate) fn bring_lifted(
+    paths: &[PathBuf],
+    lifts: &[Lift],
+    sidecars: Option<greycard_edit::Placement>,
+    fresh: greycard_edit_io::on_disk::Fresh,
+    read: Option<&AtomicUsize>,
+    shape: greycard_edit_io::on_disk::FrameShape,
+) -> Vec<Held> {
+    use rayon::prelude::*;
+    debug_assert_eq!(paths.len(), lifts.len());
+    paths
+        .par_iter()
+        .zip(lifts.par_iter())
+        .map(|(path, lift)| {
+            let mut held = greycard_library::held::from_disk(path, sidecars, fresh, shape, *lift);
+            hold_unreadable(&mut held, path);
+            if let Some(read) = read {
+                read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            held
+        })
+        .collect()
+}
+
+/// What each of `paths`' rows knows of its frame's lift
+/// ([`FromRow::lift`]); a path not in the list has none to say, and is
+/// read.
+pub(crate) fn lifts_of(st: &State, paths: &[PathBuf]) -> Vec<Lift> {
+    let at: HashMap<&Path, usize> = st
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.as_path(), i))
+        .collect();
+    paths
+        .iter()
+        .map(|p| {
+            at.get(p.as_path())
+                .and_then(|&f| st.from_row.get(f))
+                .map_or(Lift::Read, FromRow::lift)
         })
         .collect()
 }
@@ -990,6 +1093,7 @@ type QueuedRead = (
     u64,
     u64,
     Vec<PathBuf>,
+    Vec<Lift>,
     Option<greycard_edit::Placement>,
     greycard_edit_io::on_disk::Fresh,
 );
@@ -1010,11 +1114,17 @@ fn read(st: &mut State, app: &App, id: u64, to_read: Vec<PathBuf>) {
     let write = st.window.sidecars();
     let fresh = st.window.fresh();
     let generation = st.views.view_generation;
+    // What each frame's row knows of its lift, so a read opens no raw
+    // for it.
+    let lifts = lifts_of(st, &to_read);
     bar_started(st, app, to_read.len());
     st.views.loads.in_flight.insert(id, to_read.clone());
     #[cfg(test)]
     {
-        QUEUED.with(|q| q.borrow_mut().push((id, generation, to_read, write, fresh)));
+        QUEUED.with(|q| {
+            q.borrow_mut()
+                .push((id, generation, to_read, lifts, write, fresh))
+        });
     }
     #[cfg(not(test))]
     {
@@ -1025,12 +1135,11 @@ fn read(st: &mut State, app: &App, id: u64, to_read: Vec<PathBuf>) {
             .name("greycard sidecars read".into())
             .spawn(move || {
                 let started = Instant::now();
-                let none = vec![None; to_read.len()];
                 // Nothing waits on it: the frame's header unmapped, as
                 // every reader off the window's thread asks it.
-                let held = bring(
+                let held = bring_lifted(
                     &to_read,
-                    &none,
+                    &lifts,
                     write,
                     fresh,
                     progress.as_deref().map(|p| &p.read),
@@ -1057,11 +1166,11 @@ fn read(st: &mut State, app: &App, id: u64, to_read: Vec<PathBuf>) {
             // No thread to be had: read here, on the window's thread.
             tracing::warn!("{e}; the sidecars read on the window's thread");
             st.views.loads.in_flight.remove(&id);
-            let none = vec![None; paths.len()];
             // The window waits on it: its mapped header read.
-            let held = bring(
+            let lifts = lifts_of(st, &paths);
+            let held = bring_lifted(
                 &paths,
-                &none,
+                &lifts,
                 write,
                 fresh,
                 None,
@@ -1111,11 +1220,10 @@ pub(crate) fn land_pending(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) -
         }
         n += mosaics.len();
         land_mosaics(state, app, worker, mosaics);
-        for (id, generation, to_read, write, fresh) in reads {
-            let none = vec![None; to_read.len()];
-            let held = bring(
+        for (id, generation, to_read, lifts, write, fresh) in reads {
+            let held = bring_lifted(
                 &to_read,
-                &none,
+                &lifts,
                 write,
                 fresh,
                 None,
@@ -1432,7 +1540,13 @@ pub(crate) fn load_file(st: &mut State, app: &App, file: usize) -> bool {
         app.set_status(why.into());
         return false;
     }
-    let held = from_disk(&st.files[file], st.window.sidecars(), st.window.fresh());
+    let lift = st.from_row[file].lift();
+    let held = from_disk_lifted(
+        &st.files[file],
+        st.window.sidecars(),
+        st.window.fresh(),
+        lift,
+    );
     take(st, app, file, held)
 }
 
@@ -1511,7 +1625,13 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
         0 => {}
         1 => {
             let file = to_read[0];
-            let held = from_disk(&st.files[file], st.window.sidecars(), st.window.fresh());
+            let lift = st.from_row[file].lift();
+            let held = from_disk_lifted(
+                &st.files[file],
+                st.window.sidecars(),
+                st.window.fresh(),
+                lift,
+            );
             if !take(st, app, file, held) {
                 failed.push(file);
             }
@@ -1519,12 +1639,12 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
         n => {
             let started = std::time::Instant::now();
             let paths: Vec<PathBuf> = to_read.iter().map(|&f| st.files[f].clone()).collect();
-            let rows = vec![None; n];
+            let lifts: Vec<Lift> = to_read.iter().map(|&f| st.from_row[f].lift()).collect();
             // The window waits on the pool: its mapped header read,
-            // never a raw read whole.
-            let held = bring(
+            // never a raw read whole; each frame's lift its row's.
+            let held = bring_lifted(
                 &paths,
-                &rows,
+                &lifts,
                 st.window.sidecars(),
                 st.window.fresh(),
                 None,
@@ -1556,7 +1676,7 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
 pub(crate) fn land_read(st: &mut State, app: &App, file: usize, sidecar: Sidecar) -> bool {
     let held = Held {
         sidecar,
-        ..from_nothing(&st.files[file], st.window.fresh())
+        ..from_nothing(&st.files[file], st.window.fresh(), Lift::Left)
     };
     take(st, app, file, held)
 }
@@ -1701,6 +1821,19 @@ pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     let mut moved = st.sidecars[file].meta != row.meta;
     if moved {
         st.sidecars[file].meta = row.meta.clone();
+    }
+    // The capture's lift a pass read since (a row from before the
+    // column), on the stand-in's lines; a row not read for it changes
+    // nothing.
+    if let (Some(lift), Some(path)) = (row.lift, st.files.get(file)) {
+        let path = path.clone();
+        let was = st.sidecars[file].line.current().lift;
+        greycard_edit_io::on_disk::lift_unrecorded(
+            &path,
+            &mut st.sidecars[file],
+            Lift::Known(lift),
+        );
+        moved |= st.sidecars[file].line.current().lift != was;
     }
     // The versions as the row lists them now, on the stand-in: a name
     // changed shows on its cell, and one made or deleted elsewhere
@@ -1972,6 +2105,7 @@ mod camera_frames {
             edited_at: None,
             focus: None,
             camera_frame,
+            lift: None,
         }
     }
 

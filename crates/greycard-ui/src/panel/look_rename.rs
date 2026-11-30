@@ -1153,7 +1153,10 @@ pub(crate) fn caught_up(st: &mut State, i: usize) -> bool {
         return false;
     }
     match r.written.remove(&path) {
-        Some(copy) => st.sidecars[i] = copy,
+        Some(mut copy) => {
+            crate::rows::lifted(st, i, &mut copy);
+            st.sidecars[i] = copy;
+        }
         None => {
             if !st.sidecars[i].rename_look(&old, &new) {
                 return false;
@@ -1282,6 +1285,8 @@ fn take_outcomes(
         };
         let now = st.sidecars[i].revisions.last().map(|r| r.hash.clone());
         if sent.is_none() || sent == Some(now) {
+            let mut sidecar = sidecar;
+            crate::rows::lifted(st, i, &mut sidecar);
             st.sidecars[i] = sidecar;
             crate::sidecars::reread(st, &path);
             if crate::rows::versions_differ(st, i) {

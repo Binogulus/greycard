@@ -2988,6 +2988,104 @@ fn a_raw_s_develop_carries_its_body_s_baseline() {
     );
 }
 
+/// A Fujifilm frame its dynamic range exposed two stops under: an edit
+/// made before the lift (none of its own) renders to the bit as on a
+/// frame whose lift was never read, as a build before rendered it; one
+/// with the frame's lift (`Edit::lift`, as its start is given it) opens
+/// two stops brighter under the shoulder, within an 8-bit level of the
+/// same edit at +2 on the slider (the display white further off bends
+/// the curve under it a little), with its sensor's clip still white and
+/// no more of it at white than before the lift or at +2.
+#[test]
+fn a_dr400_frame_nobody_developed_opens_two_stops_over_and_an_edit_made_as_it_was() {
+    use greycard_render::export::Pixels;
+    let mut frame = aberrated_frame(160, 120);
+    (frame.make, frame.model) = (crate::testing::GFX.0.into(), crate::testing::GFX.1.into());
+    // Exposed as a DR400 frame is: two stops and more under, its
+    // brightest corner at the sensor's clip.
+    if let greycard_core::raw::Samples::U16(s) = &mut frame.samples {
+        for (i, v) in s.iter_mut().enumerate() {
+            let (x, y) = (i % 160, i / 160);
+            *v = if x < 24 && y < 24 {
+                1100
+            } else {
+                100 + (*v - 100) / 16
+            };
+        }
+    }
+    let input = |lift: Option<f32>| {
+        let mut f = frame.clone();
+        f.shot.exposure_lift = lift;
+        Input::Raw(Arc::new(f))
+    };
+
+    let settings = greycard_render::export::Settings {
+        format: greycard_render::export::Format::Tiff,
+        sharpen: greycard_render::export::Sharpen::Off,
+        ..Default::default()
+    };
+    let mut ai = Ai::new();
+    let mut export = |input: &Input, edit: &Edit| {
+        let Input::Raw(f) = input else { unreachable!() };
+        let (r, _) = export_held(f, edit, None, &mut ai, &settings);
+        r
+    };
+    let dr400 = input(Some(2.0));
+    let made = export(&dr400, &Edit::default());
+    same_pixels(&made, &export(&input(None), &Edit::default()));
+
+    let lifted = Edit {
+        lift: greycard_edit::baseline::lift(Some(2.0)),
+        ..Edit::default()
+    };
+    let opened = export(&dr400, &lifted);
+    let mut slid = Edit::default();
+    slid.light.exposure = 2.0;
+    let slid = export(&dr400, &slid);
+    let sixteen = |r: &greycard_render::export::Rendered| match &r.pixels {
+        Pixels::Sixteen(p) => p.clone(),
+        _ => panic!("a TIFF is sixteen bits"),
+    };
+    let (made, opened, slid) = (sixteen(&made), sixteen(&opened), sixteen(&slid));
+    let mean = |p: &[u16]| p.iter().map(|v| f64::from(*v)).sum::<f64>() / p.len() as f64;
+    assert!(
+        mean(&opened) > mean(&made) * 1.5,
+        "{} {}",
+        mean(&opened),
+        mean(&made)
+    );
+    // Under the shoulder, where the display white has no say.
+    let under: Vec<(u16, u16)> = opened
+        .iter()
+        .zip(&slid)
+        .filter(|(a, b)| **a < 32768 && **b < 32768)
+        .map(|(a, b)| (*a, *b))
+        .collect();
+    assert!(under.len() > 1000, "{} channels under", under.len());
+    let worst = under.iter().map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(worst <= 257, "{worst} levels apart");
+    let white = |p: &[u16]| p.iter().filter(|v| **v == u16::MAX).count();
+    eprintln!(
+        "at white: made {}, opened {}, slid {}",
+        white(&made),
+        white(&opened),
+        white(&slid)
+    );
+    // The clip is white as it was, and no more of the frame with it
+    // than before the lift.
+    assert!(
+        white(&opened) >= 3 * 24 * 24 - 3 * 24 * 2,
+        "the clip is white"
+    );
+    assert!(white(&opened) <= white(&made), "clipped harder than before");
+    assert!(
+        white(&opened) <= white(&slid),
+        "{} at white against {}",
+        white(&opened),
+        white(&slid)
+    );
+}
+
 /// The shelf's key for `frame`, as an open of a file at `path` makes it.
 fn shelf_key(path: &str, frame: &Arc<RawFrame>) -> super::shelf::FileKey {
     super::shelf::FileKey {
@@ -4516,7 +4614,10 @@ fn walk_timing() {
         let sent = Instant::now();
         let open = match &edited {
             Some(_) => {
-                let (sidecar, _) = greycard_edit_io::on_disk::read_sidecar_said(path);
+                let (sidecar, _) = greycard_edit_io::on_disk::read_sidecar_said(
+                    path,
+                    greycard_edit_io::on_disk::Lift::Read,
+                );
                 Job::Open {
                     path: path.clone(),
                     version: None,
@@ -9295,6 +9396,7 @@ fn the_read_first_takes_no_lightroom_develop() {
         Some(greycard_edit::Placement::Beside),
         greycard_edit_io::on_disk::Fresh::default(),
         |_, _| None,
+        greycard_edit_io::on_disk::Lift::Read,
     );
     assert_ne!(folder_as_it_is(&dir), before, "the window's read takes it");
     crate::testing::remove_dir_retry(&dir);

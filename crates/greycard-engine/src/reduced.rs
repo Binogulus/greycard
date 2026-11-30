@@ -1019,7 +1019,10 @@ impl Reducer {
         let path = frame.path.as_path();
         let name = frame.said();
         let hash = greycard_library::hash_file(path).map_err(|e| Why::Unread(e.to_string()))?;
-        let (mut sidecar, trouble) = greycard_edit_io::on_disk::read_sidecar_said(path);
+        let (mut sidecar, trouble) = greycard_edit_io::on_disk::read_sidecar_said(
+            path,
+            greycard_edit_io::on_disk::Lift::Read,
+        );
         if let Some(t) = trouble {
             return Err(Why::Unread(format!("its sidecar: {t:?}")));
         }

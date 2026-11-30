@@ -139,17 +139,21 @@ struct Remerge {
 /// window's setting starts it at. On the merge's thread, so what waits
 /// on the frame's shape asks its header (§724); an error for one whose
 /// masks wait still: a merge would write them into the new file's edit
-/// unturned.
+/// unturned. A line holding no state carries the frame's lift, read
+/// from its head as any read of it does, so the merge is the one an
+/// opened anchor gives.
 fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: Fresh) -> anyhow::Result<Edit> {
+    use greycard_edit_io::on_disk::Lift;
     let sidecar = if write_sidecars {
         greycard_edit_io::on_disk::read_sidecar_fresh(
             path,
             fresh,
             greycard_edit_io::on_disk::frame_shape,
+            Lift::Read,
         )
         .0
     } else {
-        greycard_edit_io::on_disk::fresh_sidecar(path, fresh)
+        greycard_edit_io::on_disk::fresh_sidecar_lifted(path, fresh, Lift::Read)
     };
     match sidecar.ready() {
         Some(edit) => Ok(edit.clone()),

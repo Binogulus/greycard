@@ -407,6 +407,9 @@ struct Row {
     style_read: bool,
     /// Whether the file's kind of mosaic has been read into the row.
     mosaic_read: bool,
+    /// Whether the lift the file's capture gives a new edit has been
+    /// read into the row (schema 22): a RAF's is read from its head.
+    lift_read: bool,
     /// The row says its sidecar holds a develop.
     edited: bool,
     /// The develop key of its edit, as last read; `None` until a pass
@@ -1457,13 +1460,14 @@ fn row_from(r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Row> {
         develop_key: r.get(from + 8)?,
         hash: r.get(from + 9)?,
         mosaic_read: r.get::<_, i64>(from + 10)? != 0,
+        lift_read: r.get::<_, i64>(from + 11)? != 0,
     })
 }
 
 fn rows_in_folder(conn: &Connection, folder: &[u8]) -> Result<HashMap<Vec<u8>, Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT path, id, size, mtime, sidecar, sidecar_hash, missing_since, style_read, \
-         edited, develop_key, hash, mosaic IS NOT NULL FROM files WHERE folder = ?",
+         edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL FROM files WHERE folder = ?",
     )?;
     let rows = stmt.query_map(params![folder], |r| {
         Ok((r.get::<_, Vec<u8>>(0)?, row_from(r, 1)?))
@@ -1476,7 +1480,7 @@ fn row_at(conn: &Connection, path: &[u8]) -> Result<Option<Row>> {
     Ok(conn
         .prepare_cached(
             "SELECT id, size, mtime, sidecar, sidecar_hash, missing_since, style_read, \
-             edited, develop_key, hash, mosaic IS NOT NULL FROM files WHERE path = ?",
+             edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL FROM files WHERE path = ?",
         )?
         .query_row(params![path], |r| row_from(r, 0))
         .optional()?)
@@ -1743,8 +1747,13 @@ enum Plan {
     /// The row's size and mtime match the file's; with the maker's
     /// tags when the row had not had them read, and its kind of mosaic
     /// when the row had not had that read (the inner `None`: the file
-    /// would not say).
-    Same(Row, Option<StyleTags>, Option<Option<FileMosaic>>),
+    /// would not say), and the lift when the row had not had that read.
+    Same(
+        Row,
+        Option<StyleTags>,
+        Option<Option<FileMosaic>>,
+        Option<Option<f32>>,
+    ),
     /// The file changed on disk: hashed and probed again.
     Changed { row: Row, hash: String, exif: Exif },
     /// No row at this path when the folder's rows were read: hashed,
@@ -1818,6 +1827,7 @@ struct Hint {
     mtime: i64,
     style_read: bool,
     mosaic_read: bool,
+    lift_read: bool,
 }
 
 impl Hint {
@@ -1827,6 +1837,7 @@ impl Hint {
             mtime: row.mtime,
             style_read: row.style_read,
             mosaic_read: row.mosaic_read,
+            lift_read: row.lift_read,
         }
     }
 }
@@ -1845,6 +1856,8 @@ struct Ahead {
     /// read that failed, which the pass does not make again.
     style: Option<Option<StyleTags>>,
     mosaic: Option<Option<FileMosaic>>,
+    /// The lift read ahead, for a row that had not had it read.
+    lift: Option<Option<f32>>,
     sidecar: Option<SidecarNow>,
     summary: Summary,
     /// What the reads ahead read of a raw with an XMP beside it, for
@@ -1877,6 +1890,7 @@ fn read_ahead_kept(path: &Path, hint: Option<Hint>, looks: bool) -> Ahead {
         exif: None,
         style: None,
         mosaic: None,
+        lift: None,
         sidecar: None,
         summary: Summary::default(),
         kept: None,
@@ -1888,6 +1902,7 @@ fn read_ahead_kept(path: &Path, hint: Option<Hint>, looks: bool) -> Ahead {
         Some(h) if h.size == size && h.mtime == mtime => {
             ahead.style = (!h.style_read).then(|| read_style(path));
             ahead.mosaic = (!h.mosaic_read).then(|| read_mosaic(path));
+            ahead.lift = (!h.lift_read).then(|| read_lift(path));
         }
         _ => {
             let hash = hash::hash_file(path).map_err(|e| e.to_string());
@@ -2074,7 +2089,11 @@ fn index_paths(
                     Some(mosaic) => Some(mosaic),
                     None => (!row.mosaic_read).then(|| read_mosaic(path)),
                 };
-                Plan::Same(row, style, mosaic)
+                let lift = match early.as_mut().and_then(|a| a.lift.take()) {
+                    Some(lift) => Some(lift),
+                    None => (!row.lift_read).then(|| read_lift(path)),
+                };
+                Plan::Same(row, style, mosaic, lift)
             }
             Some(row) => {
                 let Some(hash) = hashed(&mut report, &mut early) else {
@@ -2205,11 +2224,14 @@ fn index_paths(
                 // Lightroom take starts its line at the schema's
                 // default (`on_disk::starting_of`) whatever the fresh
                 // sidecar held, as the window's own take does.
+                // Nor does the lift: nothing of a line with no state is
+                // kept, and the raw is not opened for it.
                 greycard_edit_io::on_disk::load_sidecar_said(
                     p,
                     Some(placement),
                     greycard_edit_io::on_disk::Fresh::default(),
                     greycard_edit_io::on_disk::frame_shape,
+                    greycard_edit_io::on_disk::Lift::Left,
                 );
                 let sidecar = sidecar_of(p, true);
                 let summary = summary_of(sidecar.as_ref(), p);
@@ -2507,7 +2529,7 @@ fn write_looked(
             summary: &summary,
         };
         match plan {
-            Plan::Same(row, style, mosaic) => {
+            Plan::Same(row, style, mosaic, lift) => {
                 let snapshot = row.clone();
                 let row = current(tx, &key, row)?;
                 let mut reframed = false;
@@ -2518,6 +2540,10 @@ fn write_looked(
                 if let Some(mosaic) = mosaic.filter(|_| !row.mosaic_read) {
                     tx.prepare_cached("UPDATE files SET mosaic = ? WHERE id = ?")?
                         .execute(params![FileMosaic::text(mosaic), row.id])?;
+                }
+                if let Some(lift) = lift.filter(|_| !row.lift_read) {
+                    tx.prepare_cached("UPDATE files SET lift = ? WHERE id = ?")?
+                        .execute(params![lift_column(lift), row.id])?;
                 }
                 // A camera's frame read anew changes the key of an edit
                 // with no crop: the row's keys are written again.
@@ -2594,8 +2620,8 @@ fn write_looked(
                         "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash, \
                          make, model, camera, lens, iso, focal, aperture, shutter, taken, \
                          maker, style, style_fixed, peripheral, style_read, mosaic, \
-                         camera_frame) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                         camera_frame, lift) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                     )?
                     .execute(params![
                         key,
@@ -2620,6 +2646,7 @@ fn write_looked(
                         exif.style.peripheral,
                         FileMosaic::text(exif.mosaic),
                         exif.style.camera_frame_text(),
+                        lift_column(exif.lift),
                     ])?;
                     let id = tx.last_insert_rowid();
                     write_meta(tx, id, seen)?;
@@ -2707,8 +2734,8 @@ fn update_file(
         "UPDATE files SET size = ?, mtime = ?, hash = ?, make = ?, model = ?, \
          camera = ?, lens = ?, iso = ?, focal = ?, aperture = ?, shutter = ?, \
          taken = ?, maker = ?, style = ?, style_fixed = ?, peripheral = ?, style_read = 1, \
-         camera_frame = ?, mosaic = ?, focus = NULL, missing_since = NULL, whole_hash = NULL \
-         WHERE id = ?",
+         camera_frame = ?, mosaic = ?, lift = ?, focus = NULL, missing_since = NULL, \
+         whole_hash = NULL WHERE id = ?",
     )?
     .execute(params![
         size as i64,
@@ -2729,6 +2756,7 @@ fn update_file(
         exif.style.peripheral,
         exif.style.camera_frame_text(),
         FileMosaic::text(exif.mosaic),
+        lift_column(exif.lift),
         id
     ])?;
     Ok(())
@@ -3273,6 +3301,33 @@ fn style_tags(
         }
     }
 }
+
+/// A file's lift alone (`Exif::lift`), for a row from before the index
+/// kept it: a RAF's read from its head, once; any other file has none
+/// and is not opened.
+fn read_lift(path: &Path) -> Option<f32> {
+    let raf = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("raf"));
+    if !raf {
+        return None;
+    }
+    disk_call();
+    #[cfg(test)]
+    LIFT_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    greycard_edit::baseline::lift(greycard_core::decode::exposure_lift_path(path))
+}
+
+/// The `lift` column of a lift read: the stops, or 0 for none, so a row
+/// read is never taken for one not read (NULL).
+fn lift_column(lift: Option<f32>) -> f64 {
+    lift.map_or(0.0, f64::from)
+}
+
+/// How many times a pass read a file's head for its lift alone.
+#[cfg(test)]
+pub(crate) static LIFT_READS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// A file's kind of mosaic alone, for a row from before the index kept
 /// it (schema 10): a picture is none; a raw's is its image's
@@ -6720,6 +6775,116 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A schema 21 library's RAF rows gain the lift their capture gives
+    /// a new edit on the next pass, from the file's head, one read
+    /// each and never again; its other rows are marked read by the step
+    /// and not opened for it. A listing of the folder from the index
+    /// then gives each frame's start its row's lift and opens no raw.
+    #[test]
+    fn a_schema_21_librarys_raf_rows_gain_their_lift_once_and_a_listing_reads_none() {
+        use greycard_core::testing::raf::raf_head;
+        use std::sync::atomic::Ordering;
+        let dir = scratch("migrate-21");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let dr400 = shoot_dir.join("DSCF0400.RAF");
+        std::fs::write(&dr400, raf_head(Some(1), Some(400), None)).unwrap();
+        let dr100 = shoot_dir.join("DSCF0100.raf");
+        std::fs::write(&dr100, raf_head(Some(1), Some(100), None)).unwrap();
+        let tif = shoot_dir.join("other.tif");
+        image::RgbImage::new(2, 2).save(&tif).unwrap();
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            // As a schema 21 build left them: no column.
+            lib.conn
+                .execute_batch("ALTER TABLE files DROP COLUMN lift; PRAGMA user_version = 21;")
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        // The step leaves `files` as a fresh library makes it.
+        let columns = |conn: &rusqlite::Connection| -> Vec<(String, String)> {
+            conn.prepare("SELECT name, type FROM pragma_table_xinfo('files') ORDER BY cid")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let fresh = Library::open(&dir.join("fresh.sqlite")).unwrap();
+        assert_eq!(columns(&lib.conn), columns(&fresh.conn));
+        drop(fresh);
+        let lifts = |lib: &Library| -> Vec<(String, Option<f64>)> {
+            lib.conn
+                .prepare("SELECT name, lift FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            lifts(&lib),
+            [
+                ("DSCF0100.raf".to_string(), None),
+                ("DSCF0400.RAF".to_string(), None),
+                ("other.tif".to_string(), Some(0.0)),
+            ]
+        );
+        let before = LIFT_READS.load(Ordering::Relaxed);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(
+            LIFT_READS.load(Ordering::Relaxed) - before,
+            2,
+            "one read a RAF"
+        );
+        assert_eq!(
+            lifts(&lib),
+            [
+                ("DSCF0100.raf".to_string(), Some(0.0)),
+                ("DSCF0400.RAF".to_string(), Some(2.0)),
+                ("other.tif".to_string(), Some(0.0)),
+            ]
+        );
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(
+            LIFT_READS.load(Ordering::Relaxed) - before,
+            2,
+            "and never again"
+        );
+
+        // The listing: rows, and each frame's start from its row.
+        let heads = || greycard_core::decode::lift_heads_read_under(&shoot_dir);
+        let heads_before = heads();
+        let paths = [dr400.clone(), dr100.clone(), tif.clone()];
+        let rows = lib.rows_of_with(&paths, &mut |p| p.to_path_buf()).unwrap();
+        let held: Vec<_> = paths
+            .iter()
+            .zip(&rows)
+            .map(|(p, r)| crate::held::from_row(p, r.as_ref().unwrap(), true, Default::default()))
+            .collect();
+        assert_eq!(held[0].sidecar.line.current().lift, Some(2.0));
+        assert_eq!(held[1].sidecar.line.current().lift, None);
+        assert_eq!(held[2].sidecar.line.current().lift, None);
+        assert_eq!(heads(), heads_before, "no raw opened");
+        assert!(
+            !crate::held::DISK_READS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.starts_with(&shoot_dir)),
+            "no sidecar read"
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A Leica DNG indexed before the style reader read an M11's film
     /// style has its tags read and no maker; a schema 20 library marks
     /// it unread, so the next pass over its folder reads its tags, and
@@ -6859,6 +7024,7 @@ pub(crate) mod tests {
             mtime: mtime_of(&m),
             style_read: false,
             mosaic_read: true,
+            lift_read: true,
         };
         assert!(matches!(
             read_ahead(&broken, Some(hint), false).style,

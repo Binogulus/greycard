@@ -2136,6 +2136,7 @@ pub(crate) fn load_sidecar(f: &Path, write_sidecars: bool) -> (Sidecar, bool) {
         write_sidecars.then_some(greycard_edit::Placement::Beside),
         Default::default(),
         header_shape,
+        greycard_edit_io::on_disk::Lift::Read,
     );
     let seed = write_sidecars
         && !greycard_core::picture::is_picture_path(f)

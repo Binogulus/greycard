@@ -115,11 +115,16 @@ impl Default for Source {
 /// merge's headroom ([`greycard_edit::baseline::headroom`]) beside it:
 /// an exposure the slider's zero stands for, which the display white
 /// does not follow; and a DNG's own `BaselineExposure`, which only a
-/// camera profile's tone curve reads (`profile_tone`).
+/// camera profile's tone curve reads (`profile_tone`); and the lift the
+/// edit drawn gives its frame (`Edit::lift`), which the display white
+/// follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Baseline {
     body: i16,
     headroom: i16,
+    /// The edit's lift, in hundredths of a stop: 0 but in a source made
+    /// for one edit ([`Source::lifted`]), never in a frame's own.
+    lift: i16,
     /// The file's `BaselineExposure`, in hundredths of a stop: a DNG's
     /// own tag, not one of ours (a merge, a linear DNG of a develop),
     /// whose tag is our headroom and not the maker's word.
@@ -131,6 +136,7 @@ impl Baseline {
     pub const DEFAULT: Baseline = Baseline {
         body: 80,
         headroom: 0,
+        lift: 0,
         dng: None,
     };
 
@@ -138,6 +144,7 @@ impl Baseline {
         Baseline {
             body: hundredths(stops),
             headroom: 0,
+            lift: 0,
             dng: None,
         }
     }
@@ -154,6 +161,7 @@ impl Baseline {
         Baseline {
             body: hundredths(greycard_edit::baseline::for_frame(frame)),
             headroom: hundredths(greycard_edit::baseline::headroom(frame)),
+            lift: 0,
             dng: greycard_edit::baseline::makers(frame).map(hundredths),
         }
     }
@@ -192,6 +200,11 @@ impl Baseline {
     pub fn headroom(self) -> f32 {
         f32::from(self.headroom) / 100.0
     }
+
+    /// The edit's lift, in stops ([`Source::lifted`]).
+    pub fn lift(self) -> f32 {
+        f32::from(self.lift) / 100.0
+    }
 }
 
 fn hundredths(stops: f32) -> i16 {
@@ -213,6 +226,21 @@ impl Source {
         Source::Scene(Baseline::of_frame(frame))
     }
 
+    /// This source as `edit` draws it: a raw's with the lift the edit
+    /// gives its frame ([`greycard_edit::Edit::lift`]) on its zero,
+    /// which the display white follows; a picture's as it is. Every
+    /// place an edit meets its frame's source goes through here, so
+    /// the viewport, the export, the scopes, and Auto read one zero.
+    pub fn lifted(self, edit: &Edit) -> Source {
+        match self {
+            Source::Scene(b) => Source::Scene(Baseline {
+                lift: hundredths(edit.lift_stops()),
+                ..b
+            }),
+            Source::Display => Source::Display,
+        }
+    }
+
     /// Stops the exposure slider's zero stands for under `light` (the
     /// picture's): the zero an older edit was made against where it
     /// keeps one, else the body's, and a merge's headroom on top;
@@ -229,7 +257,7 @@ impl Source {
     /// frame did.
     fn white_baseline(self, light: &Light) -> f32 {
         match self {
-            Source::Scene(b) => light.baseline.unwrap_or(b.stops()),
+            Source::Scene(b) => light.baseline.unwrap_or(b.stops()) + b.lift(),
             Source::Display => 0.0,
         }
     }
@@ -354,7 +382,7 @@ impl Baked {
         Self {
             bw: edit.bw,
             mixer: edit.acting_mixer(),
-            source,
+            source: source.lifted(edit),
             display_curve: edit.display_curve,
             output_sharpen: edit.output_sharpen,
             vignette_shown: edit.vignette.on_display(),

@@ -1326,6 +1326,58 @@ fn a_preset_carrying_noise_leaves_the_learned_tier_to_each_frames_iso() {
     assert!(crate::rows::wants_seed(&st, 2), "not a target: still waits");
 }
 
+/// A sync or paste that carries Noise brings the source's learned
+/// blend, so it seeds no blend on its targets; a target nobody
+/// developed, its sidecar read from disk (a rating alone), carries its
+/// capture's lift from that read, so its first state, recorded here,
+/// has it: that state is the frame's for good.
+#[test]
+fn a_sync_carrying_noise_still_gives_a_fresh_target_its_lift() {
+    use greycard_core::testing::raf::raf_head;
+    let dir = crate::testing::scratch_dir("sync-noise-lift");
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<PathBuf> = (0..2)
+        .map(|i| dir.join(format!("DSCF{i:04}.RAF")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, raf_head(Some(1), Some(400), None)).unwrap();
+    }
+    let app = window(2);
+    let (state, _worker) = state_for(&app, files);
+    let mut from = Edit::default();
+    from.noise.strength = 1.4;
+    from.noise.learned_strength = 0.6;
+    let preset = Preset::from_edit("Clean", &from, &[Section::Noise]);
+    {
+        let mut rated = Sidecar::default();
+        rated.meta.rating = 3;
+        rated.save(&files_of(&state)[1]).unwrap();
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        assert!(crate::rows::reread_file(&mut st, &app, 1));
+        assert_eq!(st.sidecars[1].meta.rating, 3);
+        assert!(crate::rows::wants_seed(&st, 1));
+    }
+    let synced = lay_over_targets(
+        &mut state.borrow_mut(),
+        &app,
+        &preset,
+        &[1],
+        Some(&from),
+        Some("Sync from DSCF0000"),
+        &[],
+        |_, _| panic!("no probe: the blend is the source's"),
+    );
+    assert_eq!(synced.moved, [1]);
+    {
+        let st = state.borrow();
+        assert!(st.sidecars[1].line.recorded());
+        assert_eq!(st.sidecars[1].current().noise.strength, 1.4);
+        assert_eq!(st.sidecars[1].current().lift, Some(2.0), "dark for good");
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// A preset naming a camera profile checks every frame's body the
 /// same way, the open frame included: `preset_for_body` (what a
 /// preset click gives its own frame) and `lay_over_targets` (what
@@ -1632,6 +1684,131 @@ fn a_preset_click_in_culling_saves_the_open_frames_sidecar() {
         }
         crate::testing::remove_dir_retry(&dir);
     }
+}
+
+/// A preset click in culling on a DR400 frame nobody developed records
+/// its first state straight onto the line, before any develop: that
+/// state carries the frame's lift, or the frame is dark for good.
+#[test]
+fn a_preset_click_in_culling_on_a_fresh_dr400_frame_keeps_its_lift() {
+    use greycard_core::testing::raf::raf_head;
+    let dir = crate::testing::scratch_dir("preset-cull-lift");
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<PathBuf> = (0..2)
+        .map(|i| dir.join(format!("DSCF{i:04}.RAF")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, raf_head(Some(1), Some(400), None)).unwrap();
+    }
+    let app = window(2);
+    let (state, _worker) = state_for(&app, files);
+    let mut edit = Edit::default();
+    edit.light.exposure = 0.5;
+    let preset = Preset::from_edit("Portra 400", &edit, &[Section::Light]);
+    state.borrow_mut().develop.presets = vec![Entry {
+        path: PathBuf::new(),
+        preset,
+    }];
+    app.invoke_select(0);
+    app.invoke_cull_toggled();
+    assert!(state.borrow().culling.cull.is_some());
+    app.invoke_preset_applied(0);
+    {
+        let st = state.borrow();
+        assert!(st.sidecars[0].line.recorded());
+        assert_eq!(st.sidecars[0].current().light.exposure, 0.5);
+        assert_eq!(st.sidecars[0].current().lift, Some(2.0), "dark for good");
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// DR400 frames nobody developed, standing in from rows a pass has not
+/// read for their lift: opening one reads its sidecar and, with it,
+/// its capture's lift (one RAF head), before anything of the decode
+/// lands. The develop sent then is lifted, and a slider's step
+/// recorded before the decode lands keeps the lift; so does a preset
+/// click on the other before its own decode. A frame whose row holds
+/// its lift opens without reading the head.
+#[test]
+fn a_fresh_dr400_frame_keeps_its_lift_in_what_is_recorded_before_its_decode() {
+    use greycard_core::testing::raf::raf_head;
+    let dir = crate::testing::scratch_dir("open-lift");
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<PathBuf> = (0..3)
+        .map(|i| dir.join(format!("DSCF{i:04}.RAF")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, raf_head(Some(1), Some(400), None)).unwrap();
+    }
+    let app = window(3);
+    let (state, worker) = state_for(&app, files);
+    let mut edit = Edit::default();
+    edit.light.exposure = 0.5;
+    let preset = Preset::from_edit("Portra 400", &edit, &[Section::Light]);
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.develop.presets = vec![Entry {
+            path: PathBuf::new(),
+            preset,
+        }];
+        // Stand-ins from rows: two not read for the lift, the third
+        // holding it.
+        for f in 0..3 {
+            st.sidecars[f] = Sidecar::default();
+            st.from_row[f] = crate::rows::FromRow {
+                read: false,
+                lift: (f == 2).then_some(Some(2.0)),
+                ..crate::rows::FromRow::read()
+            };
+        }
+    }
+    let base = greycard_core::decode::lift_heads_read_under(&dir);
+    let heads = || greycard_core::decode::lift_heads_read_under(&dir) - base;
+    app.invoke_select(0);
+    crate::rows::land_pending(&state, &app, &worker);
+    {
+        let st = state.borrow();
+        assert!(!st.sidecars[0].line.recorded());
+        assert_eq!(st.sidecars[0].current().lift, Some(2.0));
+        assert_eq!(
+            st.develop.edit.lift,
+            Some(2.0),
+            "the develop sent is lifted"
+        );
+    }
+    assert_eq!(heads(), 1, "its head, once");
+    // A slider's step, before the decode lands.
+    app.set_exposure(0.7);
+    app.invoke_develop_changed();
+    for wait in [crate::panel::edit::DEBOUNCE_MS, crate::panel::edit::SAVE_MS] {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(wait + 50));
+    }
+    crate::rows::land_pending(&state, &app, &worker);
+    {
+        let st = state.borrow();
+        assert!(st.sidecars[0].line.recorded());
+        assert_eq!(st.sidecars[0].current().light.exposure, 0.7);
+        assert_eq!(st.sidecars[0].current().lift, Some(2.0), "dark for good");
+    }
+    // A preset click on the next, before its decode.
+    app.invoke_select(1);
+    app.invoke_preset_applied(0);
+    crate::rows::land_pending(&state, &app, &worker);
+    {
+        let st = state.borrow();
+        assert!(st.sidecars[1].line.recorded());
+        assert_eq!(st.sidecars[1].current().light.exposure, 0.5);
+        assert_eq!(st.sidecars[1].current().lift, Some(2.0), "dark for good");
+    }
+    assert_eq!(heads(), 2);
+    // The third's row holds it: no head read.
+    app.invoke_select(2);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert_eq!(state.borrow().sidecars[2].current().lift, Some(2.0));
+    assert_eq!(state.borrow().develop.edit.lift, Some(2.0));
+    assert_eq!(heads(), 2, "from its row");
+    crate::testing::remove_scratch(state, &dir);
 }
 
 /// A preset click over a set whose current frame needs a real
@@ -4329,4 +4506,120 @@ fn nothing_is_synced_or_copied_from_a_frame_whose_masks_wait_on_its_shape() {
         st.sidecars[1].current().adjustments[0].mask.components,
         *shown
     );
+}
+
+/// The files `state` holds, in order.
+fn files_of(state: &Shared) -> Vec<PathBuf> {
+    state.borrow().files.clone()
+}
+
+/// A DR400 frame with an edit (every line recorded, so its read opened
+/// no head), and a version another writer made from the Original since:
+/// the window's save takes the file, and that version, with no state,
+/// carries the frame's lift, so its first step does too. The edit's own
+/// line keeps its unlifted state.
+#[test]
+fn a_version_with_no_state_a_save_takes_carries_the_lift() {
+    use greycard_core::testing::raf::raf_head;
+    use greycard_edit_io::on_disk::{Fresh, Lift, frame_shape, load_sidecar_said};
+    let dir = crate::testing::scratch_dir("taken-version-lift");
+    std::fs::create_dir_all(&dir).unwrap();
+    let raf = dir.join("DSCF0001.RAF");
+    std::fs::write(&raf, raf_head(Some(1), Some(400), None)).unwrap();
+    let mut edited = Sidecar::default();
+    let mut e = Edit::default();
+    e.light.exposure = 0.3;
+    edited.record(e);
+    edited.save(&raf).unwrap();
+    let read = || {
+        load_sidecar_said(
+            &raf,
+            Some(greycard_edit::Placement::Beside),
+            Fresh::default(),
+            frame_shape,
+            Lift::Read,
+        )
+        .0
+    };
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![raf.clone()]);
+    state.borrow_mut().sidecars[0] = read();
+    let mut theirs = read();
+    let id = theirs
+        .new_version_from_original(
+            Edit {
+                lift: greycard_edit_io::on_disk::frame_lift(&raf),
+                ..Edit::default()
+            },
+            None,
+        )
+        .unwrap();
+    theirs
+        .save_checked(
+            &raf,
+            greycard_edit::Placement::Beside,
+            &greycard_edit::sync::Stamp::now(),
+        )
+        .unwrap();
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.sidecars[0].meta.rating = 3;
+        assert!(crate::sidecars::save_file(&mut st, 0));
+        let v = st.sidecars[0].version(&id).expect("their version taken");
+        assert!(!v.line.recorded());
+        assert_eq!(v.line.current().lift, Some(2.0));
+        assert_eq!(st.sidecars[0].current().lift, None, "the edit as it was");
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A row a pass has not read for the lift (NULL, a library from before
+/// the column) applied over a DR400 frame standing in, lifted as it
+/// was opened: its line with no state keeps that lift; a row that
+/// holds it changes nothing either.
+#[test]
+fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
+    use greycard_core::testing::raf::raf_head;
+    let dir = crate::testing::scratch_dir("row-null-lift");
+    std::fs::create_dir_all(&dir).unwrap();
+    let raf = dir.join("DSCF0001.RAF");
+    std::fs::write(&raf, raf_head(Some(1), Some(400), None)).unwrap();
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![raf]);
+    let row = |lift| greycard_library::RowMeta {
+        id: 1,
+        hash: "ab".repeat(32),
+        mtime: 1,
+        meta: Default::default(),
+        edited: false,
+        turns: 0,
+        exported: false,
+        iso: None,
+        sidecar_hash: None,
+        develop_key: None,
+        versions: Vec::new(),
+        taken: None,
+        edited_at: None,
+        focus: None,
+        camera_frame: None,
+        lift,
+    };
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars[0] = Sidecar::default();
+        st.from_row[0] = crate::rows::FromRow {
+            read: false,
+            lift: None,
+            ..crate::rows::FromRow::read()
+        };
+        crate::rows::lift_standing_in(&mut st, 0);
+        assert!(!st.sidecars[0].line.recorded());
+        assert_eq!(st.sidecars[0].current().lift, Some(2.0), "opened lifted");
+        crate::rows::apply_row(&mut st, 0, &row(None));
+        assert_eq!(st.sidecars[0].current().lift, Some(2.0), "unread row");
+        crate::rows::apply_row(&mut st, 0, &row(Some(Some(2.0))));
+        assert_eq!(st.sidecars[0].current().lift, Some(2.0));
+    }
+    crate::testing::remove_scratch(state, &dir);
 }

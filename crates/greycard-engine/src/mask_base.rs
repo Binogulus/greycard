@@ -158,10 +158,11 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
         ..Edit::default()
     };
     // Where a DCP's look table is read follows the baseline an older
-    // edit keeps (`Edit::look_baseline`). Carried only where a table is
-    // on, so no base made before the table moves.
+    // edit keeps and the frame's lift (`Edit::look_baseline`). Carried
+    // only where a table is on, so no base made before the table moves.
     if base.camera.applies_look_table() {
         base.light.baseline = edit.light.baseline;
+        base.lift = edit.lift;
     }
     // The tone curve's switch off in every base: the curve itself is
     // the finish's, but the switch also moves where the profile's look
@@ -291,6 +292,16 @@ mod tests {
             on.look_baseline("Canon", "EOS R5", 0.0),
             edit.look_baseline("Canon", "EOS R5", 0.0)
         );
+        // A frame's lift (`Edit::lift`) moves where the table is read
+        // too, so the base takes it with the table on, and not off.
+        edit.lift = Some(2.0);
+        let on = base_edit(&edit, Size::Full);
+        assert_eq!(
+            on.look_baseline("Canon", "EOS R5", 0.0),
+            edit.look_baseline("Canon", "EOS R5", 0.0)
+        );
+        edit.camera.look_table = false;
+        assert_eq!(base_edit(&edit, Size::Full).lift, None);
     }
 
     /// A base does not move when the profile's tone curve is switched:

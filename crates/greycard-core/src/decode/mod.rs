@@ -20,7 +20,11 @@ pub mod style;
 pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
-pub use style::{Adaptive, AdaptiveKind, CameraStyle, Maker};
+pub use style::{
+    Adaptive, AdaptiveKind, CameraStyle, Maker, exposure_lift_path, exposure_lift_stream,
+};
+#[cfg(any(test, feature = "testing"))]
+pub use style::{LIFT_HEAD_READS, lift_heads_read_under};
 
 pub trait Decoder {
     /// Decode a whole file held in memory.

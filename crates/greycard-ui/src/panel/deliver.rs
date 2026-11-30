@@ -608,6 +608,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // edit alone, its sidecar left as it is (`State::line_mut`
             // refuses it there).
             let frozen = crate::panel::queue_view::frozen(&st);
+            // The frame's capture lift is its line's from the line's read
+            // (`on_disk::lift_unrecorded`); the frame decoded only agrees.
+            if let (Some(f), Some(i)) = (frame.as_ref(), st.current)
+                && let Some(line) = st.line(i)
+                && !line.recorded()
+                && line.current().lift != greycard_edit::baseline::lift(f.shot.exposure_lift)
+            {
+                tracing::warn!(
+                    "{}: its line starts at a lift of {:?}, the frame decoded says {:?}",
+                    st.path_at(i).map(|p| file_name(p)).unwrap_or_default(),
+                    line.current().lift,
+                    f.shot.exposure_lift
+                );
+            }
             if let Some(b) = blend
                 && let Some(i) = st.current
                 && (frozen || crate::rows::seed_landed(&mut st, i, b))

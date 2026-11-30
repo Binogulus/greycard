@@ -1174,3 +1174,28 @@ fn a_merge_from_a_frame_whose_masks_wait_says_why_it_was_not_merged() {
     );
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A merge's frame nobody opened is read from disk with its capture's
+/// lift, as an opened one holds it: a DR400 anchor merges alike either
+/// way, sidecars on or off.
+#[test]
+fn a_never_opened_dr400_anchor_merges_as_an_opened_one() {
+    use greycard_core::testing::raf::raf_head;
+    let dir = crate::testing::scratch_dir("merge-lift");
+    std::fs::create_dir_all(&dir).unwrap();
+    let raf = dir.join("DSCF0400.RAF");
+    std::fs::write(&raf, raf_head(Some(1), Some(400), None)).unwrap();
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![raf.clone()]);
+    let opened = {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::reread_file(&mut st, &app, 0));
+        st.sidecars[0].ready().cloned().unwrap()
+    };
+    assert_eq!(opened.lift, Some(2.0));
+    let never = edit_on_disk(&raf, true, Fresh::default()).unwrap();
+    assert_eq!(never, opened);
+    let off = edit_on_disk(&raf, false, Fresh::default()).unwrap();
+    assert_eq!(off.lift, Some(2.0));
+    crate::testing::remove_scratch(state, &dir);
+}

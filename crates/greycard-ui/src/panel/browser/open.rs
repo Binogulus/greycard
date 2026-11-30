@@ -647,6 +647,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
             );
         }
     }
+    // A frame standing in from a row a pass has not read for its lift
+    // takes it now, before its panel and its first develop do.
+    crate::rows::lift_standing_in(st, st.file_of(i));
     // The cell's own line: a version gone from the sidecar since the
     // cells were made has nothing to open, and the list follows.
     let Some(line) = st.line(i) else {

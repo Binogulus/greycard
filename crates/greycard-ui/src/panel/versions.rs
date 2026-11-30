@@ -99,7 +99,11 @@ pub(crate) fn new_version(
         let default = if picture {
             Edit::for_picture()
         } else {
-            Edit::default()
+            // The frame's own lift, as its start has it.
+            Edit {
+                lift: greycard_edit_io::on_disk::frame_lift(&path),
+                ..Edit::default()
+            }
         };
         st.sidecars[file].new_version_from_original(default, None)
     } else {

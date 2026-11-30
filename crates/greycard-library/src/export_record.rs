@@ -53,7 +53,12 @@ pub fn record_export_on_disk(
     // beside the frame says that the sidecar has not taken yet. Read
     // without the `.xmp`, the write below would put the `.gcd`'s old
     // rating and turn over whatever another tool wrote there since.
-    let (mut sidecar, trouble) = read_sidecar_fresh(source, Fresh::default(), shape);
+    let (mut sidecar, trouble) = read_sidecar_fresh(
+        source,
+        Fresh::default(),
+        shape,
+        greycard_edit_io::on_disk::Lift::Read,
+    );
     if let Some(Trouble::Unreadable(e)) = trouble {
         log::warn!("{}: sidecar: {e}; export not recorded", file_name(source));
         return false;
@@ -275,7 +280,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 13}, "current": {"version": 13, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 14}, "current": {"version": 14, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()

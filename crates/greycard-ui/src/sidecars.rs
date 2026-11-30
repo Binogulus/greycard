@@ -167,6 +167,13 @@ fn save_file_checked(st: &mut State, file: usize) -> Option<Checked> {
 /// panel and the history, at the next turn of the event loop so that
 /// whatever saved is done with the panel first.
 pub(crate) fn taken_from_disk(st: &mut State, file: usize) {
+    // A line the file brought with no state (a version another writer
+    // made from the Original) carries the frame's lift, as one read does.
+    if st.sidecars.get(file).is_some() {
+        let mut taken = st.sidecars[file].clone();
+        crate::rows::lifted(st, file, &mut taken);
+        st.sidecars[file] = taken;
+    }
     let Some(app) = st.window.app.upgrade() else {
         return;
     };

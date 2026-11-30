@@ -5300,6 +5300,112 @@ fn the_actual_pixels_switch_draws_blocks_at_whole_zooms_only() {
     }
 }
 
+/// A DR400 frame's edit, lifted two stops (`Edit::lift`), drawn on the
+/// GPU through the view the window builds (`startup::develop_view`)
+/// from the frame's kind as its develop lands it, unlifted, is the
+/// export of the same edit on the CPU, within a level; and brighter
+/// than the edit without its lift.
+#[test]
+fn a_lifted_edit_in_the_window_is_its_export() {
+    use crate::panel::startup::{Drawn, develop_view};
+    use crate::render::Renderer;
+    use greycard_render::export::{Format, Pixels, Settings, Sharpen, Space};
+    let Some((device, queue)) = greycard_viewport::testing::device("a lifted edit's view") else {
+        return;
+    };
+    // A dim ramp, as a frame exposed two stops under is, read as the
+    // GPU reads it (halves), so both sides start from one picture.
+    let (w, h) = (48usize, 32usize);
+    let half = |v: f32| half::f16::from_f32(v).to_f32();
+    let image = greycard_core::image::WorkingImage {
+        width: w,
+        height: h,
+        data: (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                let v = 0.003 + 0.0025 * x as f32;
+                [v, v * 0.85 + 0.0008 * y as f32, v * 0.6].map(half)
+            })
+            .collect(),
+    };
+    let app = window(1);
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&greycard_render::halves::Halves::from_image(&image, None));
+    let kind = crate::finish::Source::SCENE;
+    let settings = Settings {
+        format: Format::Tiff,
+        space: Space::Srgb.into(),
+        sharpen: Sharpen::Off,
+        dither: false,
+        ..Default::default()
+    };
+    let export = |edit: &Edit| -> Vec<f32> {
+        let r = greycard_render::export::render(
+            &image,
+            edit,
+            &greycard_edit_io::Stores::user(),
+            (w as u32, h as u32),
+            &settings,
+            &greycard_render::finish::Learned::new(),
+            f32::INFINITY,
+            None,
+            kind,
+            None,
+            None,
+        );
+        assert_eq!((r.width, r.height), (w as u32, h as u32));
+        let Pixels::Sixteen(p) = r.pixels else {
+            panic!("a TIFF is sixteen bits")
+        };
+        p.iter().map(|v| f32::from(*v) / 65535.0).collect()
+    };
+    let lifted = Edit {
+        lift: greycard_edit::baseline::lift(Some(2.0)),
+        ..Edit::default()
+    };
+    let view = develop_view(
+        &app,
+        &lifted,
+        Drawn {
+            zoom: 1.0,
+            center: (w as f32 / 2.0, h as f32 / 2.0),
+            target: None,
+            source: (w as f32, h as f32),
+            frame: lifted.geometry.frame(w as f32, h as f32, None),
+            white: WhiteBase::IDENTITY.matrix,
+            locals: Vec::new(),
+            kind,
+            tone: None,
+            lag: 0,
+        },
+    );
+    let target = renderer.render(w as u32, h as u32, &view).0;
+    let shown = renderer.read_back(&target).expect("read back");
+    let cpu = export(&lifted);
+    let mut worst = 0.0f32;
+    for y in 0..h {
+        for x in 0..w {
+            let gpu = shown.get_pixel(x as u32, y as u32);
+            for k in 0..3 {
+                let d = (f32::from(gpu[k]) / 255.0 - cpu[(y * w + x) * 3 + k]).abs();
+                worst = worst.max(d);
+            }
+        }
+    }
+    assert!(
+        worst < 1.5 / 255.0,
+        "the window against the export: {worst}"
+    );
+    let mean = |p: &[f32]| p.iter().sum::<f32>() / p.len() as f32;
+    let plain = export(&Edit::default());
+    assert!(
+        mean(&cpu) > mean(&plain) * 1.5,
+        "{} {}",
+        mean(&cpu),
+        mean(&plain)
+    );
+}
+
 /// With the actual pixels switch on, the wheel's clicks past 200% go
 /// whole zoom to whole zoom, in and back out, and below 200% are the
 /// ordinary steps; a pinch stays free. Off, the wheel is as it was. At

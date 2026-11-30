@@ -229,6 +229,13 @@ fn sidecar_for(
     // the file is here, so its header is asked before anything is
     // written back (see `Edit::migrate_with_frame`).
     sidecar.settle_shape(|turn| greycard_edit_io::on_disk::frame_shape(file, turn));
+    // A line holding no state carries the frame's capture lift, as every
+    // reader's does.
+    greycard_edit_io::on_disk::lift_unrecorded(
+        file,
+        &mut sidecar,
+        greycard_edit_io::on_disk::Lift::Read,
+    );
     if sidecar.needs_frame() {
         tracing::warn!(
             "{}: will not say which way up it is, so its Original crop \
@@ -460,7 +467,7 @@ mod tests {
         assert_eq!(
             e.to_string(),
             format!(
-                "{}: read-only: made with a newer greycard (it asks for schema 13 to write \
+                "{}: read-only: made with a newer greycard (it asks for schema 14 to write \
                  it), so Fine Grain was not applied",
                 raw.display()
             )
@@ -469,9 +476,9 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&d);
     }
 
-    /// A sidecar a build at schema 13 wrote, past this build's write
+    /// A sidecar a build at schema 14 wrote, past this build's write
     /// floor.
-    const NEWER: &str = r#"{"floors": {"read": 10, "write": 13}, "current": {"version": 13, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
+    const NEWER: &str = r#"{"floors": {"read": 10, "write": 14}, "current": {"version": 14, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
 
     /// `--import` refuses a name the store has and says how to
     /// replace it, tries every file whatever is refused, and fails at
