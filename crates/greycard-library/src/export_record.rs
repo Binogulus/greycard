@@ -76,6 +76,10 @@ pub fn record_export_on_disk(
     // The same seed for a frame the window has let go of, by the rule
     // a load decides it by.
     take_seed(&mut sidecar, source, version, edit);
+    let mut exported = exported;
+    if exported.facts.is_none() {
+        exported.facts = Some(sidecar.export_facts_hash());
+    }
     let Some(mut line) = sidecar.line_mut(version) else {
         no_version(source, version);
         return false;
@@ -291,6 +295,7 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            facts: None,
         };
         assert!(!record_export_on_disk(
             &raw,
@@ -326,6 +331,7 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            facts: None,
         };
         let recorded = record_export_on_disk(
             &raw,
@@ -366,6 +372,7 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            facts: Some(window.export_facts_hash()),
         };
         assert!(record_export_on_disk(
             &raw,
@@ -407,6 +414,7 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            facts: Some(window.export_facts_hash()),
         };
         assert!(record_export_on_disk(
             &raw,
@@ -467,6 +475,7 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            facts: None,
         };
         assert!(record_export_on_disk(
             &raw,

@@ -135,10 +135,11 @@ pub(crate) fn record_export(
     written: &Path,
     preset: Option<String>,
 ) {
-    let exported = Exported {
+    let mut exported = Exported {
         file: written.to_string_lossy().into_owned(),
         preset,
         at: now(),
+        facts: None,
     };
     // A frame in the list whose sidecar stands in from its row (the
     // list replaced while the export ran) is recorded on disk below,
@@ -160,6 +161,7 @@ pub(crate) fn record_export(
         // A line never opened: its blend was seeded for the export as
         // its first open would have, and that line takes the seed now.
         take_seed(&mut st.sidecars[file], source, version, edit);
+        exported.facts = Some(st.sidecars[file].export_facts_hash());
         let Some(mut line) = st.sidecars[file].line_mut(version) else {
             no_version(source, version);
             return;

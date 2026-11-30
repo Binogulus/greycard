@@ -961,6 +961,31 @@ impl Sidecar {
         self.line.record_export(edit, exported)
     }
 
+    /// Short fingerprint of this sidecar's current [`meta::Facts`]
+    /// (`meta` + `turn`), recorded on exports so any later metadata or
+    /// rotation change clears the exported mark.
+    pub fn export_facts_hash(&self) -> String {
+        meta::Facts {
+            meta: self.meta.clone(),
+            turn: self.turn,
+        }
+        .hash()
+    }
+
+    /// Whether `version` (none for version 0) is currently in an exported
+    /// state with no subsequent edit, metadata, or orientation changes.
+    pub fn is_exported_now(&self, version: Option<&str>) -> bool {
+        let Some(line) = self.line(version) else {
+            return false;
+        };
+        if line.current_exports.is_empty() && (line.recorded() || line.last_export.is_none()) {
+            return false;
+        }
+        let facts = self.export_facts_hash();
+        let latest_meta_at = self.meta_at.latest_at();
+        line.is_exported_now(&facts, latest_meta_at)
+    }
+
     /// [`Line::go_to`] on version 0.
     pub fn go_to(&mut self, index: usize) -> bool {
         self.show_if_stale();
@@ -2917,6 +2942,7 @@ mod before_versions {
                 file: "/shoot/IMG_0001.jpg".into(),
                 preset: Some("Web".into()),
                 at: 1_700_000_200,
+                facts: None,
             },
         );
         s.record_as(exposed(1.5), Some("Sync from IMG_0002.CR3".into()));
@@ -2926,6 +2952,7 @@ mod before_versions {
                 file: "/shoot/IMG_0001-1.jpg".into(),
                 preset: None,
                 at: 1_700_000_300,
+                facts: None,
             },
         );
         s.meta.rating = 3;

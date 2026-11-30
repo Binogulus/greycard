@@ -386,6 +386,7 @@ pub fn plan(
         if i == first || req.all || several {
             req.overrides.apply(&mut edit);
         }
+        let exported = edit == *line.current() && sidecar.is_exported_now(version);
         frames.push(queue::Frame {
             source,
             edit,
@@ -395,6 +396,7 @@ pub fn plan(
             time_shift: sidecar.meta.time_shift,
             said: Box::new(export::said_of(&sidecar.meta)),
             seed_blend: seed,
+            exported,
             out: PathBuf::new(),
             moved_from: None,
         });
@@ -611,6 +613,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
                                 file: path.to_string_lossy().into_owned(),
                                 preset: set.preset.clone(),
                                 at: now(),
+                                facts: None,
                             };
                             if greycard_library::export_record::record_export_on_disk(
                                 &source,

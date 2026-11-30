@@ -668,20 +668,22 @@ pub fn develop_marks(
     raw: &Path,
     iso: Option<Option<u32>>,
 ) -> (bool, bool) {
-    line_marks(&sidecar.line, raw, iso)
+    line_marks(sidecar, None, raw, iso)
 }
 
 /// [`develop_marks`] of one line of a sidecar: the file's own, or a
 /// version's, each marked by its own edit and its own exports.
 pub fn line_marks(
-    line: &greycard_edit::Line,
+    sidecar: &greycard_edit::Sidecar,
+    version: Option<&str>,
     raw: &Path,
     iso: Option<Option<u32>>,
 ) -> (bool, bool) {
+    let Some(line) = sidecar.line(version) else {
+        return (false, false);
+    };
     let edited = !is_default_edit(line.current(), raw, iso) || !line.snapshots.is_empty();
-    let exported = line.last_export.is_some()
-        || !line.current_exports.is_empty()
-        || line.history.iter().any(|s| !s.exports.is_empty());
+    let exported = sidecar.is_exported_now(version);
     (edited, exported)
 }
 

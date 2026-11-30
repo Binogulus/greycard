@@ -1293,6 +1293,7 @@ fn exported(file: &str, at: u64) -> crate::Exported {
         file: file.into(),
         preset: None,
         at,
+        facts: None,
     }
 }
 

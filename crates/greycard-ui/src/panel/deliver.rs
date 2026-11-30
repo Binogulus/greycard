@@ -2132,6 +2132,17 @@ fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
     }
 }
 
+fn frame_is_exported(st: &State, source: &Path, version: Option<&str>) -> bool {
+    match st.file_by_path(source) {
+        Some(f) if crate::rows::file_is_loaded(st, f) => st.sidecars[f].is_exported_now(version),
+        Some(f) => st.from_row.get(f).is_some_and(|r| r.marks(version).1),
+        None => greycard_edit::Sidecar::load_as_file(source)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.is_exported_now(version)),
+    }
+}
+
 /// The version cell `c` is, as an export names it: none for the file's
 /// own.
 pub(crate) fn frame_version(st: &State, c: usize) -> Option<queue::Version> {
@@ -2355,6 +2366,8 @@ pub(crate) fn start_set(
             |((source, edit, turn, seed_blend, version), (out, moved_from))| queue::Frame {
                 time_shift: time_shift_of(st, &source),
                 said: Box::new(said_of(st, &source)),
+                exported: on_exists == export::OnExists::OverwriteIfChanged
+                    && frame_is_exported(st, &source, version.as_ref().map(|v| v.id.as_str())),
                 source,
                 edit,
                 version,
@@ -2539,6 +2552,11 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
     };
     let sub = sheet.subfolder().ok().flatten();
     let folder = sub.is_none().then(|| sheet_folder(st, source));
+    let base = match (&folder, &sub) {
+        (Some(f), _) => f.clone(),
+        (None, Some(s)) => source.parent().unwrap_or(Path::new("")).join(s),
+        (None, None) => source.parent().unwrap_or(Path::new("")).to_path_buf(),
+    };
     let version = frame_version(st, c).map(|v| v.name);
     queue::named_as(
         &[(source.clone(), version)],
@@ -2549,7 +2567,13 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
         export::OnExists::Overwrite,
     )
     .first()
-    .map(|(path, _)| file_name(path))
+    .map(|(path, _)| {
+        path.strip_prefix(&base)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file_name(path))
+    })
     .unwrap_or_default()
 }
 

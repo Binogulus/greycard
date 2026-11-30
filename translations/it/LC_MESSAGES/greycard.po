@@ -1319,6 +1319,10 @@ msgid "Overwrite"
 msgstr "Sovrascrivi"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Overwrite if changed"
+msgstr "Sovrascrivi se modificata"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "Salta"
 

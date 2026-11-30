@@ -527,17 +527,29 @@ pub(crate) fn frame_marks(st: &State, c: usize) -> (bool, bool) {
         return (false, false);
     };
     let version = cell.version.as_deref();
-    match (
+    let (edited, mut exported) = match (
         st.from_row.get(cell.file),
         st.sidecars.get(cell.file),
         st.files.get(cell.file),
     ) {
         (Some(r), _, _) if !r.read => r.marks(version),
-        (r, Some(s), Some(f)) => s.line(version).map_or((false, false), |line| {
-            greycard_library::line_marks(line, f, r.and_then(|r| r.iso))
-        }),
+        (r, Some(s), Some(f)) => greycard_library::line_marks(s, version, f, r.and_then(|r| r.iso)),
         _ => (false, false),
+    };
+    if exported
+        && st.current == Some(c)
+        && st.culling.cull.is_none()
+        && st.develop.save_timer.running()
+        && let Some(line) = st.line(c)
+    {
+        let mut live = st.develop.edit.clone();
+        live.placed_under = 0;
+        live.process = line.current().process;
+        if live != *line.current() {
+            exported = false;
+        }
     }
+    (edited, exported)
 }
 
 /// The selection as it is acted on: the current frame and the rest
@@ -922,6 +934,7 @@ pub(crate) fn turn_frames(
         for g in st.cells_of_file(st.file_of(f)) {
             let (turns, flip) = thumb_turns(st, app, g);
             show_thumb(st, app, g, turns, flip);
+            show_badges(st, app, g);
             crate::lightbox::show(st, app, g);
         }
     }

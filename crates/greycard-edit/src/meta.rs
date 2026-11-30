@@ -622,6 +622,19 @@ pub struct Facts {
     pub turn: u8,
 }
 
+impl Facts {
+    /// Short fingerprint of every field in `Facts` (`Meta` + `turn % 4`):
+    /// blake3 of their serialized values, first 16 hex characters.
+    pub fn hash(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        for field in Field::ALL {
+            hasher.update(field.value_hash(self).as_bytes());
+            hasher.update(b"\n");
+        }
+        hasher.finalize().to_hex()[..16].to_string()
+    }
+}
+
 /// When each field of the [`Facts`] was last set, and by which save:
 /// the sidecar's `meta_at`, beside the meta rather than inside it so
 /// that two metas saying the same thing are equal whenever they were
@@ -821,6 +834,15 @@ impl Times {
     /// No field ever stamped.
     pub fn is_empty(&self) -> bool {
         *self == Times::default()
+    }
+
+    /// The latest timestamp across every stamped field, or 0 if none.
+    pub fn latest_at(&self) -> u64 {
+        Field::ALL
+            .into_iter()
+            .map(|f| f.of(self).at)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Stamp every field of `after` that differs from `before` with

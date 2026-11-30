@@ -962,11 +962,11 @@ fn an_export_landing_shows_its_mark() {
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 1);
 }
 
-/// The export mark is a fact about the frame: an undo back past the
-/// exported state leaves it, and so do more steps than the history
-/// keeps.
+/// The export mark clears when the frame moves off its exported state
+/// (by undo, further edits, or metadata/turn changes), and returns if
+/// undo/redo brings the frame back to the exact exported state.
 #[test]
-fn the_export_mark_outlives_the_state_it_was_made_from() {
+fn the_export_mark_clears_on_change_and_returns_on_undo() {
     let app = crate::testing::window(1);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
     app.invoke_select(0);
@@ -980,27 +980,42 @@ fn the_export_mark_outlives_the_state_it_was_made_from() {
     );
     assert_eq!(marks(&app, 0), (true, true));
 
-    // Back past the exported state: the pencil goes, the export stays.
+    // Back past the exported state: both marks clear.
     {
         let st = &mut *state.borrow_mut();
         assert!(st.sidecars[0].undo());
         show_history(st, &app);
     }
-    assert_eq!(marks(&app, 0), (false, true));
+    assert_eq!(marks(&app, 0), (false, false));
 
-    // More steps than the history keeps: the record is off it, the
-    // mark is not.
-    for k in 0..51 {
-        app.set_exposure(1.0 + k as f32 / 100.0);
-        save(&app, &state);
+    // Redo back to the exact exported state: the export mark returns.
+    {
+        let st = &mut *state.borrow_mut();
+        assert!(st.sidecars[0].redo());
+        show_history(st, &app);
     }
-    assert!(
-        state.borrow().sidecars[0]
-            .history
-            .iter()
-            .all(|s| s.exports.is_empty())
-    );
     assert_eq!(marks(&app, 0), (true, true));
+
+    // Changing metadata (e.g. rating / keywords) clears the export mark immediately.
+    {
+        let st = &mut *state.borrow_mut();
+        st.sidecars[0].meta.set_rating(3);
+        crate::panel::browser::show_badges_of_file(st, &app, 0);
+    }
+    assert_eq!(marks(&app, 0), (true, false));
+
+    // Restoring metadata back to what was exported restores the export mark.
+    {
+        let st = &mut *state.borrow_mut();
+        st.sidecars[0].meta.set_rating(0);
+        crate::panel::browser::show_badges_of_file(st, &app, 0);
+    }
+    assert_eq!(marks(&app, 0), (true, true));
+
+    // Further edits clear the export mark.
+    app.set_exposure(1.0);
+    save(&app, &state);
+    assert_eq!(marks(&app, 0), (true, false));
 }
 
 /// An export that finishes after the panel moved on is recorded on
@@ -1194,6 +1209,7 @@ fn launched(
             file: "/out/earlier.jpg".into(),
             preset: None,
             at: 1,
+            facts: None,
         },
     );
     kept.save(&raws[0]).unwrap();

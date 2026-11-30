@@ -3779,6 +3779,7 @@ fn summary_of(
                 Sidecar::from_value(value, &Sidecar::start_of(raw)).ok()?,
             ))
         });
+    let full_parsed = full.is_some();
     let (p, mut sidecar) = match full {
         Some((mut p, mut read)) => {
             read.settle_shape(|turn| {
@@ -3888,6 +3889,11 @@ fn summary_of(
                 || v.current
                     .as_ref()
                     .is_some_and(|c| !crate::is_default_edit(c, raw, None));
+            let exported = if full_parsed && sidecar.line(Some(&v.id)).is_some() {
+                sidecar.is_exported_now(Some(&v.id))
+            } else {
+                v.exported
+            };
             VersionSummary {
                 develop_key: match &v.current {
                     Some(c) => Some(greycard_edit::key::decode_key(
@@ -3911,7 +3917,7 @@ fn summary_of(
                 name: v.name,
                 made: v.made,
                 edited,
-                exported: v.exported,
+                exported,
             }
         })
         .collect();
@@ -3921,10 +3927,15 @@ fn summary_of(
         sidecar.current().geometry.aspect,
         greycard_edit::geometry::Aspect::Ratio { .. }
     );
+    let exported = if full_parsed {
+        sidecar.is_exported_now(None)
+    } else {
+        p.exported
+    };
     Summary {
         meta: sidecar.meta,
         edited,
-        exported: p.exported,
+        exported,
         blend: p.current.as_ref().map(|c| c.noise.learned_strength),
         turns: crate::pack_turns(sidecar.line.current().geometry.shown_turns(sidecar.turn)),
         develop_key,
@@ -10184,10 +10195,22 @@ pub(crate) mod tests {
         assert_eq!(said("seeded"), (false, false), "the seed is no edit");
         assert_eq!(said("blended"), (true, false), "a blend set is");
         assert_eq!(said("now"), (true, true));
-        assert_eq!(said("behind"), (true, true));
-        assert_eq!(said("undone"), (true, true), "an undo does not unexport");
-        assert_eq!(said("capped"), (true, true), "nor does the cap");
-        assert_eq!(said("legacy"), (true, true));
+        assert_eq!(
+            said("behind"),
+            (true, false),
+            "moving on clears export mark"
+        );
+        assert_eq!(
+            said("undone"),
+            (true, false),
+            "an undo off the exported state clears it"
+        );
+        assert_eq!(
+            said("capped"),
+            (true, false),
+            "later edits clear export mark"
+        );
+        assert_eq!(said("legacy"), (true, false));
         // The same rule on the sidecar in memory.
         let iso = Some(Some(u32::from(R5.iso)));
         for n in names {

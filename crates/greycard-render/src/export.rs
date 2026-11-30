@@ -4222,6 +4222,51 @@ mod tests {
         );
         crate::testing::remove_dir_retry(&dir);
     }
+
+    #[test]
+    fn overwrite_if_changed_skips_unchanged_and_replaces_changed_or_missing() {
+        let dir = scratch("overwrite-if-changed");
+        let asked = dir.join("frame.jpg");
+        // Name parsing accepts spaces, hyphens, and underscores.
+        assert_eq!(
+            OnExists::from_name("overwrite if changed"),
+            Some(OnExists::OverwriteIfChanged)
+        );
+        assert_eq!(
+            OnExists::from_name("overwrite-if-changed"),
+            Some(OnExists::OverwriteIfChanged)
+        );
+        // Order: Increment, Overwrite, OverwriteIfChanged, Skip.
+        assert_eq!(
+            OnExists::ALL,
+            [
+                OnExists::Increment,
+                OnExists::Overwrite,
+                OnExists::OverwriteIfChanged,
+                OnExists::Skip,
+            ]
+        );
+        // Destination does not exist: write even when the frame is marked exported.
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, true),
+            Resolved::Free(asked.clone())
+        );
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, false),
+            Resolved::Free(asked.clone())
+        );
+        // Destination exists: skip when unchanged (exported=true), replace when changed (exported=false).
+        touch(&asked);
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, true),
+            Resolved::Skipped(asked.clone())
+        );
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, false),
+            Resolved::Replaced(asked.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
 }
 
 #[cfg(test)]

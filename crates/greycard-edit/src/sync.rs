@@ -3000,6 +3000,7 @@ mod simulation {
                         file: format!("/out/{host}-v{n}.jpg"),
                         preset: None,
                         at,
+                        facts: None,
                     },
                 );
             }
@@ -3110,6 +3111,7 @@ mod simulation {
                                         file: format!("/out/{host}-{files}.jpg"),
                                         preset: None,
                                         at,
+                                        facts: None,
                                     },
                                 );
                             }
@@ -4250,6 +4252,7 @@ mod tests {
             file: file.into(),
             preset: None,
             at,
+            facts: None,
         };
         a.record_export(&shared, record("/out/desk.jpg", 1));
         a.record(exposed(2.0));
@@ -4400,6 +4403,7 @@ mod tests {
             file: "/out/a.jpg".into(),
             preset: None,
             at: 1,
+            facts: None,
         };
         l.record_export(&l.current.clone(), record.clone());
         a.record(exposed(2.0));
@@ -4881,6 +4885,7 @@ mod tests {
                         file: "/out/desk.jpg".into(),
                         preset: None,
                         at: 1,
+                        facts: None,
                     },
                 );
             }
@@ -4940,6 +4945,7 @@ mod tests {
                         file: "/out/desk-mid.jpg".into(),
                         preset: None,
                         at: 1,
+                        facts: None,
                     },
                 );
             }
@@ -5010,6 +5016,7 @@ mod tests {
                 file: "/out/laptop-e8.jpg".into(),
                 preset: None,
                 at: 1,
+                facts: None,
             },
         );
         lp.record(exposed(-3.0));
@@ -5169,6 +5176,7 @@ mod tests {
                         file: "/out/desk-n1.jpg".into(),
                         preset: None,
                         at: 1,
+                        facts: None,
                     },
                 );
             }
@@ -5234,6 +5242,7 @@ mod tests {
                     file: "/out/laptop-e8.jpg".into(),
                     preset: None,
                     at: 1,
+                    facts: None,
                 },
             );
             lp.record(exposed(-3.0));
@@ -5537,6 +5546,7 @@ mod tests {
                 file: "/out/on-x.jpg".into(),
                 preset: None,
                 at: 1,
+                facts: None,
             },
         );
         s.record(exposed(78.0));

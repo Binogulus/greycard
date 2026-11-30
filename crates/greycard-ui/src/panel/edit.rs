@@ -298,6 +298,7 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
     let Some(state) = STATE.with(|s| s.borrow().clone()) else {
         return;
     };
+    let app_for_badge = app_weak.clone();
     st.develop.save_timer.start(
         slint::TimerMode::SingleShot,
         std::time::Duration::from_millis(SAVE_MS),
@@ -320,6 +321,11 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
             show_history(&st, &app);
         },
     );
+    if let Some(app) = app_for_badge.upgrade()
+        && let Some(c) = st.current
+    {
+        crate::panel::browser::show_badges(st, &app, c);
+    }
 }
 
 /// The panel's `edit`, as the state every action that records the
@@ -461,6 +467,9 @@ fn save_edit_with(st: &mut State, edit: Edit, rested: bool) -> bool {
     }
     if crate::sidecars::writable(st, c) {
         crate::sidecars::save_sidecar(st, c);
+    }
+    if let Some(app) = st.window.app.upgrade() {
+        crate::panel::browser::show_badges(st, &app, c);
     }
     false
 }

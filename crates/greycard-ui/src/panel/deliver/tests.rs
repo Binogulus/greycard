@@ -1669,6 +1669,76 @@ fn overwrite_asks_about_a_version_s_file() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+#[test]
+fn overwrite_if_changed_skips_exported_and_overwrites_modified_without_modal() {
+    let dir = crate::testing::scratch_dir("overwrite-if-changed-ui");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files = [dir.join("IMG_0000.CR3"), dir.join("IMG_0001.CR3")];
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let out0 = dir.join("export").join("IMG_0000.jpg");
+    let out1 = dir.join("export").join("IMG_0001.jpg");
+    std::fs::write(&out0, b"old0").unwrap();
+    std::fs::write(&out1, b"old1").unwrap();
+
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, files.to_vec());
+    // Mark frame 0 as exported in its current state, leave frame 1 unexported (or changed).
+    {
+        let mut st = state.borrow_mut();
+        let current = st.sidecars[0].current().clone();
+        let facts = st.sidecars[0].export_facts_hash();
+        st.sidecars[0].record_export(
+            &current,
+            greycard_edit::Exported {
+                file: out0.to_string_lossy().into_owned(),
+                preset: None,
+                at: 1_800_000_000,
+                facts: Some(facts),
+            },
+        );
+    }
+    app.invoke_select(0);
+    app.invoke_step(1, true);
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    app.invoke_export();
+
+    // Must NOT open the overwrite confirmation modal.
+    assert!(!app.get_overwrite_open());
+    let set = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started immediately");
+    assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
+    // Verify frame 0 is recognized as exported (skipped when destination exists)
+    // and frame 1 is not exported (replaced when destination exists).
+    let f0_exported = frame_is_exported(&state.borrow(), &files[0], None);
+    let f1_exported = frame_is_exported(&state.borrow(), &files[1], None);
+    assert!(f0_exported);
+    assert!(!f1_exported);
+    assert_eq!(
+        set.on_exists.resolve_for(&out0, f0_exported),
+        greycard_core::output::Resolved::Skipped(out0.clone())
+    );
+    assert_eq!(
+        set.on_exists.resolve_for(&out1, f1_exported),
+        greycard_core::output::Resolved::Replaced(out1.clone())
+    );
+    // Modifying metadata on frame 0 flips it to changed -> Replaced.
+    state.borrow_mut().sidecars[0].meta.add_keyword("vacation");
+    let f0_after_tag = frame_is_exported(&state.borrow(), &files[0], None);
+    assert!(!f0_after_tag);
+    assert_eq!(
+        set.on_exists.resolve_for(&out0, f0_after_tag),
+        greycard_core::output::Resolved::Replaced(out0)
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// `{date}` and `{camera}` come from the index's row and read
 /// nothing from a file it holds; a file it does not hold is read
 /// once while the sheet is up, however often the line asks.

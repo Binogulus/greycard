@@ -1165,6 +1165,16 @@ pub struct Exported {
     /// When it was written, seconds since the Unix epoch.
     #[serde(default, deserialize_with = "meta::loose")]
     pub at: u64,
+    /// Fingerprint of the frame's [`crate::meta::Facts`] (`Meta` + `turn`)
+    /// when this export was made, so a later change to tags, rating,
+    /// rotation, etc. clears the exported mark even when the edit itself
+    /// did not move.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub facts: Option<String>,
 }
 
 impl Exported {
@@ -2401,6 +2411,23 @@ impl Line {
         }
     }
 
+    /// Whether the current state of this line has an export record whose
+    /// metadata/turn facts still match `current_facts` (or, for legacy
+    /// records without `facts`, whose timestamp is not older than
+    /// `latest_meta_at`).
+    pub fn is_exported_now(&self, current_facts: &str, latest_meta_at: u64) -> bool {
+        let matches = |e: &Exported| match e.facts.as_deref() {
+            Some(f) => f == current_facts,
+            None => latest_meta_at <= e.at,
+        };
+        if self.current_exports.iter().any(matches) {
+            return true;
+        }
+        // An undeveloped line exported via headless/CLI records only
+        // `last_export` without creating a root history step.
+        !self.recorded() && self.last_export.as_ref().is_some_and(matches)
+    }
+
     /// The state at `index` among [`Self::states`], oldest first.
     pub fn state(&self, index: usize) -> Option<&Edit> {
         self.state_and_label(index).map(|(edit, _)| edit)
@@ -3607,6 +3634,7 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: Some("Web".into()),
             at: 1_790_000_000,
+            facts: None,
         };
         let mut sidecar = Sidecar::default();
         sidecar.record(exposed(1.0));
@@ -3653,6 +3681,7 @@ mod tests {
                 file: "a.jpg".into(),
                 preset: None,
                 at: 0,
+                facts: None,
             }]
         );
     }
@@ -4316,6 +4345,7 @@ mod tests {
             file: "out.jpg".into(),
             preset: None,
             at: 1,
+            facts: None,
         };
         assert!(s.record_export(&edit, out));
         assert!(rest(&mut s, flip_lens));

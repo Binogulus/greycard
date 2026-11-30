@@ -1404,6 +1404,7 @@ mod tests {
             file: file.into(),
             preset: preset.map(str::to_string),
             at,
+            facts: None,
         }
     }
 
