@@ -493,14 +493,13 @@ pub fn mosaic_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Mosaic>>
 /// under another name: the single frame an Olympus or OM System body
 /// saves beside a High Res Shot's `.ORF`, which never takes its stem's
 /// short names or JPEG ([`always_yields`]). `pef` is Pentax's own
-/// raw, `3fr` Hasselblad's. Hasselblad's `fff`, which Phocus writes, is
-/// not taken: rawler's 3FR decoder reads it, but picks compressed or
-/// not by the body's table rather than by the file, and none has been
-/// seen. The order is the one a camera JPEG picks its raw by among raws
-/// of one stem
-/// (`greycard_library::pairs::raw_rank`).
-pub const RAW_EXTENSIONS: [&str; 11] = [
-    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "ori",
+/// raw, `3fr` Hasselblad's, `srw` Samsung's. Hasselblad's `fff`, which
+/// Phocus writes, is not taken: rawler's 3FR decoder reads it, but
+/// picks compressed or not by the body's table rather than by the file,
+/// and none has been seen. The order is the one a camera JPEG picks its
+/// raw by among raws of one stem (`greycard_library::pairs::raw_rank`).
+pub const RAW_EXTENSIONS: [&str; 12] = [
+    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "srw", "ori",
 ];
 
 /// Whether a file's name begins with a dot, as a hidden file's does:

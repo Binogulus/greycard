@@ -79,6 +79,7 @@
 				<string>com.panasonic.rw2-raw-image</string>
 				<string>com.pentax.raw-image</string>
 				<string>com.hasselblad.3fr-raw-image</string>
+				<string>com.samsung.raw-image</string>
 				<string>com.adobe.raw-image</string>
 			</array>
 			<key>CFBundleTypeIconFile</key>

@@ -179,6 +179,7 @@ Root: HKCU; Subkey: "Software\Classes\.orf\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\.rw2\OpenWithProgids"; ValueType: string; ValueName: "greycard.photo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.pef\OpenWithProgids"; ValueType: string; ValueName: "greycard.photo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.3fr\OpenWithProgids"; ValueType: string; ValueName: "greycard.photo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.srw\OpenWithProgids"; ValueType: string; ValueName: "greycard.photo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.ori\OpenWithProgids"; ValueType: string; ValueName: "greycard.photo"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]

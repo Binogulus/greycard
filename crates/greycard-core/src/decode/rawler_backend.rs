@@ -36,6 +36,7 @@ fn decoder_error(e: ::rawler::RawlerError) -> Error {
         model,
         make,
         mode,
+        ..
     } = &e
     else {
         return Error::Decode(e.to_string());
@@ -213,8 +214,8 @@ const NIKON_HE: &str = "Nikon High Efficiency raw (HE or HE*), not supported in 
 /// tells this refusal from any other decode failure. The match stops
 /// at `HighEffic` so that rawler correcting its spelling keeps it.
 fn is_nikon_high_efficiency(e: &::rawler::RawlerError) -> bool {
-    matches!(e, ::rawler::RawlerError::DecoderFailed(msg)
-        if msg.starts_with("NEF compression") && msg.contains("HighEffic"))
+    matches!(e, ::rawler::RawlerError::DecoderFailed { message, .. }
+        if message.starts_with("NEF compression") && message.contains("HighEffic"))
 }
 
 /// Every call into rawler goes through here. rawler panics on some
@@ -232,7 +233,13 @@ pub(crate) fn guarded<T>(
     f: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let was = GUARDED.replace(true);
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(test)]
+        if tests::RAWLER_PANICS.get() {
+            panic!("a test's stand-in for a panic in rawler");
+        }
+        f()
+    }));
     GUARDED.set(was);
     caught.unwrap_or_else(|payload| {
         let message = payload
@@ -368,7 +375,8 @@ enum UpFront {
 
 /// What rawler's dummy read says of a RAF's CFA data: its size, the
 /// bits a sample rawler reports (16 for every RAF, from its camera
-/// table), and whether it rotates the data (a SuperCCD body).
+/// table), and whether its photosites are staggered (a SuperCCD body,
+/// whose data rawler once rotated and now hands out as stored).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RafShape {
     width: usize,
@@ -387,7 +395,10 @@ fn raf_shape(source: &RawSource) -> Option<RafShape> {
         width: image.width,
         height: image.height,
         bps: image.bps,
-        rotated: image.fuji_rotation_width.is_some(),
+        rotated: matches!(
+            &image.photometric,
+            RawPhotometricInterpretation::Cfa(c) if c.layout != ::rawler::cfa::CFALayout::Rectangular
+        ),
     })
 }
 
@@ -773,10 +784,7 @@ fn dng_preview(
     source: &RawSource,
     want: PreviewSize,
 ) -> Option<image::RgbImage> {
-    let root = decoder
-        .ifd(::rawler::decoders::WellKnownIFD::Root)
-        .ok()
-        .flatten()?;
+    let root = dng_ifd(decoder, source, ::rawler::decoders::WellKnownIFD::Root)?;
     let mut previews = dng_previews_of(&root);
     let order = preview_order(previews.iter().map(|p| (p.width, p.height)).collect(), want);
     for size in order {
@@ -1074,7 +1082,7 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         width: r.d.w,
         height: r.d.h,
     });
-    let mut dng = dng_tags(decoder.as_ref());
+    let mut dng = dng_tags(decoder.as_ref(), source);
     if image.linearization_table.is_some()
         && image.cpp == 1
         && let RawImageData::Integer(stored) = &image.data
@@ -1087,9 +1095,9 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     if !frame.dng.mosaic.is_empty() || !frame.dng.warps.is_empty() {
         frame.dng.opcode_area = active_area;
     }
-    let forward = forward_matrices(decoder.as_ref());
+    let forward = forward_matrices(decoder.as_ref(), source);
     with_forward_matrices(&mut frame.calibrations, &forward);
-    if let Some(gains) = white_xy_gains(decoder.as_ref(), &frame.calibrations) {
+    if let Some(gains) = white_xy_gains(decoder.as_ref(), source, &frame.calibrations) {
         frame.as_shot_coefficients = Some(gains);
     }
     if let Some(stops) = frame.dng.baseline_exposure {
@@ -1115,8 +1123,8 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
             frame.dng.warps.len()
         );
     }
-    // rawler leaves the image's orientation at Normal (a TODO in its
-    // `RawImage::new`); the EXIF tag has the camera's word.
+    // Where rawler gives no orientation, or Normal, the EXIF tag has the
+    // camera's word, as it had before rawler read one for every format.
     if frame.orientation == Orientation::Normal
         && let Some(o) = metadata.exif.orientation.and_then(Orientation::from_exif)
     {
@@ -1179,17 +1187,34 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     Ok((frame, metadata))
 }
 
-/// The tags of a DNG's that rawler reads and leaves unparsed, from the
-/// IFDs its DNG decoder hands out; every other format's decoder hands
-/// out none, so another raw's are the default. A tag that is missing or
-/// will not read is left at its default: the file still develops, as
-/// it did before the tag was read.
-fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder) -> DngTags {
+/// One of a DNG's IFDs, `None` for every other format. rawler hands
+/// out the root and others for every format it reads; what we read
+/// from them are a DNG's tags, so another raw's are never looked at.
+fn dng_ifd(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+    which: ::rawler::decoders::WellKnownIFD,
+) -> Option<std::sync::Arc<::rawler::formats::tiff::IFD>> {
+    if decoder.format_hint() != ::rawler::decoders::FormatHint::DNG {
+        return None;
+    }
+    decoder
+        .ifd(source, &RawDecodeParams::default(), which)
+        .ok()
+        .flatten()
+}
+
+/// The tags of a DNG's that rawler reads and leaves unparsed, from its
+/// IFDs ([`dng_ifd`]); another raw's are the default. A tag that is
+/// missing or will not read is left at its default: the file still
+/// develops, as it did before the tag was read.
+fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> DngTags {
     use ::rawler::decoders::WellKnownIFD;
     use ::rawler::tags::DngTag;
-    // The profile's tags (and `BaselineExposure`) live on IFD 0, which
-    // in a phone's DNG is the preview's and not the raw's.
-    let root = decoder.ifd(WellKnownIFD::VirtualDngRootTags).ok().flatten();
+    // `BaselineExposure` and `DNGPrivateData` live on IFD 0, which in a
+    // phone's DNG is the preview's and not the raw's. rawler reads the
+    // first onto its image and leaves it out of its virtual root.
+    let root = dng_ifd(decoder, source, WellKnownIFD::Root);
     let baseline_exposure = root
         .as_ref()
         .and_then(|ifd| ifd.get_entry(DngTag::BaselineExposure))
@@ -1197,7 +1222,7 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder) -> DngTags {
         // Past sixteen stops either way is a damaged tag, not a picture.
         .filter(|v| v.is_finite() && v.abs() <= 16.0);
     // The opcode lists live on the raw image's IFD.
-    let raw = decoder.ifd(WellKnownIFD::VirtualDngRawTags).ok().flatten();
+    let raw = dng_ifd(decoder, source, WellKnownIFD::VirtualDngRawTags);
     let list = |tag: DngTag| -> Option<Vec<u8>> {
         let e = raw.as_ref()?.get_entry(tag)?;
         match &e.value {
@@ -1239,13 +1264,10 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder) -> DngTags {
             | ::rawler::formats::tiff::Value::Undefined(b) => crate::merge::Tag::parse(b),
             _ => None,
         });
-    // Whose `BaselineExposure` it is: ours when we wrote the file. The
-    // whole root is read only for a file that carries the tag.
+    // Whose `BaselineExposure` it is: ours when we wrote the file.
     let ours = baseline_exposure.is_some()
-        && decoder
-            .ifd(WellKnownIFD::Root)
-            .ok()
-            .flatten()
+        && root
+            .as_ref()
             .and_then(|ifd| {
                 ifd.get_entry(::rawler::tags::TiffCommonTag::Software)
                     .and_then(|e| e.value.as_string().cloned())
@@ -1271,11 +1293,14 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder) -> DngTags {
 /// its color matrix did. None for another format, for a matrix that
 /// is not three by three, or for a file whose writer
 /// [`reads_forward_matrices`] passes over.
-fn forward_matrices(decoder: &dyn ::rawler::decoders::Decoder) -> Vec<(u16, Vec<f32>)> {
+fn forward_matrices(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+) -> Vec<(u16, Vec<f32>)> {
     use ::rawler::decoders::WellKnownIFD;
     use ::rawler::imgop::xyz::Illuminant;
     use ::rawler::tags::{DngTag, TiffCommonTag};
-    let Some(root) = decoder.ifd(WellKnownIFD::Root).ok().flatten() else {
+    let Some(root) = dng_ifd(decoder, source, WellKnownIFD::Root) else {
         return Vec::new();
     };
     let software = root
@@ -1341,12 +1366,13 @@ fn reads_forward_matrices(software: &str) -> bool {
 /// profile will not make the white.
 fn white_xy_gains(
     decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
     calibrations: &[Calibration],
 ) -> Option<[f64; 3]> {
     use ::rawler::decoders::WellKnownIFD;
     use ::rawler::tags::DngTag;
     // The white is a root tag rawler's virtual DNG root does not copy.
-    let root = decoder.ifd(WellKnownIFD::Root).ok().flatten()?;
+    let root = dng_ifd(decoder, source, WellKnownIFD::Root)?;
     if root.get_entry(DngTag::AsShotNeutral).is_some() {
         return None;
     }
@@ -1479,7 +1505,7 @@ fn metadata_of(
     params: &RawDecodeParams,
 ) -> ::rawler::Result<RawMetadata> {
     let mut metadata = decoder.raw_metadata(source, params)?;
-    with_maker_note_lens(decoder, &mut metadata);
+    with_maker_note_lens(decoder, source, &mut metadata);
     Ok(metadata)
 }
 
@@ -1490,7 +1516,11 @@ fn metadata_of(
 /// own lens table, as its PEF decoder does, until rawler's DNG decoder
 /// does the same (a change offered upstream; this goes when it lands).
 /// A DNG whose EXIF names a lens, or any other file, is left as it is.
-fn with_maker_note_lens(decoder: &dyn ::rawler::decoders::Decoder, metadata: &mut RawMetadata) {
+fn with_maker_note_lens(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+    metadata: &mut RawMetadata,
+) {
     use ::rawler::decoders::{FormatHint, WellKnownIFD};
     let named = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
     if decoder.format_hint() != FormatHint::DNG
@@ -1499,7 +1529,7 @@ fn with_maker_note_lens(decoder: &dyn ::rawler::decoders::Decoder, metadata: &mu
     {
         return;
     }
-    let Some(root) = decoder.ifd(WellKnownIFD::Root).ok().flatten() else {
+    let Some(root) = dng_ifd(decoder, source, WellKnownIFD::Root) else {
         return;
     };
     let Some(lens) = pentax_dng_lens(&root, &metadata.make, &metadata.model) else {
@@ -1652,14 +1682,14 @@ pub fn frame_from_rawler(image: RawImage) -> Result<RawFrame> {
     });
 
     let orientation = match image.orientation {
-        RawlerOrientation::Normal | RawlerOrientation::Unknown => Orientation::Normal,
-        RawlerOrientation::HorizontalFlip => Orientation::FlipHorizontal,
-        RawlerOrientation::Rotate180 => Orientation::Rotate180,
-        RawlerOrientation::VerticalFlip => Orientation::FlipVertical,
-        RawlerOrientation::Transpose => Orientation::Transpose,
-        RawlerOrientation::Rotate90 => Orientation::Rotate90,
-        RawlerOrientation::Transverse => Orientation::Transverse,
-        RawlerOrientation::Rotate270 => Orientation::Rotate270,
+        None | Some(RawlerOrientation::Normal) => Orientation::Normal,
+        Some(RawlerOrientation::HorizontalFlip) => Orientation::FlipHorizontal,
+        Some(RawlerOrientation::Rotate180) => Orientation::Rotate180,
+        Some(RawlerOrientation::VerticalFlip) => Orientation::FlipVertical,
+        Some(RawlerOrientation::Transpose) => Orientation::Transpose,
+        Some(RawlerOrientation::Rotate90) => Orientation::Rotate90,
+        Some(RawlerOrientation::Transverse) => Orientation::Transverse,
+        Some(RawlerOrientation::Rotate270) => Orientation::Rotate270,
     };
 
     let RawImage {
@@ -2518,27 +2548,54 @@ mod tests {
         assert!(!ends_in_zeros(&one));
     }
 
-    /// The real thing: rawler's RW2 decoder divides by zero on the
-    /// scrubbed fixture the library's tests keep (see its note there),
-    /// and every way in comes back an error instead of a panic.
+    /// The scrubbed fixture the library's tests keep (see its note
+    /// there), on which rawler's RW2 decoder once divided by zero, does
+    /// not decode, by path or by bytes, and its probe and stance return
+    /// rather than panic. rawler now refuses it itself (it checks the
+    /// image size since dnglab d31f883f9).
     #[test]
-    fn rawler_panicking_on_a_damaged_file_comes_back_an_error() {
+    fn a_damaged_file_does_not_decode() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../greycard-library/tests/fixtures/rawler-rw2-divide-by-zero.RW2");
+        let _ = (probe_path(&fixture), stance_path(&fixture));
+        assert!(RawlerDecoder.decode_path(&fixture).is_err());
+        assert!(
+            RawlerDecoder
+                .decode_bytes(&std::fs::read(&fixture).unwrap())
+                .is_err()
+        );
+    }
+
+    thread_local! {
+        /// Set, every call [`guarded`] makes panics, as rawler did on
+        /// a damaged file before it learned to refuse it.
+        pub(super) static RAWLER_PANICS: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// Every way in comes back an error, not a panic, when rawler
+    /// panics: what the fixture above showed while it made rawler panic.
+    #[test]
+    fn rawler_panicking_comes_back_an_error_every_way_in() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../greycard-library/tests/fixtures/rawler-rw2-divide-by-zero.RW2");
+        let bytes = std::fs::read(&fixture).unwrap();
         let hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
+        RAWLER_PANICS.set(true);
         let probe = probe_path(&fixture);
         let stance = stance_path(&fixture);
         let decode = RawlerDecoder.decode_path(&fixture);
-        let bytes = RawlerDecoder.decode_bytes(&std::fs::read(&fixture).unwrap());
+        let from_bytes = RawlerDecoder.decode_bytes(&bytes);
+        RAWLER_PANICS.set(false);
         std::panic::set_hook(hook);
         for e in [
             probe.map(|_| ()),
             stance.map(|_| ()),
             decode.map(|_| ()),
-            bytes.map(|_| ()),
+            from_bytes.map(|_| ()),
         ] {
-            let e = e.expect_err("the fixture does not decode").to_string();
+            let e = e.expect_err("a panic is an error").to_string();
             assert!(e.contains("gave up"), "{e}");
         }
     }
@@ -3096,7 +3153,7 @@ mod tests {
                 image::Rgb([(x * 7) as u8, (y * 5) as u8, 128])
             }))
         };
-        dng.thumbnail(&picture(48, 32)).unwrap();
+        dng.thumbnail(&picture(48, 32), None).unwrap();
         let mut main = dng.subframe(0);
         main.raw_image(
             &raw,
@@ -3109,7 +3166,7 @@ mod tests {
         main.finalize().unwrap();
         for &(w, h, spoil) in previews {
             let mut sub = dng.subframe(1);
-            sub.preview(&picture(w, h), 0.9).unwrap();
+            sub.preview(&picture(w, h), 0.9, None).unwrap();
             let ifd = sub.ifd_mut();
             match spoil {
                 Spoil::None => {}
@@ -3254,7 +3311,11 @@ mod tests {
             let source = RawSource::new_from_slice(&none_good);
             let decoder = ::rawler::get_decoder(&source).unwrap();
             let root = decoder
-                .ifd(::rawler::decoders::WellKnownIFD::Root)
+                .ifd(
+                    &source,
+                    &RawDecodeParams::default(),
+                    ::rawler::decoders::WellKnownIFD::Root,
+                )
                 .unwrap()
                 .unwrap();
             let subs = root
@@ -3291,7 +3352,11 @@ mod tests {
             let source = RawSource::new_from_slice(bytes);
             let decoder = ::rawler::get_decoder(&source).unwrap();
             let root = decoder
-                .ifd(::rawler::decoders::WellKnownIFD::Root)
+                .ifd(
+                    &source,
+                    &RawDecodeParams::default(),
+                    ::rawler::decoders::WellKnownIFD::Root,
+                )
                 .unwrap()
                 .unwrap();
             dng_previews_of(&root)
@@ -4111,6 +4176,7 @@ mod tests {
             model: String::new(),
             make: String::new(),
             mode: String::new(),
+            reason: None,
         });
         let text = none.to_string();
         assert!(text.contains("not a raw this build reads"), "{text}");
@@ -4121,12 +4187,13 @@ mod tests {
             model: "EOS R9".into(),
             make: "Canon".into(),
             mode: "sraw".into(),
+            reason: None,
         })
         .to_string();
         assert!(camera.contains("Canon EOS R9"), "{camera}");
         assert!(camera.contains("in sraw mode"), "{camera}");
         // Anything else is passed through as rawler wrote it.
-        let other = decoder_error(::rawler::RawlerError::DecoderFailed("truncated".into()));
+        let other = decoder_error(::rawler::RawlerError::decoder_failed("truncated"));
         assert!(other.to_string().contains("truncated"));
     }
 
@@ -4140,7 +4207,7 @@ mod tests {
             "HighEfficiency",
             "HighEfficiencyStar",
         ] {
-            let e = decoder_error(::rawler::RawlerError::DecoderFailed(format!(
+            let e = decoder_error(::rawler::RawlerError::decoder_failed(format!(
                 "NEF compression Some({mode}) is not supported"
             )));
             assert!(matches!(e, Error::Unsupported(_)), "{e}");
@@ -4149,8 +4216,8 @@ mod tests {
             assert!(text.contains("not supported in this build"), "{text}");
         }
         // Any other NEF failure is passed through.
-        let other = decoder_error(::rawler::RawlerError::DecoderFailed(
-            "NEF: JPEG XS decoded a 2x2 mosaic but the IFD says 4x4".into(),
+        let other = decoder_error(::rawler::RawlerError::decoder_failed(
+            "NEF: JPEG XS decoded a 2x2 mosaic but the IFD says 4x4",
         ));
         assert!(matches!(other, Error::Decode(_)), "{other}");
     }
@@ -5315,12 +5382,15 @@ fn white_unguarded(path: &Path) -> Result<CameraWhite> {
         .raw_image(&source, &RawDecodeParams::default(), true)
         .map_err(decoder_error)?;
     let mut calibrations = calibrations_of(&image);
-    with_forward_matrices(&mut calibrations, &forward_matrices(decoder.as_ref()));
+    with_forward_matrices(
+        &mut calibrations,
+        &forward_matrices(decoder.as_ref(), &source),
+    );
     Ok(CameraWhite {
         as_shot_coefficients: if is_monochrome(&image) {
             as_shot_of(&image)
         } else {
-            white_xy_gains(decoder.as_ref(), &calibrations).or(as_shot(image.wb_coeffs))
+            white_xy_gains(decoder.as_ref(), &source, &calibrations).or(as_shot(image.wb_coeffs))
         },
         calibrations,
         monochrome: is_monochrome(&image),

@@ -366,9 +366,9 @@ fn write_container<W: Write + Seek>(
     if let Some(preview) = options.preview {
         let preview = image::DynamicImage::ImageRgb8(preview.clone());
         let mut sub = dng.subframe(1);
-        sub.preview(&preview, 0.85).map_err(encode)?;
+        sub.preview(&preview, 0.85, None).map_err(encode)?;
         sub.finalize().map_err(encode)?;
-        dng.thumbnail(&preview).map_err(encode)?;
+        dng.thumbnail(&preview, None).map_err(encode)?;
     }
 
     dng.load_base_tags(raw).map_err(encode)?;

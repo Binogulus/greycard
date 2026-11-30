@@ -96,14 +96,15 @@ winresource = "0.1"
 # (greycard-ui's `i18n::face`).
 slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030", "renderer-femtovg-wgpu", "unstable-fontique-012"] }
 
-# The pinned branch, float-deflate-pin, is upstream main at 01f3f092
-# (which has dnglab/dnglab#840, the EOS R6 Mark II's white level, and
-# dnglab/dnglab#880, an ORF's preview) and five things on top:
-# dnglab/dnglab#896, Deflate compressed floating point DNGs;
-# dnglab/dnglab#925, a Panasonic v4 window read within its block;
+# The pinned branch, pin-next, is upstream main at e3f7cded (which has
+# dnglab/dnglab#896, Deflate compressed floating point DNGs, and
+# dnglab/dnglab#925, a Panasonic v4 window read within its block) and
+# five things on top:
 # dnglab/dnglab#929, lenses sharing an id told apart by the EXIF
 # LensSpecification;
-# dnglab/dnglab#937, the Canon EOS R8 Mark II; and
+# dnglab/dnglab#937, the Canon EOS R8 Mark II;
+# the Sony ILX-LR1;
+# an SRW's embedded preview and thumbnail; and
 # dnglab/dnglab#835, Nikon High Efficiency decoding, behind a `jpegxs`
 # feature that is off unless greycard's `nikon-he` turns it on, with our
 # refit of #835's curve, which continues it below black instead of
@@ -113,7 +114,7 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # patch comes out when a release has both. fuzz/Cargo.toml carries a
 # copy of this line, its workspace being its own; change both.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "ca63d9505cae611f6f3b863acbf2b7cd7db2b973" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "2d76ad5664d628bb3af8249aad90ae406360a0da" }
 # Slint's femtovg renderer, drawing glyph runs from whole pixels (271).
 # slint pins it =1.19.0: past that this stops applying; text_pixel_grid fails.
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }

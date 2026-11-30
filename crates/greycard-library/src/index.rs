@@ -7524,16 +7524,14 @@ pub(crate) mod tests {
     }
 
     /// A DNG whose CFA repeat is out of shape (65535 a side, or none)
-    /// is a mosaic of no kind the engine takes, read without allocating
-    /// the repeat and without an error; its EXIF stands. (A raw whose
-    /// metadata reads and whose image description does not keeps its
-    /// EXIF too: `decode::MosaicRead::Unknown`, tested in the engine,
-    /// since no synthetic file breaks the one and not the other: a DNG
-    /// whose raw IFD rawler cannot find fails its metadata as well.)
+    /// is refused by rawler's DNG decoder before the repeat is
+    /// allocated, its metadata with it: one file's error each, beside
+    /// the folder indexed. (A raw whose metadata reads and whose image
+    /// description does not keeps its EXIF: `decode::MosaicRead::Unknown`,
+    /// tested in the engine.)
     #[test]
-    fn a_dng_with_a_cfa_out_of_shape_is_other() {
+    fn a_dng_with_a_cfa_out_of_shape_is_one_files_error() {
         use crate::fixture::{patch_short_tag, write_mosaic_dng};
-        use greycard_core::raw::Mosaic;
         let dir = scratch("mosaic-damaged");
         let (huge, zero) = (dir.join("huge.dng"), dir.join("zero.dng"));
         for p in [&huge, &zero] {
@@ -7544,15 +7542,16 @@ pub(crate) mod tests {
         let mut lib = Library::open_in_memory().unwrap();
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.added, 2, "{report:?}");
-        assert!(report.errors.is_empty(), "{:?}", report.errors);
-        for p in [&huge, &zero] {
-            assert_eq!(lib.by_path(p).unwrap().unwrap().exif.make, "Synthetic");
-            assert_eq!(
-                lib.mosaic(p).unwrap(),
-                Some(FileMosaic::Mosaic(Mosaic::Other)),
-                "{}",
-                p.display()
+        assert_eq!(report.errors.len(), 2, "{:?}", report.errors);
+        for (path, why) in &report.errors {
+            assert!(
+                why.contains("CFARepeatPatternDim"),
+                "{}: {why}",
+                path.display()
             );
+        }
+        for p in [&huge, &zero] {
+            assert_eq!(lib.by_path(p).unwrap().unwrap().exif, Exif::default());
         }
         greycard_core::testing::remove_dir_retry(&dir);
     }
@@ -8342,13 +8341,12 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
-    /// A decoder that panics on a file's bytes costs that file its
-    /// EXIF and nothing else: the rest of the folder is indexed and
-    /// the panic is a line in the report. The bytes here are a TIFF
-    /// header pointing its directory past the end of the file,
-    /// which is the kind of thing a decoder trips on.
+    /// A file rawler once panicked on is indexed with the rest of its
+    /// folder and its EXIF. The panic's own path (one file's error, the
+    /// folder indexed) has no file left to take it: rawler since dnglab
+    /// d31f883f9 checks the image size this fixture lied about.
     #[test]
-    fn a_panic_in_the_probe_is_one_files_error() {
+    fn a_file_rawler_once_panicked_on_is_indexed() {
         let dir = scratch("panic");
         let (_r5, _, _) = shoot(&dir);
         // The first 8,192 bytes of the sample P1000247.RW2 with
@@ -8357,33 +8355,18 @@ pub(crate) mod tests {
         // the body's and the lens's serial numbers zeroed and every
         // byte past 6,150 zeroed (the embedded preview starts at
         // 6,144, and this repo holds nobody's picture), on which
-        // rawler 0.8's RW2 decoder divides by zero in `rw2.rs:76`; a
-        // 6,144-byte cut does not reach that line. In the folder
-        // with good files: the folder is indexed, the file has a row,
-        // the panic is one line.
+        // rawler 0.8's RW2 decoder divided by zero in `rw2.rs:76`.
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/rawler-rw2-divide-by-zero.RW2");
         let bad = dir.join("P1000247.RW2");
         std::fs::copy(&fixture, &bad).unwrap();
-        // Quiet the panic's own print: the test is that it is caught.
-        let before = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
         let mut lib = Library::open_in_memory().unwrap();
-        let report = lib.index_folder(&dir, &mut quiet());
-        std::panic::set_hook(before);
-        let report = report.unwrap();
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.added, 4, "{report:?}");
-        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-        assert_eq!(report.errors[0].0, canonical(&bad).unwrap());
-        assert!(
-            report.errors[0].1.contains("gave up"),
-            "{}",
-            report.errors[0].1
-        );
-        assert_eq!(lib.len().unwrap(), 4);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(names(&lib, "camera:canon").len(), 2);
+        assert_eq!(names(&lib, "camera:panasonic"), ["P1000247.RW2"]);
         let e = lib.by_path(&bad).unwrap().unwrap();
-        assert_eq!(e.exif, Exif::default());
         assert_eq!(e.hash, hash::hash_file(&bad).unwrap());
         greycard_core::testing::remove_dir_retry(&dir);
     }

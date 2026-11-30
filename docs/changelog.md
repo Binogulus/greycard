@@ -20,6 +20,13 @@ design note behind it.
   "Hasselblad X2D 100C" (issue 222).
 - Sony ILX-LR1 raws open, on the a7R V's color matrix until the camera
   has measurements of its own (issue 230).
+- Samsung SRW raws open, with the camera's preview for thumbnails and
+  the camera match
+  ([§777](https://github.com/jessolmstead/greycard/blob/master/docs/notes/777-rawler-at-upstreams-head.md)).
+- Color shifts a little on about 50 bodies, the Sony A7 IV, Fujifilm
+  X100VI and GFX100 II, and some 30 Pentax among them: the decoder's
+  newer matrices, with one for tungsten light
+  ([§777](https://github.com/jessolmstead/greycard/blob/master/docs/notes/777-rawler-at-upstreams-head.md)).
 - A merge of Fujifilm X-Trans frames takes the learned denoiser, each
   tier's X-Trans network
   ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
