@@ -1421,6 +1421,16 @@ clears or a tester asks for it.
       and eased where the picture is out of focus (parallax). CR2
       ignores the index. Wants frames with blown highlights; RawDB
       has R7 dual files (discussion 59, 2026-11-14)
+- [ ] The learned denoiser on a camera-merged raw (an Olympus or OM
+      System High Res Shot, marked by maker-note tag 0x0804): the
+      merge leaves noise correlated across neighboring sites of a
+      color (0.3 to 0.5 at one step), which the model was never
+      trained on and keeps as texture, removing 12 to 60% where an
+      ordinary frame loses 75 to 85%; our noise measure also reads
+      two to three times low on it, a symptom of the same. Denoising
+      a 2x2-binned mosaic and bringing it back removed over 90% in a
+      trial; the other way is weights trained on correlated noise.
+      The profiled denoise copes better meanwhile (issue 278)
 - [ ] The profiled denoise on a picture (a JPEG, a TIFF): it works on
       RGB where the learned tier wants a mosaic, so a picture could
       have it, luma and chroma both; the section says "raw only"
