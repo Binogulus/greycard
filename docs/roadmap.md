@@ -7,6 +7,10 @@ the reasoning lives in `docs/notes.md`.
 
 ## Bugs
 
+- [ ] Homebrew's cask (homebrew-cask, `greycard`) reads each release:
+      the DMGs' names, the app's name, and the minimum macOS are its
+      contract, and a raised minimum needs the cask edited by hand.
+      See that its bot bumps it at 0.14.0
 - [ ] The text fix (§773, issue 271) seen on a Windows machine, then
       `GREYCARD_TEXT_SNAP` removed; the fix reported to Slint, and the
       copy under `vendor/` dropped when a release carries it

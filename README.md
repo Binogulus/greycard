@@ -95,9 +95,11 @@ Unpack it, unless it's the Windows setup, which you just run.
 - **Linux:** `sh install.sh`, or take the `.AppImage` instead, make it
   executable and run it (it needs FUSE, or `--appimage-extract-and-run`).
   The `aarch64` files are for ARM64.
-- **macOS:** open the `.dmg` and drag greycard to Applications (Apple
-  silicon or Intel, macOS 13.4 or newer); the `.tar.gz`'s `sh install.sh` also
-  adds the `greycard` command. [Step by step](docs/testing-on-a-mac.md).
+- **macOS:** `brew install --cask greycard` with
+  [Homebrew](https://brew.sh), which adds the `greycard` command too.
+  Or open the `.dmg` and drag greycard to Applications (Apple silicon
+  or Intel, macOS 13.4 or newer); the `.tar.gz`'s `sh install.sh` also
+  adds the command. [Step by step](docs/testing-on-a-mac.md).
 - **Windows:** run the `-setup.exe`, which needs no administrator.
   The `.zip` is the portable build: unpack it and run
   `bin\greycard-ui.exe`. The `aarch64-windows` files are for Windows

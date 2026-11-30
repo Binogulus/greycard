@@ -24,6 +24,8 @@ design note behind it.
 
 ### Install
 
+- On a Mac, `brew install --cask greycard` installs greycard from
+  Homebrew. Thanks to @tophermckee, who added the cask!
 - An ARM64 Linux tarball and AppImage, built on a hosted runner and
   not yet run on a real machine; the AI features run on the CPU
   (issue 236,
