@@ -87,8 +87,9 @@ fn samples(r: &Rendered) -> Vec<f32> {
     }
 }
 
-/// A scratch folder of the test's own, emptied first.
-fn scratch(name: &str) -> PathBuf {
+/// A scratch folder of the test's own, emptied first; the ProPhoto
+/// tests' too.
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("greycard-{name}-{}", std::process::id()));
     crate::testing::remove_dir_retry(&dir);
     std::fs::create_dir_all(&dir).unwrap();

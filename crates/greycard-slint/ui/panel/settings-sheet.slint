@@ -1096,12 +1096,13 @@ export component SettingsSheet inherits Rectangle {
                                     current <=> root.export-space;
                                 }
                             }
+                            // The spaces the row above has no room for.
                             HorizontalLayout {
                                 spacing: Theme.space-2;
                                 Rectangle { width: 68px; }
-                                grey-row := Segmented {
+                                more-space-row := Segmented {
                                     name: color-words.text;
-                                    options: ["Gray Gamma 2.2"];
+                                    options: ["ProPhoto RGB", "Gray Gamma 2.2"];
                                     enters: true;
                                     current <=> root.export-space;
                                 }

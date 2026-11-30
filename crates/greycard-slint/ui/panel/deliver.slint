@@ -429,12 +429,12 @@ export component ExportSheet inherits Rectangle {
                             color-words := Text { accessible-role: none; text: @tr("Color"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
                             space-row := Segmented { name: color-words.text; options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB"]; enters: true; current <=> root.export-space; }
                         }
-                        // The same choice's grey spaces, which the row above
-                        // has no room for.
+                        // The same choice's spaces the row above has no
+                        // room for: ProPhoto, and the grey ones.
                         HorizontalLayout {
                             spacing: Theme.space-2;
                             Rectangle { width: root.label-column; }
-                            grey-row := Segmented { name: color-words.text; options: ["Gray Gamma 2.2"]; enters: true; current <=> root.export-space; }
+                            more-space-row := Segmented { name: color-words.text; options: ["ProPhoto RGB", "Gray Gamma 2.2"]; enters: true; current <=> root.export-space; }
                         }
                         Toggle {
                             label: @tr("Embed profile");

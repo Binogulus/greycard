@@ -1258,15 +1258,24 @@ fn the_export_rows_are_the_export_sheets_own() {
     open_editing(&app);
     assert_eq!(row_shows(&app, "format-row"), crate::tr!("TIFF 16-bit"));
     assert_eq!(row_shows(&app, "space-row"), "Rec.2020");
-    // The grey spaces are the same choice, on a row of their own.
-    for space in crate::export::Space::GREY {
-        click_row(&app, "grey-row", space.name());
+    // ProPhoto and the grey spaces are the same choice, on a row of
+    // their own.
+    let more = [crate::export::Space::ProPhotoRgb]
+        .into_iter()
+        .chain(crate::export::Space::GREY);
+    for space in more {
+        click_row(&app, "more-space-row", space.name());
         assert_eq!(kept().shared.export.space, space.name());
         assert_eq!(row_shows(&app, "space-row"), "");
     }
     app.set_settings_open(false);
     app.set_export_open(true);
-    crate::testing::click_segment(&app, "ExportSheet::grey-row", "Gray Gamma 2.2");
+    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "ProPhoto RGB");
+    assert_eq!(kept().shared.export.space, "ProPhoto RGB");
+    // Edit in hands a ProPhoto picture over as ProPhoto.
+    let edit_in = crate::panel::edit_in::settings_for(&app);
+    assert_eq!(edit_in.space, crate::export::Space::ProPhotoRgb);
+    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "Gray Gamma 2.2");
     assert_eq!(kept().shared.export.space, "Gray Gamma 2.2");
     // Edit in hands over color, which reads back as it was.
     let edit_in = crate::panel::edit_in::settings_for(&app);
@@ -1274,7 +1283,7 @@ fn the_export_rows_are_the_export_sheets_own() {
     crate::testing::click_segment(&app, "ExportSheet::space-row", "sRGB");
     assert_eq!(kept().shared.export.space, "sRGB");
     // The keys reach a row that holds no current option: from the row
-    // above into the grey one, and back. An arrow on the way
+    // above into the one below, along it, and back. An arrow on the way
     // moves whatever else has the keys, and the color row's within it.
     use crate::testing::press;
     use slint::platform::Key;
@@ -1286,7 +1295,9 @@ fn the_export_rows_are_the_export_sheets_own() {
             space() == wanted
         })
     };
-    assert!(round("Gray Gamma 2.2"));
+    assert!(round("ProPhoto RGB"));
+    press(&app, Key::RightArrow);
+    assert_eq!(space(), "Gray Gamma 2.2");
     assert!(round("sRGB"));
 }
 

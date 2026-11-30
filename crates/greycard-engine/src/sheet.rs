@@ -502,6 +502,11 @@ mod tests {
             ..Sheet::default()
         };
         assert_eq!(grey.settings().space, Space::GreyGamma22);
+        // ProPhoto is kept by its name, which a build before it reads
+        // as this one reads Dot Gain 20%.
+        let json = r#"{"name":"Print","export_space":"ProPhoto RGB"}"#;
+        let preset: ExportPreset = serde_json::from_str(json).unwrap();
+        assert_eq!(preset.sheet.settings().space, Space::ProPhotoRgb);
     }
 
     /// A WebP preset keeps its format by name, as a PNG one does, and

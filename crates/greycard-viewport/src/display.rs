@@ -498,6 +498,42 @@ mod tests {
         assert!(worst < 2.0 / 255.0, "{worst}");
     }
 
+    /// ProPhoto's white is D50 and the working space's D65: the
+    /// viewport in ProPhoto on an sRGB monitor shows a color inside
+    /// sRGB as sRGB's own export of it, white white and a skin a skin,
+    /// so the adaptation in the output's matrix is undone by the table.
+    /// At the grid's points, where the finish's ProPhoto value is.
+    #[test]
+    fn the_table_for_prophoto_on_srgb_shows_srgbs_colors() {
+        use greycard_core::RgbSpace;
+        use greycard_core::color::{CAT, WORKING_SPACE, invert3, mul3, srgb_decode};
+        use greycard_render::finish::encode;
+        let lut = Lut3d::build(Space::ProPhotoRgb, &MonitorProfile::Srgb, None).unwrap();
+        let from_srgb = RgbSpace::SRGB
+            .to_space_matrix(&WORKING_SPACE, CAT)
+            .unwrap()
+            .rows
+            .map(|r| r.map(|v| v as f32));
+        let to_srgb = invert3(mul3(Space::ProPhotoRgb.matrix(), from_srgb)).unwrap();
+        let mut worst = 0f32;
+        for finished in [
+            [1.0f32; 3],
+            [0.5; 3],
+            [0.5, 0.40625, 0.34375],
+            [0.375, 0.40625, 0.5],
+        ] {
+            let lin = finished.map(srgb_decode);
+            let srgb = [0, 1, 2].map(|r| (0..3).map(|k| to_srgb[r][k] * lin[k]).sum::<f32>());
+            assert!(srgb.iter().all(|v| (0.0..=1.0001).contains(v)), "{srgb:?}");
+            let (_, shown) = lut.at(finished);
+            for k in 0..3 {
+                worst = worst.max((shown[k] - encode(srgb[k].min(1.0))).abs());
+            }
+        }
+        eprintln!("prophoto table against sRGB's values, worst {worst:e}");
+        assert!(worst < 2.0 / 255.0, "{worst}");
+    }
+
     #[test]
     fn an_srgb_monitor_is_the_identity_and_the_wide_ones_pull_the_primaries_in() {
         assert_eq!(

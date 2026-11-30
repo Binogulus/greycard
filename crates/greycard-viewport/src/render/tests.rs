@@ -3852,8 +3852,9 @@ fn saturated_frame() -> WorkingImage {
 /// hand it, those outside the working cube among them, which the
 /// display stage makes only by curves and masks: the shader under test
 /// takes the source's pixel straight into the op, so each pixel is one
-/// color. Into sRGB, P3, and Adobe RGB, for a scene and a picture
-/// already rendered; read back in eight bits.
+/// color. Into sRGB, P3, Adobe RGB, and ProPhoto RGB (whose white is
+/// D50), for a scene and a picture already rendered; read back in
+/// eight bits.
 #[test]
 fn the_gamut_op_on_the_gpu_is_the_cpus_on_any_color() {
     let Some((device, queue)) = device("the gamut op's check") else {
@@ -3909,7 +3910,12 @@ fn the_gamut_op_on_the_gpu_is_the_cpus_on_any_color() {
         .map(|v| half::f16::from_f32(*v).to_f32())
         .collect();
     use greycard_render::export::Space;
-    for space in [Space::Srgb, Space::DisplayP3, Space::AdobeRgb] {
+    for space in [
+        Space::Srgb,
+        Space::DisplayP3,
+        Space::AdobeRgb,
+        Space::ProPhotoRgb,
+    ] {
         let to_out = space.matrix();
         renderer.set_output(to_out);
         for source in [Source::SCENE, Source::Display] {
@@ -3950,12 +3956,13 @@ fn the_gamut_op_on_the_gpu_is_the_cpus_on_any_color() {
 }
 
 /// The gamut op in the finish on the GPU is the CPU's: over saturated
-/// lights at three exposures, into sRGB, P3, and Rec.2020, for a scene
-/// and for a picture already rendered, with and without a look table
-/// and a camera profile's curve, under each display curve (AgX's rail
-/// with the table clipped at its entry, as before the op). Read back in eight bits, so half a
-/// level is the floor; the largest difference is held under one, so
-/// the bound's onset moved by 0.05 shows (by six levels; review L6).
+/// lights at three exposures, into sRGB, P3, Rec.2020, and ProPhoto
+/// RGB, for a scene and for a picture already rendered, with and
+/// without a look table and a camera profile's curve, under each
+/// display curve (AgX's rail with the table clipped at its entry, as
+/// before the op). Read back in eight bits, so half a level is the
+/// floor; the largest difference is held under one, so the bound's
+/// onset moved by 0.05 shows (by six levels; review L6).
 #[test]
 fn the_gamut_finish_on_the_gpu_is_the_cpus() {
     let Some((device, queue)) = device("the gamut finish's check") else {
@@ -3976,7 +3983,12 @@ fn the_gamut_finish_on_the_gpu_is_the_cpus() {
     use greycard_render::export::Space;
     {
         let mut worst = (0.0f32, [0.0f32; 3], [0.0f32; 3], [0.0f32; 3], String::new());
-        for space in [Space::Srgb, Space::DisplayP3, Space::Rec2020] {
+        for space in [
+            Space::Srgb,
+            Space::DisplayP3,
+            Space::Rec2020,
+            Space::ProPhotoRgb,
+        ] {
             let to_out = space.matrix();
             renderer.set_output(to_out);
             for source in [Source::SCENE, Source::Display] {

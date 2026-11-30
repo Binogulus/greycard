@@ -74,6 +74,7 @@
 "W:H"
 "+1:00:00, 5m, -30s"
 "Adobe RGB"
+"ProPhoto RGB"
 "Display P3"
 "Rec.2020"
 "Gray Gamma 2.2"

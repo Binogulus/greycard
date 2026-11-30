@@ -89,9 +89,23 @@ impl Format {
 /// monitor profile of the same name reads this too.
 pub const ADOBE_RGB_GAMMA: f64 = 563.0 / 256.0;
 
+/// ProPhoto RGB's transfer function as its common profile (the one
+/// Photoshop and Lightroom embed) has it: a pure power, 1.8 as a
+/// profile's single gamma entry holds it, 461/256. ROMM RGB's own
+/// encoding (ISO 22028-2) is linear, by 16, under 1/512 and the same
+/// power over it; the two meet at 1/512 and part only in the deepest
+/// shadow, under an encoded 1/32. A file is read through its profile,
+/// so we encode the curve the profile everyone embeds says.
+pub const PROPHOTO_GAMMA: f64 = 461.0 / 256.0;
+
 /// The output's primaries and transfer function. sRGB, Display P3 and
-/// Rec.2020 take the sRGB curve; Adobe RGB takes its own gamma. The
-/// embedded profile says which.
+/// Rec.2020 take the sRGB curve; Adobe RGB and ProPhoto RGB take their
+/// own gammas. The embedded profile says which.
+///
+/// ProPhoto's white is D50 and the working space's D65: its matrix
+/// adapts by Bradford ([`CAT`]), as every profile's colorants do on
+/// their way to the connection space, so a color is the same light
+/// in each.
 ///
 /// A grey space ([`Space::GREY`]) is one channel under a curve of its
 /// own: the picture is finished as for sRGB and taken to its [`luma`]
@@ -103,16 +117,18 @@ pub enum Space {
     DisplayP3,
     Rec2020,
     AdobeRgb,
+    ProPhotoRgb,
     GreyGamma22,
 }
 
 impl Space {
     /// The color spaces.
-    pub const ALL: [Space; 4] = [
+    pub const ALL: [Space; 5] = [
         Space::Srgb,
         Space::DisplayP3,
         Space::Rec2020,
         Space::AdobeRgb,
+        Space::ProPhotoRgb,
     ];
 
     pub fn name(self) -> &'static str {
@@ -121,16 +137,18 @@ impl Space {
             Space::DisplayP3 => "Display P3",
             Space::Rec2020 => "Rec.2020",
             Space::AdobeRgb => "Adobe RGB",
+            Space::ProPhotoRgb => "ProPhoto RGB",
             Space::GreyGamma22 => "Gray Gamma 2.2",
         }
     }
 
-    /// The name its profile gives itself. Adobe's names are its marks:
-    /// the profile says "compatible", as darktable's and RawTherapee's
-    /// do.
+    /// The name its profile gives itself. Adobe's names are its marks,
+    /// and ProPhoto is Kodak's: the profile says "compatible", as
+    /// darktable's and RawTherapee's do.
     fn description(self) -> &'static str {
         match self {
             Space::AdobeRgb => "Adobe RGB (compatible)",
+            Space::ProPhotoRgb => "ProPhoto RGB (compatible)",
             Space::GreyGamma22 => "Gray Gamma 2.2 (compatible)",
             _ => self.name(),
         }
@@ -165,6 +183,7 @@ impl Space {
             Space::DisplayP3 => RgbSpace::DISPLAY_P3,
             Space::Rec2020 => RgbSpace::REC2020,
             Space::AdobeRgb => RgbSpace::ADOBE_RGB,
+            Space::ProPhotoRgb => RgbSpace::PROPHOTO,
             Space::GreyGamma22 => RgbSpace::SRGB,
         }
     }
@@ -175,7 +194,8 @@ impl Space {
         match self {
             // 2.2 as a profile's single gamma entry holds it, in 256ths.
             Space::AdobeRgb | Space::GreyGamma22 => Some(ADOBE_RGB_GAMMA),
-            _ => None,
+            Space::ProPhotoRgb => Some(PROPHOTO_GAMMA),
+            Space::Srgb | Space::DisplayP3 | Space::Rec2020 => None,
         }
     }
 
@@ -216,16 +236,17 @@ impl Space {
     /// The profile of the encoding the finish hands the display table:
     /// the space's primaries under the sRGB curve, the same colors as
     /// `icc()` for the spaces that take it, in lcms's own version 4
-    /// bytes since only lcms reads it. For Adobe RGB it differs in the
-    /// curve too, and the table reading the finish's values through it
-    /// shows the colors the file's own values (`recode`) hold.
+    /// bytes since only lcms reads it. For Adobe RGB and ProPhoto RGB
+    /// it differs in the curve too, and the table reading the finish's
+    /// values through it shows the colors the file's own values
+    /// (`recode`) hold.
     pub fn finish_icc(self) -> Result<Vec<u8>> {
         self.in_color().cached_icc(true)
     }
 
     fn cached_icc(self, finish: bool) -> Result<Vec<u8>> {
-        static BUILT: [std::sync::OnceLock<Vec<u8>>; 10] =
-            [const { std::sync::OnceLock::new() }; 10];
+        static BUILT: [std::sync::OnceLock<Vec<u8>>; 12] =
+            [const { std::sync::OnceLock::new() }; 12];
         let slot = &BUILT[self as usize * 2 + usize::from(finish)];
         if let Some(bytes) = slot.get() {
             return Ok(bytes.clone());
@@ -296,11 +317,18 @@ impl Space {
         let s = self.rgb();
         // Version 2's white point is the space's own white, the
         // colorants staying D50 adapted; lcms reads a version 2
-        // display profile's white as D50 whatever it says.
-        let white = CIEXYZ {
-            X: s.white.x / s.white.y,
-            Y: 1.0,
-            Z: (1.0 - s.white.x - s.white.y) / s.white.y,
+        // display profile's white as D50 whatever it says. A D50
+        // space's is the connection space's to the digit, which the
+        // colorants lcms adapted to it sum to.
+        let d50 = greycard_core::illuminant::D50;
+        let white = if (s.white.x - d50.x).abs() < 1e-4 && (s.white.y - d50.y).abs() < 1e-4 {
+            PCS_D50
+        } else {
+            CIEXYZ {
+                X: s.white.x / s.white.y,
+                Y: 1.0,
+                Z: (1.0 - s.white.x - s.white.y) / s.white.y,
+            }
         };
         // Version 2 has no parametric curves: a single gamma entry is
         // its pure power, and the sRGB curve a table.
@@ -368,8 +396,8 @@ impl Space {
     /// one curve, its gamma, and no colorants.
     fn build_grey_icc(self) -> Result<Vec<u8>> {
         use lcms2::{
-            CIEXYZ, ColorSpaceSignature, Locale, MLU, Profile, ProfileClassSignature, Tag,
-            TagSignature, ToneCurve,
+            ColorSpaceSignature, Locale, MLU, Profile, ProfileClassSignature, Tag, TagSignature,
+            ToneCurve,
         };
         let gamma = self
             .gamma()
@@ -386,15 +414,10 @@ impl Space {
         let mut copyright = MLU::new(1);
         copyright.set_text_ascii("No copyright, use freely", Locale::none());
         // No primaries to have a white: the connection space's.
-        let d50 = CIEXYZ {
-            X: 0.9642,
-            Y: 1.0,
-            Z: 0.8249,
-        };
         let written = [
             profile.write_tag(TagSignature::ProfileDescriptionTag, Tag::MLU(&description)),
             profile.write_tag(TagSignature::CopyrightTag, Tag::MLU(&copyright)),
-            profile.write_tag(TagSignature::MediaWhitePointTag, Tag::CIEXYZ(&d50)),
+            profile.write_tag(TagSignature::MediaWhitePointTag, Tag::CIEXYZ(&PCS_D50)),
             profile.write_tag(TagSignature::GrayTRCTag, Tag::ToneCurve(&curve)),
         ];
         anyhow::ensure!(
@@ -407,6 +430,13 @@ impl Space {
             .map_err(|e| anyhow::anyhow!("writing the {} profile: {e}", self.name()))
     }
 }
+
+/// The profile connection space's white, D50, as ICC gives it.
+const PCS_D50: lcms2::CIEXYZ = lcms2::CIEXYZ {
+    X: 0.9642,
+    Y: 1.0,
+    Z: 0.8249,
+};
 
 /// The grey of a pixel under the sRGB curve: its luma, Y′, Rec. 709's
 /// weights (sRGB's luminance weights) on the encoded channels rather
@@ -1652,7 +1682,12 @@ mod tests {
         // A color inside all three gamuts.
         let color = [0.4, 0.3, 0.2];
         let reference = to_xyz(Space::Srgb, color);
-        for space in [Space::DisplayP3, Space::Rec2020, Space::AdobeRgb] {
+        for space in [
+            Space::DisplayP3,
+            Space::Rec2020,
+            Space::AdobeRgb,
+            Space::ProPhotoRgb,
+        ] {
             let xyz = to_xyz(space, color);
             for k in 0..3 {
                 assert!(
@@ -1673,13 +1708,20 @@ mod tests {
     }
 
     #[test]
-    fn the_four_names_round_trip() {
-        let names = ["sRGB", "Display P3", "Rec.2020", "Adobe RGB"];
+    fn the_five_names_round_trip() {
+        let names = [
+            "sRGB",
+            "Display P3",
+            "Rec.2020",
+            "Adobe RGB",
+            "ProPhoto RGB",
+        ];
         assert_eq!(Space::ALL.map(Space::name), names);
         for name in names {
             assert_eq!(Space::from_name(name).map(Space::name), Some(name));
         }
         assert_eq!(Space::from_name("Adobe"), None);
+        assert_eq!(Space::from_name("ProPhoto"), None);
     }
 
     #[test]
@@ -1804,61 +1846,79 @@ mod tests {
                 assert_eq!(p, &want.0, "{} {}", space.name(), color.name());
             }
         }
-        // Adobe RGB: the grey is the same light, so the same L*.
-        for (color, level) in [(Color::LightGrey, 0.8f32), (Color::DarkGrey, 0.2)] {
-            let (rendered, _, _) = render_with(Space::AdobeRgb, color);
-            let Pixels::Sixteen(p) = &rendered.pixels else {
-                unreachable!()
-            };
-            let v = p[0] as f64 / 65535.0;
-            let light = v.powf(ADOBE_RGB_GAMMA);
-            let want = finish::decode(level) as f64;
-            assert!((light - want).abs() < 1e-3, "{level}: {light} vs {want}");
+        // Adobe RGB and ProPhoto RGB: the grey is the same light, so
+        // the same L*.
+        for (space, gamma) in [
+            (Space::AdobeRgb, ADOBE_RGB_GAMMA),
+            (Space::ProPhotoRgb, PROPHOTO_GAMMA),
+        ] {
+            for (color, level) in [(Color::LightGrey, 0.8f32), (Color::DarkGrey, 0.2)] {
+                let (rendered, _, _) = render_with(space, color);
+                let Pixels::Sixteen(p) = &rendered.pixels else {
+                    unreachable!()
+                };
+                let v = p[0] as f64 / 65535.0;
+                let light = v.powf(gamma);
+                let want = finish::decode(level) as f64;
+                assert!(
+                    (light - want).abs() < 1e-3,
+                    "{space:?} {level}: {light} vs {want}"
+                );
+            }
         }
     }
 
     #[test]
-    fn adobe_rgb_encodes_with_its_gamma_and_its_profile_says_so() {
+    fn the_gamma_spaces_encode_with_their_gamma_and_their_profiles_say_so() {
         // The profile read back by lcms: a grey's luminance is the
-        // value to the 563/256, and that is what a linear light
-        // recodes to, to within 1/4096.
+        // value to the 563/256 (Adobe RGB) or the 461/256 (ProPhoto
+        // RGB), and that is what a linear light recodes to, to within
+        // 1/4096.
         use lcms2::{Intent, PixelFormat, Profile, Transform};
-        let profile = Profile::new_icc(&Space::AdobeRgb.icc().unwrap()).unwrap();
-        let xyz = Profile::new_xyz();
-        let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
-            &profile,
-            PixelFormat::RGB_FLT,
-            &xyz,
-            PixelFormat::XYZ_DBL,
-            Intent::RelativeColorimetric,
-        )
-        .unwrap();
-        let mut worst = 0f64;
-        for lin in [0.0f32, 0.001, 0.01, 0.05, 0.18, 0.35, 0.6, 0.9, 1.0] {
-            let e = Space::AdobeRgb.recode(finish::encode(lin));
+        for (space, gamma) in [
+            (Space::AdobeRgb, ADOBE_RGB_GAMMA),
+            (Space::ProPhotoRgb, PROPHOTO_GAMMA),
+        ] {
+            let profile = Profile::new_icc(&space.icc().unwrap()).unwrap();
+            let xyz = Profile::new_xyz();
+            let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
+                &profile,
+                PixelFormat::RGB_FLT,
+                &xyz,
+                PixelFormat::XYZ_DBL,
+                Intent::RelativeColorimetric,
+            )
+            .unwrap();
+            let mut worst = 0f64;
+            for lin in [0.0f32, 0.001, 0.01, 0.05, 0.18, 0.35, 0.6, 0.9, 1.0] {
+                let e = space.recode(finish::encode(lin));
+                let mut out = [[0f64; 3]];
+                t.transform_pixels(&[[e; 3]], &mut out);
+                let off = (out[0][1] - lin as f64).abs();
+                worst = worst.max(off);
+                assert!(off < 1.0 / 4096.0, "{space:?} {lin}: {out:?}");
+                // And the curve itself.
+                let want = (lin as f64).powf(1.0 / gamma);
+                assert!(
+                    (e as f64 - want).abs() < 1e-6,
+                    "{space:?} {lin}: {e} vs {want}"
+                );
+            }
+            eprintln!("{space:?} profile round trip, worst luminance error {worst:e}");
+            // The finish's own view of the space is the sRGB curve.
+            let view = Profile::new_icc(&space.finish_icc().unwrap()).unwrap();
+            let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
+                &view,
+                PixelFormat::RGB_FLT,
+                &xyz,
+                PixelFormat::XYZ_DBL,
+                Intent::RelativeColorimetric,
+            )
+            .unwrap();
             let mut out = [[0f64; 3]];
-            t.transform_pixels(&[[e; 3]], &mut out);
-            let off = (out[0][1] - lin as f64).abs();
-            worst = worst.max(off);
-            assert!(off < 1.0 / 4096.0, "{lin}: {out:?}");
-            // And the curve itself.
-            let want = (lin as f64).powf(1.0 / ADOBE_RGB_GAMMA);
-            assert!((e as f64 - want).abs() < 1e-6, "{lin}: {e} vs {want}");
+            t.transform_pixels(&[[finish::encode(0.18); 3]], &mut out);
+            assert!((out[0][1] - 0.18).abs() < 1.0 / 4096.0, "{space:?} {out:?}");
         }
-        eprintln!("adobe profile round trip, worst luminance error {worst:e}");
-        // The finish's own view of the space is the sRGB curve.
-        let view = Profile::new_icc(&Space::AdobeRgb.finish_icc().unwrap()).unwrap();
-        let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
-            &view,
-            PixelFormat::RGB_FLT,
-            &xyz,
-            PixelFormat::XYZ_DBL,
-            Intent::RelativeColorimetric,
-        )
-        .unwrap();
-        let mut out = [[0f64; 3]];
-        t.transform_pixels(&[[finish::encode(0.18); 3]], &mut out);
-        assert!((out[0][1] - 0.18).abs() < 1.0 / 4096.0, "{out:?}");
     }
 
     #[test]
@@ -2841,19 +2901,26 @@ mod tests {
             assert_eq!(tag(b"bTRC"), trc);
             let entries = u32::from_be_bytes(trc[8..12].try_into().unwrap());
             match space.gamma() {
-                Some(_) => {
+                Some(g) => {
                     assert_eq!(entries, 1, "{name}");
-                    assert_eq!(u16::from_be_bytes([trc[12], trc[13]]), 563, "{name}");
+                    let held = u16::from_be_bytes([trc[12], trc[13]]);
+                    assert_eq!(f64::from(held), g * 256.0, "{name}");
                 }
                 None => assert_eq!(entries, 1024, "{name}"),
             }
-            // The media white is the space's own, D65 for all four.
+            // The media white is the space's own: D65 but for
+            // ProPhoto's D50, the connection space's.
+            let white = if space == Space::ProPhotoRgb {
+                [0.9642, 1.0, 0.8249]
+            } else {
+                [0.9505, 1.0, 1.089]
+            };
             let wtpt = tag(b"wtpt");
             assert_eq!(&wtpt[0..4], b"XYZ ", "{name}");
             let xyz = [8, 12, 16].map(|at| {
                 i32::from_be_bytes(wtpt[at..at + 4].try_into().unwrap()) as f64 / 65536.0
             });
-            for (got, want) in xyz.iter().zip([0.9505, 1.0, 1.089]) {
+            for (got, want) in xyz.iter().zip(white) {
                 assert!((got - want).abs() < 1e-3, "{name}: {xyz:?}");
             }
             for v4 in [b"mluc", b"para", b"chad", b"chrm"] {
@@ -3713,5 +3780,7 @@ mod grain_tests;
 mod grey_tests;
 #[cfg(test)]
 mod output_sharpen_tests;
+#[cfg(test)]
+mod prophoto_tests;
 #[cfg(test)]
 mod vignette_tests;
