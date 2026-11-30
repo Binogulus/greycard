@@ -390,6 +390,36 @@ pub(super) fn is_wide(raster: &greycard_edit::brush::Raster) -> bool {
     raster.width > greycard_edit::brush::RASTER_WIDTH
 }
 
+/// What a layer of [`Brushes`] holds on the GPU: a weak handle to its
+/// raster (preventing the `Arc` address from being reused while cached,
+/// while still letting its pixel buffers drop), the version uploaded,
+/// and whether the layer holds its cut.
+#[derive(Clone)]
+struct CachedLayer {
+    raster: std::sync::Weak<greycard_edit::brush::Raster>,
+    version: u64,
+    cut: bool,
+}
+
+impl CachedLayer {
+    fn of(layer: &Layer) -> Self {
+        Self {
+            raster: Arc::downgrade(&layer.raster.0),
+            version: layer.raster.0.version,
+            cut: layer.cut,
+        }
+    }
+
+    fn matches(&self, layer: &Layer) -> bool {
+        self.version == layer.raster.0.version
+            && self.cut == layer.cut
+            && self
+                .raster
+                .upgrade()
+                .is_some_and(|h| Arc::ptr_eq(&h, &layer.raster.0))
+    }
+}
+
 /// Rasters on the GPU: one texture array as large as the largest of
 /// them, a layer each, each raster in its layer's top left corner and
 /// read inside its own size (the shape carries it), a layer written
@@ -399,9 +429,9 @@ pub(super) fn is_wide(raster: &greycard_edit::brush::Raster) -> bool {
 pub(super) struct Brushes {
     label: &'static str,
     texture: gpu::Texture,
-    /// Each layer's raster: its allocation and version, and whether
-    /// the layer is its cut.
-    layers: Vec<(usize, u64, bool)>,
+    /// Each layer's raster: its weak handle, version, and whether the
+    /// layer is its cut. `None` while the layer has not been written.
+    layers: Vec<Option<CachedLayer>>,
     /// The layer count last logged as past the device's limit; 0 while
     /// within it.
     over: usize,
@@ -413,7 +443,7 @@ impl Brushes {
         Self {
             label,
             texture: Self::texture(device, label, 1, 1, 1),
-            layers: vec![(0, 0, false)],
+            layers: vec![None],
             over: 0,
         }
     }
@@ -471,7 +501,11 @@ impl Brushes {
         self.over = over;
         let rasters = &rasters[..rasters.len().min(most)];
         if rasters.is_empty() {
-            if self.layers.len() != 1 || self.texture.width() != 1 {
+            if self.layers.len() != 1
+                || self.texture.width() != 1
+                || self.texture.height() != 1
+                || self.layers[0].is_some()
+            {
                 *self = Self::empty(device, self.label);
             }
             return;
@@ -482,12 +516,10 @@ impl Brushes {
             || self.layers.len() != rasters.len()
         {
             self.texture = Self::texture(device, self.label, w, h, rasters.len() as u32);
-            self.layers = vec![(0, 0, false); rasters.len()];
+            self.layers = vec![None; rasters.len()];
         }
         for (i, layer) in rasters.iter().enumerate() {
-            let r = &layer.raster;
-            let key = (Arc::as_ptr(&r.0) as usize, r.0.version, layer.cut);
-            if self.layers[i] == key {
+            if self.layers[i].as_ref().is_some_and(|c| c.matches(layer)) {
                 continue;
             }
             let (rw, rh) = layer.size;
@@ -514,7 +546,7 @@ impl Brushes {
                     depth_or_array_layers: 1,
                 },
             );
-            self.layers[i] = key;
+            self.layers[i] = Some(CachedLayer::of(layer));
         }
     }
 
@@ -674,5 +706,113 @@ mod tests {
         assert_eq!(gpu.shapes[1].kind, 2);
         assert_eq!(gpu.shapes[1].layer, 0);
         assert_eq!(gpu.rasters.len(), 1);
+    }
+
+    /// `CachedLayer` matches only the exact live `Arc<Raster>` at the
+    /// same version and plane (`cut`), and rejects both mutated rasters
+    /// and freshly allocated rasters created after the cached one drops.
+    #[test]
+    fn cached_layer_detects_drop_version_and_cut_changes() {
+        use greycard_edit::brush::{Op, Raster, Stroke};
+
+        let r1 = RasterRef(Arc::new(Raster::from_data(1.0, 8, vec![10u8; 64])));
+        let layer1 = Layer::paint(&r1, 8192);
+        let cached = CachedLayer::of(&layer1);
+        assert!(cached.matches(&layer1));
+
+        let cut_layer = Layer {
+            raster: r1.clone(),
+            cut: true,
+            size: layer1.size,
+        };
+        assert!(!cached.matches(&cut_layer));
+
+        // Dropping the strong Arc expires the cached Weak handle and
+        // prevents any fresh Arc<Raster> from reusing its address while
+        // the entry remains cached.
+        let old_ptr = Arc::as_ptr(&r1.0);
+        drop(cut_layer);
+        drop(layer1);
+        drop(r1);
+        assert_eq!(cached.raster.strong_count(), 0);
+        for _ in 0..64 {
+            let fresh = RasterRef(Arc::new(Raster::from_data(1.0, 8, vec![200u8; 64])));
+            assert_ne!(Arc::as_ptr(&fresh.0), old_ptr);
+            assert!(!cached.matches(&Layer::paint(&fresh, 8192)));
+        }
+
+        // Updating a uniquely held brush via `Arc::make_mut` disassociates
+        // the cached Weak handle and bumps `version`, forcing re-upload.
+        let mut brush = Arc::new(Raster::new(1.0));
+        let before = Layer::paint(&RasterRef(brush.clone()), 8192);
+        let cached_brush = CachedLayer::of(&before);
+        assert!(cached_brush.matches(&before));
+        drop(before);
+        let mut stroke = Stroke::new(Op::Add, 0.1, 0.5, 1.0);
+        stroke.points = vec![[0.5, 0.5]];
+        Arc::make_mut(&mut brush).update(&[stroke]);
+        let after = Layer::paint(&RasterRef(brush), 8192);
+        assert!(!cached_brush.matches(&after));
+    }
+
+    /// Replacing a dropped raster with a fresh one of the same size and
+    /// version must re-upload its texels even when the allocator reuses
+    /// the freed `Arc` address.
+    #[test]
+    fn brushes_sync_uploads_a_replacement_raster_after_drop() {
+        use greycard_core::image::WorkingImage;
+        use greycard_edit::brush::Raster;
+
+        let Some((device, queue)) = crate::testing::device("brushes ABA check") else {
+            return;
+        };
+        let (w, h) = (16usize, 16usize);
+        let mut image = WorkingImage::new(w, h);
+        image.data.fill(0.5);
+        let halves = Halves::from_image(&image, None);
+        let mut renderer = Renderer::new(&device, &queue);
+        renderer.upload(&halves);
+
+        let view_with = |raster: RasterRef| {
+            let mut v = View::blank();
+            v.center = (w as f32 / 2.0, h as f32 / 2.0);
+            v.plane = (w as f32, h as f32);
+            v.frame_size = (w as f32, h as f32);
+            v.locals = vec![Local {
+                baked: Baked::of(&Look::default()),
+                mask: Mask {
+                    components: vec![Component {
+                        shape: Shape::Subject {},
+                        ..Default::default()
+                    }],
+                    invert: false,
+                    ..Default::default()
+                },
+                enabled: true,
+                rasters: vec![Some(raster)],
+                refined: None,
+                opacity: 1.0,
+            }];
+            v.show_mask = Some(0);
+            v.mask_alone = true;
+            v
+        };
+
+        for step in 0..8u8 {
+            let value = if step % 2 == 0 { 0u8 } else { 255u8 };
+            let raster = RasterRef(Arc::new(Raster::from_data(1.0, 64, vec![value; 64 * 64])));
+            let view = view_with(raster);
+            let target = renderer.render(w as u32, h as u32, &view).0;
+            let shown = renderer.read_back(&target).expect("read back");
+            let px = shown.get_pixel(8, 8)[0];
+            assert_eq!(
+                px, value,
+                "step {step}: expected mask texel {value}, got stale {px}"
+            );
+            // Drop all strong references to this raster before allocating
+            // the next one so the allocator can recycle the Arc address.
+            renderer.drawn = None;
+            drop(view);
+        }
     }
 }
