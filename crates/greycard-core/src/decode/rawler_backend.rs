@@ -2557,9 +2557,18 @@ mod tests {
         raw: &RawImage,
         root: impl FnOnce(&mut ::rawler::formats::tiff::writer::DirectoryWriter),
     ) -> Vec<u8> {
+        dng_bytes_stored(raw, ::rawler::dng::DngCompression::Uncompressed, root)
+    }
+
+    /// [`dng_bytes`] with the samples stored as `compression` says.
+    fn dng_bytes_stored(
+        raw: &RawImage,
+        compression: ::rawler::dng::DngCompression,
+        root: impl FnOnce(&mut ::rawler::formats::tiff::writer::DirectoryWriter),
+    ) -> Vec<u8> {
         use ::rawler::dng::writer::DngWriter;
         use ::rawler::dng::{
-            CompressionParams, CropMode, DNG_VERSION_V1_4, DngCompression, DngPhotometricConversion,
+            CompressionParams, CropMode, DNG_VERSION_V1_4, DngPhotometricConversion,
         };
         let mut file = std::io::Cursor::new(Vec::new());
         let mut dng = DngWriter::new(&mut file, DNG_VERSION_V1_4).unwrap();
@@ -2567,7 +2576,7 @@ mod tests {
         main.raw_image(
             raw,
             CropMode::ActiveArea,
-            DngCompression::Uncompressed,
+            compression,
             DngPhotometricConversion::Original,
             &CompressionParams::default(),
         )
@@ -2776,10 +2785,20 @@ mod tests {
 
     /// `raw` with `table` written as its `LinearizationTable`, decoded
     /// whole as a file is.
-    fn decoded_with_table(mut raw: RawImage, table: Option<Vec<u16>>) -> RawFrame {
+    fn decoded_with_table(raw: RawImage, table: Option<Vec<u16>>) -> RawFrame {
+        decoded_stored_with_table(raw, ::rawler::dng::DngCompression::Uncompressed, table)
+    }
+
+    /// [`decoded_with_table`] with the samples stored as `compression`
+    /// says.
+    fn decoded_stored_with_table(
+        mut raw: RawImage,
+        compression: ::rawler::dng::DngCompression,
+        table: Option<Vec<u16>>,
+    ) -> RawFrame {
         raw.linearization_table = table;
         RawlerDecoder
-            .decode_bytes(&dng_bytes(&raw, |_| {}))
+            .decode_bytes(&dng_bytes_stored(&raw, compression, |_| {}))
             .unwrap()
     }
 
@@ -2791,32 +2810,38 @@ mod tests {
     }
 
     /// A DNG's `LinearizationTable` maps every stored sample, a mosaic's
-    /// and a linear one's: an identity table changes nothing, a curve
-    /// gives its entries, and a sample past a short table's end takes
-    /// its last entry. The levels stay as the file has them, in the
-    /// table's units.
+    /// and a linear one's, stored plain or as lossless JPEG (as an Apple
+    /// ProRAW keeps its linear image): an identity table changes
+    /// nothing, a curve gives its entries, and a sample past a short
+    /// table's end takes its last entry. The levels stay as the file
+    /// has them, in the table's units.
     #[test]
     fn a_dngs_linearization_table_maps_its_samples() {
         // The fixtures' samples 0 and 7 are 600 and 859 (the mosaic),
         // 700 and 1071 (the linear), so three halves of them are these.
-        for (raw, by_hand) in [
+        use ::rawler::dng::DngCompression;
+        let images = [
             (
                 a_mosaic(::rawler::rawimage::BlackLevel::new(&[100u16], 1, 1, 1)),
                 [900, 1288],
             ),
             (a_linear(), [1050, 1606]),
-        ] {
-            let stored = u16_samples(&decoded_with_table(raw.clone(), None)).to_vec();
+        ];
+        for ((raw, by_hand), compression) in images.iter().flat_map(|image| {
+            [DngCompression::Uncompressed, DngCompression::Lossless].map(|c| (image, c))
+        }) {
+            let decoded = |table| decoded_stored_with_table(raw.clone(), compression, table);
+            let stored = u16_samples(&decoded(None)).to_vec();
             assert!(stored.iter().all(|&s| (600..2000).contains(&s)));
 
             let identity: Vec<u16> = (0..=4095).collect();
-            let same = decoded_with_table(raw.clone(), Some(identity));
+            let same = decoded(Some(identity));
             assert_eq!(u16_samples(&same), &stored[..]);
 
             let curve: Vec<u16> = (0..4096u32).map(|i| (i * 3 / 2) as u16).collect();
-            let mapped = decoded_with_table(raw.clone(), Some(curve));
+            let mapped = decoded(Some(curve));
             let got = u16_samples(&mapped);
-            assert_eq!([got[0], got[7]], by_hand);
+            assert_eq!([got[0], got[7]], *by_hand);
             assert!(got.iter().zip(&stored).all(|(&g, &s)| g == s * 3 / 2));
             assert_eq!(mapped.levels.black.values[0], 100.0);
             assert_eq!(mapped.levels.white.values[0], 4000.0);
@@ -2824,7 +2849,7 @@ mod tests {
             // A table of 1000 entries: every sample at or past 1000
             // takes entry 999.
             let short: Vec<u16> = (0..1000u16).map(|i| i * 2).collect();
-            let clamped = decoded_with_table(raw.clone(), Some(short));
+            let clamped = decoded(Some(short));
             for (&g, &s) in u16_samples(&clamped).iter().zip(&stored) {
                 assert_eq!(g, if s < 1000 { s * 2 } else { 1998 }, "stored {s}");
             }
