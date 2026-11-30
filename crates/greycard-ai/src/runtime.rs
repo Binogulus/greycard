@@ -945,6 +945,9 @@ pub enum Error {
     /// ([`denoisers_off_here`]). WORDING PENDING the user's approval.
     #[error("the learned denoiser is not on this graphics card")]
     OffCard,
+    /// Stopped part way: the answer was no longer wanted. Not a failure.
+    #[error("stopped")]
+    Stopped,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

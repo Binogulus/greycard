@@ -3,6 +3,7 @@
 use super::handle::{Holds, holds};
 use super::prefetch::{self, Due, Fetched};
 use super::shelf::{FileKey, Shelf};
+use super::supersede::Superseded;
 use super::*;
 
 /// What came of a set's frame on the worker: what to say of it, or its
@@ -971,6 +972,13 @@ pub(super) fn run(
                         // A subfolder is made as its first frame goes in; a
                         // chosen folder is there, and one that is not (a
                         // drive gone) is never made on the disk under it.
+                        // Those made for a frame its cancel stops go again.
+                        let made_dirs = set
+                            .sub
+                            .as_ref()
+                            .and(path.parent())
+                            .map(super::export::missing_dirs)
+                            .unwrap_or_default();
                         if set.sub.is_some()
                             && let Some(dir) = path.parent()
                             && let Err(e) = std::fs::create_dir_all(dir)
@@ -995,7 +1003,8 @@ pub(super) fn run(
                                 base.as_ref(),
                                 // Its fills are said under the generation
                                 // no develop has, as a set frame's are.
-                                &mut WorkerModels::new(&mut ai, cache.as_ref(), &deliver, 0),
+                                &mut WorkerModels::new(&mut ai, cache.as_ref(), &deliver, 0)
+                                    .with_stop(set.stop().clone()),
                                 lenses.as_deref(),
                                 &mut gpu,
                                 Written {
@@ -1023,7 +1032,7 @@ pub(super) fn run(
                                 &mut gpu,
                                 &deliver,
                                 &set.settings,
-                                &path,
+                                (&path, set.stop()),
                             );
                             other.lend_parts(&mut ai);
                             written.map(|(edit, unwritten, left_out)| {
@@ -1039,6 +1048,12 @@ pub(super) fn run(
                                 note,
                                 left_out,
                             },
+                            // Stopped by the set's cancel: nothing written,
+                            // and the folder made for it gone again.
+                            Err(message) if message == super::export::STOPPED => {
+                                super::export::remove_made(&made_dirs);
+                                Made::Done(crate::queue::Done::Canceled)
+                            }
                             Err(message) => Made::Done(crate::queue::Done::Failed { message }),
                         }
                     }));
@@ -1061,10 +1076,14 @@ pub(super) fn run(
                         // Tried again too where nothing was given back
                         // but a removal at 1024 was refused: in the
                         // frame tried again it runs at 512 where 1024
-                        // is still short. Not for a canceled set.
+                        // is still short. A frame its set's cancel met in
+                        // the walk is stopped, short or not, and never
+                        // gets here (`walk_for_export`); one canceled
+                        // after the walk is tried again and stops at its
+                        // first stage.
                         let large =
                             ai.card_given_back() | set_ai.as_mut().is_some_and(Ai::card_given_back);
-                        if gave || (large && !set.is_canceled()) {
+                        if gave || large {
                             tried_again = true;
                             retried = true;
                             ai.retry_patiently();
@@ -1477,7 +1496,7 @@ pub(super) fn run(
                         prefetch::opened(&mut opened_path, &mut left_path, path);
                         opened_file = coming;
                         let opened = input.as_ref().expect("just set");
-                        let mut round = Round::first();
+                        let mut round = Round::first().superseded();
                         ai.clear_shorts();
                         asked_again = false;
                         // The learned denoiser short of the card may have
@@ -1488,6 +1507,16 @@ pub(super) fn run(
                         let release =
                             release.or_else(|| fills_release_by_test.clone().map(|r| r.release()));
                         ai.set_card_release(release);
+                        // Given way to the open of another file, which
+                        // has no use for this frame's develop.
+                        let superseded = Superseded::new(
+                            lock,
+                            opened_path.as_deref(),
+                            true,
+                            opened,
+                            lenses.as_deref(),
+                            gpu.is_some(),
+                        );
                         let (mut outcome, _) = develop_round(
                             opened,
                             &edit,
@@ -1499,9 +1528,20 @@ pub(super) fn run(
                             &mut gpu,
                             &deliver,
                             &mut round,
-                            &Newer(lock),
+                            &superseded,
                         );
                         ai.set_card_release(None);
+                        // Nothing of it is delivered: the window shows
+                        // the newer frame, and that open says its own.
+                        if round.gave_way {
+                            // Nothing on screen is this frame's, nor of a
+                            // develop a save could be made from.
+                            shown = None;
+                            landed = None;
+                            developed = None;
+                            lock.lock().expect("worker queue").landed = None;
+                            return;
+                        }
                         fills_due =
                             FillsDue::after(&mut outcome, &edit, turn, round, None, base.as_mut());
                         shown = ShownTexture::of(&edit, turn, &outcome, base.as_ref());
@@ -1574,7 +1614,7 @@ pub(super) fn run(
                 } else if let Some(f) = &input {
                     turn = wanted % 4;
                     let seen = lock.lock().expect("worker queue").seen;
-                    let mut round = Round::first_seen(seen);
+                    let mut round = Round::first_seen(seen).superseded();
                     ai.clear_shorts();
                     asked_again = false;
                     // As the open's (above).
@@ -1583,6 +1623,17 @@ pub(super) fn run(
                     let release =
                         release.or_else(|| fills_release_by_test.clone().map(|r| r.release()));
                     ai.set_card_release(release);
+                    // Given way to a newer request that has no use for
+                    // what it would make next: its picture would be
+                    // dropped by the window anyway.
+                    let superseded = Superseded::new(
+                        lock,
+                        opened_path.as_deref(),
+                        false,
+                        f,
+                        lenses.as_deref(),
+                        gpu.is_some(),
+                    );
                     let (mut outcome, _) = develop_round(
                         f,
                         &edit,
@@ -1594,9 +1645,19 @@ pub(super) fn run(
                         &mut gpu,
                         &deliver,
                         &mut round,
-                        &Newer(lock),
+                        &superseded,
                     );
                     ai.set_card_release(None);
+                    // Nothing of it is delivered, and the newer request
+                    // goes on from what it kept.
+                    if round.gave_way {
+                        // The texture of the last develop is not of the
+                        // base the frame now holds: a save waiting is
+                        // made from the newer develop's, never from it.
+                        shown = None;
+                        developed = None;
+                        return;
+                    }
                     fills_due =
                         FillsDue::after(&mut outcome, &edit, turn, round, None, base.as_mut());
                     shown = ShownTexture::of(&edit, turn, &outcome, base.as_ref()).map(|s| {

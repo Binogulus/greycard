@@ -1673,8 +1673,9 @@ impl Models for DenoiseModels {
             .map_err(|short| crate::walk::NoLearned::Short(short.0))?;
         let denoiser = self.ai.denoiser(model).map_err(|e| no_learned(e, model))?;
         let tiling = crate::worker::run_tiling(on, denoiser.tiling());
-        let (rgb, report) = crate::worker::network(frame, prepared, model, denoiser, None, tiling)
-            .map_err(|e| crate::worker::learned_failure(&e))?;
+        let (rgb, report) =
+            crate::worker::network(frame, prepared, model, denoiser, None, tiling, &|| false)
+                .map_err(|e| crate::worker::learned_failure(&e))?;
         log::info!("merge: the learned denoiser: {report:?}");
         Ok(rgb)
     }

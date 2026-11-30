@@ -584,6 +584,23 @@ impl Denoiser {
         model: &NoiseModel,
         tiling: Tiling,
     ) -> Result<Vec<f32>> {
+        self.run_until(samples, width, height, pattern, model, tiling, &|| false)
+    }
+
+    /// [`Denoiser::run`], asking `stop` before each tile whether the
+    /// answer is still wanted: [`Error::Stopped`] when it is not, with
+    /// nothing kept of the tiles run.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_until(
+        &mut self,
+        samples: &[f32],
+        width: usize,
+        height: usize,
+        pattern: &CfaPattern,
+        model: &NoiseModel,
+        tiling: Tiling,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>> {
         if samples.len() != width * height {
             return Err(Error::Shape(format!(
                 "{width}x{height} mosaic with {} samples",
@@ -600,11 +617,12 @@ impl Denoiser {
             }
         });
         match self.takes {
-            Takes::Bayer => self.run_bayer(samples, width, height, pattern, &vst, tiling),
-            Takes::XTrans => self.run_xtrans(samples, width, height, pattern, &vst, tiling),
+            Takes::Bayer => self.run_bayer(samples, width, height, pattern, &vst, tiling, stop),
+            Takes::XTrans => self.run_xtrans(samples, width, height, pattern, &vst, tiling, stop),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_bayer(
         &mut self,
         samples: &[f32],
@@ -613,6 +631,7 @@ impl Denoiser {
         pattern: &CfaPattern,
         vst: &[Vst; 3],
         tiling: Tiling,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>> {
         let (dx, dy) = rggb_offset(pattern)
             .ok_or_else(|| Error::Shape(format!("not a 2x2 Bayer pattern: {pattern}")))?;
@@ -649,6 +668,9 @@ impl Denoiser {
             while ty < height as isize {
                 let mut tx = -2 * dx as isize;
                 while tx < width as isize {
+                    if stop() {
+                        return Err(Error::Stopped);
+                    }
                     // The tile's input window, in sample coordinates.
                     let y_in = ty + dy as isize - margin as isize;
                     let x_in = tx + dx as isize - margin as isize;
@@ -708,6 +730,7 @@ impl Denoiser {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_xtrans(
         &mut self,
         samples: &[f32],
@@ -716,6 +739,7 @@ impl Denoiser {
         pattern: &CfaPattern,
         vst: &[Vst; 3],
         tiling: Tiling,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>> {
         let (dx, dy) = xtrans_offset(pattern)
             .ok_or_else(|| Error::Shape(format!("not an X-Trans pattern: {pattern}")))?;
@@ -747,6 +771,9 @@ impl Denoiser {
             while oy < height as isize {
                 let mut ox = first(dx);
                 while ox < width as isize {
+                    if stop() {
+                        return Err(Error::Stopped);
+                    }
                     // The tile's input window, in sample coordinates:
                     // its (0, 0) reads as the canonical pattern's.
                     let y_in = oy - margin as isize;

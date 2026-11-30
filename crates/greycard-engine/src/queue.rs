@@ -12,11 +12,11 @@
 
 use crate::naming::safe;
 use greycard_core::output::Resolved;
+use greycard_core::stop::Stop;
 use greycard_edit::Edit;
 use greycard_render::export::{Format, OnExists, Settings};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One frame of a set: the file, the edit it is written under, and
 /// where it goes.
@@ -106,7 +106,7 @@ pub struct Set {
     /// frame's history; none when the sheet was not one as saved.
     pub preset: Option<String>,
     pub started: std::time::Instant,
-    canceled: AtomicBool,
+    canceled: Stop,
     tally: Mutex<Tally>,
 }
 
@@ -125,7 +125,7 @@ impl Set {
             on_exists,
             preset: None,
             started: std::time::Instant::now(),
-            canceled: AtomicBool::new(false),
+            canceled: Stop::new(),
             tally: Mutex::new(Tally::default()),
         }
     }
@@ -147,14 +147,19 @@ impl Set {
         place(self.folder.as_deref(), self.sub.as_deref())
     }
 
-    /// Stop after the frame in hand: every frame not yet begun is
-    /// passed over.
+    /// Stop: the frame in hand at its next stage, nothing of it
+    /// written, and every frame not yet begun passed over.
     pub fn cancel(&self) {
-        self.canceled.store(true, Ordering::SeqCst);
+        self.canceled.stop();
     }
 
     pub fn is_canceled(&self) -> bool {
-        self.canceled.load(Ordering::SeqCst)
+        self.canceled.is_stopped()
+    }
+
+    /// The flag [`Set::cancel`] sets, for the walk of the frame in hand.
+    pub fn stop(&self) -> &Stop {
+        &self.canceled
     }
 
     /// Count what came of the frame named `name` ([`label`]), and say

@@ -71,6 +71,11 @@ pub(super) struct Round {
     /// A first round for a zoom in past what the picture on screen ran,
     /// which gives way as the settle does.
     pub under_hold: bool,
+    /// A window's first round that asks the round's hold before each
+    /// stage, and inside those that can stop part way, whether a newer
+    /// request has made what it would keep next of no use
+    /// (`engine::Superseded`).
+    pub supersede: bool,
 }
 
 /// What a round does with a learned highlight fill its walk would have
@@ -103,6 +108,7 @@ impl Round {
             quick: None,
             settle: false,
             under_hold: false,
+            supersede: false,
         }
     }
 
@@ -119,6 +125,7 @@ impl Round {
             quick: None,
             settle: false,
             under_hold: false,
+            supersede: false,
         }
     }
 
@@ -127,6 +134,15 @@ impl Round {
         Self {
             seen,
             ..Self::first()
+        }
+    }
+
+    /// This first round, giving way to a newer request that has no use
+    /// for what it would make next ([`Round::supersede`]).
+    pub(super) fn superseded(self) -> Self {
+        Self {
+            supersede: true,
+            ..self
         }
     }
 
@@ -163,6 +179,7 @@ impl Round {
             quick: None,
             settle: false,
             under_hold: false,
+            supersede: false,
         }
     }
 }
@@ -253,6 +270,9 @@ pub(super) fn develop_round(
                 .fill()
                 .is_some_and(|k| k.steps[..] == steps.steps[..=at])
     });
+    // What a first round's walk asks whether to give way: the round's
+    // hold where it gives way to a newer request, else nothing.
+    let first: &dyn Hold = if round.supersede { hold } else { &NoHold };
     let Some(at) = pending else {
         // The settle, the rest of a round that sharpened only what was
         // shown, which gives way to a newer develop.
@@ -264,7 +284,17 @@ pub(super) fn develop_round(
             Walk::Plain
         };
         return develop_with(
-            input, edit, turn, generation, h, ai, stores, gpu, deliver, round, how,
+            input,
+            edit,
+            turn,
+            generation,
+            h,
+            ai,
+            stores,
+            gpu,
+            deliver,
+            round,
+            (how, first),
         );
     };
     if round.highlight == Highlight::Make {
@@ -279,7 +309,7 @@ pub(super) fn develop_round(
             gpu,
             deliver,
             round,
-            Walk::Fill(hold),
+            (Walk::Fill(hold), first),
         );
     }
     let stand = h
@@ -312,7 +342,7 @@ pub(super) fn develop_round(
                 gpu,
                 deliver,
                 round,
-                Walk::StandIn(k),
+                (Walk::StandIn(k), first),
             );
             h.kept.take_camera(&mut aside.kept);
             landed
@@ -328,7 +358,7 @@ pub(super) fn develop_round(
             gpu,
             deliver,
             round,
-            Walk::Unfilled,
+            (Walk::Unfilled, first),
         ),
     };
     tracing::debug!(
@@ -347,7 +377,8 @@ pub(super) fn develop_round(
 }
 
 /// [`develop_round`]'s walk of `edit` on the frame kept `h`, as `how`
-/// says.
+/// says; a first round's walk (`Plain`, `Unfilled`, `StandIn`) asks
+/// `first` whether to give way.
 #[allow(clippy::too_many_arguments)]
 fn develop_with(
     input: &Input,
@@ -363,7 +394,7 @@ fn develop_with(
     gpu: &mut Option<greycard_gpu::Context>,
     deliver: &Deliver,
     round: &mut Round,
-    how: Walk<'_>,
+    (how, first): (Walk<'_>, &dyn Hold),
 ) -> (Outcome, Option<Arc<WorkingImage>>) {
     let start = Instant::now();
     let walking = input.walked();
@@ -467,6 +498,12 @@ fn develop_with(
     // log: what the window's own develop takes without asking, which
     // the floor the models' sessions are kept over is measured from.
     let free_before = gpu.as_ref().and_then(|_| crate::ai::card_free_for_log());
+    // The base the frame keeps before the walk: one a walk that gives
+    // way leaves in its place is a new base, which the frame takes up.
+    // Held weakly, by its address alone: the fill's round sets the
+    // frame's picture without the fill aside to be let go once the fill
+    // is made, which a strong copy here would keep.
+    let base_before = h.kept.picture(Keep::Base).map(Arc::downgrade);
     let (walked, unfilled) = match how {
         Walk::Settle(hold) | Walk::Part(hold) => (
             walk(&steps, &plan, &walking, &mut h.kept, &mut models, gpu, hold),
@@ -480,7 +517,7 @@ fn develop_with(
                 &mut h.kept,
                 &mut models,
                 gpu,
-                &NoHold,
+                first,
             ),
             None,
         ),
@@ -522,6 +559,30 @@ fn develop_with(
         Err(crate::walk::Stopped::GaveWay(stage)) => {
             tracing::debug!("the round gave way before or in the {stage}");
             round.gave_way = true;
+            // A first round that made a base and gave way after it, for
+            // a newer request that starts from it: the frame's base is
+            // that one, as a walk through would have left it, so the
+            // masks see it as new and under the edit it was made for.
+            if !fill_round
+                && let Some(base) = h.kept.picture(Keep::Base).cloned()
+                && !base_before
+                    .as_ref()
+                    .is_some_and(|b| std::ptr::eq(b.as_ptr(), Arc::as_ptr(&base)))
+            {
+                h.stamp += 1;
+                h.edit = edit.clone();
+                h.turn = turn;
+                h.print = print;
+                if let Some(meta) = h.kept.meta(Keep::Base) {
+                    h.meta = meta.clone();
+                }
+                h.image = base;
+                // What the frame held of the base before is not this
+                // base's: made again by the next develop.
+                h.planes = None;
+                h.mask_picture = None;
+                h.guide = Arc::new(greycard_render::finish::Guide::NONE);
+            }
             return (
                 Outcome::Failed {
                     generation,

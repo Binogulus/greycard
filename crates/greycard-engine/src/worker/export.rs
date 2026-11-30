@@ -3,6 +3,11 @@
 use super::*;
 use crate::walk::NoLearned;
 
+/// What an export's walk fails with when its set's cancel stopped it
+/// ([`WorkerModels::stop`]): the worker counts the frame as canceled,
+/// never as failed, and says nothing of it.
+pub(super) const STOPPED: &str = "stopped: the set was canceled";
+
 /// The open file to be written to `path` under `edit` at `turn`:
 /// walked through its stage list for the export from what the window's
 /// walks kept, `held`, and finished under the sheet's `settings`. The
@@ -29,6 +34,7 @@ pub(super) fn export_open(
     };
     let (rendered, left_out) =
         render_open(edit, turn, f, held, models, lenses, gpu, &written.settings)?;
+    unless_stopped(&models.stop)?;
     let lens = lens_named(f, edit, lenses);
     let unwritten = Unwritten {
         rendered,
@@ -67,6 +73,36 @@ pub(super) fn render_open(
     let rendered = timed_finish(&image, edit, &finish, settings)?;
     left_out.extend(lens_left_out(input, edit, lenses));
     Ok((rendered, left_out))
+}
+
+/// The folders of `dir` not yet on the disk, `dir` first and up to the
+/// first that is: what making it makes.
+pub(super) fn missing_dirs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    dir.ancestors()
+        .take_while(|d| !d.as_os_str().is_empty() && !d.exists())
+        .map(std::path::Path::to_path_buf)
+        .collect()
+}
+
+/// The folders `made` ([`missing_dirs`]) taken away again, the
+/// innermost first, as far as each is empty: one that is not (another
+/// frame wrote into it meanwhile) stops it, and is left with those above.
+pub(super) fn remove_made(made: &[std::path::PathBuf]) {
+    for dir in made {
+        if std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+    }
+}
+
+/// [`STOPPED`] once `stop` is set: checked again after the finish,
+/// before the file is handed to be written, so a cancel in it writes
+/// nothing.
+fn unless_stopped(stop: &greycard_core::stop::Stop) -> Result<(), String> {
+    if stop.is_stopped() {
+        return Err(STOPPED.to_string());
+    }
+    Ok(())
 }
 
 /// Where and how an export's file is written: the sheet's `settings`,
@@ -189,7 +225,7 @@ pub(super) fn export_other(
     gpu: &mut Option<greycard_gpu::Context>,
     deliver: &Deliver,
     settings: &greycard_render::export::Settings,
-    path: &std::path::Path,
+    (path, stop): (&std::path::Path, &greycard_core::stop::Stop),
 ) -> Result<(Edit, Unwritten, Vec<String>), String> {
     let (input, metadata) = timed_open(&frame.source).map_err(|e| format!("{e:#}"))?;
     let edit = seeded(&frame.edit, frame.seed_blend, Some(&input));
@@ -197,18 +233,20 @@ pub(super) fn export_other(
     let lens_words = lens_left_out(&input, &edit, lenses);
     let lens = lens_named(&input, &edit, lenses);
     let developed = crate::memory::pixels(&input.walked().facts(frame.turn % 4));
+    // A set frame is no develop of the window's: its fills are said
+    // under the generation no develop has.
+    let mut models = WorkerModels::new(ai, cache, deliver, 0).with_stop(stop.clone());
     let (rendered, mut left_out) = walk_export(
         input,
         &edit,
         frame.turn % 4,
-        // A set frame is no develop of the window's: its fills are
-        // said under the generation no develop has.
-        &mut WorkerModels::new(ai, cache, deliver, 0),
+        &mut models,
         lenses,
         gpu,
         settings,
     )?;
     left_out.extend(lens_words);
+    unless_stopped(stop)?;
     let unwritten = Unwritten {
         rendered,
         edit: edit.clone(),
@@ -325,10 +363,23 @@ pub(super) fn walk_for_export(
         _ => true,
     });
     let plan = plan(&steps, &purpose, gpu.is_some());
-    let walked =
-        walk(&steps, &plan, &input, kept, models, gpu, &ExportHold).map_err(|e| e.to_string())?;
+    let hold = ExportHold {
+        stop: models.stop.clone(),
+    };
+    let walked = walk(&steps, &plan, &input, kept, models, gpu, &hold).map_err(|e| match e {
+        // Stopped by its set's cancel: nothing to write, and no failure.
+        crate::walk::Stopped::GaveWay(stage) => {
+            tracing::info!("the export stopped before or in the {stage}: its set was canceled");
+            STOPPED.to_string()
+        }
+        e => e.to_string(),
+    })?;
     drop(input);
     debug_assert!(walked.without.is_empty(), "an export runs its fills");
+    // Canceled in its last stage or its masks, after the walk's last
+    // check: stopped, whatever it met on the way, so a canceled frame
+    // short of the card is never failed and tried again.
+    unless_stopped(&models.stop)?;
     // A model the card stayed short of fails the item, rather than
     // write a picture without what the edit asks for.
     if let Some(why) = models.short.take() {

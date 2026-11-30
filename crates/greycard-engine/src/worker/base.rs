@@ -299,6 +299,9 @@ pub(super) struct WorkerModels<'a> {
     /// A model run the card stayed short of, in a patient walk
     /// ([`crate::ai::CardShort`]): the export fails its item on it.
     pub short: Option<String>,
+    /// What an export's walk stops on: its set's cancel
+    /// ([`crate::queue::Set::stop`]); never set for any other.
+    pub stop: greycard_core::stop::Stop,
 }
 
 impl<'a> WorkerModels<'a> {
@@ -324,7 +327,13 @@ impl<'a> WorkerModels<'a> {
             run_unmade: false,
             patient: false,
             short: None,
+            stop: greycard_core::stop::Stop::new(),
         }
+    }
+
+    /// These models, for an export's walk that `stop` stops.
+    pub(super) fn with_stop(self, stop: greycard_core::stop::Stop) -> Self {
+        Self { stop, ..self }
     }
 }
 
@@ -395,6 +404,16 @@ impl crate::walk::Models for WorkerModels<'_> {
         frame: &RawFrame,
         prepared: &Prepared,
     ) -> Result<Vec<f32>, NoLearned> {
+        self.denoise_until(model, frame, prepared, &|| false)
+    }
+
+    fn denoise_until(
+        &mut self,
+        model: &'static greycard_ai::Model,
+        frame: &RawFrame,
+        prepared: &Prepared,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, NoLearned> {
         // A patient walk stops asking at its first short.
         if let Some(why) = &self.short {
             return Err(NoLearned::Short(why.clone()));
@@ -427,7 +446,7 @@ impl crate::walk::Models for WorkerModels<'_> {
         // Loaded again when the card was given back on the way.
         let denoiser = self.denoiser(model)?;
         let tiling = run_tiling(on, denoiser.tiling());
-        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling)
+        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling, stop)
             .map_err(|e| learned_failure(&e))?;
         self.learned = report;
         Ok(rgb)
@@ -700,7 +719,9 @@ pub(crate) fn cached(
 /// The network's camera RGB of `prepared` at `tiling`: from the disk
 /// cache when it is there ([`cached`]), else run and put there under
 /// `tiling`, once the card has the memory for it
-/// ([`crate::ai::denoise_room`]).
+/// ([`crate::ai::denoise_room`]). A run asks `stop` before each tile;
+/// stopped, it fails with [`greycard_ai::runtime::Error::Stopped`] and
+/// puts nothing in the cache.
 pub(crate) fn network(
     frame: &RawFrame,
     prepared: &Prepared,
@@ -708,6 +729,7 @@ pub(crate) fn network(
     denoiser: &mut greycard_ai::Denoiser,
     cache: Option<&greycard_ai::DenoiseCache>,
     tiling: greycard_ai::denoise::Tiling,
+    stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<(Vec<f32>, LearnedReport)> {
     use anyhow::Context;
     bayer_or_xtrans(frame)?;
@@ -734,13 +756,14 @@ pub(crate) fn network(
             if denoiser.provider() == greycard_ai::Provider::WebGpu {
                 crate::ai::denoise_room(model, tiling.tile)?;
             }
-            let rgb = denoiser.run(
+            let rgb = denoiser.run_until(
                 &prepared.samples,
                 prepared.width,
                 prepared.height,
                 &pattern,
                 &noise,
                 tiling,
+                stop,
             )?;
             let report = LearnedReport::Ran {
                 version: denoiser.version().to_string(),

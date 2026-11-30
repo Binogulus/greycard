@@ -45,6 +45,9 @@ mod seen_tests;
 mod settle_tests;
 mod shelf;
 #[cfg(test)]
+mod stop_tests;
+mod supersede;
+#[cfg(test)]
 mod tests;
 mod thumbs;
 mod writer;
@@ -899,6 +902,13 @@ struct Queue {
     /// the window would send one while the round runs.
     #[cfg(test)]
     develop_on_fill_ask: Option<Job>,
+    /// A request a test sends as a window's first round asks its hold
+    /// at the stage named, as the window would send one while it runs.
+    #[cfg(test)]
+    newer_at_by_test: Option<(&'static str, Job)>,
+    /// The stages a window's first round gave way at, for a test.
+    #[cfg(test)]
+    gave_way_by_test: Vec<&'static str>,
     /// What the window shows, as a test has it moved when the settle
     /// asks its hold first.
     #[cfg(test)]

@@ -7917,8 +7917,11 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
 }
 
 /// A set canceled while its frame runs, its big removal refused at
-/// 1024 with nothing to give back: the frame is not tried again at 512,
-/// and fails as a canceled frame short of the card does.
+/// 1024 with nothing to give back: the cancel stops the frame, which is
+/// counted canceled and never tried again at 512, so its fills are
+/// asked for once (an uncanceled set's frame is tried again and asks
+/// for them a second time, `a_set_short_of_1024_alone_is_written_at_512`
+/// above).
 #[test]
 fn a_canceled_set_is_not_tried_again_at_512() {
     const GIB: u64 = 1 << 30;
@@ -7932,9 +7935,15 @@ fn a_canceled_set_is_not_tried_again_at_512() {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = Mutex::new(tx);
     let canceling = set.clone();
+    // The set frame's fills asked for (its generation is none of the
+    // window's develops'), the cancel pressed as the first starts.
+    let fills = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked = fills.clone();
     let worker = Worker::new(move |o| match o {
-        // Canceled as its first fill starts.
-        Outcome::Filling { .. } => canceling.cancel(),
+        Outcome::Filling { generation: 0, .. } => {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            canceling.cancel();
+        }
         Outcome::SetFrameDone { done, .. } => tx.lock().unwrap().send(done).unwrap(),
         _ => {}
     });
@@ -7968,11 +7977,13 @@ fn a_canceled_set_is_not_tried_again_at_512() {
     let done = rx
         .recv_timeout(std::time::Duration::from_secs(600))
         .expect("the frame done");
-    assert!(
-        matches!(done, crate::queue::Done::Failed { .. }),
-        "{done:?}"
-    );
+    assert!(matches!(done, crate::queue::Done::Canceled), "{done:?}");
     worker.stop();
+    let fills = fills.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        (1..=3).contains(&fills),
+        "one pass of its fills, not two: {fills}"
+    );
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -8664,7 +8675,8 @@ fn a_develop_of_a_frame_whose_open_failed_is_that_failure() {
 
 /// Two opens in quick succession: the second, and a develop of its
 /// frame folded into it as it waits, are not the first's, which reads
-/// its file meanwhile and lands at its own generation.
+/// its file meanwhile and says it at its own generation; its develop,
+/// of a frame the window has left, gives way to the second open.
 #[test]
 fn two_opens_in_quick_succession_land_each_at_its_own() {
     let (dir, paths) = dngs("open-read-two", &["rf-1.dng", "rf-2.dng"], 64, 48);
@@ -8673,16 +8685,11 @@ fn two_opens_in_quick_succession_land_each_at_its_own() {
     worker.send(open_of(&paths[1], Edit::default(), 2));
     worker.send(develop_of(&paths[1], hazed(), 3));
     drop(go);
-    let all = next_said(&said, 4);
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(3),
-                Said::Developed(3, ..)
-            ]
+            [Said::Opened(1), Said::Opened(3), Said::Developed(3, ..)]
         ),
         "{all:?}"
     );
@@ -8880,16 +8887,12 @@ fn a_develop_waiting_when_its_file_moves_gives_way_to_the_open_again() {
     std::fs::rename(a, &to).unwrap();
     worker.send(open_of(&to, Edit::default(), 3));
     drop(go);
-    let all = next_said(&said, 4);
+    // The first open's develop gives way to the open under the new path.
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(3),
-                Said::Developed(3, ..)
-            ]
+            [Said::Opened(1), Said::Opened(3), Said::Developed(3, ..)]
         ),
         "{all:?}"
     );
@@ -8913,16 +8916,12 @@ fn an_open_waiting_when_its_file_moves_gives_way_to_the_open_again() {
     std::fs::rename(a, &to).unwrap();
     worker.send(open_of(&to, Edit::default(), 3));
     drop(go);
-    let all = next_said(&said, 4);
+    // The first open's develop gives way to the open under the new path.
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(3),
-                Said::Developed(3, ..)
-            ]
+            [Said::Opened(1), Said::Opened(3), Said::Developed(3, ..)]
         ),
         "{all:?}"
     );
@@ -8932,10 +8931,10 @@ fn an_open_waiting_when_its_file_moves_gives_way_to_the_open_again() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// An open running when its file moves finishes on what it read and
-/// says so at its own generation, which the window, waiting on the open
-/// again, refuses; that open then sets the new path, and the frame
-/// develops under it.
+/// An open running when its file moves says what it read at its own
+/// generation, which the window, waiting on the open again, refuses,
+/// and its develop gives way to that open; that open then sets the new
+/// path, and the frame develops under it.
 #[test]
 fn an_open_running_when_its_file_moves_is_followed_by_the_open_again() {
     let (dir, paths) = dngs("moved-running", &["mr-A.dng"], 64, 48);
@@ -8945,16 +8944,11 @@ fn an_open_running_when_its_file_moves_is_followed_by_the_open_again() {
     std::fs::rename(a, &to).unwrap();
     worker.send(open_of(&to, Edit::default(), 2));
     drop(go);
-    let all = next_said(&said, 4);
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(2),
-                Said::Developed(2, ..)
-            ]
+            [Said::Opened(1), Said::Opened(2), Said::Developed(2, ..)]
         ),
         "{all:?}"
     );
