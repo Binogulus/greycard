@@ -1577,7 +1577,10 @@ clears or a tester asks for it.
       is what a depth blur needs too
 - [ ] Lens blur: a blur by depth with a chosen focus distance and
       aperture, highlights opening into the lens's discs, over the
-      Depth mask's map
+      Depth mask's map; asked for by a tester for portraits, in
+      Develop or under a mask (email, 2026-11-29)
+- [ ] A panorama from pictures (JPEGs, TIFFs), not raws alone, for a
+      set whose raws are gone (a tester's email, 2026-11-29)
 - [ ] Maybe: a Fill painted but not generated kept in the sidecar, as
       a row in the list marked not made, so its strokes survive a quit;
       build it if strokes lost at quit are missed
