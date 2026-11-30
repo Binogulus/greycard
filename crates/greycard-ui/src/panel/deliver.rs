@@ -544,10 +544,10 @@ pub(crate) fn learned_missed(learned: &LearnedReport) -> String {
     match learned {
         LearnedReport::Missing(_) | LearnedReport::Failed(_) => {
             // WORDING PENDING the user's approval.
-            tr!("learned: did not run")
+            tr!("learned: failed to run")
         }
         LearnedReport::Unavailable(why) if *why != greycard_engine::stages::OFF_CARD => {
-            tr!("learned: did not run")
+            tr!("learned: failed to run")
         }
         _ => String::new(),
     }
@@ -929,7 +929,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         tracing::debug!("learned denoiser failed: {message}; the engine's denoise");
                     }
                     // WORDING PENDING the user's approval.
-                    without.push(tr!("the engine's denoise: the learned one failed"));
+                    without.push(tr!("learned denoise failed"));
                 }
                 LearnedReport::Unavailable(why) => {
                     without.push(tr!("no denoise: {why}", why = why));

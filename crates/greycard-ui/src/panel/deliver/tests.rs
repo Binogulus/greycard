@@ -83,8 +83,8 @@ fn a_learned_denoiser_that_did_not_run_says_so_at_the_section() {
         LearnedReport::Failed(off.into()),
         FillReport::default(),
     );
-    assert_eq!(app.get_learned_missed(), "learned: did not run");
-    assert_eq!(status, "the engine's denoise: the learned one failed");
+    assert_eq!(app.get_learned_missed(), "learned: failed to run");
+    assert_eq!(status, "learned denoise failed");
     // The next develop, past the base kept, reports the stand-in again
     // (the engine's `learned_report`): the section still says it.
     land_develop(
@@ -93,7 +93,7 @@ fn a_learned_denoiser_that_did_not_run_says_so_at_the_section() {
         LearnedReport::Failed(off.into()),
         FillReport::default(),
     );
-    assert_eq!(app.get_learned_missed(), "learned: did not run");
+    assert_eq!(app.get_learned_missed(), "learned: failed to run");
     // A model not fetched, and a mosaic without a network, likewise;
     // the card lost is the other hint's.
     land_develop(
@@ -102,10 +102,10 @@ fn a_learned_denoiser_that_did_not_run_says_so_at_the_section() {
         LearnedReport::Missing(&greycard_ai::DENOISE_FAST),
         FillReport::default(),
     );
-    assert_eq!(app.get_learned_missed(), "learned: did not run");
+    assert_eq!(app.get_learned_missed(), "learned: failed to run");
     assert_eq!(
         learned_missed(&LearnedReport::Unavailable("no version for it")),
-        "learned: did not run"
+        "learned: failed to run"
     );
     assert_eq!(
         learned_missed(&LearnedReport::Unavailable(
