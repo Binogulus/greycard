@@ -286,6 +286,33 @@ fn the_scale_row_takes_any_percentage_for_the_next_start() {
     assert_eq!(crate::testing::count_id(&app, NEXT), base);
 }
 
+/// Done closing the sheet on a scale other than the window's says on
+/// the status line that it waits for the next start, since the
+/// sheet's note goes with the sheet (issue 241); a scale changed and
+/// changed back, or left alone, says nothing.
+#[test]
+fn done_on_a_changed_scale_says_it_waits_for_the_next_start() {
+    let closed = |typed: &[&str]| {
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        show_ui_scale(&app, 100);
+        app.set_ui_scale_started(100);
+        app.set_status("".into());
+        app.invoke_settings_asked();
+        for text in typed {
+            app.set_ui_scale((*text).into());
+            app.invoke_ui_scale_changed();
+        }
+        crate::testing::click_id(&app, "SettingsSheet::done");
+        crate::testing::press(&app, slint::platform::Key::Shift);
+        assert!(!app.get_settings_open());
+        app.get_status().to_string()
+    };
+    assert_eq!(closed(&["150"]), "the new scale applies at the next start");
+    assert_eq!(closed(&["150", "100"]), "", "changed back");
+    assert_eq!(closed(&[]), "", "left alone");
+}
+
 /// Start in: the last folder until a folder is chosen; a click on
 /// Chosen folder asks, a cancel leaves the row as it was, a folder
 /// picked is shown, and Last folder goes back.

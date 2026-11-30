@@ -1099,18 +1099,24 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     // The interface's scale: kept as typed, for the next start, which
     // is when it applies; the sheet says so while it differs from the
-    // one this window started at.
+    // one this window started at, and the status line as it closes,
+    // since the note goes with it (issue 241).
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_ui_scale_changed(move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let Some(percent) = ui_scale_typed(&app) else {
-                return;
-            };
-            keep(&state.borrow(), |s| s.ui_scale = percent);
-            tracing::info!("interface scale {percent}%, from the next start");
+            if let Some(percent) = ui_scale_typed(&app) {
+                keep(&state.borrow(), |s| s.ui_scale = percent);
+                tracing::info!("interface scale {percent}%, from the next start");
+            }
+            if !app.get_settings_open()
+                && !app.get_ui_scale_by_hand()
+                && app.get_ui_scale_percent() != app.get_ui_scale_started()
+            {
+                app.set_status(tr!("the new scale applies at the next start").into());
+            }
         });
     }
     // The folder's sidecars put where the setting says, confirmed.
