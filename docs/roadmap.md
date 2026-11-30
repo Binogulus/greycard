@@ -1955,8 +1955,14 @@ clears or a tester asks for it.
       (discussion 59, 2026-11-23)
 - [ ] A panorama's alignment adjusted by hand where the fit is
       slightly off (discussion 59, 2026-11-23)
-- [ ] Printing: layout, margins, and the printer's ICC profile
-      (discussion 59, 2026-11-23)
+- [ ] A Print module, asked for often: a page with its paper size
+      and margins, one picture or a grid of them (a contact sheet)
+      with cells and gutters, each fitted or filled; the printer's ICC
+      profile and rendering intent, with a soft proof of the result on
+      screen and its out-of-gamut colors marked; sharpening for the
+      print's size and paper; saved layouts; sent to the system's
+      print dialog, or written as a PDF or a JPEG at the printer's
+      resolution for a lab (discussion 59, 2026-11-23, and since)
 - [ ] A large generative fill beside film grain: scaled into the
       1024 window and back, it comes out softer than the scan around
       it (discussion 59, 2026-11-23)
