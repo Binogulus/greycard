@@ -15,6 +15,7 @@ pub(super) fn keep_open(
     hand: InHand<'_>,
     ai: &mut Ai,
     edited: &Arc<crate::edited_pictures::Edited>,
+    reducer: Option<&crate::reduced::Reducer>,
     deliver: &Deliver,
 ) -> Option<Keep> {
     let frame = keep.frame.clone();
@@ -45,9 +46,20 @@ pub(super) fn keep_open(
         left(edited);
         return None;
     }
-    let Ok(hash) = greycard_library::hash_file(&path) else {
-        left(edited);
-        return None;
+    // What a keep that cannot be made says to the frame's tile, as the
+    // reducer's own makings do.
+    let failed = |why: crate::reduced::Why| {
+        if let Some(r) = reducer {
+            r.left(&frame, edited.key_of(&path, &keep.edit), &why);
+        }
+    };
+    let hash = match greycard_library::hash_file(&path) {
+        Ok(hash) => hash,
+        Err(e) => {
+            failed(crate::reduced::Why::Unread(e.to_string()));
+            left(edited);
+            return None;
+        }
     };
     let key = edited.key_of(&path, &keep.edit);
     // Kept already from a develop of the frame (a save that changed
@@ -127,6 +139,7 @@ pub(super) fn keep_open(
         for why in keep_lines(&left_out) {
             tracing::info!("the edit's pictures of {name}: not kept, {why}");
         }
+        failed(why_left(ai, &keep, left_out));
         left(edited);
         return None;
     }
@@ -202,6 +215,24 @@ pub(super) fn keep_open(
         crate::edited_pictures::keep(&on, job, |frame| deliver(Outcome::EditedKept { frame }))
     }));
     None
+}
+
+/// What the tile of a frame whose keep left `left_out` out says: a
+/// model not downloaded or a person not picked yet leaves the camera's
+/// picture unmarked, as the reducer's makings do; anything else (a look
+/// not in the directory, a model that failed) is the warning.
+fn why_left(ai: &mut Ai, keep: &Keep, left_out: Vec<String>) -> crate::reduced::Why {
+    use crate::reduced::Why;
+    let by_design = left_out.iter().all(|w| w.contains(crate::ai::PART_ASKS))
+        || matches!(
+            crate::reduced::masks_ready(ai, &keep.frame.path, &keep.edit, keep.turn),
+            Err(Why::NoModel(_))
+        ) && super::masks::look_left_out(&keep.edit).is_none();
+    if by_design {
+        Why::NoModel(left_out)
+    } else {
+        Why::Without(left_out)
+    }
 }
 
 /// What a keep's log says of `left_out`: each item once, and the People

@@ -848,6 +848,7 @@ fn landed(app: &App, state: &std::rc::Rc<crate::Shared>, i: usize, size: u32) {
             rgb: vec![0; 12],
             cached: false,
             seconds: 0.0,
+            picture: Default::default(),
         },
     );
 }

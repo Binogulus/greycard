@@ -75,7 +75,7 @@ use greycard_edit::Edit;
 use greycard_edit::brush::Raster;
 
 use crate::ai::{Ai, FillReader};
-use crate::edited_pictures::{Edited, Shows};
+use crate::edited_pictures::{Edited, Picture, Shows};
 use crate::stages::{Purpose, Stage, Step, stages};
 use crate::version_key::Key;
 use crate::walk::{Buf, Input, Kept, Models, NoHold, NoModels, plan, walk};
@@ -126,11 +126,23 @@ pub enum Why {
     NotWanted,
     /// The frame has no cache to keep pictures in.
     NoCache,
-    /// The develop failed: the decoder's or the engine's words.
+    /// The develop failed: the decoder's or the engine's words. As
+    /// permanent as the file is: tried again when the file changes or
+    /// the list is read again.
     Failed(String),
+    /// The file or its sidecar could not be read (a share briefly out of
+    /// reach, a file being written): tried again after
+    /// [`RETRY_FAILED`].
+    Unread(String),
     /// The picture would be without something the edit asks for, and
-    /// so is not kept (the open frame's rule, `edited`).
+    /// so is not kept (the open frame's rule, `edited`): a look not in
+    /// the look directory, a mask raster that does not read back.
     Without(Vec<String>),
+    /// The picture would be without a fill that is made on the open
+    /// frame alone (its model runs there) and is not on disk yet: not a
+    /// failure, the frame's own develop keeps its pictures when it is
+    /// opened.
+    OnOpen(Vec<String>),
     /// Learned masks the edit draws are not in the mask cache: the
     /// worker is to make them (`AskMasks`, the first time under a key),
     /// and the frame is queued again after.
@@ -144,6 +156,29 @@ pub enum Why {
     Stale,
 }
 
+impl Why {
+    /// Whether the frame's pictures could not be made under its key, so
+    /// its tile says so: a failed read or develop, something the edit
+    /// asks for not there. Not a fill made on the open frame alone, nor a
+    /// model not fetched yet (`Why::aside`), nor a frame waiting on the
+    /// worker's masks or one whose edit moved meanwhile.
+    pub fn unmade(&self) -> bool {
+        matches!(self, Why::Failed(_) | Why::Unread(_) | Why::Without(_))
+    }
+
+    /// Whether the pictures are left, not failed: a fill made on the
+    /// open frame alone, a model not fetched yet. The tile shows the
+    /// camera's with no mark.
+    pub fn aside(&self) -> bool {
+        matches!(self, Why::OnOpen(_) | Why::NoModel(_))
+    }
+}
+
+/// How long a failed read (`Why::Unread`: a share briefly out of reach,
+/// a file being written) stands before the next ask of the frame tries
+/// again.
+pub const RETRY_FAILED: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -151,7 +186,9 @@ impl std::fmt::Display for Why {
             Why::NotWanted => write!(f, "nothing wanted"),
             Why::NoCache => write!(f, "no cache to keep it in"),
             Why::Failed(e) => write!(f, "{e}"),
+            Why::Unread(e) => write!(f, "not read: {e}"),
             Why::Without(w) => write!(f, "not kept: {}", w.join("; ")),
+            Why::OnOpen(w) => write!(f, "made when the frame is opened: {}", w.join("; ")),
             Why::Masks(m) | Why::AskMasks(m) => {
                 write!(f, "learned masks to make first: {}", m.join(", "))
             }
@@ -321,7 +358,18 @@ fn walk_reduced(
         "the reduced develop walks Reduced or ModelsSee, whose fills are read or left out"
     );
     let started = Instant::now();
-    let input = open(path).map_err(|e| Why::Failed(format!("{e:#}")))?;
+    let input = open(path).map_err(|e| {
+        // A read that failed may go another time; a decode that failed
+        // fails again on the same bytes.
+        let read = e
+            .chain()
+            .any(|c| c.downcast_ref::<std::io::Error>().is_some());
+        if read {
+            Why::Unread(format!("{e:#}"))
+        } else {
+            Why::Failed(format!("{e:#}"))
+        }
+    })?;
     let decode = started.elapsed().as_secs_f64();
     let facts = input.facts(turn);
     let mut steps = stages(edit, purpose, &facts, lenses);
@@ -340,7 +388,9 @@ fn walk_reduced(
     )
     .map_err(|e| Why::Failed(e.to_string()))?;
     if !walked.without.is_empty() {
-        return Err(Why::Without(walked.without));
+        // The fills, the one thing a walk is without: made on the open
+        // frame alone.
+        return Err(Why::OnOpen(walked.without));
     }
     // The develop to the binned picture, and the rest after it, for
     // the log line.
@@ -568,12 +618,36 @@ pub struct Reducer {
     /// the store, or the worker could not make every raster. Tried again
     /// when a model is fetched.
     waiting: Mutex<std::collections::HashSet<Key>>,
+    /// Frames, by frame and key, whose pictures could not be made: the
+    /// tile's warning, through [`Reducer::wanted`], and when each is
+    /// tried again ([`Left`]). Let go with `tried`'s entry, by the
+    /// worker's masks or a fetch.
+    unmade: Mutex<std::collections::HashMap<(Key, u64), Left>>,
+    /// Frames, by frame and key, whose pictures are left rather than
+    /// failed (`Why::aside`): the tile shows the camera's, unmarked.
+    aside: Mutex<std::collections::HashSet<(Key, u64)>>,
     /// The roots on a network mount: a frame under one is developed
     /// alone, since its read is the slow part and two at once only
     /// share the link.
     network: Mutex<Vec<PathBuf>>,
     /// How many develops were begun, for the tests and the log.
     develops: AtomicUsize,
+}
+
+/// What a frame whose pictures could not be made waits on before it is
+/// tried again under the same key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    /// A read that failed, at this time: tried again past
+    /// [`RETRY_FAILED`], or when the list is read again.
+    Unread(Instant),
+    /// A decode or develop that failed on the file as it was (its
+    /// length and time): tried again when the file changes, or when the
+    /// list is read again.
+    Failed(Option<(u64, u64)>),
+    /// A look not there, a raster that does not read back, a model run
+    /// that failed: stands until the key moves, or a fetch.
+    Missing,
 }
 
 impl Reducer {
@@ -608,6 +682,8 @@ impl Reducer {
             masks_made: Mutex::default(),
             tried: Mutex::default(),
             waiting: Mutex::default(),
+            unmade: Mutex::default(),
+            aside: Mutex::default(),
             network: Mutex::default(),
             develops: AtomicUsize::new(0),
         }
@@ -624,17 +700,71 @@ impl Reducer {
         })
     }
 
-    /// Whether `frame` wants the reduced develop of its pictures
-    /// (`Edited::wants_develop`) under a key not tried and found wanting
-    /// already: the pool's ask after each thumbnail.
-    pub fn wants(&self, edited: &Edited, frame: &Key) -> bool {
-        edited.wants_develop(frame).is_some_and(|key| {
-            !self
-                .tried
-                .lock()
-                .expect("tried keys")
-                .contains(&(frame.clone(), key))
-        })
+    /// Whether `frame` wants the reduced develop of its pictures, under
+    /// a key not tried and found wanting already, and what its thumbnail
+    /// is of (`Edited::picture`; `Unmade` for a key whose making failed,
+    /// the camera's for one left aside), for the tile's marks: the
+    /// pool's ask after each thumbnail.
+    pub fn wanted(&self, edited: &Edited, frame: &Key) -> crate::thumbpool::Wanted {
+        self.wanted_at(edited, frame, Instant::now())
+    }
+
+    /// [`Reducer::wanted`] at `now`, against which a failed read's
+    /// back-off is held.
+    fn wanted_at(&self, edited: &Edited, frame: &Key, now: Instant) -> crate::thumbpool::Wanted {
+        let (picture, key) = edited.picture(frame);
+        let Some(key) = key.filter(|_| picture == Picture::Behind) else {
+            return crate::thumbpool::Wanted {
+                develop: false,
+                picture,
+            };
+        };
+        let at = (frame.clone(), key);
+        let failed = self.unmade.lock().expect("unmade keys").get(&at).copied();
+        let again = match failed {
+            Some(Left::Unread(when)) => now.saturating_duration_since(when) >= RETRY_FAILED,
+            Some(Left::Failed(stat)) => crate::worker::file_stat(&frame.path) != stat,
+            _ => false,
+        };
+        match failed {
+            Some(_) if again => {
+                self.unmade.lock().expect("unmade keys").remove(&at);
+                self.tried.lock().expect("tried keys").remove(&at);
+            }
+            Some(_) => {
+                return crate::thumbpool::Wanted {
+                    develop: false,
+                    picture: Picture::Unmade,
+                };
+            }
+            None => {}
+        }
+        if self.aside.lock().expect("aside keys").contains(&at) {
+            return crate::thumbpool::Wanted {
+                develop: false,
+                picture: Picture::Camera,
+            };
+        }
+        crate::thumbpool::Wanted {
+            develop: !edited.is_open(frame)
+                && !self.tried.lock().expect("tried keys").contains(&at),
+            picture,
+        }
+    }
+
+    /// The list was read again: every failed read or develop is let go,
+    /// to be tried on its frame's next ask. What is missing (a look, a
+    /// raster) or left aside stands.
+    pub fn retry_failed(&self) {
+        let mut unmade = self.unmade.lock().expect("unmade keys");
+        let mut tried = self.tried.lock().expect("tried keys");
+        unmade.retain(|at, left| {
+            let transient = *left != Left::Missing;
+            if transient {
+                tried.remove(at);
+            }
+            !transient
+        });
     }
 
     /// The lens database the develops correct with: the worker's, or
@@ -711,8 +841,23 @@ impl Reducer {
                 .lock()
                 .expect("tried keys")
                 .retain(|(p, _)| p != frame);
+            self.unmade
+                .lock()
+                .expect("unmade keys")
+                .retain(|(p, _), _| p != frame);
+            self.aside
+                .lock()
+                .expect("aside keys")
+                .retain(|(p, _)| p != frame);
             self.waiting.lock().expect("waiting").remove(frame);
         } else {
+            // A model that ran and failed: a failure, until a fetch.
+            if let Some(key) = key {
+                self.unmade
+                    .lock()
+                    .expect("unmade keys")
+                    .insert((frame.clone(), key), Left::Missing);
+            }
             self.waiting.lock().expect("waiting").insert(frame.clone());
         }
     }
@@ -730,6 +875,14 @@ impl Reducer {
             self.masks_made
                 .lock()
                 .expect("masks made")
+                .retain(|(p, _)| !waiting.contains(p));
+            self.unmade
+                .lock()
+                .expect("unmade keys")
+                .retain(|(p, _), _| !waiting.contains(p));
+            self.aside
+                .lock()
+                .expect("aside keys")
                 .retain(|(p, _)| !waiting.contains(p));
         }
         waiting
@@ -771,7 +924,9 @@ impl Reducer {
         if let (
             Err(
                 Why::Failed(_)
+                | Why::Unread(_)
                 | Why::Without(_)
+                | Why::OnOpen(_)
                 | Why::Masks(_)
                 | Why::AskMasks(_)
                 | Why::NoModel(_),
@@ -784,10 +939,39 @@ impl Reducer {
                 .expect("tried keys")
                 .insert((frame.clone(), key));
         }
-        if let Err(Why::NoModel(_)) = &made {
+        if let (Err(why), Some(key)) = (&made, key) {
+            self.left(frame, key, why);
+        } else if let Err(Why::NoModel(_)) = &made {
             self.waiting.lock().expect("waiting").insert(frame.clone());
         }
         made
+    }
+
+    /// Why the pictures of `frame` under `key` were not made, here or by
+    /// the worker's keep of the open frame: the tile's warning, or the
+    /// camera's left unmarked, until it is tried again.
+    pub fn left(&self, frame: &Key, key: u64, why: &Why) {
+        if why.unmade() {
+            // A read may go another time, a decode once the file
+            // changes; what is missing stays missing under this key.
+            let left = match why {
+                Why::Unread(_) => Left::Unread(Instant::now()),
+                Why::Failed(_) => Left::Failed(crate::worker::file_stat(&frame.path)),
+                _ => Left::Missing,
+            };
+            self.unmade
+                .lock()
+                .expect("unmade keys")
+                .insert((frame.clone(), key), left);
+        } else if why.aside() {
+            self.aside
+                .lock()
+                .expect("aside keys")
+                .insert((frame.clone(), key));
+        }
+        if let Why::NoModel(_) = why {
+            self.waiting.lock().expect("waiting").insert(frame.clone());
+        }
     }
 
     /// [`Reducer::make`], with `tried` set to the key the making was
@@ -810,10 +994,10 @@ impl Reducer {
         *tried = Some(held);
         let path = frame.path.as_path();
         let name = frame.said();
-        let hash = greycard_library::hash_file(path).map_err(|e| Why::Failed(e.to_string()))?;
+        let hash = greycard_library::hash_file(path).map_err(|e| Why::Unread(e.to_string()))?;
         let (mut sidecar, trouble) = greycard_edit_io::on_disk::read_sidecar_said(path);
         if let Some(t) = trouble {
-            return Err(Why::Failed(format!("its sidecar: {t:?}")));
+            return Err(Why::Unread(format!("its sidecar: {t:?}")));
         }
         // The frame's own line: a version gone from the sidecar since
         // the frame was listed (deleted, or taken out by a join) has no
@@ -1051,7 +1235,7 @@ mod tests {
         });
         let reduced = develop_as(&path, &edit, 0, None, &crate::stages::Purpose::Reduced);
         assert!(
-            matches!(reduced, Err(Why::Without(ref w)) if w.len() == 1),
+            matches!(reduced, Err(Why::OnOpen(ref w)) if w.len() == 1),
             "{:?}",
             reduced.err()
         );
@@ -1122,7 +1306,7 @@ mod tests {
         let reader = ai.fill_reader(&path).expect("a reader on disk");
         assert!(matches!(
             develop_reading(&path, &edit, 0, None, Some(&reader)),
-            Err(Why::Without(_))
+            Err(Why::OnOpen(_))
         ));
         // The full develop makes the fill and keeps it.
         let input = open(&path).unwrap();
@@ -1212,8 +1396,11 @@ mod tests {
             (version.clone(), true, None, None),
         ]);
         let reducer = Reducer::new();
-        assert!(!reducer.wants(&edited, &file), "the file's own has no edit");
-        assert!(reducer.wants(&edited, &version));
+        assert!(
+            !reducer.wanted(&edited, &file).develop,
+            "the file's own has no edit"
+        );
+        assert!(reducer.wanted(&edited, &version).develop);
         assert!(matches!(reducer.make(&edited, &version), Ok(true)));
         let hash = greycard_library::hash_file(&file.path).unwrap();
         let key = edited.key_of(&version.path, &warm);
@@ -1227,7 +1414,7 @@ mod tests {
             edited.lookup(&hash, 128, Shows::Edit(key)).is_some(),
             "found by the version's key"
         );
-        assert!(!reducer.wants(&edited, &version), "kept");
+        assert!(!reducer.wanted(&edited, &version).develop, "kept");
         // The version gone from the sidecar: nothing to make, and the
         // frame is let go.
         sidecar.delete_version(&id);
@@ -1281,10 +1468,13 @@ mod tests {
             copy.join().unwrap()
         });
         assert!(matches!(waited, Ok(true)), "asks again: {waited:?}");
-        assert!(reducer.wants(&edited, &b), "not tried: queued again");
+        assert!(
+            reducer.wanted(&edited, &b).develop,
+            "not tried: queued again"
+        );
         assert!(matches!(reducer.make(&edited, &b), Ok(true)), "made");
         assert!(edited.all_kept(&hash, key));
-        assert!(!reducer.wants(&edited, &a), "the other copy's too");
+        assert!(!reducer.wanted(&edited, &a).develop, "the other copy's too");
         // A look not in the directory, on both: each fails once.
         let mut lost = bright.clone();
         lost.look_lut = greycard_edit::LookLut {
@@ -1307,8 +1497,92 @@ mod tests {
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
         assert!(
-            !reducer.wants(&edited, &a) && !reducer.wants(&edited, &b),
+            !reducer.wanted(&edited, &a).develop && !reducer.wanted(&edited, &b).develop,
             "both settled"
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A decode that failed wears the warning and is not tried again on
+    /// a timer, the same bytes failing the same way, but is when the file
+    /// changes or the list is read again. A look not in the directory is
+    /// tried again under none of these.
+    #[test]
+    fn a_failed_decode_is_tried_again_when_the_file_changes_or_a_new_list() {
+        let dir = scratch("failed-decode");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let (frame, edited) = frame(&dir, "f.png", &bright, None);
+        // Its content unreadable as a picture: the decode fails.
+        std::fs::write(&frame.path, b"not a picture at all").unwrap();
+        let reducer = Reducer::new();
+        let state = |now: Instant| {
+            let w = reducer.wanted_at(&edited, &frame, now);
+            (w.develop, w.picture)
+        };
+        let later = Instant::now() + 10 * RETRY_FAILED;
+        assert_eq!(state(Instant::now()), (true, Picture::Behind));
+        assert!(matches!(reducer.make(&edited, &frame), Err(Why::Failed(_))));
+        assert_eq!(state(Instant::now()), (false, Picture::Unmade), "failed");
+        assert_eq!(state(later), (false, Picture::Unmade), "no timer");
+        // Written again: another file, tried again.
+        std::fs::write(&frame.path, b"not a picture at all, still").unwrap();
+        assert_eq!(state(Instant::now()), (true, Picture::Behind), "changed");
+        assert!(matches!(reducer.make(&edited, &frame), Err(Why::Failed(_))));
+        assert_eq!(state(later), (false, Picture::Unmade));
+        reducer.retry_failed();
+        assert_eq!(state(Instant::now()), (true, Picture::Behind), "a new list");
+        // A look not there: missing, not failed for now.
+        let mut lost = bright.clone();
+        lost.look_lut = greycard_edit::LookLut {
+            lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
+            strength: 1.0,
+        };
+        greycard_edit::Sidecar {
+            line: greycard_edit::Line::of(lost, 0).unwrap(),
+            ..Default::default()
+        }
+        .save(&frame.path)
+        .unwrap();
+        edited.note(&frame, true, None, None);
+        assert!(matches!(
+            reducer.make(&edited, &frame),
+            Err(Why::Without(_))
+        ));
+        reducer.retry_failed();
+        std::fs::write(&frame.path, b"changed again").unwrap();
+        assert_eq!(state(later), (false, Picture::Unmade), "stands");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A read that failed (here the sidecar, which cannot be read) wears
+    /// the warning and is tried again on the next ask once
+    /// `RETRY_FAILED` has passed: a share briefly out of reach heals.
+    #[test]
+    fn a_failed_read_is_tried_again_after_a_while() {
+        let dir = scratch("failed-read");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let (frame, edited) = frame(&dir, "f.png", &bright, None);
+        let reducer = Reducer::new();
+        let state = |now: Instant| {
+            let w = reducer.wanted_at(&edited, &frame, now);
+            (w.develop, w.picture)
+        };
+        // Its key read, then its sidecar out of reach.
+        assert_eq!(state(Instant::now()), (true, Picture::Behind));
+        let sidecar = greycard_edit::Sidecar::path_for(&frame.path);
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::create_dir(&sidecar).unwrap();
+        assert!(
+            matches!(reducer.make(&edited, &frame), Err(Why::Unread(_))),
+            "a read, not a decode"
+        );
+        assert_eq!(state(Instant::now()), (false, Picture::Unmade), "failed");
+        assert_eq!(
+            state(Instant::now() + RETRY_FAILED),
+            (true, Picture::Behind),
+            "tried again after a while"
         );
         crate::testing::remove_dir_retry(&dir);
     }
@@ -1434,13 +1708,21 @@ mod tests {
         let reducer = Reducer::with_ai(Ai::for_test_on_disk(store.clone()));
         let hash = greycard_library::hash_file(&frame.path).unwrap();
         let key = edited.key_of(&frame.path, &edit);
-        assert!(reducer.wants(&edited, &frame));
+        assert!(reducer.wanted(&edited, &frame).develop);
         match reducer.make(&edited, &frame) {
             Err(Why::NoModel(which)) => assert!(which[0].contains("Sky"), "{which:?}"),
             other => panic!("not kept for want of the model: {other:?}"),
         }
         assert_eq!(reducer.develops(), 0, "nothing decoded for it");
-        assert!(!reducer.wants(&edited, &frame), "tried, and not again");
+        assert!(
+            !reducer.wanted(&edited, &frame).develop,
+            "tried, and not again"
+        );
+        assert_eq!(
+            reducer.wanted(&edited, &frame).picture,
+            Picture::Camera,
+            "a model not fetched is no failure: unmarked"
+        );
         assert!(
             edited.lookup(&hash, 128, edited.shows(&frame)).is_none(),
             "the camera's stands"
@@ -1448,7 +1730,7 @@ mod tests {
         // The model is fetched: the frame is let go and asked for again.
         assert_eq!(reducer.models_arrived(), std::slice::from_ref(&frame));
         assert!(reducer.models_arrived().is_empty(), "once");
-        assert!(reducer.wants(&edited, &frame));
+        assert!(reducer.wanted(&edited, &frame).develop);
         // With the model in the store and no raster yet, the worker is
         // asked, once a key, and the frame is not wanted meanwhile.
         for file in greycard_ai::SKY.files {
@@ -1463,11 +1745,14 @@ mod tests {
             reducer.make(&edited, &frame),
             Err(Why::AskMasks(_))
         ));
-        assert!(!reducer.wants(&edited, &frame));
+        assert!(!reducer.wanted(&edited, &frame).develop);
         assert_eq!(reducer.develops(), 0);
         // The worker could not make it (a model that fails): still tried.
         reducer.masks_done(&frame, false);
-        assert!(!reducer.wants(&edited, &frame), "waits for a fetch");
+        assert!(
+            !reducer.wanted(&edited, &frame).develop,
+            "waits for a fetch"
+        );
         assert_eq!(reducer.models_arrived(), std::slice::from_ref(&frame));
         // The raster in its slot, as the worker makes it, at the frame's
         // aspect: the pictures are made, and kept under the key.
@@ -1495,12 +1780,12 @@ mod tests {
         .save_with_format(&slot, image::ImageFormat::Png)
         .unwrap();
         reducer.masks_done(&frame, true);
-        assert!(reducer.wants(&edited, &frame));
+        assert!(reducer.wanted(&edited, &frame).develop);
         assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
         assert_eq!(reducer.develops(), 1);
         assert!(edited.all_kept(&hash, key));
         assert!(!edited.all_kept_by(&hash, key, crate::edited_pictures::EDITED_RECIPE));
-        assert!(!reducer.wants(&edited, &frame), "kept");
+        assert!(!reducer.wanted(&edited, &frame).develop, "kept");
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -1579,18 +1864,18 @@ mod tests {
         assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
         assert!(edited.all_kept(&hash, fitted));
         assert!(!edited.files_moved(), "nothing moved");
-        assert!(!reducer.wants(&edited, &frame));
+        assert!(!reducer.wanted(&edited, &frame).develop);
         // The refit: other contents, another length.
         std::fs::write(&table, "LUT_3D_SIZE 2\n0 0 0.5\n").unwrap();
         let refit = edited.key_of(&frame.path, &edit);
         assert_ne!(refit, fitted, "a refit is another picture");
         assert!(
-            !reducer.wants(&edited, &frame),
+            !reducer.wanted(&edited, &frame).develop,
             "held under the key found, until told"
         );
         assert!(edited.files_moved(), "the directory moved");
         assert!(!edited.files_moved(), "once");
-        assert!(reducer.wants(&edited, &frame), "read again");
+        assert!(reducer.wanted(&edited, &frame).develop, "read again");
         assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
         assert_eq!(edited.shows(&frame), Shows::Edit(refit));
         assert!(edited.all_kept(&hash, refit));
@@ -1659,7 +1944,7 @@ mod tests {
         // (`keys_made_under` names it), so they are settled again and
         // the row gives the frame its new key: made again.
         edited.note_all([(frame.clone(), true, None, Some(now))]);
-        assert!(reducer.wants(&edited, &frame), "made again");
+        assert!(reducer.wanted(&edited, &frame).develop, "made again");
         // No look: the key it had.
         let mut plain = edit.clone();
         plain.look_lut.lut = greycard_edit::look::LutChoice::None;

@@ -78,7 +78,7 @@ impl Worker {
             let edits = crate::thumbpool::EditHooks {
                 wants: {
                     let (reducer, edited) = (reducer.clone(), edited.clone());
-                    Arc::new(move |frame| reducer.wants(&edited, frame))
+                    Arc::new(move |frame| reducer.wanted(&edited, frame))
                 },
                 make: {
                     let (reducer, edited, queue) = (reducer.clone(), edited.clone(), queue.clone());
@@ -506,31 +506,30 @@ impl Worker {
                 // shows the last picture of its edit kept, its sidecar
                 // being out of reach with its file.
                 let hit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    edited
-                        .lookup(&hash, size, edited.shows_offline(&frame))
-                        .or_else(|| {
-                            thumbs
-                                .lock()
-                                .expect("thumbnail cache")
-                                .as_mut()
-                                .and_then(|c| {
-                                    let at = |recipe| Tag { recipe, stamp };
-                                    c.get(&hash, size, at(super::thumbs::thumb_recipe(&frame.path)))
-                                        .or_else(|| {
-                                            let earlier =
-                                                super::thumbs::earlier_recipe(&frame.path)?;
-                                            c.get(&hash, size, at(earlier))
-                                        })
-                                })
-                                .map(|t| {
-                                    super::thumbs::cut_to_camera(
-                                        t,
-                                        &frame.path,
-                                        Some(&edited),
-                                        false,
-                                    )
-                                })
-                        })
+                    let edit = edited.lookup(&hash, size, edited.shows_offline(&frame));
+                    let picture = if edit.is_some() {
+                        crate::edited_pictures::Picture::Edit
+                    } else {
+                        crate::edited_pictures::Picture::Camera
+                    };
+                    edit.or_else(|| {
+                        thumbs
+                            .lock()
+                            .expect("thumbnail cache")
+                            .as_mut()
+                            .and_then(|c| {
+                                let at = |recipe| Tag { recipe, stamp };
+                                c.get(&hash, size, at(super::thumbs::thumb_recipe(&frame.path)))
+                                    .or_else(|| {
+                                        let earlier = super::thumbs::earlier_recipe(&frame.path)?;
+                                        c.get(&hash, size, at(earlier))
+                                    })
+                            })
+                            .map(|t| {
+                                super::thumbs::cut_to_camera(t, &frame.path, Some(&edited), false)
+                            })
+                    })
+                    .map(|thumb| (thumb, picture))
                 }))
                 .unwrap_or_else(|payload| {
                     tracing::warn!(
@@ -541,7 +540,7 @@ impl Worker {
                     None
                 });
                 deliver(match hit {
-                    Some(thumb) => Outcome::Thumbnail {
+                    Some((thumb, picture)) => Outcome::Thumbnail {
                         index,
                         frame,
                         size,
@@ -550,6 +549,7 @@ impl Worker {
                         rgb: thumb.rgb,
                         cached: true,
                         seconds: started.elapsed().as_secs_f64(),
+                        picture,
                     },
                     None => Outcome::NoThumbnail { index, frame },
                 });
@@ -848,6 +848,15 @@ impl Worker {
     pub fn want_thumbnails(&self, first: usize, last: usize) {
         if let Some(pool) = self.pool() {
             pool.want(first, last);
+        }
+    }
+
+    /// The window read its list again: the edit's pictures whose read or
+    /// develop failed are tried again on their frames' next ask
+    /// (`Reducer::retry_failed`).
+    pub fn retry_failed_pictures(&self) {
+        if let Some(b) = &self.background {
+            b.reducer.retry_failed();
         }
     }
 

@@ -209,6 +209,26 @@ pub enum Shows {
     Newest,
 }
 
+/// What a frame's thumbnail is of as the pool hands it to the window,
+/// for the tile's marks: the camera's, the edit's, or the camera's
+/// standing in for an edit whose pictures are not kept, on their way
+/// or failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Picture {
+    /// The frame shows no edit (or there is no cache to keep an edit's
+    /// pictures in): the camera's picture is the frame's.
+    #[default]
+    Camera,
+    /// The picture of the frame's edit as it stands.
+    Edit,
+    /// The edit's pictures are not kept yet: the camera's stands in
+    /// until they are made.
+    Behind,
+    /// The edit's pictures could not be made under its key (a failed
+    /// develop, a look or a model not there): the camera's stands in.
+    Unmade,
+}
+
 /// Which frames show an edit and under what key, with the cache their
 /// pictures are kept in and the thread that makes them.
 pub struct Edited {
@@ -491,20 +511,26 @@ impl Edited {
         self.wants().get(frame).and_then(|h| h.iso)
     }
 
-    /// The key the frame at `path` wants the reduced develop of its
-    /// pictures under: held as edited under a key none of whose pictures
-    /// are all kept, not the open frame, with a cache to keep them in;
-    /// `None` otherwise. Reads the sidecar for the key when that is not
-    /// known yet, so on a thumbnail's thread.
-    pub fn wants_develop(&self, frame: &Key) -> Option<u64> {
-        if self.is_open(frame) || !self.holds(frame) || !self.cache_on() {
-            return None;
+    /// What `frame`'s thumbnail is of now, and the key of the edit it is
+    /// behind: the camera's for a frame held as no edit, with no cache to
+    /// keep pictures in, or not to be read; the edit's when every picture
+    /// of its key is kept (offline, the newest kept); else behind it,
+    /// under that key (`Picture::Unmade` is the reducer's to say). Reads
+    /// the sidecar for the key when that is not known yet, so on a
+    /// thumbnail's thread.
+    pub fn picture(&self, frame: &Key) -> (Picture, Option<u64>) {
+        if !self.holds(frame) || !self.cache_on() {
+            return (Picture::Camera, None);
         }
-        let Shows::Edit(key) = self.shows(frame) else {
-            return None;
-        };
-        let hash = greycard_library::hash_file(&frame.path).ok()?;
-        (!self.all_kept(&hash, key)).then_some(key)
+        match self.shows(frame) {
+            Shows::Camera => (Picture::Camera, None),
+            Shows::Newest => (Picture::Edit, None),
+            Shows::Edit(key) => match greycard_library::hash_file(&frame.path) {
+                Ok(hash) if self.all_kept(&hash, key) => (Picture::Edit, None),
+                Ok(_) => (Picture::Behind, Some(key)),
+                Err(_) => (Picture::Camera, None),
+            },
+        }
     }
 
     fn wants(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Held>> {
@@ -710,6 +736,18 @@ impl Edited {
             }
             (false, None) => false,
         }
+    }
+
+    /// The key the frame is held at as far as it is known, nothing read:
+    /// `None` when it is not held as edited, `Some(None)` when it is but
+    /// its key is not known yet; the key found, else its save's hint,
+    /// else its row's. What a save compares its new key with, to tell a
+    /// change of the picture from a rating.
+    pub fn key_held(&self, frame: &Key) -> Option<Option<u64>> {
+        self.wants().get(frame).map(|held| match held.want {
+            Want::Key(k) => Some(k),
+            Want::Read | Want::Unread => held.hint.or(held.row),
+        })
     }
 
     /// Whether the frame is held as edited.
@@ -1787,11 +1825,15 @@ pub mod tests {
             (Key::file(rig.png.clone()), false, None, None),
             (other_frame.clone(), true, None, None),
         ]);
-        assert!(
-            edited.wants_develop(&Key::file(&rig.png)).is_none(),
-            "the open frame is the worker's"
+        assert_eq!(
+            edited.picture(&Key::file(&rig.png)),
+            (Picture::Camera, None),
+            "no edit held"
         );
-        assert!(edited.wants_develop(&other_frame).is_some());
+        assert!(matches!(
+            edited.picture(&other_frame),
+            (Picture::Behind, Some(_))
+        ));
         // Its cell on screen: the pool makes the edit's pictures of the
         // frames near the rows shown.
         rig.worker.near_thumbnails([1].into());
@@ -1817,8 +1859,9 @@ pub mod tests {
         let hash = greycard_library::hash_file(&other).unwrap();
         let key = edited.key_of(&other, &edit);
         assert!(edited.all_kept(&hash, key), "every size kept under the key");
-        assert!(
-            edited.wants_develop(&other_frame).is_none(),
+        assert_eq!(
+            edited.picture(&other_frame),
+            (Picture::Edit, None),
             "nothing more wanted"
         );
         ask();

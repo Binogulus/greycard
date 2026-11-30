@@ -1,5 +1,6 @@
 //! A paste onto many frames in the grid, as the window and the
-//! thumbnails' pool take it (§452).
+//! thumbnails' pool take it (§452), and the marks a tile wears while
+//! its picture is behind its edit.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -26,6 +27,8 @@ struct Grid {
     dir: PathBuf,
     /// The frames whose edit's pictures the pool kept, by cell.
     kept: HashSet<usize>,
+    /// How many develops of the open frame landed.
+    developed: usize,
 }
 
 impl Grid {
@@ -83,6 +86,7 @@ impl Grid {
             rx,
             dir,
             kept: HashSet::new(),
+            developed: 0,
         };
         grid.pump(
             &|st| st.views.thumb_base.iter().all(Option::is_some),
@@ -115,6 +119,9 @@ impl Grid {
         {
             self.kept.insert(c);
         }
+        if matches!(outcome, Outcome::Developed { .. }) {
+            self.developed += 1;
+        }
         if matches!(
             outcome,
             Outcome::Thumbnail { .. }
@@ -137,6 +144,45 @@ impl Grid {
         let st = self.state.borrow();
         let (_, _, rgb) = st.views.thumb_base[c].as_ref().expect("a picture held");
         mean(rgb)
+    }
+
+    /// Cell `c`'s row as the strip and the grid draw it.
+    fn tile(&self, c: usize) -> crate::Thumb {
+        use slint::Model;
+        let st = self.state.borrow();
+        let row = crate::panel::browser::row_of(&st, c).expect("a row");
+        self.app.get_thumbs().row_data(row).expect("its row")
+    }
+
+    /// How many of the element `id` the window draws.
+    fn count(&self, id: &str) -> usize {
+        crate::testing::count_id(&self.app, id)
+    }
+
+    /// The pointer resting on the `nth` element `id`: the window's tip
+    /// then.
+    fn tip_over(&self, id: &str, nth: usize) -> String {
+        use slint::ComponentHandle;
+        use slint::platform::WindowEvent;
+        crate::testing::settle(&self.app);
+        let element = i_slint_backend_testing::ElementHandle::find_by_element_id(&self.app, id)
+            .nth(nth)
+            .unwrap_or_else(|| panic!("no {id}"));
+        let (at, size) = (element.absolute_position(), element.size());
+        let middle = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        self.app
+            .window()
+            .dispatch_event(WindowEvent::PointerMoved { position: middle });
+        slint::platform::update_timers_and_animations();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(800));
+        slint::platform::update_timers_and_animations();
+        let tip = self.app.get_tip_text().to_string();
+        // Away again, for the next.
+        self.app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(0.0, 0.0),
+        });
+        slint::platform::update_timers_and_animations();
+        tip
     }
 
     /// Frame 0 brightened a stop, copied, and pasted onto `targets`.
@@ -202,12 +248,23 @@ fn a_paste_remakes_the_near_frames(name: &str, copies: bool) {
         (grid.brightness(30) - camera[30]).abs() < 1.0,
         "the camera's"
     );
-    // Scrolled to it: made.
+    assert!(grid.tile(30).behind, "a far tile keeps its hourglass");
+    for &c in &near {
+        assert!(
+            !grid.tile(c).behind,
+            "frame {c}'s hourglass gone with its picture"
+        );
+    }
+    // Scrolled to it: made, and its hourglass gone.
     {
         let mut st = grid.state.borrow_mut();
         crate::panel::browser::near_shown(&mut st, &grid.worker, 28, 31);
     }
     grid.pump(&|st| brighter(st, 30), "the far frame once near");
+    grid.pump(
+        &|st| !crate::panel::browser::picture_marks(st, 30).0,
+        "the far frame's hourglass gone",
+    );
     grid.end();
 }
 
@@ -225,4 +282,254 @@ fn a_paste_in_the_grid_remakes_the_frames_near_the_screen_unopened() {
 #[test]
 fn a_paste_onto_copies_of_one_picture_remakes_each_near_one() {
     a_paste_remakes_the_near_frames("paste-copies", true);
+}
+
+/// A tile whose picture is behind its edit wears the hourglass from
+/// the paste until the edit's picture shows, then the pencil alone and
+/// a tip that says the edit is what it shows; one whose edit's picture
+/// cannot be made (a look not in the look directory) wears the warning
+/// in its place, and keeps the camera's. Each mark has its tip.
+#[test]
+fn a_tile_is_marked_while_its_picture_is_behind_its_edit_and_where_it_failed() {
+    const BEHIND: &str = "ThumbMarks::behind-mark";
+    const UNMADE: &str = "ThumbMarks::unmade-mark";
+    let mut grid = Grid::new("marks", 6, false);
+    assert_eq!((grid.count(BEHIND), grid.count(UNMADE)), (0, 0));
+    let t = grid.tile(1);
+    assert!(!t.behind && !t.unmade);
+    assert_eq!(t.shows, 0, "a PNG shows itself: nothing to say");
+    let camera = grid.brightness(1);
+    let camera2 = grid.brightness(2);
+    let camera4 = grid.brightness(4);
+    // Pasted onto: behind at once, and drawn so.
+    grid.paste_bright_onto(&[1, 4]);
+    assert!(grid.tile(1).behind, "behind from the paste");
+    assert_eq!(grid.count(BEHIND), 2, "the hourglass, on the two cells");
+    let waiting = grid.tip_over(BEHIND, 0);
+    assert!(!waiting.is_empty(), "the hourglass has its tip");
+    // The edit's picture lands: the hourglass goes, the tile shows the edit.
+    grid.pump(
+        &|st| {
+            let lit = |c: usize, was: f64| {
+                let (_, _, rgb) = st.views.thumb_base[c].as_ref().unwrap();
+                mean(rgb) > was + 20.0
+            };
+            lit(1, camera) && lit(4, camera4)
+        },
+        "the edit's picture",
+    );
+    grid.settle(Duration::from_millis(300));
+    let t = grid.tile(1);
+    assert!(!t.behind && !t.unmade, "the mark gone with its picture");
+    assert_eq!(t.shows, 2, "the edit's picture");
+    assert_eq!(grid.count(BEHIND), 0);
+    let showing = grid.tip_over("ThumbMarks::edited-mark", 0);
+    assert!(!showing.is_empty() && showing != waiting, "{showing:?}");
+    // A rating and a label over the edited frames change no picture: no
+    // hourglass.
+    {
+        let mut st = grid.state.borrow_mut();
+        crate::panel::browser::set_meta(
+            &mut st,
+            &grid.app,
+            &[1, 4],
+            greycard_edit::meta::Change::Rating(3),
+        );
+        crate::panel::browser::set_meta(
+            &mut st,
+            &grid.app,
+            &[1, 4],
+            greycard_edit::meta::Change::Label(greycard_edit::meta::Label::Red),
+        );
+        assert_eq!(st.sidecars[1].meta.rating, 3, "rated");
+    }
+    assert_eq!(grid.count(BEHIND), 0, "no hourglass for a rating");
+    grid.settle(Duration::from_millis(300));
+    assert_eq!(grid.count(BEHIND), 0);
+    assert_eq!(grid.tile(1).shows, 2);
+    // A look the look directory does not have: never made.
+    {
+        let mut st = grid.state.borrow_mut();
+        let mut e = Edit::for_picture();
+        e.light.exposure = 1.0;
+        e.look_lut = greycard_edit::LookLut {
+            lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
+            strength: 1.0,
+        };
+        st.sidecars[2].record(e);
+        assert!(crate::sidecars::save_sidecar(&mut st, 2));
+    }
+    assert!(grid.tile(2).behind, "behind from the save");
+    grid.pump(
+        &|st| crate::panel::browser::picture_marks(st, 2).1,
+        "the warning",
+    );
+    grid.settle(Duration::from_millis(300));
+    let t = grid.tile(2);
+    assert!(
+        t.unmade && !t.behind,
+        "the warning in the hourglass's place"
+    );
+    assert_eq!((grid.count(BEHIND), grid.count(UNMADE)), (0, 1));
+    assert!((grid.brightness(2) - camera2).abs() < 1.0, "the camera's");
+    let failed = grid.tip_over(UNMADE, 0);
+    assert!(!failed.is_empty() && failed != waiting, "{failed:?}");
+    // The grid draws the same marks on its cells.
+    grid.app.set_grid_open(true);
+    crate::testing::settle(&grid.app);
+    assert_eq!(grid.count(UNMADE), 2, "the strip's and the grid's");
+    let tips: Vec<String> = (0..2).map(|nth| grid.tip_over(UNMADE, nth)).collect();
+    assert!(
+        tips.contains(&failed),
+        "the grid's cell has the tip too: {tips:?}"
+    );
+    grid.end();
+}
+
+/// Which picture a tile says it shows: a raw's camera preview, its
+/// edit's picture once that came, and nothing for a cell with no
+/// picture yet; a save marks it behind until the next picture comes.
+#[test]
+fn the_marks_say_which_picture_a_raw_s_tile_shows() {
+    use crate::edited_pictures::Picture;
+    use crate::panel::browser::picture_marks;
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let mut st = state.borrow_mut();
+    assert_eq!(picture_marks(&st, 0), (false, false, 0), "no picture yet");
+    st.views.thumb_base[0] = Some((2, 2, vec![0; 12]));
+    assert_eq!(
+        picture_marks(&st, 0),
+        (false, false, 1),
+        "the camera preview"
+    );
+    let frame = st.key_of(0).unwrap();
+    st.views.pictures.insert(frame.clone(), Picture::Behind);
+    assert_eq!(picture_marks(&st, 0), (true, false, 1));
+    st.views.pictures.insert(frame.clone(), Picture::Unmade);
+    assert_eq!(picture_marks(&st, 0), (false, true, 1));
+    st.views.saved_since.insert(frame.clone());
+    assert_eq!(
+        picture_marks(&st, 0),
+        (true, false, 1),
+        "a save is a new try"
+    );
+    st.views.saved_since.clear();
+    st.views.pictures.insert(frame, Picture::Edit);
+    assert_eq!(picture_marks(&st, 0), (false, false, 2), "the edit");
+}
+
+/// A file no picture can be made of, saved since its last one: its
+/// answer is no picture at all, nothing of it is on its way, and the
+/// mark goes with that answer.
+#[test]
+fn no_picture_at_all_takes_the_mark_down() {
+    use crate::panel::browser::picture_marks;
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let frame = state.borrow().key_of(0).unwrap();
+    state.borrow_mut().views.saved_since.insert(frame.clone());
+    assert!(picture_marks(&state.borrow(), 0).0, "behind from the save");
+    crate::panel::deliver::deliver(&app, Outcome::NoThumbnail { index: 0, frame });
+    assert!(!picture_marks(&state.borrow(), 0).0, "the answer came");
+}
+
+/// An edited frame whose sidecar another machine changed, with no key
+/// from the index yet to tell what moved: marked behind (a late mark is
+/// worse than a brief one) until its picture comes again.
+#[test]
+fn an_edited_frame_changed_on_disk_with_no_row_key_is_marked_until_its_picture() {
+    let mut grid = Grid::new("changed", 4, false);
+    let camera = grid.brightness(1);
+    grid.paste_bright_onto(&[1]);
+    grid.pump(
+        &|st| {
+            let (_, _, rgb) = st.views.thumb_base[1].as_ref().unwrap();
+            mean(rgb) > camera + 20.0 && !crate::panel::browser::picture_marks(st, 1).0
+        },
+        "the edit's picture",
+    );
+    grid.settle(Duration::from_millis(300));
+    assert!(!grid.tile(1).behind);
+    {
+        let mut st = grid.state.borrow_mut();
+        assert!(super::held_edited(&st, 1), "edited before and after");
+        assert_eq!(super::key_of(&st, 1), None, "no key from a row");
+        super::changed(&mut st, 1);
+    }
+    assert!(grid.tile(1).behind, "behind at once");
+    grid.pump(
+        &|st| !crate::panel::browser::picture_marks(st, 1).0,
+        "the mark gone with the picture",
+    );
+    assert_eq!(grid.tile(1).shows, 2);
+    grid.end();
+}
+
+/// The open frame's pictures are the worker's keep's, not the pool's:
+/// one whose look is not in the look directory ends on the warning, not
+/// on the hourglass; and a keep that goes takes the mark down.
+#[test]
+fn the_open_frame_s_keep_that_cannot_be_made_wears_the_warning() {
+    const BEHIND: &str = "ThumbMarks::behind-mark";
+    const UNMADE: &str = "ThumbMarks::unmade-mark";
+    let mut grid = Grid::new("open-keep", 2, false);
+    let mut bright = Edit::for_picture();
+    bright.light.exposure = 1.0;
+    let mut lost = bright.clone();
+    lost.look_lut = greycard_edit::LookLut {
+        lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
+        strength: 1.0,
+    };
+    // Opened under `edit`, its develop landed, then saved: the keep
+    // finds the develop of the edit saved in hand.
+    let open_and_save = |grid: &mut Grid, edit: &Edit, generation: u64| {
+        let frame = {
+            let mut st = grid.state.borrow_mut();
+            st.current = Some(0);
+            st.key_of(0).unwrap()
+        };
+        let landed = grid.developed;
+        grid.worker.set_open_frame(Some(frame.clone()));
+        grid.worker.send(crate::worker::Job::Open {
+            path: frame.path.clone(),
+            version: None,
+            edit: edit.clone(),
+            generation,
+            seed_blend: false,
+            turn: 0,
+            stance_known: false,
+            learned: Vec::new(),
+        });
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while grid.developed == landed {
+            assert!(Instant::now() < deadline, "waiting for the develop");
+            grid.take(Duration::from_millis(100));
+        }
+        let mut st = grid.state.borrow_mut();
+        st.sidecars[0].record(edit.clone());
+        assert!(crate::sidecars::save_sidecar(&mut st, 0));
+    };
+    open_and_save(&mut grid, &lost, 1);
+    grid.pump(
+        &|st| crate::panel::browser::picture_marks(st, 0).1,
+        "the warning",
+    );
+    grid.settle(Duration::from_millis(300));
+    let t = grid.tile(0);
+    assert!(t.unmade && !t.behind, "the warning, not the hourglass");
+    assert_eq!((grid.count(BEHIND), grid.count(UNMADE)), (0, 1));
+    // Without the look: kept, and the mark goes.
+    open_and_save(&mut grid, &bright, 2);
+    grid.pump(
+        &|st| {
+            let (behind, unmade, shows) = crate::panel::browser::picture_marks(st, 0);
+            !behind && !unmade && shows == 2
+        },
+        "the edit's picture",
+    );
+    grid.settle(Duration::from_millis(300));
+    assert_eq!((grid.count(BEHIND), grid.count(UNMADE)), (0, 0));
+    assert_eq!(grid.tile(0).shows, 2);
+    grid.end();
 }

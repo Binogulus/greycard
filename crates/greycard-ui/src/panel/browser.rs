@@ -508,6 +508,9 @@ pub(crate) fn thumb_for(path: &Path, meta: &Meta, marks: (bool, bool)) -> Thumb 
         exported: marks.1,
         collected: false,
         paired: false,
+        behind: false,
+        unmade: false,
+        shows: 0,
         version: Default::default(),
         stack: 0,
         stack_place: 0,
@@ -602,6 +605,51 @@ pub(crate) fn show_badges(st: &State, app: &App, c: usize) {
     }
     if Some(c) == st.current {
         show_frame_tags(st, app);
+    }
+}
+
+/// What cell `c`'s marks say of its picture: whether it is behind the
+/// frame's edit (saved since the picture came, or the pool said its
+/// edit's pictures are on their way), whether they could not be made,
+/// and which picture the cell shows (`Thumb::shows`: 1 the camera
+/// preview, 2 the edit, 0 nothing to say, for a cell with no picture
+/// yet or a picture file showing itself).
+pub(crate) fn picture_marks(st: &State, c: usize) -> (bool, bool, i32) {
+    use crate::edited_pictures::Picture;
+    let Some(frame) = st.key_of(c) else {
+        return (false, false, 0);
+    };
+    let picture = st.views.pictures.get(&frame).copied().unwrap_or_default();
+    let saved = st.views.saved_since.contains(&frame);
+    let behind = saved || picture == Picture::Behind;
+    let unmade = !saved && picture == Picture::Unmade;
+    let shows = if st.views.thumb_base.get(c).is_none_or(Option::is_none) {
+        0
+    } else if picture == Picture::Edit {
+        2
+    } else if greycard_core::picture::is_picture_path(&frame.path) {
+        0
+    } else {
+        1
+    };
+    (behind, unmade, shows)
+}
+
+/// Put [`picture_marks`] on cell `c`'s row in the strip and the grid,
+/// when they moved.
+pub(crate) fn show_picture_marks(st: &State, app: &App, c: usize) {
+    let Some(row) = row_of(st, c) else {
+        return;
+    };
+    let (behind, unmade, shows) = picture_marks(st, c);
+    let model = app.get_thumbs();
+    if let Some(mut t) = model.row_data(row)
+        && (t.behind, t.unmade, t.shows) != (behind, unmade, shows)
+    {
+        t.behind = behind;
+        t.unmade = unmade;
+        t.shows = shows;
+        model.set_row_data(row, t);
     }
 }
 
@@ -1960,7 +2008,11 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
             let file = st.cells[c].file;
             let offline = dimmed && crate::rows::is_offline(st, c);
             let stack = stacked.get(&st.cells[c]);
+            let (behind, unmade, shows) = picture_marks(st, c);
             Thumb {
+                behind,
+                unmade,
+                shows,
                 stack: stack.map_or(0, |m| m.count as i32),
                 stack_place: stack.map_or(0, |m| m.place as i32),
                 stack_open: stack.is_some_and(|m| m.open),
@@ -2586,6 +2638,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 thumb_shown: _,
                 thumb_made: _,
                 thumb_failed: _,
+                // By frame: a moved frame's next picture says it again.
+                pictures: _,
+                saved_since: _,
                 thumb_asked: _,
                 thumb_want: _,
                 making_said: _,

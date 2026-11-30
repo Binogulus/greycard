@@ -179,6 +179,14 @@ pub(crate) struct Views {
     /// Files no picture could be made of: their cells are marked, and
     /// a snapshot of the grid counts them as filled.
     pub(crate) thumb_failed: Vec<bool>,
+    /// What each frame's picture is of, as the pool said with it
+    /// (`Outcome::Thumbnail::picture`), for the frames whose picture is
+    /// not simply the camera's: by frame, so a list renumbered keeps it.
+    pub(crate) pictures: HashMap<versions::Key, crate::edited_pictures::Picture>,
+    /// The frames whose edit was saved, pasted onto, or changed on disk
+    /// since their picture last came: behind their edit until the next
+    /// one does. The tile's marks (`browser::picture_marks`).
+    pub(crate) saved_since: std::collections::HashSet<versions::Key>,
     pub(crate) thumb_asked: Vec<u32>,
     pub(crate) thumb_want: u32,
     /// Files whose camera's frame a row told since their pictures were

@@ -960,6 +960,8 @@ impl State {
                 thumb_shown: vec![None; count],
                 thumb_made: vec![0; count],
                 thumb_failed: vec![false; count],
+                pictures: Default::default(),
+                saved_since: Default::default(),
                 thumb_asked: vec![worker::THUMB_WIDTH; count],
                 thumb_want: worker::THUMB_WIDTH,
                 reframed: Default::default(),

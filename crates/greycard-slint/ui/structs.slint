@@ -185,6 +185,17 @@ export struct Thumb {
     /// The camera's JPEG of the frame is beside its raw, and goes where
     /// it goes: a fourth mark. Only on the file's own cell.
     paired: bool,
+    /// The picture is behind the frame's edit: from a change to the
+    /// edit until the picture made from it shows (`behind`), or its
+    /// making failed and the camera's stands in (`unmade`). Marks of
+    /// their own beside the others.
+    behind: bool,
+    unmade: bool,
+    /// Which picture the cell shows, for the marks' tip: 1 the camera
+    /// preview, 2 the frame's edit, 0 nothing to say (no picture yet,
+    /// or a picture file's own). Rust owns the numbers; see
+    /// `browser::picture_marks`.
+    shows: int,
     /// The version of the file the cell is, by its name ("Warm"): a
     /// tag on its picture, and the grid's label under it. Empty for
     /// the file's own.

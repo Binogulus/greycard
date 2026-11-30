@@ -93,21 +93,32 @@ pub type MakePreviewFn = dyn Fn(&Path) -> anyhow::Result<()> + Send + Sync;
 
 /// The edit's pictures behind the previews: whether a frame whose
 /// thumbnail was just delivered wants them made (held as edited, its
-/// pictures not kept under its key), and the making of them, which
-/// says whether any were kept. A making that kept them has the window
-/// told (`Outcome::EditedKept`). `at_once` says how many may be in hand
+/// pictures not kept under its key) and what that thumbnail is of, and
+/// the making of them, which says whether any were kept. A making that
+/// kept them, or found they cannot be made, has the window told
+/// (`Outcome::EditedKept`). `at_once` says how many may be in hand
 /// now, asked as each is begun; `alone` whether a frame's making runs
 /// with no other beside it. A frame is a file and a version of it: each
 /// version's edit has pictures of its own.
 #[derive(Clone)]
 pub struct EditHooks {
-    pub wants: Arc<WantsFn>,
+    pub wants: Arc<WantedFn>,
     pub make: Arc<MakeEditFn>,
     pub at_once: Arc<AtOnceFn>,
     pub alone: Arc<WantsFn>,
 }
 
 pub type WantsFn = dyn Fn(&Key) -> bool + Send + Sync;
+pub type WantedFn = dyn Fn(&Key) -> Wanted + Send + Sync;
+
+/// A frame's answer after its thumbnail: whether it wants its edit's
+/// pictures made, and what the thumbnail is of, which goes to the
+/// window with it (`Outcome::Thumbnail::picture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Wanted {
+    pub develop: bool,
+    pub picture: crate::edited_pictures::Picture,
+}
 /// How many edits may be in hand now, and, when that holds one back
 /// only for a while (`reduced::begin`), when to look again.
 pub type AtOnceFn = dyn Fn() -> (usize, Option<Duration>) + Send + Sync;
@@ -1076,7 +1087,14 @@ fn serve(
             match made {
                 Ok(Ok(true)) => deliver(Outcome::EditedKept { frame }),
                 Ok(Ok(false)) => {}
-                Ok(Err(why)) => tracing::info!("the edit's pictures of {}: {why}", frame.said()),
+                Ok(Err(why)) => {
+                    tracing::info!("the edit's pictures of {}: {why}", frame.said());
+                    // Its cell asks again, and hears that they were not
+                    // made, or are left aside.
+                    if why.unmade() || why.aside() {
+                        deliver(Outcome::EditedKept { frame });
+                    }
+                }
                 Err(payload) => tracing::warn!(
                     "the edit's pictures of {}: the making panicked: {}",
                     frame.said(),
@@ -1198,10 +1216,11 @@ fn serve(
         // frame already in hand is queued again: its edit may have moved
         // since that making began, and a making finds its pictures kept
         // and does nothing when it has not.
-        if let Some(hooks) = edits
-            && matches!(made, Ok(Ok(_)))
-            && (hooks.wants)(&frame)
-        {
+        let wanted = match (edits, &made) {
+            (Some(hooks), Ok(Ok(_))) => (hooks.wants)(&frame),
+            _ => Wanted::default(),
+        };
+        if wanted.develop {
             let mut q = shared.pending.lock().expect("thumbnail pool");
             if q.epoch == epoch && q.edits_queued.insert(frame.clone()) {
                 q.edits.push_back((index, frame.clone()));
@@ -1219,6 +1238,7 @@ fn serve(
                 rgb: thumb.rgb,
                 cached,
                 seconds,
+                picture: wanted.picture,
             },
             Ok(Err(e)) => {
                 tracing::debug!("thumbnail {}: {e}", frame.said());
@@ -1549,7 +1569,10 @@ mod tests {
     /// not the order the threads happened to run.
     fn edit_hooks(log: Arc<Mutex<Vec<String>>>, kept: &'static [usize]) -> EditHooks {
         EditHooks {
-            wants: Arc::new(move |path| !kept.contains(&index_of(path))),
+            wants: Arc::new(move |path| Wanted {
+                develop: !kept.contains(&index_of(path)),
+                ..Wanted::default()
+            }),
             make: Arc::new(move |path| {
                 log.lock().unwrap().push(format!("e{}", index_of(path)));
                 Ok(true)
@@ -1569,7 +1592,10 @@ mod tests {
     ) -> EditHooks {
         let gate = Mutex::new(gate);
         EditHooks {
-            wants: Arc::new(|_| true),
+            wants: Arc::new(|_| Wanted {
+                develop: true,
+                ..Wanted::default()
+            }),
             make: Arc::new(move |path| {
                 log.lock().unwrap().push(format!("e{}", index_of(path)));
                 gate.lock().unwrap().recv_timeout(WAIT).expect("let go");

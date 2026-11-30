@@ -118,6 +118,8 @@ pub(crate) fn note_list(st: &crate::State, worker: &crate::worker::Worker) {
         })
         .collect();
     worker.edited().note_all(list);
+    // A read that failed may go now: the list read again tries it.
+    worker.retry_failed_pictures();
 }
 
 /// Cell `c`'s sidecar was written, or taken whole from its archive
@@ -158,11 +160,39 @@ pub(crate) fn saved(st: &mut crate::State, c: usize) {
     // thumbnail reads it: what the cell shows now, not before the save.
     let edited = is_edited(&frame.path, line.current(), iso);
     let key = edited.then(|| worker.edited().key_known(&frame.path, line.current()));
+    let before = worker.edited().key_held(&frame);
     if worker.edited().note(&frame, edited, iso, key) {
+        // A rating, a flag, a keyword, an undo back to the picture: its
+        // key is the one it had, and nothing is behind.
+        if picture_moved(before, key) {
+            behind(st, frame, c);
+        }
         worker.send(crate::rows::thumb_job(st, c));
     }
     // A neighbor of the open frame is made again under its new edit.
     crate::panel::browser::neighbors_moved(st);
+}
+
+/// Whether a frame held at `before` (`Edited::key_held`) and now at
+/// `now` (`None` for no edit) shows another picture: its key moved, or
+/// it was edited or reset. A key not known before is taken as moved.
+fn picture_moved(before: Option<Option<u64>>, now: Option<u64>) -> bool {
+    match (before, now) {
+        (None, None) => false,
+        (Some(Some(was)), Some(key)) => was != key,
+        _ => true,
+    }
+}
+
+/// Cell `c`'s edit moved under its picture (a save, a paste, a change on
+/// disk): the tile is marked as behind it from now until its next
+/// picture comes (`deliver::take_thumbnail`), which says whether that
+/// one is the edit's.
+fn behind(st: &mut crate::State, frame: Key, c: usize) {
+    st.views.saved_since.insert(frame);
+    if let Some(app) = st.window.app.upgrade() {
+        crate::panel::browser::show_picture_marks(st, &app, c);
+    }
 }
 
 /// The window's develop of the open frame landed at `turn`: when what it
@@ -247,6 +277,15 @@ pub(crate) fn changed(st: &mut crate::State, c: usize) {
     // nothing of what changed, and they all go.
     worker.edit_changed(frame.path.clone(), file_edits(st, c));
     let (edited, iso) = (held_edited(st, c), iso_of(st, c));
+    let before = worker.edited().key_held(&frame);
+    // Behind when the picture may have moved: the row's key against the
+    // one held; with no key in the row (another machine's save before
+    // the index gave one), whenever there is an edit before or after,
+    // since a late mark is worse than a brief one.
+    let picture = match key_of(st, c) {
+        Some(key) if edited => picture_moved(before, Some(key)),
+        _ => before.is_some() || edited,
+    };
     let moved = match key_of(st, c) {
         Some(key) => {
             worker.edited().hold(&frame, edited, iso, Some(key));
@@ -255,6 +294,9 @@ pub(crate) fn changed(st: &mut crate::State, c: usize) {
         None => worker.edited().note(&frame, edited, iso, None),
     };
     if moved {
+        if picture {
+            behind(st, frame.clone(), c);
+        }
         kept(st, &worker, &frame);
     }
     crate::panel::browser::neighbors_moved(st);

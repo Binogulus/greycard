@@ -237,6 +237,30 @@ export component Filmstrip inherits Rectangle {
                         exported: t.exported;
                         collected: t.collected;
                         paired: t.paired;
+                        behind: t.behind;
+                        unmade: t.unmade;
+                        shows: t.shows;
+                    }
+                    // Under the pointer, what the marks say of the
+                    // picture: the cell's press reads the pointer, so
+                    // the plate takes none.
+                    if marks.visible: NameTip {
+                        x: marks.x;
+                        y: marks.y;
+                        width: marks.width;
+                        height: marks.height;
+                        name: marks.tip;
+                        cut: true;
+                        row-hover: tt.has-hover;
+                        shape: root.shape;
+                        hover: tt.has-hover
+                            && tt.mouse-x >= frame.x + self.x && tt.mouse-x < frame.x + self.x + self.width
+                            && tt.mouse-y >= self.y && tt.mouse-y < self.y + self.height;
+                        pointer-x: tt.mouse-x;
+                        pointer-y: tt.mouse-y;
+                        downs: tt.downs;
+                        scroll: strip.content-x;
+                        quiet: root.menu-shown();
                     }
                     // A version's name on the top left, short of the
                     // marks.

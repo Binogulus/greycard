@@ -764,7 +764,15 @@ pub(super) fn run(
                 iso,
             };
             let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                keep_open(keep, false, hand, &mut ai, &edited, &deliver)
+                keep_open(
+                    keep,
+                    false,
+                    hand,
+                    &mut ai,
+                    &edited,
+                    background.as_deref().map(|b| &*b.reducer),
+                    &deliver,
+                )
             }));
             pending = held.unwrap_or_else(|payload| {
                 let message = panic_message(payload.as_ref());
@@ -805,7 +813,15 @@ pub(super) fn run(
                 lenses: lenses.as_deref(),
             };
             pending = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                keep_open(keep, leaving, hand, &mut ai, &edited, &deliver)
+                keep_open(
+                    keep,
+                    leaving,
+                    hand,
+                    &mut ai,
+                    &edited,
+                    background.as_deref().map(|b| &*b.reducer),
+                    &deliver,
+                )
             }))
             .unwrap_or(None);
         }
@@ -2153,7 +2169,15 @@ pub(super) fn run(
                     lenses: lenses.as_deref(),
                 };
                 pending = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    keep_open(keep, false, hand, &mut ai, &edited, &deliver)
+                    keep_open(
+                        keep,
+                        false,
+                        hand,
+                        &mut ai,
+                        &edited,
+                        background.as_deref().map(|b| &*b.reducer),
+                        &deliver,
+                    )
                 }))
                 .unwrap_or(None);
             }

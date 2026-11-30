@@ -504,6 +504,7 @@ fn picture_shaped(
         rgb: vec![0; (width * height * 3) as usize],
         cached: false,
         seconds: 0.0,
+        picture: Default::default(),
     }
 }
 
@@ -631,6 +632,7 @@ fn a_row_carries_its_picture_while_a_view_has_a_cell_for_it() {
             rgb: vec![0; 24],
             cached: true,
             seconds: 0.0,
+            picture: Default::default(),
         },
     );
     assert_eq!(pictured(900), 0);
@@ -1260,6 +1262,7 @@ fn scrolling_to_the_end_and_back_keeps_the_current_frame_and_its_picture() {
                 rgb: vec![0; (w * h * 3) as usize],
                 cached: true,
                 seconds: 0.0,
+                picture: Default::default(),
             },
         );
         assert!(app.invoke_scroll_by(-1e9));

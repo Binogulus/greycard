@@ -1065,7 +1065,7 @@ export component GridSheet inherits Rectangle {
                         glyph: clamp(root.grid-cell / 16, 9px, 18px);
                         light-ground: root.ground-light;
                     }
-                    if !root.lightbox: ThumbMarks {
+                    if !root.lightbox: cell-marks := ThumbMarks {
                         // On the picture's top right corner, held
                         // inside the cell as the badges are; the
                         // badges are at the bottom left.
@@ -1082,7 +1082,29 @@ export component GridSheet inherits Rectangle {
                         exported: t.exported || t.queue-done;
                         collected: t.collected;
                         paired: t.paired;
+                        behind: t.behind;
+                        unmade: t.unmade;
+                        shows: t.shows;
                         glyph: clamp(root.grid-cell / 16, 9px, 18px);
+                        // Under the pointer, what the marks say of the
+                        // picture: the cell's press reads the pointer,
+                        // so the plate takes none.
+                        NameTip {
+                            width: 100%;
+                            height: 100%;
+                            name: cell-marks.tip;
+                            cut: true;
+                            row-hover: ct.has-hover;
+                            shape: root.grid-shape;
+                            hover: ct.has-hover
+                                && ct.mouse-x >= cell-marks.x && ct.mouse-x < cell-marks.x + cell-marks.width
+                                && ct.mouse-y >= cell-marks.y && ct.mouse-y < cell-marks.y + cell-marks.height;
+                            pointer-x: ct.mouse-x;
+                            pointer-y: ct.mouse-y;
+                            downs: ct.downs;
+                            scroll: root.grid-scroll;
+                            quiet: root.menu-shown();
+                        }
                     }
                     // The frame the export queue is writing now: the
                     // status plate's running bar, along the foot of

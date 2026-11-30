@@ -2937,14 +2937,37 @@ export component ThumbBadges inherits Rectangle {
 // is not the default, a picture going down for a frame exported. Both
 // when both are so, nothing when neither. Quieter than the badges, in
 // the secondary text color on a lighter scrim. A raw with the camera's
-// JPEG beside it says so in a word, "+JPEG", after them.
+// JPEG beside it says so in a word, "+JPEG", after them. First of all,
+// an hourglass while the picture is behind the frame's edit (the
+// edit's picture on its way), or a warning triangle where that picture
+// could not be made. `tip` is what the plate says under the pointer:
+// which picture the cell shows, and why it is behind.
 export component ThumbMarks inherits Rectangle {
     in property <bool> edited;
     in property <bool> exported;
     in property <bool> collected;
     in property <bool> paired;
+    in property <bool> behind;
+    in property <bool> unmade;
+    /// As `Thumb.shows`: 1 the camera preview, 2 the edit, 0 nothing.
+    in property <int> shows;
     in property <length> glyph: 9px;
-    visible: root.edited || root.exported || root.collected || root.paired;
+    // Under the pointer: the picture shown, then what it waits on.
+    property <string> showing: root.shows == 2
+        // A thumbnail's tip: the picture is made from the frame's edit
+        ? @tr("Showing the edit")
+        // A thumbnail's tip: the picture is the camera's own preview
+        : root.shows == 1 ? @tr("Showing the camera preview") : "";
+    property <string> waiting: root.unmade
+        // A thumbnail's tip and badge: making the picture from the edit failed
+        ? @tr("The edit's picture could not be made")
+        // A thumbnail's tip and badge: the picture from the edit is on its way
+        : root.behind ? @tr("The edit's picture is being made") : "";
+    out property <string> tip: root.showing != "" && root.waiting != ""
+        ? root.showing + "\n" + root.waiting
+        : root.showing + root.waiting;
+    visible: root.edited || root.exported || root.collected || root.paired || root.behind
+        || root.unmade;
     width: marks.preferred-width;
     height: root.glyph + 6px;
     border-radius: Theme.radius-sm;
@@ -2954,6 +2977,32 @@ export component ThumbMarks inherits Rectangle {
         padding-right: root.glyph / 3;
         spacing: max(Theme.space-1, root.glyph / 4.5);
         alignment: center;
+        if root.unmade: Rectangle {
+            width: root.glyph;
+            height: root.height;
+            unmade-mark := Image {
+                source: @image-url("icons/triangle-alert.svg");
+                colorize: Theme.over-warning;
+                width: root.glyph;
+                height: root.glyph;
+                y: (parent.height - self.height) / 2;
+                accessible-role: image;
+                accessible-label: root.waiting;
+            }
+        }
+        if root.behind && !root.unmade: Rectangle {
+            width: root.glyph;
+            height: root.height;
+            behind-mark := Image {
+                source: @image-url("icons/hourglass.svg");
+                colorize: Theme.over-text-secondary;
+                width: root.glyph;
+                height: root.glyph;
+                y: (parent.height - self.height) / 2;
+                accessible-role: image;
+                accessible-label: root.waiting;
+            }
+        }
         if root.edited: Rectangle {
             width: root.glyph;
             height: root.height;

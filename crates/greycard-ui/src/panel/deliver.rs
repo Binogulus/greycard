@@ -359,12 +359,21 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             rgb,
             cached,
             seconds,
+            picture,
         } => {
             // A thumbnail of a list since replaced by another folder's,
             // or renumbered under it, would land on a stranger's cell:
             // only its own frame's.
             if st.key_of(index) != Some(frame.clone()) {
                 return;
+            }
+            // What it is of, for the tile's marks: the picture that
+            // came is the frame's as it stands, behind it or not.
+            st.views.saved_since.remove(&frame);
+            if picture == crate::edited_pictures::Picture::Camera {
+                st.views.pictures.remove(&frame);
+            } else {
+                st.views.pictures.insert(frame.clone(), picture);
             }
             tracing::debug!(
                 "thumbnail {}: {} in {:.1} ms",
@@ -410,6 +419,7 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             // has it, another's as its sidecar does.
             let (turns, flip) = thumb_turns(st, app, index);
             show_thumb(st, app, index, turns, flip);
+            crate::panel::browser::show_picture_marks(st, app, index);
         }
         Outcome::NoThumbnail { index, frame } if st.key_of(index).as_ref() == Some(&frame) => {
             count_thumb(st, index, None, 0.0);
@@ -418,6 +428,11 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             st.views.thumb_asked[index] =
                 st.views.thumb_made[index].max(crate::worker::THUMB_WIDTH);
             show_no_thumb(st, app, index);
+            // Its answer came, a file that cannot be read: nothing of it
+            // is on its way.
+            st.views.saved_since.remove(&frame);
+            st.views.pictures.remove(&frame);
+            crate::panel::browser::show_picture_marks(st, app, index);
         }
         _ => {}
     }

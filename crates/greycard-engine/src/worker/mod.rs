@@ -560,7 +560,8 @@ pub enum Outcome {
     /// to tell a picture it has outgrown from one it has not.
     /// `cached` when it came from the thumbnail cache, and `seconds`
     /// what the worker spent on it, for the folder's account in the
-    /// log.
+    /// log. `picture` is what it is of, the camera's or the edit's, and
+    /// whether the edit's are on their way or failed: the tile's marks.
     Thumbnail {
         index: usize,
         frame: Frame,
@@ -570,6 +571,7 @@ pub enum Outcome {
         rgb: Vec<u8>,
         cached: bool,
         seconds: f64,
+        picture: crate::edited_pictures::Picture,
     },
     /// A frame no thumbnail could be made of, so the folder's count
     /// still closes.
@@ -709,7 +711,8 @@ pub enum Outcome {
     },
     /// The pictures `frame` shows in the strip, the grid and the loupe
     /// may have changed: its edit's were kept, or its edit was reset or
-    /// left without them. Its cell asks for its picture again.
+    /// left without them, or they were found not to be made. Its cell
+    /// asks for its picture again.
     EditedKept {
         frame: Frame,
     },
