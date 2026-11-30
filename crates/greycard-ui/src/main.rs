@@ -956,6 +956,7 @@ impl State {
                 view_generation: 0,
                 loads: rows::Loads::default(),
                 pick_pending: None,
+                go_to: None,
                 reading_line: None,
                 panel_stand_in: None,
                 thumb_base: vec![None; count],

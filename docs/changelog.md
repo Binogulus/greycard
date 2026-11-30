@@ -71,6 +71,9 @@ design note behind it.
   it applies at the next start (issue 241).
 - A switch flipped and flipped straight back leaves no steps in
   History.
+- **Go to folder** in a frame's menu opens the frame's own folder from
+  a collection, a search, or All roots, with the frame selected
+  (discussion 259).
 
 ### Speed
 

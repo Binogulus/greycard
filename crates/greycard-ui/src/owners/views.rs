@@ -153,6 +153,9 @@ pub(crate) struct Views {
     /// its panel read-only, and opened when the read lands if it is
     /// still the pick. Nothing of the panel's is saved for it.
     pub(crate) pick_pending: Option<PathBuf>,
+    /// The frame the frame menu's Go to folder asked for, chosen when
+    /// the list it opened lands (`panel::go_to_folder`).
+    pub(crate) go_to: Option<panel::go_to_folder::Asked>,
     /// The "reading ..." line a pick or a read of mosaics put on the
     /// status, as shown: the pick's end clears the status only while it
     /// still says this, whatever the language.

@@ -2614,6 +2614,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 collection_frames: _,
                 // Matched against the list when its read lands.
                 pick_pending: _,
+                go_to: _,
                 // The index's file.
                 index_path: _,
                 // By cell or file, or no path.

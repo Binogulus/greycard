@@ -146,6 +146,9 @@ pub(crate) fn open_loaded(
     crate::sidecars::listed(&mut st);
     crate::panel::merge::held(&mut st);
     crate::versions::list(&mut st);
+    // The frame a Go to folder asked for, its stack opened when a closed
+    // one hides it: before anything is sized to the cells.
+    let gone_to = crate::panel::go_to_folder::landing(&mut st, select);
     st.views.thumb_want = worker::THUMB_WIDTH;
     st.views.grid_shown = None;
     st.views.strip_shown = None;
@@ -196,6 +199,9 @@ pub(crate) fn open_loaded(
         tweak(&mut st, select);
     }
     rebuild_browser(&mut st, app);
+    if let Some(c) = gone_to {
+        crate::panel::go_to_folder::shown(&mut st, app, c);
+    }
     // The header's count of frames not on the archive this source backs
     // up to, taken again for the new list.
     crate::panel::archive::want_count(&mut st, app);
@@ -210,7 +216,7 @@ pub(crate) fn open_loaded(
             .get(select)
             .is_some_and(|f| crate::open_note::same_file(f, died))
     });
-    let select = st.file_cell(select).unwrap_or(select);
+    let select = gone_to.or_else(|| st.file_cell(select)).unwrap_or(select);
     let mut row = row_of(&st, select).or_else(|| cull::nearest_row(&st.views.shown, select));
     if let Some(died) = &not_reopened {
         tracing::warn!(
@@ -274,6 +280,9 @@ pub(crate) fn open_loaded(
     }
     if let Some(row) = row {
         open_at_start(state, app, row);
+        if gone_to.is_some() {
+            app.invoke_reveal_selected();
+        }
     } else if !files.is_empty() && !deferred && not_reopened.is_none() {
         tracing::warn!("no frames pass the filter");
         app.set_status(filter::nothing_shown().into());

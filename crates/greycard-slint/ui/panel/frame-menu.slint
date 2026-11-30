@@ -73,6 +73,11 @@ export component FrameMenu inherits Rectangle {
     /// The shift-capture-time sheet over the selection.
     callback time-shift();
     callback reveal();
+    /// Go to folder: the frame's own folder opened in the browser, the
+    /// frame chosen in it; left out where that folder is the place
+    /// shown already.
+    in property <bool> go-to-folder-offered;
+    callback go-to-folder();
     callback export();
     /// The apps Edit in hands the frame to, by name: one is an item of
     /// its own, more a submenu of them, and none leaves it out.
@@ -349,6 +354,10 @@ export component FrameMenu inherits Rectangle {
                 activated => { root.queue-remove(); }
             }
             MenuSeparator { }
+            if root.go-to-folder-offered: MenuItem {
+                title: @tr("Go to folder");
+                activated => { root.go-to-folder(); }
+            }
             MenuItem {
                 title: @tr("Reveal in file manager");
                 activated => { root.reveal(); }

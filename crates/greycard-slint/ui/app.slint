@@ -193,6 +193,10 @@ export component App inherits Window {
     callback menu-meta(string, int);
     /// The frame right-clicked, shown in the desktop's file manager.
     callback menu-reveal();
+    /// The frame right-clicked, its own folder opened in the browser
+    /// with it chosen; offered when that folder is not the place shown.
+    in property <bool> menu-go-to-folder: false;
+    callback menu-go-to-folder-asked();
     /// The apps the frame menu's Edit in offers, by name: those of the
     /// Settings sheet's list still on the disk. None offers no Edit in.
     in property <[string]> edit-in-apps: [];
@@ -7442,6 +7446,8 @@ export component App inherits Window {
             if (!root.time-shift-open) { root.menu-done(); }
         }
         reveal => { root.menu-reveal(); root.menu-done(); }
+        go-to-folder-offered: root.menu-go-to-folder;
+        go-to-folder => { root.menu-go-to-folder-asked(); root.menu-done(); }
         edit-in-apps: root.edit-in-apps;
         edit-in(i) => { root.menu-edit-in(i); root.menu-done(); }
         edit-in-all => { root.choice-sheet-ask("edit-in", @tr("Edit in")); }
