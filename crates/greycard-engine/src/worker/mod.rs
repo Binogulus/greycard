@@ -1172,6 +1172,7 @@ impl FrameDevelop {
                 clip_level: f32::INFINITY,
                 kind: Default::default(),
                 camera: None,
+                eight_bit: false,
             },
             left_out: Vec::new(),
         }

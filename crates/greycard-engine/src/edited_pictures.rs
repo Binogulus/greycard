@@ -1348,6 +1348,8 @@ pub fn make(
         space: greycard_render::export::Space::Srgb,
         sharpen: greycard_render::export::Sharpen::Off,
         watermark: None,
+        // Kept as a JPEG under the dither's quality: rounded.
+        dither: false,
         ..greycard_render::export::Settings::default()
     };
     let rendered = greycard_render::export::render_framed(

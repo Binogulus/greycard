@@ -28,6 +28,9 @@ pub struct FinishInput {
     /// which frames an edit with no crop; none where the camera framed
     /// all of it, or where the caller frames the picture its own way.
     pub camera: Option<greycard_edit::geometry::Crop>,
+    /// A picture whose file had 8 bits a sample, exported in 8 bits
+    /// rounded rather than dithered (`walk::Meta::eight_bit`).
+    pub eight_bit: bool,
 }
 
 impl Walked {
@@ -49,6 +52,7 @@ impl Walked {
             clip_level: self.meta.clip_level,
             kind: self.meta.source,
             camera: None,
+            eight_bit: self.meta.eight_bit,
         }
     }
 }
@@ -70,6 +74,16 @@ pub fn render(
     settings: &export::Settings,
 ) -> Result<export::Rendered, greycard_render::geometry::TooLarge> {
     let (w, h) = (image.width as f32, image.height as f32);
+    let undithered;
+    let settings = if input.eight_bit && settings.dither {
+        undithered = export::Settings {
+            dither: false,
+            ..settings.clone()
+        };
+        &undithered
+    } else {
+        settings
+    };
     let edit = &Edit {
         geometry: edit.geometry.with_camera_frame(w, h, input.camera),
         ..edit.clone()
@@ -180,6 +194,7 @@ mod tests {
             clip_level: f32::INFINITY,
             kind: Source::Display,
             camera: None,
+            eight_bit: false,
         }
     }
 

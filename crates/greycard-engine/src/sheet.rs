@@ -150,6 +150,8 @@ impl Sheet {
             // Not the sheet's: the settings', laid on by whoever runs
             // the export.
             rights: export::Rights::default(),
+            // Nor the sheet's: a file to look at is dithered.
+            dither: defaults.dither,
         }
     }
 

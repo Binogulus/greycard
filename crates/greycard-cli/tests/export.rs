@@ -461,3 +461,75 @@ fn a_webp_is_written_by_its_extension_and_by_a_preset() {
     let file = set.join("frame.webp");
     assert_eq!(webp_canvas(&std::fs::read(&file).unwrap()), (96, 64));
 }
+
+/// A picture with 8 bits a sample is on the 8-bit grid already: with
+/// nothing done to it, an 8-bit export of it is the file it came from,
+/// to the byte, never dithered (§50). A 16-bit one may be smooth
+/// between those levels, and its 8-bit export is dithered: a ramp
+/// across comes out with rows that differ.
+#[test]
+fn an_8_bit_picture_exports_as_itself_and_a_16_bit_one_is_dithered() {
+    let home = Scratch(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("greycard-headless-bits-{}", std::process::id())),
+    );
+    greycard_core::testing::remove_dir_retry(&home.0);
+    std::fs::create_dir_all(&home.0).unwrap();
+    let (w, h) = (96u32, 64u32);
+    let graphic = image::RgbImage::from_fn(w, h, |x, y| {
+        let v = (x * 255 / (w - 1)) as u8;
+        match y / 16 {
+            0 => image::Rgb([v, v, v]),
+            1 => image::Rgb([v, 40, 255 - v]),
+            2 => image::Rgb([200, v / 2, 30]),
+            _ => image::Rgb([(x * 7 % 256) as u8, (y * 11 % 256) as u8, 128]),
+        }
+    });
+    let source = home.0.join("graphic.png");
+    graphic.save(&source).unwrap();
+    let out = home.0.join("out.png");
+    let ran = export(
+        &home.0,
+        &[
+            source.as_os_str(),
+            "--no-sidecars".as_ref(),
+            out.as_os_str(),
+        ],
+    );
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let back = image::open(&out).unwrap().to_rgb8();
+    assert!(back == graphic, "the 8-bit picture came out as it went in");
+
+    // A slow ramp of a few levels in 16 bits.
+    let (w, h) = (512u32, 16u32);
+    let smooth = image::ImageBuffer::<image::Rgb<u16>, _>::from_fn(w, h, |x, _| {
+        let v = (20.0 + 6.0 * x as f32 / (w - 1) as f32) * 257.0;
+        image::Rgb([v as u16; 3])
+    });
+    let source = home.0.join("smooth.tif");
+    smooth.save(&source).unwrap();
+    let out = home.0.join("smooth.png");
+    let ran = export(
+        &home.0,
+        &[
+            source.as_os_str(),
+            "--no-sidecars".as_ref(),
+            out.as_os_str(),
+        ],
+    );
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let back = image::open(&out).unwrap().to_rgb8();
+    let row = |y: u32| (0..w).map(|x| back.get_pixel(x, y)[1]).collect::<Vec<_>>();
+    assert!(
+        (1..h).any(|y| row(y) != row(0)),
+        "the 16-bit ramp is dithered"
+    );
+}

@@ -180,6 +180,10 @@ pub struct Meta {
     /// after it, so Highlights and Whites read the frame as it was
     /// (notes §719 §1a). None where no fill changed what it reads.
     pub range_shift: Option<[f32; 2]>,
+    /// A picture whose file had 8 bits a sample: its values are on the
+    /// 8-bit grid already, and an 8-bit export of it is rounded, never
+    /// dithered (`export::Settings::dither`).
+    pub eight_bit: bool,
 }
 
 impl Meta {
@@ -198,6 +202,7 @@ impl Meta {
             picture: None,
             monochrome: false,
             range_shift: None,
+            eight_bit: false,
         }
     }
 
@@ -1902,6 +1907,7 @@ fn start(
                 picture: None,
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
+                eight_bit: false,
             },
         ),
         Input::Picture { image, meta } => (
@@ -1919,6 +1925,7 @@ fn start(
                 picture: Some((meta.own_white(), meta.own_white())),
                 monochrome: false,
                 range_shift: None,
+                eight_bit: meta.bits == 8,
             },
         ),
     };

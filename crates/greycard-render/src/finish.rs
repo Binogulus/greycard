@@ -2380,14 +2380,16 @@ pub fn finish_reaching<T: Copy + Default + Send>(
         detail,
         look,
         to_out,
-        |px| px.map(&quantize),
+        |px, _, _| px.map(&quantize),
     )
 }
 
 /// [`finish_reaching`] with each output pixel, three channels under
 /// the sRGB curve, encoded whole into `N` samples by `encode`: what a
 /// grey export reduces to one channel at once, so no more than its
-/// samples are ever held of the frame.
+/// samples are ever held of the frame. `encode` is handed the pixel's
+/// place, column and row, which an 8-bit export's dither is drawn by
+/// ([`crate::export::dithered`]).
 // The picture, the looks, the pixel maps, and the output: each its own.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_encoded<T: Copy + Default + Send, const N: usize>(
@@ -2402,7 +2404,7 @@ pub fn finish_encoded<T: Copy + Default + Send, const N: usize>(
     detail: Option<(&crate::detail::BandImages, &DetailMeta)>,
     look: Option<&lut::Look>,
     to_out: &[[f32; 3]; 3],
-    encode: impl Fn([f32; 3]) -> [T; N] + Sync,
+    encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
     finish_in_bands(
         SHARPEN_BAND,
@@ -2442,7 +2444,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     detail: Option<(&crate::detail::BandImages, &DetailMeta)>,
     look: Option<&lut::Look>,
     to_out: &[[f32; 3]; 3],
-    encode: impl Fn([f32; 3]) -> [T; N] + Sync,
+    encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
     // The mean the mixer and the black and white read a hue from,
     // only when one of them acts.
@@ -2557,7 +2559,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                     } else {
                         grain
                     };
-                    *o = encode(finish_pixel_output(c, global, grain, to_out));
+                    *o = encode(finish_pixel_output(c, global, grain, to_out), x, y);
                 }
             }),
         // A band of rows at a time to the look table, with the rows its
@@ -2661,7 +2663,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                             if grain_shared {
                                 grain = grain_scaled(grain, shares[(y0 - lo + r) * w + x]);
                             }
-                            *o = encode(finish_pixel_output(*c, global, grain, to_out));
+                            *o = encode(finish_pixel_output(*c, global, grain, to_out), x, y0 + r);
                         }
                     });
             }
@@ -2750,6 +2752,8 @@ mod tests {
             amount: 0.5,
             ..Grain::default()
         };
+        // Each pixel with the place its encode was handed, which an
+        // export's dither is drawn by.
         let run = |band: usize| {
             finish_in_bands(
                 band,
@@ -2767,12 +2771,21 @@ mod tests {
                 None,
                 None,
                 &to_out,
-                |px: [f32; 3]| px,
+                |[r, g, b]: [f32; 3], x, y| [r, g, b, x as f32, y as f32],
             )
         };
-        let whole = run(h);
-        assert_eq!(run(7), whole);
-        assert_eq!(run(1), whole);
+        let placed = run(h);
+        for (i, px) in placed.as_chunks::<5>().0.iter().enumerate() {
+            assert_eq!([px[3], px[4]], [(i % w) as f32, (i / w) as f32]);
+        }
+        assert_eq!(run(7), placed);
+        assert_eq!(run(1), placed);
+        let whole: Vec<f32> = placed
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .flat_map(|px| [px[0], px[1], px[2]])
+            .collect();
         // And the frame to the look table, sharpened whole.
         let p = crate::output_sharpen::Params::of(&edit.output_sharpen).unwrap();
         let mut colors: Vec<[f32; 3]> = (0..w * h)
@@ -2837,7 +2850,7 @@ mod tests {
                 None,
                 None,
                 &to_out,
-                |px: [f32; 3]| px,
+                |px: [f32; 3], _, _| px,
             )
         };
         let masked = run(h);

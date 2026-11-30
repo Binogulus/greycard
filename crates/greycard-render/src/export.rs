@@ -454,6 +454,69 @@ fn grey_sample<T: Channel>(px: [f32; 3], space: Space) -> T {
     T::from_f32(space.recode(luma(px)) * T::MAX)
 }
 
+/// An 8-bit sample of `v`, a value 0 to 1 already on the file's curve,
+/// at column `x` and row `y` of the output and in `channel`: rounded
+/// after a dither of triangular density one level either side, so a
+/// slow ramp comes out as a fine grain between two levels rather than
+/// as bands a level apart, its mean the ramp's own.
+///
+/// Triangular rather than rectangular: its noise is the same at every
+/// value, where a rectangular one's vanishes at the levels and so
+/// leaves a stripe of clean pixels at each, a band of its own; and
+/// white rather than blue, since a JPEG keeps a blue noise's high
+/// frequencies least and gave the bands back where white noise kept
+/// fewer of them. The price is that a value exactly on a level is
+/// dithered too, a level off in a quarter of its pixels.
+///
+/// Within a level of black or white the dither narrows, to nothing
+/// within half a level: a blown sky the rail holds a hair under white
+/// (§735) stays solid 255, and a shadow a hair over black solid 0,
+/// where a full dither clamped at the end would speckle them and pull
+/// their mean in. The width `2d - 1` of the distance `d` to the end
+/// is continuous and never reaches past the end, so nothing is
+/// clamped; that last level is rounded more than dithered.
+///
+/// Drawn from the pixel's place alone, so an export made twice is the
+/// same bytes; never more than a level from the rounded value.
+pub fn dithered(v: f32, x: usize, y: usize, channel: usize) -> u8 {
+    let level = (v * 255.0).clamp(0.0, 255.0);
+    let width = (2.0 * level.min(255.0 - level) - 1.0).clamp(0.0, 1.0);
+    if width == 0.0 {
+        return level.round() as u8;
+    }
+    let h = mix(mix(x as u32 ^ mix(y as u32)) ^ (channel as u32 + 1).wrapping_mul(0x9e37_79b9));
+    // Two uniforms on (0, 1), sixteen bits each: their difference is
+    // the triangle on (-1, 1).
+    let a = ((h & 0xffff) as f32 + 0.5) / 65536.0;
+    let b = ((h >> 16) as f32 + 0.5) / 65536.0;
+    (level + width * (a - b)).round() as u8
+}
+
+/// The lowest JPEG quality an export is dithered at. Below it the
+/// encoder's quantization strips the dither's grain from smooth areas
+/// and leaves its remnant as 8x8 block staircases at the band edges,
+/// worse than the plain bands; at and above it enough of the grain
+/// survives to smooth them. Measured on slow clean ramps through the
+/// export's JPEG encoder, the band left after a 32-pixel blur in
+/// levels, rounded against dithered: grey 0.26 against 0.32 at 80,
+/// 0.22 at 90, 0.13 at 95, 0.10 at 100; a dark sRGB blue 0.67 against
+/// 0.76 at 90 and 0.74 at 92, 0.59 at 95, 0.48 at 100; a red 0.60
+/// against 0.65 at 80, 0.47 at 95. Every case measured is better at 95
+/// and above, and some are worse at 92 and under. PNG and WebP,
+/// lossless, are always dithered (0.26 against 0.01).
+pub const DITHER_JPEG_QUALITY: u8 = 95;
+
+/// A 32-bit integer hash (Wellons's `lowbias32`): every bit of the
+/// input reaches every bit of the output.
+fn mix(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    h
+}
+
 /// Output sharpening: how much a downsized export is sharpened after
 /// its resize, which softens it. The capture sharpening's
 /// deconvolution (§21) again, on the small picture, under a point
@@ -567,6 +630,15 @@ pub struct Settings {
     /// nothing. Not the sheet's: the settings' or the command line's,
     /// laid on by the caller.
     pub rights: Rights,
+    /// Whether eight bits may be dithered ([`dithered`]) rather than
+    /// rounded; a JPEG is only at [`DITHER_JPEG_QUALITY`] and above.
+    /// On for a picture to look at. Off for one a model reads, where a
+    /// region rendered alone must be the whole picture's pixels to the
+    /// byte; for a picture whose file had 8 bits, whose values are on
+    /// the grid already and never were smooth (§50: untouched, it
+    /// comes out as it went in); and for a picture kept as a JPEG
+    /// thumbnail under the threshold. Not the sheet's.
+    pub dither: bool,
 }
 
 impl Default for Settings {
@@ -582,6 +654,7 @@ impl Default for Settings {
             border: None,
             watermark: None,
             rights: Rights::default(),
+            dither: true,
         }
     }
 }
@@ -730,9 +803,20 @@ pub fn render_framed(
 ) -> Rendered {
     // The file's own curve, each pixel encoded for it as the finish
     // hands it over: a grey space's taken to one channel there, so
-    // nothing more of the frame is held than its samples.
+    // nothing more of the frame is held than its samples. Eight bits
+    // are dithered on that curve where the settings ask, sixteen only
+    // rounded.
     let space = settings.file_space();
     let grey = settings.space.is_grey();
+    let dither = settings.dither
+        && (settings.format != Format::Jpeg || settings.quality >= DITHER_JPEG_QUALITY);
+    let eight = |v: f32, x: usize, y: usize, c: usize| {
+        if dither {
+            dithered(v, x, y, c)
+        } else {
+            u8::from_f32(v * 255.0)
+        }
+    };
     macro_rules! finished {
         ($encode:expr) => {
             finish_framed(
@@ -755,21 +839,26 @@ pub fn render_framed(
     }
     let (pixels, (width, height)) = match settings.format {
         Format::Tiff if grey => {
-            let (p, size) = finished!(|px| [grey_sample::<u16>(px, space)]);
+            let (p, size) = finished!(|px, _, _| [grey_sample::<u16>(px, space)]);
             (Pixels::Sixteen(p), size)
         }
         _ if grey => {
-            let (p, size) = finished!(|px| [grey_sample::<u8>(px, space)]);
+            let (p, size) = finished!(|px, x, y| [eight(space.recode(luma(px)), x, y, 0)]);
             (Pixels::Eight(p), size)
         }
         Format::Tiff => {
-            let (p, size) =
-                finished!(|px: [f32; 3]| px.map(|v| (space.recode(v) * 65535.0).round() as u16));
+            let (p, size) = finished!(
+                |px: [f32; 3], _, _| px.map(|v| (space.recode(v) * 65535.0).round() as u16)
+            );
             (Pixels::Sixteen(p), size)
         }
         Format::Jpeg | Format::Png | Format::WebP => {
-            let (p, size) =
-                finished!(|px: [f32; 3]| px.map(|v| (space.recode(v) * 255.0).round() as u8));
+            let (p, size) = finished!(|px: [f32; 3], x, y| [0, 1, 2].map(|c| eight(
+                space.recode(px[c]),
+                x,
+                y,
+                c
+            )));
             (Pixels::Eight(p), size)
         }
     };
@@ -798,7 +887,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     kind: finish::Source,
     white: Option<&greycard_edit::WhiteShift>,
     detail: Option<(&crate::detail::BandImages, &crate::detail::DetailMeta)>,
-    encode: impl Fn([f32; 3]) -> [T; N] + Sync,
+    encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> (Vec<T>, (u32, u32)) {
     let settings = settings.for_edit(edit);
     let settings = &*settings;
@@ -1784,6 +1873,7 @@ mod tests {
                     )
                 };
                 match &rendered.pixels {
+                    // A JPEG at the default quality, under the dither's.
                     Pixels::Eight(p) => {
                         let want = plain(&|v| (v * 255.0).round() as u32);
                         assert!(p.iter().zip(&want).all(|(a, b)| *a as u32 == *b));
@@ -3774,6 +3864,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod dither_tests;
 #[cfg(test)]
 mod grain_tests;
 #[cfg(test)]

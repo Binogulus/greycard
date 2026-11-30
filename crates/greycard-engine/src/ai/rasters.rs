@@ -1060,6 +1060,9 @@ fn display(
         // The models see the picture as it is, not sharpened for a
         // screen.
         sharpen: greycard_render::export::Sharpen::Off,
+        // Nor dithered: a region rendered alone is the whole picture's
+        // pixels to the byte, which a dither drawn by place is not.
+        dither: false,
         ..Default::default()
     };
     let source = (image.width as u32, image.height as u32);
