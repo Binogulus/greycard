@@ -2007,10 +2007,17 @@ clears or a tester asks for it.
       100 holds 0.45 stops and waits on a bracket to show that band
       linear; any other CR3 body needs a frame blown in every channel
       a shutter and ISO
-- [ ] Samsung's SRW taken as a raw: rawler reads it (three
-      compressions, the NX500 in its tables), and we list an extension
-      once real frames of it have been developed and checked. Asked
-      for with an NX500 library (pixls, 2026-11-29)
+- [ ] Samsung's SRW taken as a raw. Ten public samples developed
+      (2026-11-29): the older bodies (NX10, NX30, NX300, NX1000, NX
+      mini) are right; the NX1 and NX500 are not, and both faults are
+      rawler's. Its black is 0 where these bodies' is 128 (14 bit) or
+      32 (12 bit), from maker-note tags 0xA028 less 0xA020, so shadows
+      come up lifted and magenta; its white is the table's 16100 for a
+      12-bit file whose white is 4095, two stops dark. It returns no
+      preview either, so thumbnails and the camera match have no JPEG.
+      The fixes go upstream first, then the pin, then the extension in
+      every list (the desktop file, Info.plist, the Windows installer).
+      Asked for with an NX500 library (pixls, 2026-11-29)
 - [ ] Light above the declared white on other makers, small and
       unproven (survey, 2026-11-20): Sony A7R V 0.10 stops at ISO 640,
       Nikon Z6III 0.05 (lossy HE frames only), OM-5 0.04; each waits
