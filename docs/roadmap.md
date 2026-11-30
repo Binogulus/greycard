@@ -1477,6 +1477,13 @@ clears or a tester asks for it.
 
 #### Nice-to-have
 
+- [ ] A loupe over the picture, as Aperture had: a round glass that
+      follows the pointer over the fitted picture or a tile, at a
+      magnification the user picks, for checking focus and noise
+      without zooming the whole view (pixls, 2026-11-29)
+- [ ] What a tile says under its picture chosen by the user: the
+      size in pixels, shutter, aperture, ISO, lens, as Lightroom's
+      grid view options have them (pixls, 2026-11-29)
 - [ ] Sample points kept on the picture: a click pins a point, one or
       several, and its values follow every edit, in a unit the user
       picks (percent, 8-bit sRGB, lightness), as RawTherapee's
