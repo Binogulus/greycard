@@ -1999,6 +1999,10 @@ clears or a tester asks for it.
       100 holds 0.45 stops and waits on a bracket to show that band
       linear; any other CR3 body needs a frame blown in every channel
       a shutter and ISO
+- [ ] Samsung's SRW taken as a raw: rawler reads it (three
+      compressions, the NX500 in its tables), and we list an extension
+      once real frames of it have been developed and checked. Asked
+      for with an NX500 library (pixls, 2026-11-29)
 - [ ] Light above the declared white on other makers, small and
       unproven (survey, 2026-11-20): Sony A7R V 0.10 stops at ISO 640,
       Nikon Z6III 0.05 (lossy HE frames only), OM-5 0.04; each waits
