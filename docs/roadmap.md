@@ -836,6 +836,12 @@ the user.
       selection side by side, the better kept and the next brought in
       against it, until one is left; the winner flagged or rated, the
       rest untouched unless asked
+- [ ] A justified layout, each row's pictures scaled to fill the
+      width, tried in the lightbox first: it shows a chosen few to
+      compare, has no folder tiles and no column for the arrow keys to
+      keep, and wastes the most on a portrait among landscapes. The
+      grid keeps its fixed cells for the reasons §417 gives until the
+      lightbox says whether it is worth their cost (issue 243)
 - [ ] From the lightbox straight to Develop on one of its frames, and
       back to the same lightbox: an outlier seen there adjusted and
       compared again
@@ -1426,7 +1432,13 @@ clears or a tester asks for it.
       machine for the converter
 - [ ] Nikon High Efficiency in the published builds: the JPEG XS
       patent pool charges per copy and exempts nothing (§176); the
-      macOS system decoder is the one way around it
+      macOS system decoder is the one way around it, and a slim one:
+      Nikon's stream departs from the standard (vendor bytes in its
+      capabilities, a longer picture header, three bytes a component)
+      so a conforming decoder should refuse it, and would return the
+      four components, not the mosaic; Apple's RAW engine, if it
+      opens the file, gives a developed picture with no mosaic. A
+      probe to run on a Mac is kept in the captures of 2026-11-29
 - [ ] Canon Dual Pixel RAW's second image read for highlights: it is
       one half of each pixel, a stop darker, so the first stop over
       the clip is measured where the summed image clipped. rawler
