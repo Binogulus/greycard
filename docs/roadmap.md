@@ -1477,6 +1477,12 @@ clears or a tester asks for it.
 
 #### Nice-to-have
 
+- [ ] Sample points kept on the picture: a click pins a point, one or
+      several, and its values follow every edit, in a unit the user
+      picks (percent, 8-bit sRGB, lightness), as RawTherapee's
+      lockable color picker has them. The histogram's readout follows
+      the pointer only today. Asked for to set a grey wall to a known
+      value when photographing artwork (issue 277)
 - [ ] Flexible dual monitor support; color management per display.
       Testers' first version (discussion 235, 2026-11-28): a second
       window with the open picture alone, its own zoom and pan, the
