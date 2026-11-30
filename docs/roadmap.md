@@ -509,7 +509,13 @@ ask for first.
       reference body; the 3 MB ProfileGainTableMap, the phone's local
       tone mapping, most of the gap left to its own picture;
       `WarpFisheye` and `FixVignetteRadial`. Test set: three Pixel 9
-      DNGs
+      DNGs, and one iPhone 12 Pro ProRAW (2026-11-29): since 0.13.0's
+      linearization table it opens 0.45 EV over its preview where
+      0.12.0 opened it 6 EV under; its gain table map (a 6x8 grid of
+      257 levels, lifting shadows one to two stops) and the sky are
+      what is left. A 48 MP ProRAW and a JPEG XL one are unseen:
+      rawler decodes JPEG XL tiles, and asserts where a stream's size
+      and its tile disagree
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate
