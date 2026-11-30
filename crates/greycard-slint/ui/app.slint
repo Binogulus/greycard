@@ -1867,6 +1867,9 @@ export component App inherits Window {
     callback place-pressed(length, length, bool);
     callback place-dragged(length, length);
     callback place-released();
+    // Shift's click with a brush in hand: a straight stroke on from
+    // where the last one ended (`Viewport.place-segment`).
+    callback place-segment(length, length);
     // Shift at the press placing a shape, and on each move of its drag
     // after (`Viewport.place-shift`).
     in-out property <bool> place-shift;
@@ -4193,6 +4196,7 @@ export component App inherits Window {
                 place-pressed(a, b, c) => { root.place-pressed(a, b, c); }
                 place-dragged(a, b) => { root.place-dragged(a, b); }
                 place-released => { root.place-released(); }
+                place-segment(a, b) => { root.place-segment(a, b); }
                 place-shift <=> root.place-shift;
                 place-line <=> root.place-line;
                 mask-kind <=> root.mask-kind;

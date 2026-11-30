@@ -736,6 +736,42 @@ mod tests {
         assert!((patch.center()[0] - 0.5).abs() < 1e-6);
     }
 
+    /// A repair's straight stroke of two points (Shift's click, issue
+    /// 177) covers what a straight drag between them covers.
+    #[test]
+    fn two_points_cover_what_a_straight_drag_between_them_covers() {
+        let (from, to) = ([0.2f32, 0.3f32], [0.7f32, 0.55f32]);
+        let patch = |points| Patch {
+            id: 1,
+            points,
+            radius: 0.04,
+            feather: 0.5,
+            ..Default::default()
+        };
+        let n = 61;
+        let dragged = (0..=n)
+            .map(|k| {
+                let t = k as f32 / n as f32;
+                [
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t,
+                ]
+            })
+            .collect();
+        let a = patch(vec![from, to]).region(120, 90).unwrap();
+        let b = patch(dragged).region(120, 90).unwrap();
+        assert_eq!((a.x, a.y, a.width, a.height), (b.x, b.y, b.width, b.height));
+        let most = |p: &[f32], q: &[f32]| {
+            p.iter()
+                .zip(q)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(most(&a.cover, &b.cover) < 1e-3);
+        assert!(most(&a.ring, &b.ring) < 1e-3);
+        assert!(a.cover.iter().any(|&c| c > 0.9));
+    }
+
     #[test]
     fn retouch_applies_only_sourced_patches_and_keeps_its_ids() {
         let mut image = greycard_core::image::WorkingImage {

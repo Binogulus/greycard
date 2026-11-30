@@ -271,6 +271,9 @@ pub(crate) struct Develop {
     /// handle, and where it was on the view.
     pub(crate) retouching: Option<RetouchMethod>,
     pub(crate) patch_stroke: Option<usize>,
+    /// The repair tool's strokes since it was taken, for Shift's
+    /// straight stroke on from the last one's end.
+    pub(crate) straight: Option<crate::panel::straight::Session>,
     /// The strokes painted with the Fill in hand and not yet made.
     pub(crate) painted: crate::panel::painted::Painted,
     /// A chosen Fill resized by a slider still held: made again when

@@ -360,6 +360,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            crate::panel::straight::taken(&mut st);
             let method = RetouchMethod::from_name(kind.as_str());
             if method.is_none() || st.develop.retouching == method {
                 st.develop.retouching = None;

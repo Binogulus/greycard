@@ -975,6 +975,7 @@ fn a_save_leaves_the_view_and_the_hand_alone() {
             component: None,
             boxed: false,
             held: false,
+            drawn: Vec::new(),
         });
         (st.line(c).cloned().unwrap(), st.develop.generation)
     };

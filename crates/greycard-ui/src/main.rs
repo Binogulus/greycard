@@ -1049,6 +1049,7 @@ impl State {
                 refined: HashMap::new(),
                 retouching: None,
                 patch_stroke: None,
+                straight: None,
                 painted: Default::default(),
                 fill_resized: false,
                 fill_engines: HashMap::new(),
@@ -1160,6 +1161,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::archive::install(app, &state, &worker);
     sync::install(app, &state);
     panel::mask::install(app, &state, &worker);
+    panel::straight::install(app, &state);
     panel::parts::install(app, &state);
     panel::parts_all::install(app, &state, &worker);
     panel::landscape::install(app, &state);

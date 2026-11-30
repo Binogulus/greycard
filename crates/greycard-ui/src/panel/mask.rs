@@ -125,6 +125,11 @@ pub(crate) struct Placing {
     /// Shift at the press, then as each move of the drag reads it: a
     /// linear held to steps of its angle, a radial to a circle.
     pub(crate) held: bool,
+    /// The strokes this brush drew since it was taken, as each was
+    /// let go: Shift's click draws straight on from the shape's last
+    /// stroke only when it is one of them (`panel::straight`), never
+    /// from one an undo or a redo put there.
+    pub(crate) drawn: Vec<Stroke>,
 }
 
 /// `p` turned about `anchor`, both in the masks' units, to the nearest
@@ -154,6 +159,37 @@ pub(crate) fn stroke_from(app: &App, at: (f32, f32)) -> Stroke {
     );
     stroke.points.push([at.0, at.1]);
     stroke
+}
+
+/// A repair tool's press at `at`, in the picture's units: the Fill's
+/// stroke painted, made at Generate; another's patch begun at the
+/// brush's size, feather and opacity, its stroke under way.
+pub(crate) fn repair_pressed(st: &mut State, app: &App, method: RetouchMethod, at: (f32, f32)) {
+    if method == RetouchMethod::Fill {
+        crate::panel::straight::fill_pressed(st);
+        crate::panel::painted::pressed(st, app, at);
+        return;
+    }
+    let patch = Patch {
+        id: st.develop.edit.retouch.next_id(),
+        method,
+        points: vec![[at.0, at.1]],
+        radius: app.get_patch_size().clamp(0.002, 0.3),
+        feather: app.get_patch_feather().clamp(0.0, 1.0),
+        opacity: app.get_patch_opacity().clamp(0.0, 1.0),
+        source: None,
+        seed: 0,
+        remove: false,
+        fast: false,
+        more: Vec::new(),
+    };
+    crate::panel::straight::patch_pressed(st, patch.id);
+    st.develop.edit.retouch.patches.push(patch);
+    let i = st.develop.edit.retouch.patches.len() - 1;
+    st.develop.patch_stroke = Some(i);
+    app.set_patch(i as i32);
+    show_patches(st, &st.develop.edit, app);
+    app.window().request_redraw();
 }
 
 /// The panel's names for a mask's shapes: the sign of the mode and
@@ -1328,6 +1364,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 component,
                 boxed: false,
                 held: false,
+                drawn: Vec::new(),
             });
             tool_in_hand(&mut st, &app);
             app.set_placing_into(true);
@@ -1387,6 +1424,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(i) = st.develop.target else {
                 return;
             };
+            // A brush, an object or a sky in hand has its
+            // `placing.component` shifted by the remove below: put it
+            // down first, as deleting a mask does, rather than let a
+            // later stroke land in the shape that slid into its place.
+            if st.develop.placing.take().is_some() || st.develop.choosing.is_some() {
+                app.set_placing("".into());
+                crate::panel::deliver::drop_hint(&app, &mut st);
+            }
+            crate::panel::parts::stopped(&mut st);
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
             let c = c.max(0) as usize;
@@ -1674,30 +1720,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // A repair: a spot here, a stroke if the pointer travels.
             if let Some(method) = st.develop.retouching {
                 let at = view_to_source(&st, &app, x, y);
-                // The Fill's: painted, made at Generate.
-                if method == RetouchMethod::Fill {
-                    crate::panel::painted::pressed(&mut st, &app, at);
-                    return;
-                }
-                let patch = Patch {
-                    id: st.develop.edit.retouch.next_id(),
-                    method,
-                    points: vec![[at.0, at.1]],
-                    radius: app.get_patch_size().clamp(0.002, 0.3),
-                    feather: app.get_patch_feather().clamp(0.0, 1.0),
-                    opacity: app.get_patch_opacity().clamp(0.0, 1.0),
-                    source: None,
-                    seed: 0,
-                    remove: false,
-                    fast: false,
-                    more: Vec::new(),
-                };
-                st.develop.edit.retouch.patches.push(patch);
-                let i = st.develop.edit.retouch.patches.len() - 1;
-                st.develop.patch_stroke = Some(i);
-                app.set_patch(i as i32);
-                show_patches(&st, &st.develop.edit, &app);
-                app.window().request_redraw();
+                repair_pressed(&mut st, &app, method, at);
                 return;
             }
             // A person picked for a part.
@@ -1970,6 +1993,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     .is_some_and(|a| name_first_shape(a, placing.kind.name()));
                 if named {
                     show_edit(&st, &st.develop.edit, &app, st.develop.target);
+                }
+                // The stroke let go, for Shift's next click to go on
+                // from.
+                if let Some(Shape::Brush { strokes }) = st
+                    .develop
+                    .edit
+                    .adjustments
+                    .get(placing.index)
+                    .and_then(|a| a.mask.components.get(which))
+                    .map(|c| &c.shape)
+                    && let Some(last) = strokes.last()
+                {
+                    placing.drawn.push(last.clone());
                 }
                 placing.boxed = false;
                 st.develop.placing = Some(placing);

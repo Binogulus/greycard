@@ -384,7 +384,12 @@ fn the_readout_follows_the_pointer_and_goes_with_it() {
 /// 6000 by 4000 on the GPU, at the fit: the state `view_to_frame`
 /// and the readout measure by. Nothing is drawn.
 fn hover_frame(scale: f32) -> (App, Rc<Shared>, Rc<crate::worker::Worker>) {
-    let app = window(1);
+    hover_frames(scale, 1)
+}
+
+/// [`hover_frame`] over a folder of `count` frames, the first open.
+fn hover_frames(scale: f32, count: usize) -> (App, Rc<Shared>, Rc<crate::worker::Worker>) {
+    let app = window(count);
     if scale != 1.0 {
         app.window()
             .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
@@ -393,8 +398,14 @@ fn hover_frame(scale: f32) -> (App, Rc<Shared>, Rc<crate::worker::Worker>) {
     }
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
-    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
-    app.invoke_select(0);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(count));
+    hover_open(&app, &state, 0);
+    (app, state, worker)
+}
+
+/// Frame `i` opened and shown as [`hover_frame`] has it.
+fn hover_open(app: &App, state: &Rc<Shared>, i: i32) {
+    app.invoke_select(i);
     app.set_placeholder(false);
     {
         let mut st = state.borrow_mut();
@@ -407,7 +418,6 @@ fn hover_frame(scale: f32) -> (App, Rc<Shared>, Rc<crate::worker::Worker>) {
         st.develop.center = (3000.0, 2000.0);
         st.develop.zoom = 0.0;
     }
-    (app, state, worker)
 }
 
 /// A Ctrl-click on a frame of one color with a wheel in hand sets
@@ -700,6 +710,413 @@ fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
     };
     let a = (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees();
     assert!((a - 15.0).abs() < 1e-3, "on the step: {a}");
+}
+
+/// Deleting a shape puts a brush in hand down, as deleting a mask
+/// does: the shapes after it slide down one, and a stroke must not
+/// land in the one that slid into the brush's place.
+#[test]
+fn deleting_a_shape_puts_the_brush_down() {
+    use crate::testing::drag;
+    use greycard_edit::mask::Shape;
+    let (app, state, _worker) = hover_frame(1.0);
+    state.borrow_mut().develop.zoom = 1.0;
+    let path = [(600.0, 400.0), (620.0, 400.0), (680.0, 420.0)];
+    let strokes = || -> Vec<Option<usize>> {
+        let st = state.borrow();
+        st.develop.edit.adjustments[0]
+            .mask
+            .components
+            .iter()
+            .map(|c| match &c.shape {
+                Shape::Brush { strokes } => Some(strokes.len()),
+                _ => None,
+            })
+            .collect()
+    };
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Linear".into(), "Add".into());
+    drag(&app, &path);
+    for _ in 0..2 {
+        app.set_component(0);
+        app.invoke_add_shape("Brush".into(), "Add".into());
+        drag(&app, &path);
+        app.invoke_stop_placing();
+    }
+    assert_eq!(strokes(), [None, Some(1), Some(1)]);
+    app.set_component(1);
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    app.invoke_delete_shape_at(0);
+    assert_eq!(app.get_placing(), "", "put down");
+    drag(&app, &path);
+    assert_eq!(strokes(), [Some(1), Some(1)], "no stroke in the next shape");
+}
+
+/// Shift pressed or let go on the window's keys.
+fn shift_key(app: &App, down: bool) {
+    use slint::platform::{Key, WindowEvent};
+    let text: slint::SharedString = Key::Shift.into();
+    app.window().dispatch_event(if down {
+        WindowEvent::KeyPressed { text }
+    } else {
+        WindowEvent::KeyReleased { text }
+    });
+}
+
+/// The save's wait over: what is painted is recorded, a step of the
+/// history each.
+fn settle_save() {
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::SAVE_MS + 100,
+    ));
+    slint::platform::update_timers_and_animations();
+}
+
+/// A click at (x, y) in the window with Shift held, then settled.
+fn shift_click(app: &App, x: f32, y: f32) {
+    shift_key(app, true);
+    crate::testing::click(app, x, y);
+    shift_key(app, false);
+    settle_save();
+}
+
+/// Where a click at `p` in the window lands in the picture's units.
+fn window_to_source(app: &App, state: &Rc<Shared>, p: (f32, f32)) -> [f32; 2] {
+    let base = i_slint_backend_testing::ElementHandle::find_by_element_type_name(app, "Viewport")
+        .next()
+        .expect("the viewport is on screen")
+        .absolute_position();
+    let st = state.borrow();
+    let s = crate::panel::viewport::view_to_source(&st, app, p.0 - base.x, p.1 - base.y);
+    [s.0, s.1]
+}
+
+/// Whether two runs of points agree to a hair.
+fn near(got: &[[f32; 2]], want: &[[f32; 2]]) -> bool {
+    got.len() == want.len()
+        && got
+            .iter()
+            .zip(want)
+            .all(|(g, w)| (g[0] - w[0]).abs() < 1e-5 && (g[1] - w[1]).abs() < 1e-5)
+}
+
+/// Every brush stroke of the first mask, its shapes in order.
+fn brush_strokes(state: &Rc<Shared>) -> Vec<greycard_edit::brush::Stroke> {
+    let st = state.borrow();
+    st.develop.edit.adjustments.first().map_or(Vec::new(), |a| {
+        a.mask
+            .components
+            .iter()
+            .flat_map(|c| match &c.shape {
+                greycard_edit::mask::Shape::Brush { strokes } => strokes.clone(),
+                _ => Vec::new(),
+            })
+            .collect()
+    })
+}
+
+/// Shift's click with a brush in hand (issue 177): with no stroke yet
+/// since the brush was taken a dab; after one, a straight stroke of
+/// two points from its end to the click, with the brush as it is now;
+/// another goes on from that one's end; an undo takes the end back to
+/// the stroke before; Shift's drag still pans and paints nothing; the
+/// brush put down and taken again starts over. The heal brush the
+/// same, its patches the strokes.
+#[test]
+fn a_shift_click_with_a_brush_draws_straight_on_from_the_last_end() {
+    use crate::testing::drag;
+    use greycard_edit::brush::Op;
+    let (app, state, _worker) = hover_frame(1.0);
+    state.borrow_mut().develop.zoom = 1.0;
+    let shift = |down: bool| shift_key(&app, down);
+    let settle = settle_save;
+    let shift_click = |x: f32, y: f32| shift_click(&app, x, y);
+    let source = |p: (f32, f32)| window_to_source(&app, &state, p);
+    let strokes = || brush_strokes(&state);
+    let center = || state.borrow().develop.center;
+
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    shift_click(500.0, 300.0);
+    let s = strokes();
+    assert_eq!(s.len(), 1, "a dab with no end");
+    assert!(near(&s[0].points, &[source((500.0, 300.0))]));
+
+    let path = [(600.0, 400.0), (620.0, 400.0), (680.0, 420.0)];
+    drag(&app, &path);
+    settle();
+    let end = *strokes()[1].points.last().unwrap();
+    assert!(near(&[end], &[source(path[2])]));
+    app.set_brush_op(Op::Erase.name().into());
+    app.set_brush_size(0.07);
+    shift_click(800.0, 600.0);
+    let s = strokes();
+    assert_eq!(s.len(), 3, "a stroke of its own");
+    assert!(near(&s[2].points, &[end, source((800.0, 600.0))]));
+    assert_eq!(s[2].op, Op::Erase, "the brush as it is now");
+    assert!((s[2].radius - 0.07).abs() < 1e-6);
+    assert_eq!(center(), (3000.0, 2000.0), "the click pans nothing");
+
+    shift_click(700.0, 250.0);
+    let s = strokes();
+    assert_eq!(s.len(), 4);
+    assert!(
+        near(&s[3].points, &[s[2].points[1], source((700.0, 250.0))]),
+        "on from the last end"
+    );
+    assert_eq!(s[3].points[0], s[2].points[1], "exactly");
+
+    app.invoke_undo();
+    settle();
+    assert_eq!(strokes().len(), 3, "one step a segment");
+    shift_click(650.0, 650.0);
+    let s = strokes();
+    assert_eq!(s.len(), 4);
+    assert_eq!(s[3].points[0], s[2].points[1], "the undone segment's start");
+    assert!(near(&s[3].points[1..], &[source((650.0, 650.0))]));
+
+    // Shift's drag pans, as before.
+    let before = center();
+    shift(true);
+    drag(&app, &path);
+    shift(false);
+    assert_eq!(strokes().len(), 4, "no stroke under the hand");
+    assert_ne!(center(), before, "the drag panned");
+
+    // Put down and taken again: no end of this brush's own.
+    app.invoke_stop_placing();
+    app.set_component(0);
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    let n = strokes().len();
+    shift_click(400.0, 500.0);
+    let s = strokes();
+    assert_eq!(s.len(), n + 1);
+    assert_eq!(s[n].points.len(), 1, "a dab: {:?}", s[n].points);
+    app.invoke_stop_placing();
+
+    // The heal brush.
+    let patches = || state.borrow().develop.edit.retouch.patches.clone();
+    app.set_panel_tab("Retouch".into());
+    app.invoke_retouch_toggled("Heal".into());
+    shift_click(500.0, 500.0);
+    assert_eq!(patches().len(), 1);
+    assert!(near(&patches()[0].points, &[source((500.0, 500.0))]));
+    shift_click(700.0, 450.0);
+    let p = patches();
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[1].points[0], p[0].points[0]);
+    assert!(near(
+        &p[1].points,
+        &[source((500.0, 500.0)), source((700.0, 450.0))]
+    ));
+    app.invoke_undo();
+    settle();
+    assert_eq!(patches().len(), 1);
+    shift_click(600.0, 300.0);
+    let p = patches();
+    assert_eq!(p.len(), 2);
+    assert_eq!(
+        p[1].points[0], p[0].points[0],
+        "after an undo, on from the stroke before"
+    );
+    assert!(near(&p[1].points[1..], &[source((600.0, 300.0))]));
+    app.invoke_retouch_toggled("Heal".into());
+    app.invoke_retouch_toggled("Heal".into());
+    shift_click(300.0, 300.0);
+    assert_eq!(patches()[2].points.len(), 1, "taken again: a dab");
+
+    // The Fill, its strokes painted and waiting.
+    app.invoke_retouch_toggled("Heal".into());
+    state.borrow_mut().develop.retouching = Some(greycard_edit::retouch::Method::Fill);
+    app.set_retouch_mode("Fill".into());
+    let fill = || {
+        let st = state.borrow();
+        (
+            crate::panel::painted::len(&st),
+            crate::panel::painted::last_points(&st),
+        )
+    };
+    shift_click(400.0, 400.0);
+    assert_eq!(fill().0, 1);
+    assert!(near(&fill().1, &[source((400.0, 400.0))]), "a dab");
+    shift_click(600.0, 450.0);
+    let (n, points) = fill();
+    assert_eq!(n, 2);
+    assert!(near(
+        &points,
+        &[source((400.0, 400.0)), source((600.0, 450.0))]
+    ));
+}
+
+/// A brush's Shift click draws on only from a stroke it drew itself:
+/// a stroke a redo, or a click on a later row of the history, put back
+/// under a brush taken since is not its own, and the click is a dab.
+/// So is one after an undo of the brush's only stroke.
+#[test]
+fn a_shift_click_draws_on_from_no_stroke_a_redo_put_back() {
+    use crate::testing::drag;
+    let (app, state, _worker) = hover_frame(1.0);
+    state.borrow_mut().develop.zoom = 1.0;
+    let strokes = || brush_strokes(&state);
+    let take_brush = || {
+        app.set_component(0);
+        app.invoke_add_shape("Brush".into(), "Add".into());
+        assert_eq!(app.get_placing(), "Brush");
+    };
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    for k in 0..3 {
+        let y = 300.0 + 80.0 * k as f32;
+        drag(&app, &[(500.0, y), (540.0, y), (620.0, y + 10.0)]);
+        settle_save();
+    }
+    assert_eq!(strokes().len(), 3);
+    app.invoke_stop_placing();
+    app.invoke_undo();
+    settle_save();
+    assert_eq!(strokes().len(), 2);
+    take_brush();
+    app.invoke_redo();
+    settle_save();
+    assert_eq!(strokes().len(), 3, "the third stroke back");
+    assert_eq!(app.get_placing(), "Brush", "the brush still in hand");
+    shift_click(&app, 800.0, 600.0);
+    let s = strokes();
+    assert_eq!(s.len(), 4);
+    assert_eq!(s[3].points.len(), 1, "a dab, not on from the redone stroke");
+
+    // The dab undone: the stroke under it is not this brush's either.
+    app.invoke_undo();
+    settle_save();
+    assert_eq!(strokes().len(), 3);
+    shift_click(&app, 700.0, 650.0);
+    let s = strokes();
+    assert_eq!(s.len(), 4);
+    assert_eq!(s[3].points.len(), 1, "after an undo, a dab");
+
+    // A later row of the history clicked, under a brush taken since.
+    app.invoke_stop_placing();
+    app.invoke_undo();
+    settle_save();
+    assert_eq!(strokes().len(), 3);
+    take_brush();
+    app.invoke_history_clicked(0);
+    settle_save();
+    assert_eq!(strokes().len(), 4, "the newest row");
+    assert_eq!(app.get_placing(), "Brush");
+    shift_click(&app, 600.0, 500.0);
+    let s = strokes();
+    assert_eq!(s.len(), 5);
+    assert_eq!(s[4].points.len(), 1, "a dab, not on from the row's stroke");
+}
+
+/// A repair's session ends with its frame: Heal in hand, another frame
+/// opened and the first again without a press between, the next
+/// Shift click is a dab. Clone draws on as Heal does, and the Fill put
+/// down and taken again starts over.
+#[test]
+fn a_repair_session_ends_with_the_frame() {
+    let (app, state, _worker) = hover_frames(1.0, 2);
+    state.borrow_mut().develop.zoom = 1.0;
+    let patches = || state.borrow().develop.edit.retouch.patches.clone();
+    let source = |p: (f32, f32)| window_to_source(&app, &state, p);
+    app.set_panel_tab("Retouch".into());
+    app.invoke_retouch_toggled("Heal".into());
+    shift_click(&app, 500.0, 500.0);
+    assert_eq!(patches().len(), 1);
+    hover_open(&app, &state, 1);
+    hover_open(&app, &state, 0);
+    state.borrow_mut().develop.zoom = 1.0;
+    assert_eq!(app.get_retouch_mode(), "Heal", "still in hand");
+    assert_eq!(patches().len(), 1, "the frame's patch");
+    shift_click(&app, 700.0, 450.0);
+    let p = patches();
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[1].points.len(), 1, "back on the frame: a dab");
+
+    app.invoke_retouch_toggled("Clone".into());
+    assert_eq!(app.get_retouch_mode(), "Clone");
+    shift_click(&app, 400.0, 300.0);
+    shift_click(&app, 600.0, 350.0);
+    let p = patches();
+    assert_eq!(p.len(), 4);
+    assert_eq!(p[2].points.len(), 1, "Clone's first: a dab");
+    assert_eq!(p[3].points[0], p[2].points[0], "on from its end");
+    assert!(near(
+        &p[3].points,
+        &[source((400.0, 300.0)), source((600.0, 350.0))]
+    ));
+
+    // The Fill: put down by its own toggle, then taken again as the
+    // tests take it, its model not here to be offered.
+    let fill = greycard_edit::retouch::Method::Fill;
+    let take_fill = || {
+        state.borrow_mut().develop.retouching = Some(fill);
+        app.set_retouch_mode("Fill".into());
+    };
+    app.invoke_retouch_toggled("Clone".into());
+    take_fill();
+    shift_click(&app, 400.0, 400.0);
+    shift_click(&app, 600.0, 450.0);
+    assert_eq!(
+        crate::panel::painted::last_points(&state.borrow()).len(),
+        2,
+        "on from the Fill's last"
+    );
+    app.invoke_retouch_toggled("Fill".into());
+    assert_eq!(app.get_retouch_mode(), "", "put down");
+    take_fill();
+    shift_click(&app, 300.0, 300.0);
+    let st = state.borrow();
+    assert_eq!(crate::panel::painted::len(&st), 3);
+    assert_eq!(
+        crate::panel::painted::last_points(&st).len(),
+        1,
+        "taken again: a dab"
+    );
+}
+
+/// Shift's click with a gradient or nothing in hand is what it was: a
+/// Linear's or a Radial's click places nothing, and with no tool the
+/// click zooms as a plain one does; no straight stroke anywhere.
+#[test]
+fn a_shift_click_without_a_brush_is_unchanged() {
+    let (app, state, _worker) = hover_frame(1.0);
+    state.borrow_mut().develop.zoom = 1.0;
+    app.set_panel_tab("Masks".into());
+    for kind in ["Linear", "Radial"] {
+        // A new mask each time: a click placing nothing takes the
+        // fresh mask back with it.
+        app.invoke_new_mask();
+        app.invoke_add_shape(kind.into(), "Add".into());
+        assert_eq!(app.get_placing(), kind);
+        shift_click(&app, 600.0, 400.0);
+        let st = state.borrow();
+        assert!(
+            st.develop
+                .edit
+                .adjustments
+                .iter()
+                .all(|a| a.mask.components.is_empty()),
+            "{kind}: a click places nothing"
+        );
+    }
+    app.invoke_stop_placing();
+    assert_eq!(app.get_placing(), "");
+    shift_click(&app, 600.0, 400.0);
+    let shifted = state.borrow().develop.zoom;
+    state.borrow_mut().develop.zoom = 1.0;
+    click(&app, 600.0, 400.0);
+    assert_eq!(state.borrow().develop.zoom, shifted, "as a plain click");
+    assert_ne!(shifted, 1.0, "which zooms");
+    assert!(brush_strokes(&state).is_empty());
+    assert!(state.borrow().develop.edit.retouch.patches.is_empty());
 }
 
 /// The middle button pans whatever is in hand: with a mask's

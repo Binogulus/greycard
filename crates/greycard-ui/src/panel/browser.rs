@@ -2763,6 +2763,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 refined: _,
                 retouching: _,
                 patch_stroke: _,
+                straight: _,
                 fill_resized: _,
                 fill_engines: _,
                 patch_drag: _,

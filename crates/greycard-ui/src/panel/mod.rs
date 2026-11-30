@@ -49,6 +49,7 @@ pub(crate) mod sort;
 pub(crate) mod stacks;
 pub(crate) mod stall;
 pub(crate) mod startup;
+pub(crate) mod straight;
 pub(crate) mod sync;
 pub(crate) mod time_shift;
 pub(crate) mod versions;

@@ -116,9 +116,27 @@ pub(crate) fn waiting(st: &State) -> bool {
 }
 
 /// How many strokes wait on the open frame.
-#[cfg(test)]
 pub(crate) fn len(st: &State) -> usize {
     st.develop.painted.of(&here(st)).len()
+}
+
+/// Where the open frame's last waiting stroke ended, when more than
+/// `from` wait.
+pub(crate) fn end_after(st: &State, from: usize) -> Option<(f32, f32)> {
+    let strokes = st.develop.painted.of(&here(st));
+    if strokes.len() <= from {
+        return None;
+    }
+    strokes.last()?.stroke.points.last().map(|p| (p[0], p[1]))
+}
+
+/// The points of the open frame's last waiting stroke.
+#[cfg(test)]
+pub(crate) fn last_points(st: &State) -> Vec<[f32; 2]> {
+    let strokes = st.develop.painted.of(&here(st));
+    strokes
+        .last()
+        .map_or(Vec::new(), |b| b.stroke.points.clone())
 }
 
 /// How many strokes wait on frame `key`.

@@ -684,6 +684,51 @@ mod tests {
         assert_eq!(step.data(), Raster::of(&[a], aspect).data());
     }
 
+    /// A straight stroke of two points (Shift's click on from the last
+    /// end, issue 177) paints what a perfectly straight drag between
+    /// them paints, its points a texel and more apart as a drag
+    /// records them: the stamps fall along the line at the same
+    /// spacing either way, an erase's too.
+    #[test]
+    fn two_points_paint_what_a_straight_drag_between_them_paints() {
+        let aspect = 0.75;
+        let (from, to) = ([0.2f32, 0.3f32], [0.7f32, 0.45f32]);
+        let before = Stroke {
+            points: vec![[0.05, 0.1], [0.1, 0.2], from],
+            ..Stroke::new(Op::Add, 0.04, 0.5, 0.8)
+        };
+        for op in [Op::Add, Op::Erase] {
+            let brush = Stroke::new(op, 0.03, 0.4, 0.6);
+            let segment = Stroke {
+                points: vec![from, to],
+                ..brush.clone()
+            };
+            let n = 97;
+            let dragged = Stroke {
+                points: (0..=n)
+                    .map(|k| {
+                        let t = k as f32 / n as f32;
+                        [
+                            from[0] + (to[0] - from[0]) * t,
+                            from[1] + (to[1] - from[1]) * t,
+                        ]
+                    })
+                    .collect(),
+                ..brush
+            };
+            let a = Raster::of(&[before.clone(), segment], aspect);
+            let b = Raster::of(&[before.clone(), dragged], aspect);
+            let most = a
+                .data()
+                .iter()
+                .zip(b.data())
+                .map(|(&x, &y)| x.abs_diff(y))
+                .max();
+            assert!(most <= Some(1), "{op:?}: {most:?}");
+            assert!(a.data().iter().any(|&v| v > 0));
+        }
+    }
+
     /// The stroke under way replaced rather than grown, as one held
     /// straight is on every move: what is painted is what painting
     /// the strokes from nothing gives, the cut too.

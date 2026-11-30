@@ -353,6 +353,7 @@ pub(crate) fn current_moved(st: &mut State) {
         crate::open_note::moved_to(file);
     }
     st.culling.tags.opened(file.as_deref());
+    crate::panel::straight::frame_moved(st);
     // The frame for the next run to come back to, however it was
     // chosen.
     crate::panel::startup::chosen(st, file.clone());

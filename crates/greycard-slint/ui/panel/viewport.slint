@@ -164,6 +164,10 @@ export component Viewport inherits Rectangle {
     callback place-pressed(length, length, bool);
     callback place-dragged(length, length);
     callback place-released();
+    // A click with Shift held and a brush or a repair brush in hand,
+    // where it was pressed: a straight stroke from where this tool's
+    // last stroke ended, or a dab with none. Shift's drag still pans.
+    callback place-segment(length, length);
     // Shift at the press that places a shape, and on every move of
     // its drag after: a linear held to steps of its angle, a radial
     // to a circle.
@@ -451,6 +455,8 @@ export component Viewport inherits Rectangle {
         // Whether the press was the hand's (`hand`): the tool stays
         // up, and the drag pans.
         property <bool> hand-down;
+        // Whether Shift was held at the press.
+        property <bool> shift-down;
         mouse-cursor: root.mid-down ? (root.mid-canvas ? MouseCursor.default : MouseCursor.grabbing)
             : self.hand-down ? MouseCursor.grabbing
             : root.hand && root.hand-tool && !self.pressed ? MouseCursor.grab
@@ -489,7 +495,13 @@ export component Viewport inherits Rectangle {
             } else if (ta.back-down) {
                 // The press only turned the edit back.
             } else if (ta.hand-down) {
-                // The hand's: neither a stroke nor a click's zoom.
+                // The hand's: neither a stroke nor a click's zoom; but
+                // Shift's click with a brush draws straight on from the
+                // last stroke's end.
+                if (click && !ta.dragged && ta.shift-down
+                        && (root.placing == "Brush" || root.retouch-mode != "")) {
+                    root.place-segment(ta.down-x, ta.down-y);
+                }
             } else if (ta.body-moving) {
                 root.mask-dropped();
             } else if (ta.picked-down) {
@@ -593,6 +605,7 @@ export component Viewport inherits Rectangle {
                 self.back-down = false;
                 self.hand-down = (root.hand || (e.modifiers.shift && !root.shift-holds)) && root.hand-tool
                     && e.button == PointerEventButton.left;
+                self.shift-down = e.modifiers.shift;
                 if (root.placeholder) {
                 } else if (root.original) {
                     if (root.tool-held) {
