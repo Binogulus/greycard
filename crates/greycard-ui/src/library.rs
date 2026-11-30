@@ -955,6 +955,50 @@ impl Lane {
 /// A pass set aside on its lane: what it will say, and when it is done.
 struct Aside<R> {
     answers: mpsc::Receiver<Back<R>>,
+    /// Its end, once heard, kept for the indexer's loop to land: what it
+    /// came back with, or `None` for a lane gone with it.
+    end: Option<Option<Back<R>>>,
+}
+
+/// The most words heard from one pass set aside at a time. A pass beats
+/// a file and a quarter megabyte, and is heard each turn of the indexer's
+/// loop and each tick of its wait on the pass in hand, so this is far
+/// more than comes between two hearings; the cap only keeps a lane that
+/// sends without end from holding the indexer.
+const ASIDE_HEARD: usize = 4096;
+
+impl<R> Aside<R> {
+    fn new(answers: mpsc::Receiver<Back<R>>) -> Aside<R> {
+        Aside { answers, end: None }
+    }
+
+    /// What it said since it was last heard, in order, up to
+    /// [`ASIDE_HEARD`] words: each handed on as [`heard`] does, and its
+    /// end kept, after which nothing more is read. Heard only between
+    /// passes, one set aside ran up a backlog of beats without bound for
+    /// as long as the pass in hand ran.
+    fn hear(&mut self, told: &dyn Fn(Told), working: &AtomicBool) {
+        for _ in 0..ASIDE_HEARD {
+            if self.end.is_some() {
+                return;
+            }
+            match self.answers.try_recv() {
+                Ok(Back::Word(word)) => {
+                    // In hand again before it leaves the set aside.
+                    working.store(true, Ordering::SeqCst);
+                    let _ = heard::<R>(Back::Word(word), told);
+                }
+                Ok(end) => {
+                    working.store(true, Ordering::SeqCst);
+                    self.end = Some(Some(end));
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                // The lane died with it (it panicked past its catch):
+                // nothing more will come, and the root is free again.
+                Err(mpsc::TryRecvError::Disconnected) => self.end = Some(None),
+            }
+        }
+    }
 }
 
 /// How a pass on the lane went.
@@ -989,13 +1033,15 @@ fn heard<R>(back: Back<R>, told: &dyn Fn(Told)) -> Option<R> {
 /// it is moving. One that goes quiet for `wait` (or while the editor
 /// leaves) is set aside with its lane, and the next pass gets a fresh
 /// one: a share that answered its look and then stopped holds its own
-/// pass and no other.
+/// pass and no other. The passes set aside are heard meanwhile
+/// (`aside`), so what they say does not pile up while this one runs.
 fn on_lane<R: Send + 'static>(
     lane: &mut Option<Lane>,
     path: &Path,
     wait: Duration,
     told: &dyn Fn(Told),
     leaving: &dyn Fn() -> bool,
+    aside: &mut dyn FnMut(),
     job: impl FnOnce(&mut Library, &dyn Fn(Word)) -> R + Send + 'static,
 ) -> Ran<R> {
     if lane.is_none() {
@@ -1044,6 +1090,7 @@ fn on_lane<R: Send + 'static>(
     let tick = wait.min(Duration::from_millis(200));
     let mut last = Instant::now();
     loop {
+        aside();
         match answers.recv_timeout(tick) {
             Ok(back) => {
                 last = Instant::now();
@@ -1054,7 +1101,7 @@ fn on_lane<R: Send + 'static>(
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last.elapsed() >= wait || leaving() {
                     *lane = None;
-                    return Ran::Aside(Aside { answers });
+                    return Ran::Aside(Aside::new(answers));
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1282,6 +1329,16 @@ impl Hung {
     fn answered(&mut self, root: &Path) {
         self.said.remove(root);
     }
+
+    /// What each pass set aside has said since ([`Aside::hear`]).
+    fn hear(&mut self, told: &dyn Fn(Told), working: &AtomicBool) {
+        for a in &mut self.jobs {
+            a.aside.hear(told, working);
+        }
+        for a in &mut self.folders {
+            a.aside.hear(told, working);
+        }
+    }
 }
 
 /// What the indexer's thread holds for the passes it hands the lane.
@@ -1358,14 +1415,17 @@ fn serve(
         }
         // The passes set aside that have come back since, or said
         // something: landed as if they had never been set aside.
+        hung.hear(told, &waits.busy.working);
         let mut index = 0;
         while index < hung.jobs.len() {
-            match hung.jobs[index].aside.answers.try_recv() {
-                Ok(back) => {
-                    // In hand again before it leaves the set aside.
-                    waits.busy.working.store(true, Ordering::SeqCst);
+            match hung.jobs[index].aside.end.take() {
+                None => index += 1,
+                Some(None) => {
+                    hung.jobs.remove(index);
+                }
+                Some(Some(back)) => {
+                    let a = hung.jobs.remove(index);
                     if let Some(passed) = heard(back, told) {
-                        let a = hung.jobs.remove(index);
                         tracing::info!("index: the pass over {} came back", a.job.path().display());
                         pass_back(
                             Handed {
@@ -1387,21 +1447,18 @@ fn serve(
                         );
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => index += 1,
-                // The lane died with it (it panicked past its catch):
-                // nothing more will come, and the root is free again.
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    hung.jobs.remove(index);
-                }
             }
         }
         let mut index = 0;
         while index < hung.folders.len() {
-            match hung.folders[index].aside.answers.try_recv() {
-                Ok(back) => {
-                    waits.busy.working.store(true, Ordering::SeqCst);
+            match hung.folders[index].aside.end.take() {
+                None => index += 1,
+                Some(None) => {
+                    hung.folders.remove(index);
+                }
+                Some(Some(back)) => {
+                    let a = hung.folders.remove(index);
                     if let Some(left) = heard(back, told) {
-                        let a = hung.folders.remove(index);
                         // Stopped for a save meanwhile: taken up again
                         // when it is still the folder the window wants.
                         if left.is_none() {
@@ -1421,10 +1478,6 @@ fn serve(
                             _ => hung.answered(&a.key),
                         }
                     }
-                }
-                Err(mpsc::TryRecvError::Empty) => index += 1,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    hung.folders.remove(index);
                 }
             }
         }
@@ -1817,6 +1870,7 @@ fn serve(
             wait,
             told,
             &leaving,
+            &mut || hung.hear(told, &waits.busy.working),
             move |lib, word| -> Passed {
                 let job = job_on_lane;
                 let waits = waits_on_lane;
@@ -2181,12 +2235,14 @@ fn window_pass_guarded(
     #[cfg(test)]
     let each_file = guard.each_file.clone();
     let wait = guard.wait_for(&key);
+    let hung = &mut *held.hung;
     let ran = on_lane(
         held.lane,
         held.path,
         wait,
         told,
         &leaving,
+        &mut || hung.hear(told, &waits.busy.working),
         move |lib, word| {
             lib.set_lightroom_takes(waits_on_lane.lightroom());
             let beat = |_file: Option<&Path>| {

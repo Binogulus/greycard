@@ -1772,6 +1772,138 @@ fn a_root_that_hangs_mid_walk_never_stops_the_other_roots_reports() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The lane's beat, sent as a pass's busy handler sends it.
+fn lane_beat() {
+    LANE_BEAT.with(|b| {
+        if let Some(beat) = &*b.borrow() {
+            beat();
+        }
+    });
+}
+
+/// A pass set aside that beats many times, says how far it got, and
+/// ends, all while the indexer waits on another root's pass: what it
+/// says is heard during that wait, so its word reaches the window while
+/// the other pass is still out, and its end lands right after that pass,
+/// once. Not heard during the wait, its beats piled up for as long as
+/// the other pass ran (hundreds of MB over a large archive), its word
+/// behind them.
+#[test]
+fn a_pass_set_aside_is_heard_while_the_indexer_waits_on_another() {
+    let dir = scratch("aside-backlog");
+    let (a_go, b_go) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (b_in, burst) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (a_dir, b_dir) = (dir.join("a"), dir.join("b"));
+    let hook = (a_go.clone(), b_go.clone(), b_in.clone(), burst.clone());
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        each_file: Some(Arc::new(move |file: &Path| {
+            let (a_go, b_go, b_in, burst) = &hook;
+            if file.starts_with(&a_dir) {
+                // Quiet until let go, so it is set aside; then a burst
+                // of beats, once, before it walks on and ends.
+                while !a_go.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if !burst.swap(true, Ordering::SeqCst) {
+                    for _ in 0..10_000 {
+                        lane_beat();
+                    }
+                }
+            } else if file.starts_with(&b_dir) {
+                // Held, beating, so it is the pass in hand meanwhile.
+                b_in.store(true, Ordering::SeqCst);
+                while !b_go.load(Ordering::SeqCst) {
+                    lane_beat();
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        })),
+    };
+    let (a, b, indexer, rx) = two_roots(&dir, guard);
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    indexer.roots(vec![a.clone(), b.clone()]);
+    match wait_for(&rx, &|t| {
+        matches!(t, Told::Skipped { .. } | Told::Background { .. })
+    }) {
+        Told::Skipped { root, .. } => assert_eq!(root, a),
+        other => panic!("{other:?}"),
+    }
+    let begun = Instant::now();
+    while !b_in.load(Ordering::SeqCst) {
+        assert!(begun.elapsed() < Duration::from_secs(20), "b's pass begins");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // a beats its burst and ends while the indexer waits on b.
+    a_go.store(true, Ordering::SeqCst);
+    while !burst.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // a's word of how far it got (its first file written, more than
+    // BACKGROUND_EVERY in) comes behind its burst, with b still held.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut heard_while_b = false;
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(Told::BackgroundProgress { path, .. }) if path == a => {
+                heard_while_b = true;
+                break;
+            }
+            Ok(Told::Background { path, .. }) => {
+                panic!("{} landed while b was held", path.display())
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    b_go.store(true, Ordering::SeqCst);
+    assert!(
+        heard_while_b,
+        "a's word heard while the indexer waited on b"
+    );
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { path, .. } => assert_eq!(path, b),
+        other => panic!("{other:?}"),
+    }
+    // a's end the next report after b's; a word of its own still on its
+    // way (a slow runner, its walk past BACKGROUND_EVERY again) may come
+    // between.
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background {
+            path,
+            report,
+            error,
+            ..
+        } => {
+            assert_eq!(path, a);
+            assert_eq!(error, None);
+            assert_eq!(report.added, 2, "{report:?}");
+        }
+        other => panic!("a's end right after b's: {other:?}"),
+    }
+    // Once: nothing more from a.
+    while let Ok(told) = rx.recv_timeout(Duration::from_secs(1)) {
+        assert!(
+            !matches!(told, Told::Background { .. }),
+            "a second report: {told:?}"
+        );
+    }
+    let reader = Library::open_read_only(&dir.join("data").join("library.sqlite")).unwrap();
+    assert_eq!(reader.count_under(&a).unwrap(), 2);
+    drop(reader);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A raw on a local disk read whole, slowly, longer than the pass's
 /// wait from its first byte to its last (a 200 MB raw off a busy USB
 /// disk): the read beats as it goes, so the pass is not set aside and
