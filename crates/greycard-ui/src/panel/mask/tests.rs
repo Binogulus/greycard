@@ -2578,6 +2578,12 @@ fn body_setup(
         });
         st.develop.target = Some(0);
     }
+    // The state's own models on the view, as the window's start puts
+    // them there.
+    app.set_mask_handles(ModelRc::from(state.borrow().develop.mask_handles.clone()));
+    app.set_mask_line_angles(ModelRc::from(
+        state.borrow().develop.mask_line_angles.clone(),
+    ));
     app.set_panel_tab("Masks".into());
     app.set_component(0);
     app.set_mask_kind(shape.name().into());
@@ -2692,6 +2698,312 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
         was_center,
         "the picture panned"
     );
+}
+
+/// The angle on the view, degrees modulo a half turn, from `a` to `b`.
+fn view_angle(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (b.1 - a.1).atan2(b.0 - a.0).to_degrees().rem_euclid(180.0)
+}
+
+/// How far apart two angles modulo a half turn are, degrees.
+fn apart(a: f32, b: f32) -> f32 {
+    let d = (a - b).rem_euclid(180.0);
+    d.min(180.0 - d)
+}
+
+/// Sets the picture's geometry and zoom as `case` has them: (turns,
+/// flip, straighten, vertical, horizontal, zoom).
+fn set_geometry(app: &App, state: &Rc<Shared>, case: (i32, bool, f32, f32, f32, f32)) {
+    let (turns, flip, straighten, vertical, horizontal, zoom) = case;
+    app.set_geo_turns(turns);
+    app.set_geo_flip(flip);
+    app.set_geo_angle(straighten);
+    app.set_geo_vertical(vertical);
+    app.set_geo_horizontal(horizontal);
+    state.borrow_mut().develop.zoom = zoom;
+}
+
+/// The shape chosen and shown, then each line drawn checked against
+/// where the shape is level through its handle on the view: the
+/// picture of a short step square to the gradient, in the source.
+/// Returns the angles drawn.
+fn lines_drawn_level(app: &App, state: &Rc<Shared>, shape: &Shape, case: &str) -> Vec<f32> {
+    state.borrow_mut().develop.edit.adjustments[0]
+        .mask
+        .components[0]
+        .shape = shape.clone();
+    show_shape(&state.borrow(), app, &state.borrow().develop.edit);
+    let Shape::Linear { from, to } = *shape else {
+        unreachable!()
+    };
+    let map = ViewMap::of(&state.borrow(), app);
+    let (ax, ay) = (to[0] - from[0], to[1] - from[1]);
+    let len = ax.hypot(ay);
+    let n = (-ay / len * 1e-3, ax / len * 1e-3);
+    let drawn = app.get_mask_line_angles();
+    assert_eq!(drawn.row_count(), 3, "{case}");
+    let mut out = Vec::new();
+    for (i, h) in shape.handles().iter().enumerate() {
+        let level = view_angle(map.to_view(h.0, h.1), map.to_view(h.0 + n.0, h.1 + n.1));
+        let line = drawn.row_data(i).unwrap();
+        assert!(
+            apart(line, level) < 0.05,
+            "{case}: line {i} drawn at {line}, the shape level at {level}"
+        );
+        out.push(line);
+    }
+    out
+}
+
+/// The red, half at `mid`, is half straight up and down it on the
+/// view.
+fn half_upright_through(app: &App, state: &Rc<Shared>, shape: &Shape, mid: (f32, f32), case: &str) {
+    let (mx, my) = source_to_view(&state.borrow(), app, mid.0, mid.1);
+    for dy in [-80.0, -30.0, 30.0, 80.0] {
+        let (u, v) = view_to_source(&state.borrow(), app, mx, my + dy);
+        let value = shape.at(u, v);
+        assert!(
+            (value - 0.5).abs() < 2e-3,
+            "{case}: {value} at {dy} view pixels from the middle"
+        );
+    }
+}
+
+/// The point `reach` from `at`, in the masks' units, square there to
+/// the line the view shows in direction `line`: the far end of a
+/// gradient from `at` whose line through `at` runs so on the view.
+fn square_to(st: &State, app: &App, at: (f32, f32), line: (f32, f32), reach: f32) -> (f32, f32) {
+    let (lx, ly) = ViewMap::of(st, app)
+        .direction_in_source(at, line)
+        .expect("the map does not fold");
+    let len = lx.hypot(ly);
+    (at.0 + ly / len * reach, at.1 - lx / len * reach)
+}
+
+/// The geometries the linear's lines are checked under, (turns, flip,
+/// straighten, vertical, horizontal, zoom): the keystones are the cases
+/// that were off; the rest keep right angles and agreed before.
+const GEOMETRIES: [(i32, bool, f32, f32, f32, f32); 7] = [
+    (0, false, 0.0, 20.0, 0.0, 1.0),
+    (0, false, 0.0, 0.0, -15.0, 1.0),
+    (1, true, 7.0, -12.0, 9.0, 2.5),
+    (0, false, 0.0, 0.0, 0.0, 1.0),
+    (1, false, 0.0, 0.0, 0.0, 1.0),
+    (3, true, 0.0, 0.0, 0.0, 1.0),
+    (0, false, -8.0, 0.0, 0.0, 3.0),
+];
+
+/// Issue 291: a linear held to its angle steps over a keystoned
+/// picture, its lines upright on the view, put its red off them. The
+/// shape's value is level along lines square to it in the source, which
+/// a keystone tilts on the view: the step and the lines drawn have to
+/// be the view's picture of those, not lines square on the view.
+#[test]
+fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
+    let linear = Shape::Linear {
+        from: [0.2, 0.3],
+        to: [0.3, 0.3],
+    };
+    let (app, state, _worker, _base) = body_setup(linear);
+    for g in GEOMETRIES {
+        let case = format!("{g:?}");
+        set_geometry(&app, &state, g);
+        // Shift's step on an end turning about the middle, off the
+        // picture's center, of a gradient whose middle line is three
+        // degrees off upright on the view: it is to be upright.
+        let mid = (0.25, 0.4);
+        let p = {
+            let st = state.borrow();
+            let p = square_to(&st, &app, mid, (-0.05, 1.0), 0.06);
+            on_view_step(&st, &app, mid, p, true)
+        };
+        let held = Shape::Linear {
+            from: [2.0 * mid.0 - p.0, 2.0 * mid.1 - p.1],
+            to: [p.0, p.1],
+        };
+        half_upright_through(&app, &state, &held, mid, &case);
+        let drawn = lines_drawn_level(&app, &state, &held, &case);
+        assert!(
+            apart(drawn[0], 90.0) < 0.05,
+            "{case}: the middle line upright, as Shift held it"
+        );
+    }
+    // The review's probe: a strong keystone and a gradient whose far
+    // line, a full length along, is past the horizon.
+    set_geometry(&app, &state, (0, false, 0.0, 40.0, 0.0, 1.0));
+    for far in [0.3, 0.1, -0.2] {
+        let shape = Shape::Linear {
+            from: [0.6, 0.1],
+            to: [far, 0.1],
+        };
+        lines_drawn_level(&app, &state, &shape, &format!("40 degrees, to {far}"));
+    }
+}
+
+/// Shift holds one line of a linear to the step, placing it and
+/// dragging its ends alike: its middle. A gradient placed with Shift
+/// over a keystone keeps its angle when an end is then dragged with
+/// Shift, about the middle or, with Alt, about the far end.
+#[test]
+fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
+    let linear = Shape::Linear {
+        from: [0.2, 0.3],
+        to: [0.3, 0.3],
+    };
+    let (app, state, _worker, _base) = body_setup(linear);
+    for g in GEOMETRIES {
+        let case = format!("{g:?}");
+        set_geometry(&app, &state, g);
+        // Placed: pressed at `from`, let go where its lines are a
+        // little off upright on the view.
+        let from = (0.15, 0.45);
+        let to = {
+            let st = state.borrow();
+            let at = square_to(&st, &app, from, (-0.02, 1.0), 0.2);
+            on_view_step(&st, &app, from, at, false)
+        };
+        let placed = Shape::Linear {
+            from: [from.0, from.1],
+            to: [to.0, to.1],
+        };
+        let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+        half_upright_through(&app, &state, &placed, mid, &format!("{case} placed"));
+        // Its end taken with Shift where it already is, about the
+        // middle and, with Alt, about the far end: nothing turns.
+        for alt in [false, true] {
+            let dragged = placed.dragged_held(2, to, alt, |a, q| {
+                on_view_step(&state.borrow(), &app, a, q, !alt)
+            });
+            let Shape::Linear { from: f, to: t } = dragged else {
+                unreachable!()
+            };
+            assert!(
+                (t[0] - to.0).abs() < 1e-4
+                    && (t[1] - to.1).abs() < 1e-4
+                    && (f[0] - from.0).abs() < 1e-4
+                    && (f[1] - from.1).abs() < 1e-4,
+                "{case} alt {alt}: {f:?} {t:?} from {from:?} {to:?}"
+            );
+        }
+    }
+}
+
+/// With no keystone Shift's step is what it always was: the end turned
+/// on the view about the point that stays, at the pointer's distance
+/// there, placing and dragging alike.
+#[test]
+fn shift_on_a_flat_picture_steps_as_it_always_has() {
+    let linear = Shape::Linear {
+        from: [0.2, 0.3],
+        to: [0.3, 0.3],
+    };
+    let (app, state, _worker, _base) = body_setup(linear);
+    for g in GEOMETRIES.into_iter().filter(|g| g.3 == 0.0 && g.4 == 0.0) {
+        set_geometry(&app, &state, g);
+        let st = state.borrow();
+        let map = ViewMap::of(&st, &app);
+        for (fixed, p) in [
+            ((0.25, 0.4), (0.4, 0.43)),
+            ((0.15, 0.45), (0.2, 0.2)),
+            ((0.6, 0.3), (0.35, 0.36)),
+        ] {
+            for about_middle in [true, false] {
+                let a = map.to_view(fixed.0, fixed.1);
+                let s = on_angle_step(a, map.to_view(p.0, p.1));
+                let got = on_view_step(&st, &app, fixed, p, about_middle);
+                let got = map.to_view(got.0, got.1);
+                assert!(
+                    (got.0 - s.0).hypot(got.1 - s.1) < 5e-3,
+                    "{g:?} {fixed:?} {p:?} {about_middle}: {got:?} vs {s:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The review's draw: under a strong keystone a small step on the view
+/// is a large turn in the source, and the end put at the pointer's
+/// distance in the source ran off the screen. It keeps the pointer's
+/// distance on the view, so it lands near the pointer.
+#[test]
+fn shift_on_a_strong_keystone_keeps_the_end_near_the_pointer() {
+    let linear = Shape::Linear {
+        from: [0.2, 0.3],
+        to: [0.3, 0.3],
+    };
+    let (app, state, _worker, _base) = body_setup(linear);
+    let draws = [
+        (
+            (0, false, 0.0, 40.0, -40.0, 1.0),
+            (0.2125, 0.2231),
+            (0.2770, 0.1643),
+        ),
+        ((0, false, 0.0, 30.0, 30.0, 1.0), (0.3, 0.2), (0.7, 0.5)),
+        ((0, false, 0.0, 30.0, 30.0, 1.0), (0.8, 0.6), (0.2, 0.1)),
+        ((0, false, 0.0, 20.0, 0.0, 1.0), (0.1, 0.6), (0.5, 0.35)),
+    ];
+    for (g, fixed, p) in draws {
+        set_geometry(&app, &state, g);
+        let st = state.borrow();
+        let map = ViewMap::of(&st, &app);
+        let a = map.to_view(fixed.0, fixed.1);
+        let pv = map.to_view(p.0, p.1);
+        let reach = (pv.0 - a.0).hypot(pv.1 - a.1);
+        for about_middle in [true, false] {
+            let q = on_view_step(&st, &app, fixed, p, about_middle);
+            let qv = map.to_view(q.0, q.1);
+            let off = (qv.0 - pv.0).hypot(qv.1 - pv.1);
+            assert!(
+                qv.0.is_finite() && qv.1.is_finite() && off <= reach,
+                "{g:?} {about_middle}: the end at {qv:?}, {off} from the pointer at {pv:?}, \
+                 {reach} from the fixed point"
+            );
+            // On the pointer's side of the fixed point.
+            assert!(
+                (qv.0 - a.0) * (pv.0 - a.0) + (qv.1 - a.1) * (pv.1 - a.1) > 0.0,
+                "{g:?} {about_middle}: {qv:?} turned back from {pv:?}"
+            );
+        }
+    }
+}
+
+/// A linear of no length draws its lines upright, as it always has.
+#[test]
+fn a_linear_of_no_length_draws_its_lines_upright() {
+    let linear = Shape::Linear {
+        from: [0.4, 0.3],
+        to: [0.4, 0.3],
+    };
+    let (app, state, _worker, _base) = body_setup(linear);
+    show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
+    let drawn = app.get_mask_line_angles();
+    assert_eq!(drawn.row_count(), 3);
+    for i in 0..3 {
+        assert_eq!(drawn.row_data(i), Some(90.0));
+    }
+    assert_eq!(app.get_mask_angle(), 90.0);
+}
+
+/// The linear's lines are shown at every frame drawn: with nothing
+/// changed, the view keeps the one model it was given and its rows as
+/// they were, so a chosen linear asks for no frame of its own.
+#[test]
+fn a_linears_lines_shown_again_unchanged_keep_their_model() {
+    let linear = Shape::Linear {
+        from: [0.2, 0.3],
+        to: [0.3, 0.35],
+    };
+    let (app, state, _worker, _base) = body_setup(linear);
+    app.set_geo_vertical(15.0);
+    show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
+    let model = app.get_mask_line_angles();
+    let kept = ModelRc::from(state.borrow().develop.mask_line_angles.clone());
+    assert!(model == kept, "the view holds the state's own model");
+    let rows: Vec<f32> = model.iter().collect();
+    assert_eq!(rows.len(), 3);
+    show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
+    assert!(app.get_mask_line_angles() == model, "the same model");
+    assert_eq!(model.iter().collect::<Vec<f32>>(), rows);
 }
 
 /// The brush's ring, and the repair tool's after it, shows under

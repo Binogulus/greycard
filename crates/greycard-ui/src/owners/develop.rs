@@ -433,6 +433,8 @@ pub(crate) struct Develop {
     /// the window: replaced, the handle under the pointer would be
     /// made anew mid-drag and lose the press.
     pub(crate) mask_handles: Rc<VecModel<Pt>>,
+    /// A linear's lines on the view, one a handle, degrees.
+    pub(crate) mask_line_angles: Rc<VecModel<f32>>,
     /// An object's boxes and picks on the view.
     pub(crate) mask_boxes: Rc<VecModel<MaskBox>>,
     pub(crate) mask_picks: Rc<VecModel<MaskPick>>,

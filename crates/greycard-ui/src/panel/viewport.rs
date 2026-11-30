@@ -1003,6 +1003,32 @@ impl ViewMap {
             ((r.1 - self.origin.1 - self.center.1) * self.zoom + self.view.1 / 2.0) / self.scale,
         )
     }
+
+    /// A direction `d` at `at`, both in the masks' units, as the view
+    /// shows it there: its length only up to a positive factor. A
+    /// keystone turns directions differently from place to place.
+    pub(crate) fn direction_on_view(&self, at: (f32, f32), d: (f32, f32)) -> (f32, f32) {
+        let (sw, sh) = self.source;
+        let j = self.geometry.plane_jacobian((at.0 * sw, at.1 * sw), sw, sh);
+        (j[0][0] * d.0 + j[0][1] * d.1, j[1][0] * d.0 + j[1][1] * d.1)
+    }
+
+    /// The direction at `at`, in the masks' units, that the view shows
+    /// as `d`: [`Self::direction_on_view`] undone, up to a positive
+    /// factor. None where the map folds the plane flat.
+    pub(crate) fn direction_in_source(&self, at: (f32, f32), d: (f32, f32)) -> Option<(f32, f32)> {
+        let (sw, sh) = self.source;
+        let j = self.geometry.plane_jacobian((at.0 * sw, at.1 * sw), sw, sh);
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        if det == 0.0 || !det.is_finite() {
+            return None;
+        }
+        let s = det.signum();
+        Some((
+            s * (j[1][1] * d.0 - j[0][1] * d.1),
+            s * (j[0][0] * d.1 - j[1][0] * d.0),
+        ))
+    }
 }
 
 /// A point of the view (logical pixels) in the masks' units: the

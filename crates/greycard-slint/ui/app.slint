@@ -1908,7 +1908,7 @@ export component App inherits Window {
     in-out property <bool> place-line;
     // The chosen shape on the view: its kind, its handles (the whole
     // first), and for a radial its outline; for a linear the angle of
-    // its lines.
+    // its middle line, and of each handle's line in mask-line-angles.
     in-out property <string> mask-kind: "";
     in-out property <[Pt]> mask-handles: [];
     // The chosen shape's handles put down by Esc, the shape still
@@ -1926,6 +1926,7 @@ export component App inherits Window {
     // The people a part may be of, while one is to be picked.
     in-out property <[PersonBox]> person-boxes: [];
     in-out property <float> mask-angle: 0;
+    in-out property <[float]> mask-line-angles: [];
     in-out property <float> mask-rx: 0;
     in-out property <float> mask-ry: 0;
     in-out property <float> mask-feather-scale: 0.5;
@@ -4251,6 +4252,7 @@ export component App inherits Window {
                 person-boxes <=> root.person-boxes;
                 all-people => { root.all-people(); }
                 mask-angle <=> root.mask-angle;
+                mask-line-angles <=> root.mask-line-angles;
                 mask-rx <=> root.mask-rx;
                 mask-ry <=> root.mask-ry;
                 mask-feather-scale <=> root.mask-feather-scale;

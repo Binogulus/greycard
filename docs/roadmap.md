@@ -1593,6 +1593,10 @@ clears or a tester asks for it.
 - [ ] A crop copied to other frames, and the crop's numbers shown so
       one can be typed (discussion 59, 2026-11-12; issues 221 and
       282)
+- [ ] A radial mask's outline drawn where it acts under a keystone:
+      it assumes square axes, so its far side is off at a strong
+      tilt; wants the ellipse mapped through the perspective (found
+      at issue 291)
 - [ ] A mask renamed by a double-click on its row in the list; today
       only by the name field of its section (issue 285)
 - [ ] A crop's History row says its size, "Crop (2400 x 1799)", so

@@ -47,10 +47,30 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         })
         .collect();
     let (mut angle, mut rx, mut ry) = (0.0f32, 0.0f32, 0.0f32);
+    let mut lines = Vec::new();
     match component.shape {
-        Shape::Linear { .. } => {
-            let (dx, dy) = (handles[2].x - handles[1].x, handles[2].y - handles[1].y);
-            angle = dy.atan2(dx).to_degrees() + 90.0;
+        Shape::Linear { from, to } => {
+            // The shape is level along lines square to it in the
+            // source; each handle's line is the view's picture of the
+            // one through it, which a keystone tilts off square on the
+            // view and apart from the others. Taken from the map's
+            // derivative at the handle: a second point mapped instead
+            // goes wrong past the horizon. A gradient of no length
+            // draws them upright, as one always has.
+            let n = (from[1] - to[1], to[0] - from[0]);
+            lines = component
+                .shape
+                .handles()
+                .into_iter()
+                .map(|at| {
+                    if n == (0.0, 0.0) {
+                        return 90.0;
+                    }
+                    let (x, y) = map.direction_on_view(at, n);
+                    y.atan2(x).to_degrees()
+                })
+                .collect();
+            angle = lines[0];
         }
         Shape::Radial { .. } => {
             let (cx, cy) = (handles[0].x, handles[0].y);
@@ -76,7 +96,7 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
     // whatever else brings one, the outline sits this frame out. Said
     // at debug, since it is said at every frame drawn.
     let finite = handles.iter().all(|p| p.x.is_finite() && p.y.is_finite())
-        && [angle, rx, ry].iter().all(|v| v.is_finite());
+        && [angle, rx, ry].iter().chain(&lines).all(|v| v.is_finite());
     if !finite {
         tracing::debug!(
             "mask: the chosen {} shape maps off the view; its outline is left out",
@@ -86,7 +106,10 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         return;
     }
     match component.shape {
-        Shape::Linear { .. } => app.set_mask_angle(angle),
+        Shape::Linear { .. } => {
+            app.set_mask_angle(angle);
+            crate::panel::startup::sync_rows(&st.develop.mask_line_angles, lines);
+        }
         Shape::Radial { feather, .. } => {
             app.set_mask_angle(angle);
             app.set_mask_rx(rx);
@@ -133,13 +156,94 @@ pub(crate) struct Placing {
     pub(crate) drawn: Vec<Stroke>,
 }
 
-/// `p` turned about `anchor`, both in the masks' units, to the nearest
-/// angle step as the view shows them: a Straighten or a keystone
-/// between the two, a step level on the screen stays level.
-fn on_view_step(st: &State, app: &App, anchor: (f32, f32), p: (f32, f32)) -> (f32, f32) {
+/// Shift's hold on a linear gradient: `p`, the end that moves, put so
+/// the gradient's middle line, where it is half, lies on the view at
+/// the nearest angle step, with a Straighten or a keystone between the
+/// two. `fixed` is the point that stays: the middle when the ends turn
+/// about it, else the other end, as placing has the press.
+///
+/// One rule for placing and for dragging an end: the middle line is
+/// the one the red shows plainest and the one a plain end drag turns
+/// about, and a line already on a step stays there, so a gradient
+/// placed with Shift keeps its angle when an end is then dragged with
+/// Shift.
+///
+/// The shape is level along lines square to it in the source. So the
+/// middle line's angle on the view is read from the map's derivative
+/// there, stepped, and carried back to the source, and the gradient
+/// runs square to it from `fixed`. Along that ray the end keeps the
+/// pointer's distance from `fixed` *on the view*, as the step always
+/// has: a distance in the source would send it far off on the screen
+/// under a strong keystone, where a small step on the view is a large
+/// turn in the source. With no keystone the map keeps right angles and
+/// this is the old step of the gradient's own direction on the view; a
+/// keystone does not, and that step would put the line, and the red
+/// under it, off the step. With an end fixed, the middle moves with
+/// `p` and the direction the stepped line wants moves with it: a few
+/// rounds settle both.
+fn on_view_step(
+    st: &State,
+    app: &App,
+    fixed: (f32, f32),
+    p: (f32, f32),
+    about_middle: bool,
+) -> (f32, f32) {
     let map = ViewMap::of(st, app);
-    let s = on_angle_step(map.to_view(anchor.0, anchor.1), map.to_view(p.0, p.1));
-    view_to_source(st, app, s.0, s.1)
+    let (dx, dy) = (p.0 - fixed.0, p.1 - fixed.1);
+    if dx.hypot(dy).is_nan() || dx.hypot(dy) <= f32::EPSILON {
+        return p;
+    }
+    let a = map.to_view(fixed.0, fixed.1);
+    let pv = map.to_view(p.0, p.1);
+    let reach = (pv.0 - a.0).hypot(pv.1 - a.1);
+    if !reach.is_finite() || reach <= f32::EPSILON {
+        return p;
+    }
+    let middle = |q: (f32, f32)| {
+        if about_middle {
+            fixed
+        } else {
+            ((fixed.0 + q.0) / 2.0, (fixed.1 + q.1) / 2.0)
+        }
+    };
+    // The middle line's direction on the view, stepped.
+    let line = map.direction_on_view(middle(p), (-dy, dx));
+    let line = on_angle_step((0.0, 0.0), line);
+    let mut q = p;
+    for _ in 0..if about_middle { 1 } else { 6 } {
+        let Some((lx, ly)) = map.direction_in_source(middle(q), line) else {
+            return p;
+        };
+        // The ray square to the line, on `p`'s side of it, in the
+        // source; straight on the view too, as a perspective keeps
+        // lines straight, so it leaves `fixed` there in one direction.
+        let side = if ly * dx - lx * dy >= 0.0 { 1.0 } else { -1.0 };
+        let ray = (ly * side, -lx * side);
+        let (ux, uy) = map.direction_on_view(fixed, ray);
+        let len = ux.hypot(uy);
+        if !len.is_finite() || len <= f32::EPSILON {
+            return p;
+        }
+        // At the pointer's distance, or nearer where that would pass
+        // the horizon: the ray's picture ends at its vanishing point.
+        let mut t = reach;
+        let mut placed = None;
+        for _ in 0..40 {
+            let s = view_to_source(st, app, a.0 + ux / len * t, a.1 + uy / len * t);
+            let (ox, oy) = (s.0 - fixed.0, s.1 - fixed.1);
+            let (along, off) = (ox * ray.0 + oy * ray.1, ox * ray.1 - oy * ray.0);
+            if s.0.is_finite() && s.1.is_finite() && along > 0.0 && off.abs() <= 1e-3 * along {
+                placed = Some(s);
+                break;
+            }
+            t /= 2.0;
+        }
+        let Some(s) = placed else {
+            return p;
+        };
+        q = s;
+    }
+    q
 }
 
 /// The brush row back on Add when a brush asked for under Subtract put
@@ -2060,7 +2164,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let held = held || line;
             // Shift's step, measured on the view.
             let stepped = if held {
-                on_view_step(&st, &app, from, at)
+                on_view_step(&st, &app, from, at, false)
             } else {
                 at
             };
@@ -2349,7 +2453,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // its mirrored and its press-time spot.
             // Shift holds it as placing does.
             let moved = if held {
-                shape.dragged_held(handle, p, alt, |a, q| on_view_step(&st, &app, a, q))
+                shape.dragged_held(handle, p, alt, |a, q| on_view_step(&st, &app, a, q, !alt))
             } else if alt {
                 shape.dragged_free(handle, p)
             } else {

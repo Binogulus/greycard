@@ -372,6 +372,33 @@ impl Geometry {
         (pw / 2.0 + ux / d, ph / 2.0 + uy / d)
     }
 
+    /// How [`Self::to_plane`] moves a direction at source point `s`:
+    /// its derivative there, rows, plane pixels per source pixel. A
+    /// direction measured by mapping a second point instead goes wrong
+    /// once that point passes the horizon, where the divisor is held.
+    pub fn plane_jacobian(&self, s: (f32, f32), w: f32, h: f32) -> [[f32; 2]; 2] {
+        let m = self.matrix();
+        let k = self.perspective(w, h);
+        let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
+        let u = [m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy];
+        let d = (1.0 - k[0] * u[0] - k[1] * u[1]).max(HORIZON);
+        // r = u / d: dr/du = (I d + u kᵀ) / d², then du/ds = Mᵀ.
+        let mut a = [[0.0f32; 2]; 2];
+        for (i, row) in a.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                let id = if i == j { d } else { 0.0 };
+                *v = (id + u[i] * k[j]) / (d * d);
+            }
+        }
+        let mut out = [[0.0f32; 2]; 2];
+        for i in 0..2 {
+            for j in 0..2 {
+                out[i][j] = a[i][0] * m[j][0] + a[i][1] * m[j][1];
+            }
+        }
+        out
+    }
+
     /// The geometry turned by `quarters` more quarter turns
     /// counter-clockwise on the screen, the crop turning with the
     /// picture and a held aspect swapping its way.
@@ -1510,6 +1537,43 @@ mod tests {
         assert_eq!(f.size, (W, H));
         assert_eq!(g.to_source((123.0, 45.0), W, H), (123.0, 45.0));
         assert_eq!(g.bounds(W, H), f);
+    }
+
+    #[test]
+    fn the_plane_jacobian_is_to_planes_derivative() {
+        let (w, h) = (6000.0, 4000.0);
+        for g in [
+            Geometry::default(),
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: 7.0,
+                vertical: 25.0,
+                horizontal: -12.0,
+                ..Default::default()
+            },
+            Geometry {
+                vertical: -40.0,
+                ..Default::default()
+            },
+        ] {
+            for s in [(1000.0, 500.0), (4500.0, 3200.0), (3000.0, 2000.0)] {
+                let j = g.plane_jacobian(s, w, h);
+                let e = 0.5;
+                for (c, (ex, ey)) in [(e, 0.0), (0.0, e)].into_iter().enumerate() {
+                    let a = g.to_plane((s.0 - ex, s.1 - ey), w, h);
+                    let b = g.to_plane((s.0 + ex, s.1 + ey), w, h);
+                    for r in 0..2 {
+                        let want = ([b.0, b.1][r] - [a.0, a.1][r]) / (2.0 * e);
+                        assert!(
+                            (j[r][c] - want).abs() < 2e-3 * (1.0 + want.abs()),
+                            "{g:?} at {s:?}: [{r}][{c}] {} vs {want}",
+                            j[r][c]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

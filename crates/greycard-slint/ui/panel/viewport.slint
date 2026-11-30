@@ -192,6 +192,10 @@ export component Viewport inherits Rectangle {
     /// Everyone's, while a person is to be picked for a part.
     callback all-people();
     in-out property <float> mask-angle;
+    // A linear's lines, one a handle: each the direction on the view
+    // of the line through it along which the shape is level, which a
+    // keystone tilts apart.
+    in-out property <[float]> mask-line-angles;
     in-out property <float> mask-rx;
     in-out property <float> mask-ry;
     in-out property <float> mask-feather-scale;
@@ -1295,8 +1299,8 @@ export component Viewport inherits Rectangle {
         for h[i] in root.mask-handles: Rule {
             stroke: i == 0 ? #ffffff60 : #ffffffcc;
             halo: i != 0;
-            property <float> dx: cos(root.mask-angle * 1deg) * 4000;
-            property <float> dy: sin(root.mask-angle * 1deg) * 4000;
+            property <float> dx: cos(root.mask-line-angles[i] * 1deg) * 4000;
+            property <float> dy: sin(root.mask-line-angles[i] * 1deg) * 4000;
             x0: h.x - self.dx;
             y0: h.y - self.dy;
             x1: h.x + self.dx;

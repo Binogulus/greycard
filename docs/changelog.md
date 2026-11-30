@@ -112,6 +112,8 @@ design note behind it.
 
 ### Fixes
 
+- A linear mask's lines sit where the mask acts on a picture with a
+  perspective correction, and Shift's 15° steps with them (issue 291).
 - A mask asked for on one frame is no longer made on the next one
   opened, which showed "subject found" on a frame with no masks; a
   mask made as a frame opens no longer takes the status line.
