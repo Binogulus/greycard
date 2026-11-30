@@ -1456,6 +1456,9 @@ clears or a tester asks for it.
       window with the open picture alone, its own zoom and pan, the
       crop's handles on the main window and the result on the second;
       later the grid, the lightbox, or a reference photo there
+- [ ] The Navigator shows the cropped result while the crop frame is
+      dragged, a second size to judge it by, as Lightroom does (issue
+      275, 2026-11-29)
 - [ ] The crop frame easier to take hold of: an edge is grabbed along
       its whole length today, but a tester found only the corners
       (reddit, 2026-11-14); measure the edges' reach, widen it, and
