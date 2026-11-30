@@ -617,10 +617,8 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     let queued = crate::panel::queue_view::open_under(st, i);
     if crate::panel::queue_view::frozen(st) {
         // No tool in hand over a frame that is not to be edited.
-        if app.get_crop_mode() {
-            app.set_crop_mode(false);
-            app.invoke_crop_toggled();
-        }
+        crate::panel::crop::leave_crop_mode(st, app);
+        st.develop.crop_fit_due = None;
         app.set_level_mode(false);
         app.set_guide_mode("".into());
     } else {

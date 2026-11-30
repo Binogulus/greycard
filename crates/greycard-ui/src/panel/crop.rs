@@ -700,6 +700,31 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
     }
 }
 
+/// Fit and re-center the viewport on the next frame, drop any crop drag
+/// or draw in flight, and clear a deferred starting aspect. Returns
+/// whether a drag or draw was in flight.
+fn reset_crop_mode_state(st: &mut State) -> bool {
+    st.develop.zoom = 0.0;
+    st.develop.image_size = (0, 0); // re-centered on the next frame
+    let mid_drag = st.develop.crop_drag.take().is_some() | st.develop.crop_draw.take().is_some();
+    st.develop.crop_start_due = false;
+    mid_drag
+}
+
+/// Leave crop mode directly while `state` is already mutably borrowed
+/// (for instance when opening a frozen frame in the export queue),
+/// without invoking Slint callbacks (`crop-toggled` / `view-changed`)
+/// that would re-entrantly borrow `state`.
+pub(crate) fn leave_crop_mode(st: &mut State, app: &App) {
+    if !app.get_crop_mode() {
+        return;
+    }
+    app.set_crop_mode(false);
+    app.set_crop_draw_armed(false);
+    reset_crop_mode_state(st);
+    app.window().request_redraw();
+}
+
 pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
     // Straighten and crop. Entering or leaving crop mode fits the
     // view to what it shows; handles move the crop as it was when
@@ -711,13 +736,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
-            st.develop.zoom = 0.0;
-            st.develop.image_size = (0, 0); // re-centered on the next frame
             // Left in the middle of a drag (by R, whose press is not a
             // pointer's): the crop as dragged so far is the edit, as
             // the release would have made it, which now finds nothing.
-            let mid_drag =
-                st.develop.crop_drag.take().is_some() | st.develop.crop_draw.take().is_some();
+            let mid_drag = reset_crop_mode_state(&mut st);
             // The crop opens under the starting aspect, on a frame
             // with none of its own; a ratio taken crops it, an aspect
             // held changes nothing stored.
@@ -726,7 +748,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             } else {
                 Laid::No
             };
-            st.develop.crop_start_due = false;
             // A ratio taken before the develop said the frame's size:
             // its crop is fitted when it does (`start_landed`).
             if laid == Laid::Taken {

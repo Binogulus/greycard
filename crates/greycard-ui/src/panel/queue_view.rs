@@ -1667,4 +1667,61 @@ mod tests {
         );
         teardown(s);
     }
+
+    /// Entering the queue's view and opening a queued frame while crop
+    /// mode is on puts crop mode down directly without a re-entrant
+    /// borrow panic, resets the crop view and in-flight drag state, and
+    /// opens the frozen frame untouched.
+    #[test]
+    fn opening_a_queued_frame_in_crop_mode_leaves_crop_without_panicking() {
+        let s = setup("crop-open", 2);
+        queue(&s, vec![entry(&s, &[0], None, "JPEG")]);
+        let before = sidecars_on_disk(&s.dir);
+        folder_on(&s, 0);
+        s.app.set_grid_open(false);
+        s.app.invoke_select(0);
+        s.app.set_crop_mode(true);
+        s.app.invoke_crop_toggled();
+        s.app.set_crop_draw_armed(true);
+        s.app.set_level_mode(true);
+        s.app.set_guide_mode("Vertical".into());
+        {
+            let mut st = s.state.borrow_mut();
+            st.develop.zoom = 2.0;
+            st.develop.image_size = (800, 600);
+            st.develop.crop_drag = Some(greycard_edit::geometry::Crop {
+                x: 0.1,
+                y: 0.1,
+                w: 0.8,
+                h: 0.8,
+            });
+            st.develop.crop_draw = Some((0.2, 0.2));
+            st.develop.crop_start_due = true;
+            st.develop.crop_fit_due = Some((s.files[0].clone(), None));
+        }
+        assert!(s.app.get_crop_mode());
+        s.app.set_grid_open(true);
+        s.app.invoke_queue_view_picked();
+        crate::roots::land_sent(&s.state, &s.app, &s.worker);
+        s.app.set_grid_open(false);
+        s.app.invoke_select(0);
+        assert!(!s.app.get_crop_mode(), "crop mode put down");
+        assert!(!s.app.get_crop_draw_armed(), "crop draw disarmed");
+        assert!(!s.app.get_level_mode(), "level mode put down");
+        assert!(s.app.get_guide_mode().is_empty(), "guide mode put down");
+        assert!(s.app.get_frozen());
+        {
+            let st = s.state.borrow();
+            assert_eq!(st.current, Some(0));
+            assert_eq!(st.develop.zoom, 0.0);
+            assert_eq!(st.develop.image_size, (0, 0));
+            assert!(st.develop.crop_drag.is_none());
+            assert!(st.develop.crop_draw.is_none());
+            assert!(!st.develop.crop_start_due);
+            assert!(st.develop.crop_fit_due.is_none());
+            assert!((st.develop.edit.light.exposure - 1.0).abs() < 1e-6);
+        }
+        assert_eq!(sidecars_on_disk(&s.dir), before, "no sidecar written");
+        teardown(s);
+    }
 }
