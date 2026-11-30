@@ -1073,6 +1073,7 @@ Enabled=true
         open(&mut state.borrow_mut(), &app, shots.clone());
         land_now(&state, &app);
         write_now(&state, &app);
+        crate::panel::lightroom::land_rereads(&state, &app);
         let written = greycard_edit::Sidecar::load_as_file(&a).unwrap().unwrap();
         assert!(!written.history.is_empty(), "the import's state");
         assert_eq!(written.current().light.exposure, 1.25);

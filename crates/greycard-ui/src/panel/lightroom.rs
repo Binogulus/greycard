@@ -594,27 +594,158 @@ fn took_up(state: &Rc<Shared>, app: &App) {
 }
 
 /// The frames the write gave sidecars to, as the window holds them,
-/// read again from what was written: each file's sidecar taken from the
-/// disk, its cells' pictures asked again, and the frame on screen opened
-/// again on its sidecar with nothing of its old panel saved over it, so
-/// the next key or slider moves from the import's edit and not over it.
-/// `whose` names the import in the log. The RawTherapee profiles'
-/// import takes up its write the same way.
+/// read again from what was written: each file's sidecar read from the
+/// disk off the window's thread, as a request's reads are
+/// ([`crate::rows::bring`]), then taken on it ([`reread_landed`]): its
+/// cells' pictures asked again, and the frame on screen opened again on
+/// its sidecar with nothing of its old panel saved over it, so the next
+/// key or slider moves from the import's edit and not over it. Thousands
+/// of frames in the list were thousands of reads with the window held,
+/// minutes over a share. `whose` names the import in the log. The
+/// RawTherapee profiles' import takes up its write the same way.
 pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, whose: &str) {
-    let mut st = state.borrow_mut();
+    let st = state.borrow();
     let written: std::collections::HashSet<PathBuf> = keys.into_iter().collect();
-    let files: Vec<usize> = st
+    let (paths, marks): (Vec<PathBuf>, Vec<Mark>) = st
         .files
         .iter()
         .enumerate()
         .filter(|(_, f)| written.contains(*f))
-        .map(|(i, _)| i)
+        .map(|(file, path)| (path.clone(), mark_of(&st, file, path)))
+        .unzip();
+    tracing::info!(
+        "{whose}: {} of the frames written held by the window, to be read again",
+        paths.len()
+    );
+    if paths.is_empty() {
+        return;
+    }
+    let reread = Reread {
+        generation: st.views.view_generation,
+        marks,
+        whose: whose.to_string(),
+    };
+    let (write, fresh) = (st.window.sidecars(), st.window.fresh());
+    drop(st);
+    #[cfg(test)]
+    {
+        let _ = app;
+        REREADS.with(|q| q.borrow_mut().push((reread, paths, write, fresh)));
+    }
+    #[cfg(not(test))]
+    {
+        let weak = app.as_weak();
+        let spawned = std::thread::Builder::new()
+            .name("greycard written sidecars read".into())
+            .spawn(move || {
+                let results = read_written(paths, write, fresh);
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let Some(state) = STATE.with(|s| s.borrow().clone()) else {
+                        return;
+                    };
+                    reread_landed(&state, &app, reread, results);
+                });
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("{e}; the frames written are left as the window held them");
+        }
+    }
+}
+
+/// What a frame was in the window when its read again was asked: its
+/// save count and whether it held an edit not saved. One that moved by
+/// the landing (a key, a slider, a save meanwhile) is the user's since,
+/// and is not taken over.
+type Mark = (u64, bool);
+
+fn mark_of(st: &State, file: usize, path: &Path) -> Mark {
+    (
+        st.sidecars.get(file).map_or(0, |s| s.saved),
+        st.work.unsaved.edits.contains(path),
+    )
+}
+
+/// A read again out: the list it was asked under, and each frame's
+/// mark, in the paths' order.
+pub(crate) struct Reread {
+    generation: u64,
+    marks: Vec<Mark>,
+    whose: String,
+}
+
+/// The sidecars at `paths`, each read as a request's read is off the
+/// window's thread: nothing waits on it, the frame's header unmapped.
+fn read_written(
+    paths: Vec<PathBuf>,
+    write: Option<greycard_edit::Placement>,
+    fresh: greycard_edit_io::on_disk::Fresh,
+) -> Vec<(PathBuf, crate::rows::Held)> {
+    let started = Instant::now();
+    let none = vec![None; paths.len()];
+    let held = crate::rows::bring(
+        &paths,
+        &none,
+        write,
+        fresh,
+        None,
+        greycard_edit_io::on_disk::frame_shape,
+    );
+    tracing::debug!(
+        "{} written sidecar(s) read on the pool in {:.1} ms",
+        paths.len(),
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    paths.into_iter().zip(held).collect()
+}
+
+/// The written frames' sidecars in, on the window's thread: each taken
+/// by the frame its path is at now, as [`crate::rows::reread_file`]
+/// takes one, its cells' pictures asked again; the frame on screen
+/// opened again on what was written. Nothing is taken under another
+/// list than the one asked under (the new list read its own), nor over
+/// a frame the user changed since it was asked: a key, a save, an edit
+/// not saved, or the open frame's panel moved and waiting to be saved.
+fn reread_landed(
+    state: &Rc<Shared>,
+    app: &App,
+    reread: Reread,
+    results: Vec<(PathBuf, crate::rows::Held)>,
+) {
+    let mut st = state.borrow_mut();
+    if st.views.view_generation != reread.generation {
+        tracing::info!(
+            "{}: the frames written read again under another list; nothing taken",
+            reread.whose
+        );
+        return;
+    }
+    let moving = st
+        .current
+        .filter(|_| st.develop.save_timer.running())
+        .and_then(|c| st.file_at(c));
+    // Each frame by its path in one map, not a scan of the list a frame:
+    // tens of thousands of frames were that many squared compares.
+    let at: std::collections::HashMap<PathBuf, usize> = st
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.clone(), i))
         .collect();
-    for &file in &files {
-        crate::rows::reread_file(&mut st, app, file);
+    let mut files = Vec::new();
+    let mut kept = 0;
+    for ((path, held), mark) in results.into_iter().zip(reread.marks) {
+        let Some(&file) = at.get(&path) else {
+            continue;
+        };
+        if mark_of(&st, file, &path) != mark || moving == Some(file) {
+            kept += 1;
+            continue;
+        }
+        crate::rows::retake_file(&mut st, app, file, held);
         for c in st.cells_of_file(file) {
             crate::edited::changed(&mut st, c);
         }
+        files.push(file);
     }
     let on_screen = st.current.filter(|&c| {
         st.culling.cull.is_none() && st.file_at(c).is_some_and(|f| files.contains(&f))
@@ -626,9 +757,39 @@ pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, 
         crate::panel::browser::open_frame(&mut st, app, &worker, c);
     }
     tracing::info!(
-        "{whose}: {} of the frames written held by the window, read again",
+        "{}: {} of the frames written taken by the window, {kept} changed since and kept",
+        reread.whose,
         files.len()
     );
+}
+
+/// A test's reads again, queued where the window would send them to a
+/// thread.
+#[cfg(test)]
+type QueuedReread = (
+    Reread,
+    Vec<PathBuf>,
+    Option<greycard_edit::Placement>,
+    greycard_edit_io::on_disk::Fresh,
+);
+
+#[cfg(test)]
+thread_local! {
+    static REREADS: std::cell::RefCell<Vec<QueuedReread>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A test's turn at the reads again it queued: each read, then landed;
+/// how many landed.
+#[cfg(test)]
+pub(crate) fn land_rereads(state: &Rc<Shared>, app: &App) -> usize {
+    let queued: Vec<QueuedReread> = REREADS.with(|q| q.borrow_mut().drain(..).collect());
+    let n = queued.len();
+    for (reread, paths, write, fresh) in queued {
+        let results = read_written(paths, write, fresh);
+        reread_landed(state, app, reread, results);
+    }
+    n
 }
 
 fn say(app: &App, line: String) {
@@ -1196,6 +1357,11 @@ mod tests {
         let report = lrcat::import_with(&catalog, &opts, &mut |_| {}).map_err(|e| e.to_string());
         let keys = keys_of(&report);
         wrote(&state, &app, report, keys);
+        assert_eq!(
+            land_rereads(&state, &app),
+            1,
+            "read off the window's thread"
+        );
         let written = greycard_edit::Sidecar::load_as_file(&a).unwrap().unwrap();
         assert!(!written.history.is_empty(), "the import's state");
         assert!(written.current().geometry.crop.is_some());
@@ -1212,6 +1378,215 @@ mod tests {
         );
         assert_eq!(after.current().geometry, written.current().geometry);
         WORKER.with(|w| *w.borrow_mut() = None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A rating keyed on the open frame after the write and before its
+    /// read lands: the landing leaves the frame to the key, and the
+    /// key's save keeps the import's edit on disk, the rating with it,
+    /// the window holding what was saved.
+    #[test]
+    fn a_key_before_the_read_lands_keeps_the_import() {
+        let dir = crate::testing::scratch_dir("lightroom-key-gap");
+        let catalog = pictures(&dir);
+        let shots = dir.join("Shoots");
+        let app = crate::testing::window(0);
+        let (state, worker) = crate::testing::state_for(&app, Vec::new());
+        state.borrow_mut().window.write_sidecars = true;
+        crate::panel::browser::open_folder(&state, &app, &worker, &shots);
+        crate::roots::land_sent(&state, &app, &worker);
+        WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+        app.invoke_select(0);
+        let a = shots.join("a.tif");
+        state.borrow_mut().views.index_path = Some(dir.join("library").join("library.sqlite"));
+        open(&mut state.borrow_mut(), &app, catalog.clone());
+        land_now(&state, &app);
+        let opts = write_options(&mut state.borrow_mut(), &app).unwrap();
+        let report = lrcat::import_with(&catalog, &opts, &mut |_| {}).map_err(|e| e.to_string());
+        let keys = keys_of(&report);
+        wrote(&state, &app, report, keys);
+        let written = greycard_edit::Sidecar::load_as_file(&a).unwrap().unwrap();
+        assert!(!written.history.is_empty(), "the import's state");
+        // The key, its read still out.
+        assert!(app.invoke_meta_key("3".into()));
+        assert_eq!(land_rereads(&state, &app), 1);
+        let after = greycard_edit::Sidecar::load_as_file(&a).unwrap().unwrap();
+        assert_eq!(after.meta.rating, 3);
+        assert_eq!(
+            after.history.len(),
+            written.history.len(),
+            "the import kept"
+        );
+        assert_eq!(after.current(), written.current());
+        let st = state.borrow();
+        let file = st.file_by_path(&a).unwrap();
+        assert_eq!(st.sidecars[file].current(), written.current());
+        assert_eq!(st.sidecars[file].meta.rating, 3);
+        drop(st);
+        WORKER.with(|w| *w.borrow_mut() = None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// The open frame's panel moved after the write and before its read
+    /// lands, waiting to be saved: the landing leaves the panel be, and
+    /// its save keeps the import's sidecar beside the frame rather than
+    /// lose it.
+    #[test]
+    fn a_slider_before_the_read_lands_is_kept_and_the_import_put_aside() {
+        let dir = crate::testing::scratch_dir("lightroom-slider-gap");
+        let catalog = pictures(&dir);
+        let shots = dir.join("Shoots");
+        let app = crate::testing::window(0);
+        let (state, worker) = crate::testing::state_for(&app, Vec::new());
+        state.borrow_mut().window.write_sidecars = true;
+        crate::panel::browser::open_folder(&state, &app, &worker, &shots);
+        crate::roots::land_sent(&state, &app, &worker);
+        WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+        app.invoke_select(0);
+        let a = shots.join("a.tif");
+        state.borrow_mut().views.index_path = Some(dir.join("library").join("library.sqlite"));
+        open(&mut state.borrow_mut(), &app, catalog.clone());
+        land_now(&state, &app);
+        let opts = write_options(&mut state.borrow_mut(), &app).unwrap();
+        let report = lrcat::import_with(&catalog, &opts, &mut |_| {}).map_err(|e| e.to_string());
+        let keys = keys_of(&report);
+        wrote(&state, &app, report, keys);
+        // The slider, its save waiting, the read still out.
+        app.set_exposure(1.75);
+        crate::panel::edit::schedule_save(&mut state.borrow_mut(), app.as_weak());
+        assert!(state.borrow().develop.save_timer.running());
+        assert_eq!(land_rereads(&state, &app), 1);
+        assert_eq!(app.get_exposure(), 1.75, "the panel left be");
+        {
+            let mut st = state.borrow_mut();
+            st.develop.save_timer.stop();
+            let edit = crate::panel::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+            crate::panel::edit::save_edit(&mut st, edit);
+        }
+        let after = greycard_edit::Sidecar::load_as_file(&a).unwrap().unwrap();
+        assert_eq!(after.current().light.exposure, 1.75);
+        let beside: Vec<_> = std::fs::read_dir(&shots)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("a.tif") && n != "a.tif")
+            .collect();
+        assert_eq!(beside, ["a.tif.gcd", "a.tif.gcd.other"], "the import kept");
+        WORKER.with(|w| *w.borrow_mut() = None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// Three hundred frames in the list, each written by an import: the
+    /// window's thread reads none of their sidecars, and once the reads
+    /// land, each frame's sidecar, row, and edited mark are what reading
+    /// each on the window's thread made of them. A landing under another
+    /// list takes nothing, and a frame keyed since is not taken over.
+    #[test]
+    fn the_frames_written_are_read_off_the_windows_thread() {
+        use greycard_edit::meta::Label;
+        let dir = crate::testing::scratch_dir("lightroom-reread");
+        let shots = dir.join("Shoots");
+        std::fs::create_dir_all(&shots).unwrap();
+        let n = 300;
+        let paths: Vec<PathBuf> = (0..n).map(|i| shots.join(format!("f{i:03}.tif"))).collect();
+        for (i, p) in paths.iter().enumerate() {
+            greycard_library::fixture::write_frame(p, &greycard_library::fixture::R5, i as u16);
+        }
+        let window = || {
+            let app = crate::testing::window(0);
+            let (state, worker) = crate::testing::state_for(&app, Vec::new());
+            state.borrow_mut().window.write_sidecars = true;
+            crate::panel::browser::open_folder(&state, &app, &worker, &shots);
+            crate::roots::land_sent(&state, &app, &worker);
+            crate::rows::land_pending(&state, &app, &worker);
+            (app, state, worker)
+        };
+        let (app, state, worker) = window();
+        let (old_app, old_state, old_worker) = window();
+        // The import's sidecars: ratings, labels, and every third frame
+        // developed.
+        for (i, p) in paths.iter().enumerate() {
+            let mut s = greycard_edit::Sidecar::load_as_file(p)
+                .unwrap()
+                .unwrap_or_else(|| {
+                    greycard_edit::Sidecar::starting_at(&greycard_edit::Edit::for_picture())
+                });
+            s.meta.rating = (i % 6) as u8;
+            s.meta.label = [Label::None, Label::Red, Label::Green][i % 3];
+            if i % 3 == 0 {
+                let mut e = s.current().clone();
+                e.light.exposure = 0.5;
+                s.record_as(e, Some("Imported from Lightroom".into()));
+            }
+            s.save_unchecked(p, greycard_edit::Placement::Beside)
+                .unwrap();
+        }
+        let reads = || {
+            crate::rows::DISK_READS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|p| p.starts_with(&shots))
+                .count()
+        };
+        // As today's took it: each read on the window's thread.
+        {
+            let mut st = old_state.borrow_mut();
+            for p in &paths {
+                let file = st.file_by_path(p).unwrap();
+                crate::rows::reread_file(&mut st, &old_app, file);
+                for c in st.cells_of_file(file) {
+                    crate::edited::changed(&mut st, c);
+                }
+            }
+        }
+        // A frame keyed before the reads land is the user's since.
+        let before = reads();
+        reread_written(&state, &app, paths.clone(), "test");
+        assert_eq!(reads(), before, "no sidecar read on the window's thread");
+        let keyed = state.borrow().file_by_path(&paths[1]).unwrap();
+        state.borrow_mut().sidecars[keyed].saved += 1;
+        assert_eq!(land_rereads(&state, &app), 1);
+        assert_eq!(reads(), before + n, "read off it");
+        let (st, old) = (state.borrow(), old_state.borrow());
+        for p in &paths {
+            let (f, g) = (st.file_by_path(p).unwrap(), old.file_by_path(p).unwrap());
+            if f == keyed {
+                assert_eq!(st.sidecars[f].meta.rating, 0, "not taken over");
+                continue;
+            }
+            assert_eq!(st.sidecars[f].meta, old.sidecars[g].meta, "{}", p.display());
+            assert_eq!(st.sidecars[f].current(), old.sidecars[g].current());
+            assert_eq!(
+                format!("{:?}", st.from_row[f]),
+                format!("{:?}", old.from_row[g])
+            );
+            for (c, d) in st.cells_of_file(f).into_iter().zip(old.cells_of_file(g)) {
+                assert_eq!(
+                    crate::edited::held_edited(&st, c),
+                    crate::edited::held_edited(&old, d),
+                    "{}",
+                    p.display()
+                );
+            }
+        }
+        drop((st, old));
+        // A landing under another list takes nothing.
+        reread_written(&state, &app, paths.clone(), "test");
+        state.borrow_mut().views.view_generation += 1;
+        let first = state.borrow().file_by_path(&paths[3]).unwrap();
+        let held = state.borrow().sidecars[first].meta.clone();
+        let mut s = greycard_edit::Sidecar::load_as_file(&paths[3])
+            .unwrap()
+            .unwrap();
+        s.meta.rating = 1;
+        s.save_unchecked(&paths[3], greycard_edit::Placement::Beside)
+            .unwrap();
+        land_rereads(&state, &app);
+        assert_eq!(state.borrow().sidecars[first].meta, held);
+        drop((worker, old_worker, old_app));
+        old_state.borrow_mut().views.index_reader = None;
+        drop(old_state);
         crate::testing::remove_scratch(state, &dir);
     }
 

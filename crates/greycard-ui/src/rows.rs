@@ -1436,12 +1436,20 @@ pub(crate) fn load_file(st: &mut State, app: &App, file: usize) -> bool {
     take(st, app, file, held)
 }
 
-/// File `file`'s sidecar read again from the disk and taken, whatever
-/// the window held of it: another writer (the Lightroom import) wrote
-/// it. False when the read did not take.
+/// File `file`'s sidecar read again from the disk on the window's
+/// thread and taken, as [`retake_file`] takes it: for a test.
+#[cfg(test)]
 pub(crate) fn reread_file(st: &mut State, app: &App, file: usize) -> bool {
     let path = st.files[file].clone();
     let held = from_disk(&path, st.window.sidecars(), st.window.fresh());
+    retake_file(st, app, file, held)
+}
+
+/// File `file`'s sidecar, read again off the window's thread, taken
+/// whatever the window held of it: another writer (an import) wrote
+/// it. False when the read did not take.
+pub(crate) fn retake_file(st: &mut State, app: &App, file: usize, held: Held) -> bool {
+    let path = st.files[file].clone();
     crate::sidecars::reread(st, &path);
     take(st, app, file, held)
 }

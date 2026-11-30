@@ -1565,8 +1565,13 @@ fn write_frames(
                     let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else {
                         return;
                     };
+                    // Whether a frame before this one on the file saved
+                    // a sidecar: a later one's find is then that write.
+                    let mut saved = false;
                     for &i in job {
-                        if tx.send((i, write_one(&frames[i], options))).is_err() {
+                        let wrote = write_one(&frames[i], options, !saved);
+                        saved |= matches!(wrote, Wrote::Frame(Ok((Some(_), ..)), _));
+                        if tx.send((i, wrote)).is_err() {
                             return;
                         }
                     }
@@ -1587,36 +1592,76 @@ fn write_frames(
 }
 
 /// One frame: left alone when its sidecar holds something and the
-/// write is not forced, else written.
-fn write_one(frame: &Frame<'_>, options: &Options) -> Wrote {
+/// write is not forced, else written. `unwritten`: no frame before it
+/// on the file has saved a sidecar there in this run.
+fn write_one(frame: &Frame<'_>, options: &Options, unwritten: bool) -> Wrote {
     if frame.held && !options.force {
-        // A re-import's copies are the versions it made last time,
-        // found by their names.
-        let mut found = Vec::new();
-        if let Ok(Some(s)) = Sidecar::load_as_file(frame.raw) {
-            for c in frame.copies {
-                let name = copy_name(c);
-                found.push((
-                    c.id,
-                    s.versions
-                        .iter()
-                        .find(|v| v.name == name)
-                        .map(|v| v.id.clone()),
-                ));
-            }
-        }
+        let found = match Sidecar::load_as_file(frame.raw) {
+            Ok(Some(s)) => versions_of(&s, frame.copies),
+            _ => Vec::new(),
+        };
         return Wrote::LeftAlone(found);
     }
     let mut counted = Written::default();
-    let wrote = write_frame(
+    let looked = Looked {
+        lightroom: frame.lightroom,
+        // The look saw no sidecar of the file: what the write finds is
+        // weighed as the look would have, until a frame of this run has
+        // saved one there (a later one's find is that write).
+        unseen: unwritten && !frame.held && frame.lightroom.is_none(),
+        force: options.force,
+    };
+    match write_frame(
         frame.raw,
         frame.image,
         frame.copies,
         options.sidecars_in_folder,
-        frame.lightroom,
+        looked,
         &mut counted,
-    );
-    Wrote::Frame(wrote, Box::new(counted))
+    ) {
+        Ok(Done::LeftAlone(found)) => Wrote::LeftAlone(found),
+        Ok(Done::Written(wrote)) => Wrote::Frame(Ok(wrote), Box::new(counted)),
+        Err(e) => Wrote::Frame(Err(e), Box::new(counted)),
+    }
+}
+
+/// A re-import's copies are the versions it made last time, found by
+/// their names in the sidecar `s`.
+fn versions_of(s: &Sidecar, copies: &[&Image]) -> Vec<(i64, Option<String>)> {
+    copies
+        .iter()
+        .map(|c| {
+            let name = copy_name(c);
+            (
+                c.id,
+                s.versions
+                    .iter()
+                    .find(|v| v.name == name)
+                    .map(|v| v.id.clone()),
+            )
+        })
+        .collect()
+}
+
+/// What the look before the write made of a frame's sidecar.
+#[derive(Debug, Clone, Copy)]
+struct Looked {
+    /// Lightroom's alone, at this save count ([`lightroom_only`]).
+    lightroom: Option<u64>,
+    /// None was seen: the look's folder listing was sure there was
+    /// none, which a sidecar made since, or a name the volume folds
+    /// otherwise, can make wrong. The write's own find decides.
+    unseen: bool,
+    /// The write goes over a sidecar holding edits of its own.
+    force: bool,
+}
+
+/// What [`write_frame`] did.
+enum Done {
+    Written(FrameWritten),
+    /// Left alone: a sidecar the look did not see holds edits of the
+    /// user's own. Each copy's version found by its name there.
+    LeftAlone(Vec<(i64, Option<String>)>),
 }
 
 /// One file's sidecar written: the meta, the develop as a named state,
@@ -1627,9 +1672,9 @@ fn write_frame(
     image: &Image,
     copies: &[&Image],
     in_folder: bool,
-    lightroom_alone: Option<u64>,
+    looked: Looked,
     written: &mut Written,
-) -> Result<FrameWritten, String> {
+) -> Result<Done, String> {
     let FrameRead {
         starting,
         camera,
@@ -1654,6 +1699,19 @@ fn write_frame(
         .map(|at| Sidecar::read(at, &starting))
         .transpose()
         .map_err(|e| e.to_string())?;
+    // A sidecar the look did not see is weighed here as the look weighs
+    // one: holding edits of the user's own, it is left alone unless the
+    // write is forced; Lightroom's alone, it is replaced.
+    let mut lightroom_alone = looked.lightroom;
+    if looked.unseen
+        && let Some(f) = &found
+    {
+        if has_content(f) && !looked.force {
+            return Ok(Done::LeftAlone(versions_of(f, copies)));
+        } else if lightroom_only(f) {
+            lightroom_alone = Some(f.saved);
+        }
+    }
     // Lightroom's alone as looked at, and not saved since by an image
     // before this one on the same file.
     let lightroom = found
@@ -1784,7 +1842,7 @@ fn write_frame(
     if !changed {
         // Nothing to say about the frame: no sidecar made for it, and
         // one there left as it was.
-        return Ok((None, made, hash));
+        return Ok(Done::Written((None, made, hash)));
     }
     let placement = match &found_at {
         Some(at) => Placement::at(at),
@@ -1795,7 +1853,7 @@ fn write_frame(
     sidecar
         .save_checked(raw, placement, &greycard_edit::sync::Stamp::now())
         .map_err(|e| e.to_string())?;
-    Ok((Some(placement), made, hash))
+    Ok(Done::Written((Some(placement), made, hash)))
 }
 
 /// The catalog's stacks written as ours, each a file in the stacks'
@@ -4084,6 +4142,34 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 
+    /// A sidecar of the user's own made after the look, which the look's
+    /// folder listing was sure was not there, is left alone by the
+    /// write all the same: its rating kept, nothing of Lightroom's laid
+    /// on it.
+    #[test]
+    fn a_sidecar_made_after_the_look_is_left_alone() {
+        let s = setup("after-look");
+        let first = s.here.join("2026/harbor/IMG_0001.CR3");
+        let mut made = false;
+        let report = import_with(&s.catalog, &writing(&s), &mut |p| {
+            if matches!(p, Progress::Writing { done: 0, .. }) && !made {
+                made = true;
+                let mut own = Sidecar::starting_at(&Edit::default());
+                own.meta.rating = 1;
+                own.save(&first).unwrap();
+            }
+        })
+        .unwrap();
+        assert!(made);
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.sidecars, w.left_alone), (1, 1), "{report}");
+        let kept = Sidecar::load_as_file(&first).unwrap().unwrap();
+        assert_eq!(kept.meta.rating, 1);
+        assert!(kept.versions.is_empty(), "the copy not made over it");
+        assert!(!kept.line.recorded(), "no develop laid on it");
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
     #[test]
     fn a_write_carries_the_meta_the_develop_the_copies_and_the_collections() {
         let s = setup("write");
@@ -5797,6 +5883,61 @@ pub(crate) mod tests {
             let v = r.version.as_deref().unwrap();
             assert!(sidecar.versions.iter().any(|s| s.id == v), "{v} dangles");
         }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two of the catalog's files on one file here, its sidecar of the
+    /// user's own made after the look: the first leaves it alone, and so
+    /// does the second, which finds no write of this run there.
+    #[test]
+    fn a_sidecar_made_after_the_look_is_left_alone_by_each_file_on_it() {
+        let dir = scratch("lrcat-one-file-after-look");
+        let catalog = dir.join("Twice.lrcat");
+        let here = dir.join("photos");
+        std::fs::create_dir_all(&here).unwrap();
+        let frame = here.join("frame.dng");
+        crate::fixture::write_mosaic_dng_for(&frame, "RGGB", "Canon", "R5");
+        let db = empty_catalog(&catalog, "1504001");
+        db.execute_batch(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/A/', 'A', NULL);
+             INSERT INTO AgLibraryRootFolder VALUES (2, 's', 'E:/B/', 'B', NULL);
+             INSERT INTO AgLibraryFolder VALUES (3, 'f', NULL, '', 1);
+             INSERT INTO AgLibraryFolder VALUES (4, 'g', NULL, '', 2);
+             INSERT INTO AgLibraryFile VALUES (10, 'a', 'frame', 'dng', 3);
+             INSERT INTO AgLibraryFile VALUES (20, 'b', 'frame', 'dng', 4);
+             INSERT INTO Adobe_images VALUES (100, 'i', 10, NULL, NULL, 4.0, 0.0, '');
+             INSERT INTO Adobe_images VALUES (200, 'k', 20, NULL, NULL, 2.0, 0.0, '');",
+        )
+        .unwrap();
+        drop(db);
+        let options = Options {
+            roots: vec![("D:/A".into(), here.clone()), ("E:/B".into(), here.clone())],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let never = AtomicBool::new(false);
+        let mut made = false;
+        let report = import_on(
+            &catalog,
+            &options,
+            &mut |p| {
+                if matches!(p, Progress::Writing { done: 0, .. }) && !made {
+                    made = true;
+                    let mut own = Sidecar::starting_at(&Edit::default());
+                    own.meta.rating = 1;
+                    own.save(&frame).unwrap();
+                }
+            },
+            &never,
+            WRITE_THREADS,
+        )
+        .unwrap();
+        assert!(made);
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.sidecars, w.left_alone), (0, 2), "{report}");
+        let kept = Sidecar::load_as_file(&frame).unwrap().unwrap();
+        assert_eq!(kept.meta.rating, 1);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
