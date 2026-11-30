@@ -16,6 +16,12 @@ design note behind it.
   tier's X-Trans network
   ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
 
+### Camera match
+
+- A Leica M11's five film styles are read, so **Fit this camera's
+  look** fits one for each from an M11's own DNGs
+  ([§774](https://github.com/jessolmstead/greycard/blob/master/docs/notes/774-a-leica-m11s-film-style.md)).
+
 ### Export
 
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`

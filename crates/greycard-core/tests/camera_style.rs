@@ -534,6 +534,41 @@ fn check_olympus(c: &mut Check, style: &CameraStyle, kt: &HashMap<String, String
     c.eq("shading compensation", style.peripheral_correction, shading);
 }
 
+/// exiv2 does not parse an M11's maker note, so its bytes, as exiv2
+/// prints them, are walked here: the "LEICA\0\x02\0" header, then a
+/// little-endian IFD whose entry 0x0411 holds the film style in its
+/// first byte. The camera's own DNG only: its Model, and no raw named
+/// that it was made from.
+fn check_leica(c: &mut Check, style: &CameraStyle, kv: &HashMap<String, String>) {
+    let own = kv.get("Exif.Image.Model").map(String::as_str) == Some("LEICA M11")
+        && !kv.contains_key("Exif.Image.OriginalRawFileName");
+    let note: Vec<u8> = kv
+        .get("Exif.Photo.MakerNote")
+        .map(|v| v.split(' ').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let code = (own && note.starts_with(b"LEICA\0\x02\0") && note.len() >= 10)
+        .then(|| {
+            let n = u16::from_le_bytes([note[8], note[9]]) as usize;
+            (0..n)
+                .map(|i| 10 + 12 * i)
+                .filter_map(|e| note.get(e..e + 12))
+                .find(|e| e[..2] == [0x11, 0x04])
+                .map(|e| e[8])
+        })
+        .flatten();
+    let (expected, fixed) = match code {
+        None => (None, false),
+        Some(1) => (Some("Standard".to_string()), true),
+        Some(2) => (Some("Vivid".to_string()), true),
+        Some(3) => (Some("Natural".to_string()), true),
+        Some(4) => (Some("Monochrom".to_string()), true),
+        Some(5) => (Some("Monochrom High Contrast".to_string()), true),
+        Some(n) => (Some(format!("Unknown ({n})")), false),
+    };
+    c.eq("film style", style.style.clone(), expected);
+    c.eq("style fixed", style.style_fixed, fixed);
+}
+
 #[test]
 fn camera_style_agrees_with_exiv2() {
     let files = samples();
@@ -614,6 +649,7 @@ fn camera_style_agrees_with_exiv2() {
                 c.eq("style", style.style.clone(), None);
                 c.eq("style fixed", style.style_fixed, srgb);
             }
+            (Maker::Leica, "dng") => check_leica(&mut c, &style, &kv),
             _ => c.eq("style", style.style.clone(), None),
         }
         compared += 1;

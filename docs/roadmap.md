@@ -2025,13 +2025,13 @@ clears or a tester asks for it.
       0.011 stops under its white (the format's maximum, rawler has no
       entry): the clip flag still catches them, by 0.27% at the
       closest; a measured white upstream would make the margin honest
-- [ ] Leica in camera match: the film style read from an M's DNG
-      (`Maker::Leica`; the maker note's tags are unnamed until frames
-      in each style say which is which), fitted against its JPEG or
-      the full-size preview the DNG carries. Six M11 frames in one
-      style laid 0.4 to 0.5 stops under our default, the color
-      already close. Waits on a frame or two in each style, to
-      name the tags (2026-11-19)
+- [ ] Leica in camera match, the rest: other bodies than the M11
+      (an M11-P, M11-D, SL3, or Q3 frame in two styles would say
+      whether their notes read the same), and a film style's Contrast
+      and Saturation, which the file gives only as lower or higher:
+      Saturation scaled chroma by about 13% a step and Contrast was an
+      S-curve on one scene, so both could ride on one fitted look
+      (§774)
 - [ ] DNG previews, what is left: JPEG XL, tiled, and 9 to 16 bit
       previews are passed over for the next one; a preview is read
       with the whole file in memory (65 MB at 60 MP), where the IFD

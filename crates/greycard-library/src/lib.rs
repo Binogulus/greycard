@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 20;
+pub const SCHEMA_VERSION: i32 = 21;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -213,7 +213,12 @@ macro_rules! taken_at {
 /// a Sony-made Hasselblad's ARW, which the reader leaves as it was, is
 /// not. Schema 20 adds the `mounts` table, the mount points of the
 /// shares passes have read ([`index`]'s `mounts`); a schema 19 library
-/// gains it empty, and a pass over each share fills it.
+/// gains it empty, and a pass over each share fills it. Schema 21 adds
+/// nothing: the style reader learned a Leica M11's film style, so
+/// every Leica DNG row with no maker is marked unread and the next
+/// pass reads its tags, as schema 19's step did; the reader holds the
+/// style to the M11's own DNG, so the others read as before, with
+/// their maker now named.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -309,6 +314,11 @@ const MIGRATIONS: &[(i32, &str)] = &[
              AND lower(name) LIKE '%.3fr';",
     ),
     (19, index::MOUNTS_SCHEMA),
+    (
+        20,
+        "UPDATE files SET style_read = 0 WHERE maker IS NULL AND make LIKE 'Leica%'
+             AND lower(name) LIKE '%.dng';",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before

@@ -6720,6 +6720,55 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A Leica DNG indexed before the style reader read an M11's film
+    /// style has its tags read and no maker; a schema 20 library marks
+    /// it unread, so the next pass over its folder reads its tags, and
+    /// leaves every other row alone: one with a maker (read since) and
+    /// a Leica raw that is not a DNG.
+    #[test]
+    fn a_schema_20_library_marks_its_leica_dng_rows_unread() {
+        let dir = scratch("migrate-20");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let (r5, r6, a7) = shoot(&shoot_dir);
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            for (path, name, make, maker) in [
+                (&r5, "a.DNG", "Leica Camera AG", None),
+                (&r6, "b.DNG", "Leica Camera AG", Some("Leica")),
+                (&a7, "c.RWL", "LEICA", None),
+            ] {
+                lib.conn
+                    .execute(
+                        "UPDATE files SET name = ?, make = ?, maker = ?, style_read = 1 \
+                         WHERE path = ?",
+                        params![name, make, maker, path_bytes(path)],
+                    )
+                    .unwrap();
+            }
+            lib.conn.execute_batch("PRAGMA user_version = 20;").unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let unread: Vec<String> = lib
+            .conn
+            .prepare("SELECT name FROM files WHERE style_read = 0 ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(unread, ["a.DNG"]);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// An ORF a schema 15 build read before it knew Gradation Auto is
     /// held as no style; a schema 15 library marks every Olympus and
     /// OM System row with no style unread, so the next pass reads its

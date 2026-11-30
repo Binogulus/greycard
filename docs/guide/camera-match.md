@@ -31,11 +31,14 @@ a slider, you get the camera's rendering of the changed picture.
 ## What frames it needs
 
 - **Canon `.CR3`, Fujifilm `.RAF`, Nikon `.NEF`, Sony `.ARW`,
-  Panasonic `.RW2`, Olympus and OM System `.ORF` and `.ORI`, or
-  Hasselblad `.3FR` raws.** greycard reads the picture style from
-  these. A Hasselblad has none, only the camera's own rendering, so
-  its frames whose JPEG is sRGB group by the body alone. Other
-  makers' raws, and Canon's older `.CR2`, are not fitted yet. A library
+  Panasonic `.RW2`, Olympus and OM System `.ORF` and `.ORI`,
+  Hasselblad `.3FR`, or Leica M11 `.DNG` raws.** greycard reads the
+  picture style, or a Leica's film style, from these. A Hasselblad has
+  none, only the camera's own rendering, so its frames whose JPEG is
+  sRGB group by the body alone. A Leica is read only from an M11's own
+  DNG; another Leica, or a DNG another program wrote, is not fitted
+  yet. Other makers' raws, and Canon's older `.CR2`, are not fitted
+  yet. A library
   indexed before a maker was read reads that maker's frames again on
   its next pass.
 - **About 20 frames or more** of one body and one style. A group is
@@ -233,7 +236,8 @@ look to use it on another machine.
 ## Limits
 
 - Picture styles are read from Canon CR3, Fujifilm RAF, Nikon NEF, Sony
-  ARW, Panasonic RW2, and Olympus and OM System ORF and ORI. A
+  ARW, Panasonic RW2, and Olympus and OM System ORF and ORI, and
+  film styles from a Leica M11's own DNG. A
   Hasselblad has one rendering, the camera's own: a 3FR whose JPEG is
   sRGB is fitted under the body's name, one in another color space is
   not fitted.
@@ -241,8 +245,9 @@ look to use it on another machine.
   Fujifilm's Color, Color Chrome and Clarity, a Nikon Picture Control's
   sharpening, contrast, saturation and hue steps, Sony's contrast,
   saturation and Creative Look settings, a Panasonic Photo Style's
-  own adjustments, and an Olympus Picture Mode's saturation, contrast,
-  and sharpness are not read, so a group may mix frames shot with
+  own adjustments, an Olympus Picture Mode's saturation, contrast,
+  and sharpness, and a Leica film style's Contrast and Saturation are
+  not read, so a group may mix frames shot with
   different settings.
 - Panasonic writes the same code for Standard and for its custom
   styles, so they share one group, "Standard or Custom", and a fit may

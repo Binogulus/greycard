@@ -254,7 +254,7 @@ fn is_merge(path: &Path) -> bool {
 
 /// One raw's maker's tags and EXIF, the EXIF from the file's two ends;
 /// a merge of ours refused before either and counted with the raws of
-/// no style, as the index counts it (a DNG's style is always bare).
+/// no style, as the index counts it (a merge's style is always bare).
 fn read_raw(path: &Path) -> Surveyed {
     if is_merge(path) {
         return Surveyed::NoStyle;
