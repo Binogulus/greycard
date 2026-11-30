@@ -63,6 +63,9 @@ design note behind it.
   indexing after three seconds, and the folder tree is no longer
   rebuilt every two seconds while it indexes (issue 251,
   [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
+- **Fit this camera's look** draws more frames from a group when too
+  few of its sample line up with their JPEGs, up to 80, where it gave
+  up at 40 and wrote no look (discussion 247).
 - Small text no longer loses strokes or sits at uneven heights, as it
   did on Windows since 0.13.0 (issue 271,
   [§773](https://github.com/jessolmstead/greycard/blob/master/docs/notes/773-text-on-the-pixel-grid.md)).

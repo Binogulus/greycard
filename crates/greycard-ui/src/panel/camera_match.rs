@@ -53,8 +53,9 @@ impl Throttle {
 
 /// What the sheet shows of a run's progress: the bar's fill, where it
 /// moves (the run's frames developed over its total; the fit's own
-/// count says its words and leaves the bar where the frames left it,
-/// so the bar never goes back), and the words, the count first so a
+/// count says its words and leaves the bar where the frames left it;
+/// the bar steps back only when a group short of usable frames draws
+/// more, which raises the total), and the words, the count first so a
 /// long group name is what the card cuts. Nothing once Stop has been
 /// pressed: "stopping" stands until the run ends.
 fn progress_view(stopped: bool, p: &Progress) -> Option<(Option<f32>, Option<String>)> {

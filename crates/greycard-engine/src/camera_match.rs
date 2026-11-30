@@ -418,6 +418,42 @@ pub(crate) fn sample(frames: &[Frame], want: usize) -> Vec<Frame> {
     chosen.into_iter().cloned().collect()
 }
 
+/// `want` more of a group's `frames` for a fit short of usable ones,
+/// none of them `tried`: drawn from the frames the sample draws from
+/// (the fixed ones alone when there are [`MIN_FRAMES`] of them) by the
+/// sample's own rule, so the draws reach the folders and dates the
+/// tried frames left.
+pub(crate) fn draw_more(frames: &[Frame], tried: &[Frame], want: usize) -> Vec<Frame> {
+    if want == 0 {
+        return Vec::new();
+    }
+    let enough_fixed = frames.iter().filter(|f| f.fixed).count() >= MIN_FRAMES;
+    let tried: BTreeSet<&Path> = tried.iter().map(|f| f.path.as_path()).collect();
+    let rest: Vec<Frame> = frames
+        .iter()
+        .filter(|f| (f.fixed || !enough_fixed) && !tried.contains(f.path.as_path()))
+        .cloned()
+        .collect();
+    sample(&rest, want)
+}
+
+/// Frames a group's fit develops at most: its sample, and the draws
+/// that stand in for sampled frames that did not register.
+pub(crate) const MAX_TRIED: usize = 2 * SAMPLE;
+
+/// How many more frames a fit draws once the `tried` frames it has
+/// developed gave `kept` usable ones: the shortfall from
+/// [`MIN_FRAMES`], within [`MAX_TRIED`]; none when the share that
+/// registered so far would not make up the shortfall in what the bound
+/// leaves, so a group that does not register is not developed twice.
+pub(crate) fn to_draw(tried: usize, kept: usize) -> usize {
+    let room = MAX_TRIED.saturating_sub(tried);
+    if kept >= MIN_FRAMES || kept + kept * room / tried.max(1) < MIN_FRAMES {
+        return 0;
+    }
+    (MIN_FRAMES - kept).min(room)
+}
+
 /// `want` of `frames` (sorted by date): a few from every folder
 /// first, as many as fit, then the rest evenly through the dates.
 fn spread<'a>(frames: &[&'a Frame], want: usize) -> Vec<&'a Frame> {
@@ -1574,9 +1610,13 @@ fn run_with(
         }
         let mut kept = Vec::new();
         if develop {
-            let frames = sample(&g.frames, SAMPLE);
-            let of = frames.len();
-            for (k, frame) in frames.iter().enumerate() {
+            // A fit short of usable frames draws more from the rest of
+            // the group as the sample drew; a borrower's frames only
+            // measure the borrowed table, and draw none.
+            let tops_up = matches!(plans[i], Plan::Fit { .. } | Plan::Donor);
+            let mut frames = sample(&g.frames, SAMPLE);
+            let mut k = 0;
+            while k < frames.len() {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
@@ -1584,11 +1624,12 @@ fn run_with(
                     progress(Progress::Frame {
                         group: name.clone(),
                         index: 0,
-                        of,
+                        of: frames.len(),
                         done: developed,
                         total,
                     });
                 }
+                let frame = &frames[k];
                 match measure(frame) {
                     Ok(m) => kept.push(m),
                     Err(why) => {
@@ -1596,14 +1637,34 @@ fn run_with(
                         result.dropped.push((frame.path.clone(), why));
                     }
                 }
+                k += 1;
                 developed += 1;
                 progress(Progress::Frame {
                     group: name.clone(),
-                    index: k + 1,
-                    of,
+                    index: k,
+                    of: frames.len(),
                     done: developed,
                     total,
                 });
+                if tops_up && k == frames.len() {
+                    let more = draw_more(&g.frames, &frames, to_draw(k, kept.len()));
+                    if !more.is_empty() {
+                        tracing::info!(
+                            "camera match {name}: {} of {k} frames usable, {} more drawn",
+                            kept.len(),
+                            more.len()
+                        );
+                        total += more.len();
+                        frames.extend(more);
+                        progress(Progress::Frame {
+                            group: name.clone(),
+                            index: k,
+                            of: frames.len(),
+                            done: developed,
+                            total,
+                        });
+                    }
+                }
             }
             if cancel.load(Ordering::Relaxed) {
                 results[i] = Some(canceled(g));
@@ -3425,6 +3486,134 @@ mod tests {
             Some("Canon EOS R5m2 Faithful (fitted on Canon EOS R5m2, 30 frames)")
         );
         crate::testing::remove_dir_retry(&store);
+    }
+
+    /// The frames heard developed, in order: the last count each
+    /// group's frames reached, never past the frames it said it had.
+    fn frames_heard(heard: &[Progress]) -> Vec<(usize, usize, usize, usize)> {
+        heard
+            .iter()
+            .filter_map(|p| match p {
+                Progress::Frame {
+                    index,
+                    of,
+                    done,
+                    total,
+                    ..
+                } => Some((*index, *of, *done, *total)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A sample that half fails to register draws more frames from the
+    /// rest of the group until it has the frames a fit needs: 26 of
+    /// the 40 fail, six more are drawn, none of them sampled before,
+    /// and the look is fitted on twenty. The count heard says the
+    /// frames drawn, and the bar ends full.
+    #[test]
+    fn a_short_sample_draws_from_the_rest_of_the_group() {
+        let groups = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 122)];
+        let store = scratch_store("top-up");
+        let fails: Vec<usize> = (1..=26).collect();
+        let (results, heard) = run_synthetic(&groups, &store, false, &fails);
+        assert!(
+            matches!(results[0].outcome, Outcome::Fitted { frames: 20, .. }),
+            "{:?}",
+            results[0]
+        );
+        assert_eq!(results[0].dropped.len(), 26);
+        let line = results[0].line();
+        assert!(
+            line.starts_with("Canon EOS R6m2 Faithful: fitted on 20 frames")
+                && line.contains("; 26 frames did not register"),
+            "{line}"
+        );
+        let counts = frames_heard(&heard);
+        assert!(
+            counts
+                .iter()
+                .all(|&(index, of, done, total)| index <= of && done <= total)
+        );
+        assert!(counts.windows(2).all(|w| w[1].1 >= w[0].1), "{counts:?}");
+        assert_eq!(counts.last(), Some(&(46, 46, 46, 46)));
+        assert!(store.join("Canon EOS R6m2 Faithful.cube").exists());
+        crate::testing::remove_dir_retry(&store);
+    }
+
+    /// A group none of whose frames register stops at its sample with
+    /// the words it always had; one whose draws stop registering stops
+    /// within the bound, every frame it tried counted once.
+    #[test]
+    fn a_group_that_does_not_register_stops_within_the_bound() {
+        let groups = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 122)];
+        let store = scratch_store("no-top-up");
+        let fails: Vec<usize> = (1..=200).collect();
+        let (results, heard) = run_synthetic(&groups, &store, false, &fails);
+        assert_eq!(
+            results[0].line(),
+            "Canon EOS R6m2 Faithful: skipped, 0 usable frames, under the 20 a fit needs; \
+             40 frames did not register"
+        );
+        assert_eq!(frames_heard(&heard).last(), Some(&(40, 40, 40, 40)));
+
+        // Nineteen of the sample register and nothing after.
+        let fails: Vec<usize> = (1..=21).chain(41..=200).collect();
+        let (results, heard) = run_synthetic(&groups, &store, false, &fails);
+        let tried = results[0].dropped.len() + 19;
+        assert!(tried > SAMPLE && tried <= MAX_TRIED, "{tried}");
+        let paths: BTreeSet<&PathBuf> = results[0].dropped.iter().map(|(p, _)| p).collect();
+        assert_eq!(paths.len(), results[0].dropped.len(), "a frame tried twice");
+        assert_eq!(
+            results[0].line(),
+            format!(
+                "Canon EOS R6m2 Faithful: skipped, 19 usable frames, under the 20 a fit needs; \
+                 {} frames did not register",
+                tried - 19
+            )
+        );
+        assert_eq!(
+            frames_heard(&heard).last(),
+            Some(&(tried, tried, tried, tried))
+        );
+        assert!(!store.join("Canon EOS R6m2 Faithful.cube").exists());
+        crate::testing::remove_dir_retry(&store);
+    }
+
+    /// The draws keep the sample's rules: with enough fixed frames only
+    /// fixed ones, none tried before, through folders the tried frames
+    /// missed; with too few fixed ones, the adaptive frames; nothing
+    /// once the group is spent.
+    #[test]
+    fn the_draws_keep_the_samples_rules() {
+        let mut frames: Vec<Frame> = (0..60).map(|i| frame("a", i, i % 2 == 0)).collect();
+        frames.extend((0..10).map(|i| frame("late", 100 + i, true)));
+        let tried: Vec<Frame> = frames
+            .iter()
+            .filter(|f| f.fixed)
+            .take(25)
+            .cloned()
+            .collect();
+        let more = draw_more(&frames, &tried, 8);
+        assert_eq!(more.len(), 8);
+        assert!(
+            more.iter().all(|f| f.fixed && !tried.contains(f)),
+            "{more:?}"
+        );
+        assert!(more.iter().any(|f| f.path.starts_with("/shots/late")));
+        assert!(more.windows(2).all(|w| w[0].taken <= w[1].taken));
+
+        let few: Vec<Frame> = (0..60).map(|i| frame("a", i, i < 10)).collect();
+        let tried = sample(&few, SAMPLE);
+        let more = draw_more(&few, &tried, 5);
+        assert_eq!(more.len(), 5);
+        assert!(more.iter().all(|f| !f.fixed && !tried.contains(f)));
+
+        assert!(draw_more(&few, &few, 5).is_empty());
+        assert_eq!(to_draw(40, 14), 6);
+        assert_eq!(to_draw(40, 0), 0);
+        assert_eq!(to_draw(40, 20), 0);
+        assert_eq!(to_draw(79, 19), 0);
     }
 
     /// A table an earlier fit wrote is refitted from fewer frames than
