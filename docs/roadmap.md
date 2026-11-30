@@ -902,6 +902,10 @@ brackets and the panorama to shoot for testing are in
       4σ test against the demosaic's correlated chroma noise
 - [ ] A bracket finder: a burst whose EXIF exposures step marked as a
       bracket, so the merge can be asked of a whole card (§523)
+- [ ] A bracketed panorama in one step: the selection's frames
+      grouped into brackets by their exposure steps, each bracket
+      merged, and the results stitched; today each bracket is merged
+      by hand first (issue 246)
 - [ ] A Compress slider in the Light section: the guide plane of §85
       pulled toward mid grey by a strength, so bright regions come down
       and dark ones up together and the texture inside each rides on
