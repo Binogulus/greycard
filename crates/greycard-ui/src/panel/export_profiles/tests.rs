@@ -142,7 +142,8 @@ fn a_profile_with_any_name_exports_in_it() {
         }
         assert!(settings.space.check().is_ok());
     }
-    #[cfg(unix)]
+    // Not on a Mac, whose file system takes no name that is not UTF-8.
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     {
         use std::os::unix::ffi::OsStrExt;
         let before = app.get_export_space();

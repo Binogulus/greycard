@@ -644,8 +644,9 @@ fn a_profile_is_named_by_its_whole_path_whatever_its_suffix() {
 
 /// A path whose name is not UTF-8 has no key that reads back as it,
 /// so a chooser's answer of one is refused when it is chosen rather
-/// than read as another file at export.
-#[cfg(unix)]
+/// than read as another file at export. Not on a Mac, whose file
+/// system takes no such name.
+#[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
 fn a_path_that_is_not_utf8_has_no_key() {
     use std::os::unix::ffi::OsStrExt;
