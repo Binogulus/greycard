@@ -2837,8 +2837,8 @@ fn a_develop_without_its_model_says_what_was_left_out() {
 
 /// A base made as the engine's stand-in for a learned denoiser
 /// whose model is missing keeps saying so when a later develop
-/// keeps it: that develop reports `Kept`, and the export of its
-/// picture must still say what it went without.
+/// keeps it: that develop reports the stand-in again, not `Kept`, and
+/// the export of its picture still says what it went without.
 #[test]
 fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
     let frame = Arc::new(aberrated_frame(160, 120));
@@ -2891,11 +2891,11 @@ fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
     assert!(matches!(
         &second,
         Outcome::Developed {
-            learned: LearnedReport::Kept,
+            learned: LearnedReport::Missing(_) | LearnedReport::Failed(_),
             ..
         }
     ));
-    assert!(left_out_of(&second, None).is_empty(), "the outcome alone");
+    assert_eq!(left_out_of(&second, None).len(), 1, "the outcome alone");
     let said = left_out_of(&second, base.as_ref());
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].starts_with("the learned denoiser"), "{}", said[0]);
@@ -3362,6 +3362,82 @@ fn a_base_standing_in_for_the_learned_denoiser_is_taken_back() {
         "B from the shelf"
     );
     assert_eq!(shelf.len(), 1, "A's base alone on the shelf");
+}
+
+/// A frame whose learned denoiser did not run says so on every develop
+/// of it, not only the one that made its base: a turn's develop, on the
+/// base kept, and a return to the frame, its base taken back from the
+/// shelf, report the stand-in as the first develop did, never `Kept`,
+/// which the window reads as the learned denoiser's answer kept.
+#[test]
+fn a_base_standing_in_says_so_on_every_develop_of_it() {
+    use super::engine::{stands_in, swap_base};
+    use super::shelf::{Budget, Shelf};
+    let mut edit = Edit::default();
+    edit.noise.enabled = true;
+    edit.noise.learned = greycard_edit::Learned::Fast;
+    // A store of its own with nothing in it: the machine's may hold
+    // the model.
+    let ai = || Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    let report = |frame: &Arc<RawFrame>, turn: u8, base: &mut Option<FrameKept>| {
+        let deliver: Deliver = Arc::new(|_| {});
+        let (outcome, _) = develop_job(
+            &Input::Raw(frame.clone()),
+            &edit,
+            turn,
+            1,
+            base,
+            &mut ai(),
+            None,
+            None,
+            &mut None,
+            &deliver,
+        );
+        match outcome {
+            Outcome::Developed { learned, .. } => learned,
+            _ => panic!("a develop"),
+        }
+    };
+    let stood_in =
+        |r: &LearnedReport| matches!(r, LearnedReport::Missing(_) | LearnedReport::Failed(_));
+    let a = Arc::new(aberrated_frame(120, 80));
+    let b = Arc::new(aberrated_frame(64, 48));
+    let (ka, kb) = (shelf_key("a.CR2", &a), shelf_key("b.CR2", &b));
+    let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+    let mut base = None;
+    let first = report(&a, 0, &mut base);
+    assert!(stood_in(&first), "the first develop: {first:?}");
+    let turned = report(&a, 1, &mut base);
+    assert!(
+        stood_in(&turned),
+        "a turn's develop, on the base kept: {turned:?}"
+    );
+    let swap =
+        |base: &mut Option<FrameKept>, shelf: &mut Shelf, from: &_, to: (&_, &Arc<RawFrame>)| {
+            swap_base(
+                base,
+                shelf,
+                (
+                    Some(Clone::clone(from)),
+                    Some((to.0, &Input::Raw(to.1.clone()))),
+                ),
+                (&edit, 1, &|e, x| stands_in(&ai(), e, x)),
+                None,
+                None,
+            );
+        };
+    swap(&mut base, &mut shelf, &ka, (&kb, &b));
+    report(&b, 1, &mut base);
+    swap(&mut base, &mut shelf, &kb, (&ka, &a));
+    assert!(
+        base.as_ref().is_some_and(|b| b.from_shelf),
+        "A from the shelf"
+    );
+    let back = report(&a, 1, &mut base);
+    assert!(
+        stood_in(&back),
+        "back on A, its base from the shelf: {back:?}"
+    );
 }
 
 /// On the GPU, a base shelved lets go of what it held on the device

@@ -2212,6 +2212,10 @@ export component App inherits Window {
     // Why the learned denoiser's tiers rest while the profiled
     // denoise works, or "" when they do not: an X-Trans raw.
     in property <string> learned-unavailable: "";
+    // Why the learned denoiser the edit asks for did not run in the
+    // open frame's last develop (no runtime, no model, a failure), or
+    // "": the section says so for as long as it is so.
+    in property <string> learned-missed: "";
     // The card was lost under the learned denoiser: the section offers
     // Try again beside its hint, which takes the card's record off.
     in property <bool> learned-retry: false;
@@ -5117,6 +5121,7 @@ export component App inherits Window {
                                     denoise-learned-chroma-strength <=> root.denoise-learned-chroma-strength;
                                     unavailable: root.noise-unavailable;
                                     learned-unavailable: root.learned-unavailable;
+                                    learned-missed: root.learned-missed;
                                     learned-retry: root.learned-retry;
                                     retry-learned => { root.retry-learned(); }
                                     again-shown: root.merge-again-shown;

@@ -62,6 +62,71 @@ fn what_the_edit_went_without_reaches_the_status_line() {
     assert_eq!(status, "");
 }
 
+/// An edit that asks for the learned denoiser, developed where it did
+/// not run (no ONNX Runtime beside the build), says so in the Noise
+/// section on every develop that reports it, a kept one included,
+/// in short words: the paths and the script are the log's, on the
+/// section and on the status line both. A develop where it ran, or
+/// one that does not ask for it, takes the words off.
+#[test]
+fn a_learned_denoiser_that_did_not_run_says_so_at_the_section() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    let off = "the AI features are off: no libonnxruntime.so beside greycard \
+               (looked in /x/target/release); a build from source makes it with \
+               scripts/ort-dylib.sh";
+    let status = land_develop(
+        &app,
+        &state,
+        LearnedReport::Failed(off.into()),
+        FillReport::default(),
+    );
+    assert_eq!(app.get_learned_missed(), "learned: did not run");
+    assert_eq!(status, "the engine's denoise: the learned one failed");
+    // The next develop, past the base kept, reports the stand-in again
+    // (the engine's `learned_report`): the section still says it.
+    land_develop(
+        &app,
+        &state,
+        LearnedReport::Failed(off.into()),
+        FillReport::default(),
+    );
+    assert_eq!(app.get_learned_missed(), "learned: did not run");
+    // A model not fetched, and a mosaic without a network, likewise;
+    // the card lost is the other hint's.
+    land_develop(
+        &app,
+        &state,
+        LearnedReport::Missing(&greycard_ai::DENOISE_FAST),
+        FillReport::default(),
+    );
+    assert_eq!(app.get_learned_missed(), "learned: did not run");
+    assert_eq!(
+        learned_missed(&LearnedReport::Unavailable("no version for it")),
+        "learned: did not run"
+    );
+    assert_eq!(
+        learned_missed(&LearnedReport::Unavailable(
+            greycard_engine::stages::OFF_CARD
+        )),
+        ""
+    );
+    // Its answer kept from a run, or the denoiser off, takes the words
+    // off.
+    land_develop(&app, &state, LearnedReport::Kept, FillReport::default());
+    assert_eq!(app.get_learned_missed(), "");
+    land_develop(
+        &app,
+        &state,
+        LearnedReport::Failed(off.into()),
+        FillReport::default(),
+    );
+    land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    assert_eq!(app.get_learned_missed(), "");
+}
+
 /// The learned denoiser on record as off this card rests its tiers
 /// on a raw, with the section's hint; off the record, nothing rests; a
 /// picture's section is left as it says.

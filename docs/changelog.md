@@ -70,6 +70,9 @@ design note behind it.
 
 ### Fixes
 
+- The Noise section says so for as long as the learned denoiser an
+  edit asks for does not run; before, only the first develop's
+  status line did.
 - A library on a slow external drive is no longer dropped from
   indexing after three seconds, and the folder tree is no longer
   rebuilt every two seconds while it indexes (issue 251,

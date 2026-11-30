@@ -198,6 +198,9 @@ export component NoiseSection inherits Section {
     // Why the learned tiers rest (an X-Trans raw), or "" when they do
     // not; the profiled denoise is unaffected.
     in property <string> learned-unavailable;
+    // Why the tier the edit asks for did not run in the last develop,
+    // the engine's own denoise in its place, or "".
+    in property <string> learned-missed;
     // The learned tiers rest because the card was lost under one: Try
     // again, beside the hint, takes the card's record off and develops
     // again.
@@ -219,7 +222,9 @@ export component NoiseSection inherits Section {
 
     title: @tr("NOISE");
     icon: @image-url("../icons/sparkles.svg");
-    hint: root.unavailable != "" ? root.unavailable : root.learned-unavailable;
+    hint: root.unavailable != "" ? root.unavailable
+        : root.learned-unavailable != "" ? root.learned-unavailable
+        : root.denoise-learned != "off" ? root.learned-missed : "";
     collapsed <=> root.collapsed-noise;
     switchable: true;
     on <=> root.noise-enabled;

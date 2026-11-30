@@ -531,6 +531,28 @@ pub(crate) fn show_learned_unavailable(app: &App) {
     app.set_learned_retry(off_card);
 }
 
+/// The Noise section's words for a develop whose edit asks for the
+/// learned denoiser and had none of it (`learned`, the develop's
+/// report): the runtime or the model not there, or a run that failed,
+/// the engine's own denoise in its place, or a mosaic it has no network
+/// for. Said for as long as it is so: every develop of the frame says
+/// it again, a kept one included (the engine reports a base that stood
+/// in as the stand-in it is). "" where it ran, its answer was kept, it
+/// was not asked for, or the card is the reason, which
+/// [`learned_unavailable`] says. Why is the log's.
+pub(crate) fn learned_missed(learned: &LearnedReport) -> String {
+    match learned {
+        LearnedReport::Missing(_) | LearnedReport::Failed(_) => {
+            // WORDING PENDING the user's approval.
+            tr!("learned: did not run")
+        }
+        LearnedReport::Unavailable(why) if *why != greycard_engine::stages::OFF_CARD => {
+            tr!("learned: did not run")
+        }
+        _ => String::new(),
+    }
+}
+
 /// Whether the raw open now is an X-Trans one, whose tiers are their
 /// X-Trans networks.
 fn open_xtrans(st: &State) -> bool {
@@ -683,6 +705,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     app.set_source_note("".into());
                     app.set_noise_unavailable("".into());
                     show_learned_unavailable(app);
+                    // Another frame: its own develop says whether its
+                    // learned denoiser ran.
+                    app.set_learned_missed("".into());
                     // The raw's mosaic, now known from its pixels: the
                     // menu, if the worker's read ahead had not said.
                     let mosaic = match st.develop.frame.as_ref().map(|(f, _)| &f.layout) {
@@ -701,6 +726,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     app.set_noise_unavailable(tr!("raw only").into());
                     app.set_learned_unavailable("".into());
                     app.set_learned_retry(false);
+                    app.set_learned_missed("".into());
                     app.set_source_note(
                         tr!(
                             "{bits}-bit {kind} read as {space}; already rendered",
@@ -873,6 +899,13 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // A run that lost the card in this develop put the denoiser
             // off it: its tiers rest from now.
             show_learned_unavailable(app);
+            // The Original's develop is not the edit's: the section
+            // keeps what the edit's last said.
+            let missed = learned_missed(&learned);
+            let newly = !missed.is_empty() && app.get_learned_missed().is_empty();
+            if !original {
+                app.set_learned_missed(missed.into());
+            }
             match learned {
                 LearnedReport::Off
                 | LearnedReport::Kept
@@ -888,11 +921,15 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     without.push(tr!("the engine's denoise until the model is fetched"));
                 }
                 LearnedReport::Failed(message) => {
-                    tracing::warn!("learned denoiser failed: {message}; the engine's denoise");
-                    without.push(tr!(
-                        "the engine's denoise: the learned one failed ({message})",
-                        message = message
-                    ));
+                    // Every develop of the frame reports it: the log
+                    // warns once, as the section starts to say it.
+                    if newly {
+                        tracing::warn!("learned denoiser failed: {message}; the engine's denoise");
+                    } else {
+                        tracing::debug!("learned denoiser failed: {message}; the engine's denoise");
+                    }
+                    // WORDING PENDING the user's approval.
+                    without.push(tr!("the engine's denoise: the learned one failed"));
                 }
                 LearnedReport::Unavailable(why) => {
                     without.push(tr!("no denoise: {why}", why = why));

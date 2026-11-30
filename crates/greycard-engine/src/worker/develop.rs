@@ -850,9 +850,11 @@ pub(super) fn stood_down(
 }
 
 /// What the learned denoiser did for a walk of `edit`'s `steps`, as
-/// the window says it: its answer kept when the walk started past it,
-/// none on a mosaic it has no version for, why the engine's own stood
-/// in, or how `ran` had the network's answer.
+/// the window says it: none on a mosaic it has no version for, why the
+/// engine's own stood in, its answer kept when the walk started past
+/// it, or how `ran` had the network's answer. A walk past a base that
+/// stood in says the stand-in again, never `Kept`: the window keeps
+/// saying the learned denoiser did not run for as long as it did not.
 fn learned_report(
     edit: &Edit,
     steps: &crate::stages::Steps,
@@ -862,9 +864,6 @@ fn learned_report(
     if edit.noise.tier().is_none() {
         return LearnedReport::Off;
     }
-    if walked.from.is_some() {
-        return LearnedReport::Kept;
-    }
     let unavailable = steps.skipped.iter().find_map(|(name, why)| match why {
         Skip::Unavailable(why) if *name == LEARNED_DENOISER => Some(*why),
         _ => None,
@@ -872,6 +871,7 @@ fn learned_report(
     match (&walked.meta.stood_in, unavailable) {
         (_, Some(why)) => LearnedReport::Unavailable(why),
         (Some(no), _) => stood_in_report(no),
+        (None, None) if walked.from.is_some() => LearnedReport::Kept,
         (None, None) => ran,
     }
 }
