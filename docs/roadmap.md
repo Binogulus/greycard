@@ -235,13 +235,28 @@ the reasoning lives in `docs/notes.md`.
 - [ ] An 8-bit export is not dithered, which may band a smooth
       gradient where Lightroom's does not (discussion 59, 2026-11-22);
       unverified, waits on the tester's raw and both exports
-- [ ] Grain at a high Amount and Size reads as light and dark dots,
-      not crystals (the owner, 2026-11-29, with Amount's range at
-      200): look at it beside scans of real film first. Likely
-      causes to test: one size of blob where film has a spread of
-      them, round where film's clumps are ragged, as strong in the
-      shadows and highlights as in the midtones, and light and dark
-      alike where film's are mostly dark on light
+- [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
+      who saw light and dark dots, not crystals, at a high Amount and
+      Size). Measured against flat-field scans of four stocks: ours
+      is a sparse field of round signed bumps, a few to a cell,
+      added to the encoded value: excess kurtosis 1.8 to 5.8 where
+      film's is 0.1 to 0.6, channels correlated at 0.93 to 0.99
+      where film's are at 0.17 to 0.64, a tone weight that floors at
+      55% where film falls to 20 to 40%, and, apart from the look,
+      point-sampled below 1:1, so at 25% it keeps 2.8 times the
+      strength averaging gives and turns to pixel noise. No editor
+      has it right at every scale: darktable's and RawTherapee's are
+      one simplex noise through a paper curve, Spektrafilm has the
+      variance law and no texture. The design: a multi-scale
+      Gaussian field with a closed-form pixel-footprint filter,
+      through a mean-preserving level cut in a virtual negative's
+      coverage, three partly correlated layers; staged as field and
+      footprint, tone, color, controls, then a core shared with
+      Spektrafilm. Every edit with grain changes, so a process
+      step. Roughness keeps its field and gets a new meaning.
+      Wants a step-wedge scan or bracketed grey-card scans for the
+      tone curve and the Amount's scale. Report, figures, and
+      scripts in the captures of 2026-11-29, grain-research
 - [ ] Grain in an export made larger than the frame: check that it is
       drawn at the export's size and not scaled with the picture (a
       pixls tester, 2026-11-22); unverified
