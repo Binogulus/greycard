@@ -114,12 +114,20 @@ pub(crate) fn id_in_run(st: &State, set: &Arc<queue::Set>, index: usize) -> Opti
     Some(st.work.export_queue.get(run.entry)?.frames.get(at)?.id)
 }
 
-/// The status line while frame `index` of `set` is written: counted
+/// The job card's line while frame `index` of `set` is written: counted
 /// across the queue's run when the set is the run's, else in the set.
 pub(crate) fn progress_line(st: &State, set: &Arc<queue::Set>, index: usize, name: &str) -> String {
+    let (at, total) = position(st, set, index);
+    queue::progress_line(at, total, name)
+}
+
+/// Where frame `index` of `set` stands, counted from 0, and of how
+/// many: across the whole run when the set is the queue's, as
+/// [`progress_line`] counts.
+pub(crate) fn position(st: &State, set: &Arc<queue::Set>, index: usize) -> (usize, usize) {
     match st.work.queue_run.as_ref().filter(|r| r.is(set)) {
-        Some(run) => queue::progress_line(run.whole.before + index, run_total(st, run, set), name),
-        None => queue::progress_line(index, set.total, name),
+        Some(run) => (run.whole.before + index, run_total(st, run, set)),
+        None => (index, set.total),
     }
 }
 
@@ -397,6 +405,11 @@ pub(crate) fn run(st: &mut State, app: &App) {
         app.set_status(tr!("nothing queued").into());
         return;
     }
+    // The card from the start, not the last outcome or set's: the look
+    // for the first entry's files, and nothing done yet.
+    app.set_export_line(tr!("looking for the queued files...").into());
+    app.set_export_fraction(0.0);
+    app.set_export_ended(false);
     begin_at(st, app, 0, 0, Whole::new());
 }
 
@@ -406,7 +419,48 @@ pub(crate) fn run(st: &mut State, app: &App) {
 /// queued for not being there.
 fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: Whole) {
     let Some(entry) = st.work.export_queue.get(index) else {
-        st.work.queue_run = None;
+        // Past the last entry with nothing sent since the last set: the
+        // run's whole said, as a set's end says it, its frames not there
+        // with it; with nothing sent at all, the status line's why.
+        if let Some(run) = st.work.queue_run.take() {
+            show_queue(st, app);
+            let said = if run.whole.before > 0 {
+                let place = match run.whole.places.as_slice() {
+                    [one] => one.clone(),
+                    _ => String::new(),
+                };
+                let line = queue::finished_line(
+                    &run.whole.tally,
+                    run.whole.before,
+                    &place,
+                    run.whole.started.elapsed().as_secs_f64(),
+                );
+                let left = if st.work.export_queue.is_empty() {
+                    tr!("the queue is done")
+                } else {
+                    tr!(
+                        "{left} left in the queue",
+                        left = export_queue::count_line(&st.work.export_queue)
+                    )
+                };
+                let said = tr!(
+                    "{line}{behind}; {left}",
+                    line = line,
+                    behind = self::left_behind(left_behind),
+                    left = left
+                );
+                tracing::info!("export queue done: {said}");
+                app.set_status(said.as_str().into());
+                said
+            } else {
+                app.get_status().to_string()
+            };
+            let held = run.whole.before == 0
+                || left_behind > 0
+                || run.whole.tally.canceled > 0
+                || !run.whole.tally.failed.is_empty();
+            crate::panel::deliver::ended(app, &said, held);
+        }
         show_queue(st, app);
         return;
     };
@@ -446,11 +500,15 @@ fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: 
     // A test answers at once; the window asks a thread, whose answer
     // comes back through the event loop.
     if cfg!(test) {
+        #[cfg(test)]
+        if tests::HOLD_LOOK.get() {
+            return;
+        }
         let found = look(&checks, folder.as_deref(), png.as_deref());
         found_files(st, app, probe, found);
         return;
     }
-    app.set_status(tr!("looking for the queued files...").into());
+    crate::panel::deliver::say_on_the_way(st, app, tr!("looking for the queued files..."));
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let found = look(&checks, folder.as_deref(), png.as_deref());
@@ -485,14 +543,13 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         st.work.queue_run = None;
         show_queue(st, app);
         tracing::warn!("export queue stopped: {why}");
-        app.set_status(
-            tr!(
-                "the queue stopped: {why}; {left} left in the queue",
-                why = why,
-                left = export_queue::count_line(&st.work.export_queue)
-            )
-            .into(),
+        let line = tr!(
+            "the queue stopped: {why}; {left} left in the queue",
+            why = why,
+            left = export_queue::count_line(&st.work.export_queue)
         );
+        app.set_status(line.as_str().into());
+        crate::panel::deliver::ended(app, &line, true);
     };
     // An export begun while the files were looked for has the worker.
     if st.work.exporting.is_some() {
@@ -657,7 +714,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         return;
     };
     if let Some(run) = st.work.queue_run.as_mut() {
-        run.set = Some(set);
+        run.set = Some(set.clone());
         run.at = at;
         run.left_behind = left;
         #[cfg(test)]
@@ -665,16 +722,24 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
             run.sent = sent;
         }
     }
+    // The bar where the whole run stands, not at the set's own start.
+    let (done, total) = position(st, &set, 0);
+    app.set_export_fraction(crate::panel::deliver::share(done, total));
     show_queue(st, app);
-    app.set_status(
+    // The card counts; what was left out is the status line's, where
+    // it stays to be read.
+    app.set_export_line(
         tr!(
             "exporting {n} frame from the queue, {sets} after it...{deleted}"
                 | "exporting {n} frames from the queue, {sets} after it...{deleted}" % count,
             sets = export_queue::sets(after),
-            deleted = deleted_said
+            deleted = ""
         )
         .into(),
     );
+    if let Some(deleted) = deleted {
+        app.set_status(deleted.into());
+    }
 }
 
 /// Frame `index` of `set` came back; `ran` when it was begun, not
@@ -750,6 +815,10 @@ pub(crate) fn set_done(
     keep(st);
     show_queue(st, app);
     let behind = left_behind(run.left_behind);
+    let held = !run.whole.tally.failed.is_empty()
+        || run.whole.tally.canceled > 0
+        || run.left_behind > 0
+        || set.is_canceled();
     if set.is_canceled() {
         let left = match st.work.export_queue.len() {
             0 => tr!("nothing left in the queue"),
@@ -758,15 +827,14 @@ pub(crate) fn set_done(
                 left = export_queue::count_line(&st.work.export_queue)
             ),
         };
-        app.set_status(
-            tr!(
-                "{line}{behind}; {left}",
-                line = line,
-                behind = behind,
-                left = left
-            )
-            .into(),
+        let said = tr!(
+            "{line}{behind}; {left}",
+            line = line,
+            behind = behind,
+            left = left
         );
+        app.set_status(said.as_str().into());
+        crate::panel::deliver::ended(app, &said, held);
         return;
     }
     if next >= st.work.export_queue.len() {
@@ -778,18 +846,61 @@ pub(crate) fn set_done(
                 left = export_queue::count_line(&st.work.export_queue)
             )
         };
-        app.set_status(
-            tr!(
-                "{line}{behind}; {left}",
-                line = line,
-                behind = behind,
-                left = end
-            )
-            .into(),
+        let said = tr!(
+            "{line}{behind}; {left}",
+            line = line,
+            behind = behind,
+            left = end
         );
+        app.set_status(said.as_str().into());
+        crate::panel::deliver::ended(app, &said, held);
         return;
     }
     begin_at(st, app, next, run.left_behind, run.whole);
+}
+
+/// Stop, while a queue's run is between its sets looking for the next
+/// one's files: the look let go of, and the run over there, every
+/// entry left as it is, said as a stopped set is.
+pub(crate) fn stop_look(st: &mut State, app: &App) {
+    if !st.work.queue_run.as_ref().is_some_and(|r| r.set.is_none()) {
+        return;
+    }
+    let Some(run) = st.work.queue_run.take() else {
+        return;
+    };
+    show_queue(st, app);
+    let left: usize = st
+        .work
+        .export_queue
+        .iter()
+        .skip(run.entry)
+        .map(|e| e.frames.len())
+        .sum();
+    let mut tally = run.whole.tally.clone();
+    tally.canceled += left;
+    let place = match run.whole.places.as_slice() {
+        [one] => one.clone(),
+        _ => String::new(),
+    };
+    let line = queue::finished_line(
+        &tally,
+        run.whole.before + left,
+        &place,
+        run.whole.started.elapsed().as_secs_f64(),
+    );
+    tracing::info!("export queue stopped while looking for files: {line}");
+    let said = tr!(
+        "{line}{behind}; {left}",
+        line = line,
+        behind = left_behind(run.left_behind),
+        left = tr!(
+            "{left} left in the queue",
+            left = export_queue::count_line(&st.work.export_queue)
+        )
+    );
+    app.set_status(said.as_str().into());
+    crate::panel::deliver::ended(app, &said, true);
 }
 
 /// Clear: every entry and the file. Not while an entry is being

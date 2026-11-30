@@ -28,6 +28,10 @@ pub(crate) struct Work {
     /// the file's name, a rename and what the edit went without, which
     /// a set's count does not say.
     pub(crate) export_one_line: Option<(Arc<queue::Set>, String)>,
+    /// The status line the export wrote on its way to a set (the folder
+    /// looked at or chosen, an overwrite asked, the queue's files looked
+    /// for): taken off as the set begins, when nothing has replaced it.
+    pub(crate) export_said: Option<String>,
     /// A set that would write over files that are there, held while
     /// the overwrite sheet asks; `export_choosing` is up meanwhile.
     pub(crate) export_pending: Option<crate::panel::deliver::Pending>,

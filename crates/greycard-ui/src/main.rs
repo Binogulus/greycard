@@ -863,6 +863,7 @@ impl State {
                 export_checks: 0,
                 export_looking: None,
                 export_one_line: None,
+                export_said: None,
                 export_pending: None,
                 export_queue: Vec::new(),
                 export_queue_file: None,

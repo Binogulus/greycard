@@ -1569,7 +1569,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let mut st = state.borrow_mut();
             if exporting(&st, &set) {
                 let line = crate::panel::export_queue::progress_line(&st, &set, index, &name);
-                app.set_status(line.into());
+                let (at, total) = crate::panel::export_queue::position(&st, &set, index);
+                app.set_export_line(line.into());
+                app.set_export_fraction(share(at, total));
             }
             crate::panel::queue_view::began(&mut st, app, &set, index);
         }
@@ -1582,6 +1584,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             done,
         } => {
             let at = format!("{} of {}", index + 1, set.total);
+            // A frame a Stop passed over did not run: the bar stays.
+            if !matches!(done, queue::Done::Canceled) {
+                let st = state.borrow();
+                if exporting(&st, &set) {
+                    let (at, total) = crate::panel::export_queue::position(&st, &set, index);
+                    app.set_export_fraction(share(at + 1, total));
+                }
+            }
             let ran = !matches!(done, queue::Done::Canceled);
             let failed = matches!(done, queue::Done::Failed { .. });
             crate::panel::edit_in::frame_done(&mut state.borrow_mut(), app, &set, &done);
@@ -1668,11 +1678,56 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.set_export_running(false);
                 app.set_export_stopping(false);
                 app.set_status(line.clone().into());
+                // A queue's set: its run says the end, or begins the
+                // next set, the card up between.
+                let queued = st
+                    .work
+                    .queue_run
+                    .as_ref()
+                    .is_some_and(|r| r.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, &set)));
+                if !queued {
+                    ended(app, &line, !tally.failed.is_empty() || tally.canceled > 0);
+                }
             }
             // The queue's entry: what is left of it kept, and the next
             // begun unless the set was stopped.
             crate::panel::export_queue::set_done(&mut st, app, &set, &tally, &line);
         }
+    }
+}
+
+/// The export is over: the card stays up with `line`, what came of
+/// it, held until Close when `held` (a frame failed, or it was
+/// stopped), and going by itself after a few seconds otherwise.
+pub(crate) fn ended(app: &App, line: &str, held: bool) {
+    app.set_export_line(line.into());
+    app.set_export_ended_held(held);
+    app.set_export_ended(true);
+}
+
+/// Says `line` on the status line as a step on the export's way to a
+/// set, to be taken off as the set begins if it is still there.
+pub(crate) fn say_on_the_way(st: &mut State, app: &App, line: String) {
+    app.set_status(line.as_str().into());
+    st.work.export_said = Some(line);
+}
+
+/// The set begins: the status line's step on the way, if nothing has
+/// said anything since, is done with. Anything else stays.
+pub(crate) fn way_done(st: &mut State, app: &App) {
+    if let Some(line) = st.work.export_said.take()
+        && app.get_status() == line.as_str()
+    {
+        app.set_status("".into());
+    }
+}
+
+/// The share of a set done, `done` of `total`, for the job card's bar.
+pub(crate) fn share(done: usize, total: usize) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (done.min(total) as f32) / (total as f32)
     }
 }
 
@@ -2093,7 +2148,15 @@ pub(crate) fn start_set(
         set.place(),
         set.settings.describe()
     );
-    app.set_status(tr!("exporting {n} frame..." | "exporting {n} frames..." % frames.len()).into());
+    // The set's progress is the job card's (`export-line`), the one
+    // place it is shown in every view; what the status line said on
+    // the way here ("exporting to FOLDER...") is done with.
+    way_done(st, app);
+    app.set_export_ended(false);
+    app.set_export_line(
+        tr!("exporting {n} frame..." | "exporting {n} frames..." % frames.len()).into(),
+    );
+    app.set_export_fraction(0.0);
     app.set_export_running(true);
     app.set_export_stopping(false);
     st.work.exporting = Some(set.clone());
@@ -2153,7 +2216,7 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
             app.set_export_open(false);
             app.set_overwrite_open(true);
-            app.set_status(tr!("{title}: overwrite?", title = title).into());
+            say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
             // One question at a time: another Export waits for this.
             st.work.export_choosing = true;
             st.work.export_pending = Some(set);
@@ -2404,7 +2467,11 @@ fn choose_export_folder(state: &Rc<Shared>, app: &App) {
         st.work.export_choosing = true;
         st.work.export_looking.take()
     };
-    app.set_status(tr!("choosing the folder exports go to...").into());
+    say_on_the_way(
+        &mut state.borrow_mut(),
+        app,
+        tr!("choosing the folder exports go to..."),
+    );
     ask_folder(app, start, move |app, chosen| {
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
             return;
@@ -2453,6 +2520,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            // A queue's run between its sets, looking for the next
+            // one's files: let go of, and the run ends there.
+            if state.borrow().work.exporting.is_none() {
+                crate::panel::export_queue::stop_look(&mut state.borrow_mut(), &app);
+                return;
+            }
             if let Some(set) = &state.borrow().work.exporting
                 && !set.is_canceled()
             {
@@ -2460,7 +2533,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // Escape is the window's again while the frame in
                 // hand finishes.
                 app.set_export_stopping(true);
-                app.set_status(tr!("stopping the export after the frame in hand...").into());
+                app.set_export_line(tr!("stopping the export after the frame in hand...").into());
             }
         });
     }
@@ -2823,7 +2896,11 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
         st.work.export_looking = Some(folder.clone());
         st.work.export_checks
     };
-    app.set_status(tr!("exporting to {folder}...", folder = folder.display()).into());
+    say_on_the_way(
+        &mut state.borrow_mut(),
+        app,
+        tr!("exporting to {folder}...", folder = folder.display()),
+    );
     let go = move |app: &App, folder: PathBuf| {
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
             return;

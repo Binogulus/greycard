@@ -1210,9 +1210,9 @@ fn a_set_takes_each_frame_s_edit_and_stops_on_escape() {
     crate::testing::press(&app, slint::platform::Key::Escape);
     assert!(set.is_canceled());
     assert!(
-        app.get_status().contains("stopping"),
+        app.get_export_line().contains("stopping"),
         "{}",
-        app.get_status()
+        app.get_export_line()
     );
     // The set collapses on the next Escape, not this one; the
     // next is the window's again though the frame in hand runs on.
@@ -3262,4 +3262,638 @@ fn a_waiting_frame_its_header_measures_is_exported_on_the_first_press() {
         greycard_edit::Measured::new(1, 1.0 / 1.5)
     );
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// Starts an export of the folder's three frames into a scratch
+/// folder, with no dialog, and hands back the set and the folder.
+fn export_three(app: &App, state: &Rc<Shared>, name: &str) -> (Arc<queue::Set>, PathBuf) {
+    let dir = crate::testing::scratch_dir(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.picked = vec![0, 1, 2];
+        st.work.export_last_folder = Some(dir.clone());
+    }
+    app.set_set_count(3);
+    app.invoke_export();
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    assert_eq!(set.total, 3);
+    (set, dir)
+}
+
+/// The one element `id` built now.
+fn one(app: &App, id: &str) -> i_slint_backend_testing::ElementHandle {
+    let mut found = crate::testing::all_by_id(app, id);
+    assert_eq!(found.len(), 1, "one {id}");
+    found.pop().unwrap()
+}
+
+/// The one job card for the export, built now.
+fn export_card(app: &App) -> i_slint_backend_testing::ElementHandle {
+    one(app, "App::export-card")
+}
+
+/// The part `id` of the export's job card.
+fn card_part(app: &App, id: &str) -> i_slint_backend_testing::ElementHandle {
+    export_card(app)
+        .query_descendants()
+        .match_id(id)
+        .find_first()
+        .unwrap_or_else(|| panic!("no {id} on the card"))
+}
+
+/// The job card's words, as the window shows them.
+fn card_line(app: &App) -> String {
+    crate::testing::words_of(&card_part(app, "JobCard::line-text"))
+}
+
+/// The card's button's words.
+fn card_action(app: &App) -> String {
+    crate::testing::words_of(&card_part(app, "JobCard::action-button"))
+}
+
+/// A click at the middle of `element`.
+fn click_on(app: &App, element: &i_slint_backend_testing::ElementHandle) {
+    let (at, size) = crate::testing::bounds_of(element);
+    crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+}
+
+/// Frame `index` of `set` begun, named as the worker names it.
+fn frame_started(app: &App, set: &Arc<queue::Set>, index: usize) {
+    deliver(
+        app,
+        Outcome::SetFrameStarted {
+            set: set.clone(),
+            index,
+            name: format!("IMG_000{index}.CR3"),
+        },
+    );
+}
+
+/// Frame `index` of `set` back from the worker as `done`.
+fn frame_back(
+    app: &App,
+    state: &Rc<Shared>,
+    set: &Arc<queue::Set>,
+    index: usize,
+    done: queue::Done,
+) {
+    let source = state.borrow().files[index].clone();
+    deliver(
+        app,
+        Outcome::SetFrameDone {
+            set: set.clone(),
+            index,
+            source,
+            edit: Edit::default(),
+            version: None,
+            done,
+        },
+    );
+}
+
+fn written(index: usize) -> queue::Done {
+    queue::Done::Exported {
+        path: PathBuf::from(format!("/nowhere/IMG_000{index}.jpg")),
+        seconds: 0.5,
+        note: None,
+        left_out: Vec::new(),
+    }
+}
+
+/// Mocked time moved on by `seconds`, the card's timer with it.
+fn wait(app: &App, seconds: u64) {
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(seconds));
+    crate::testing::count_id(app, "App::export-card");
+}
+
+/// A running export is shown in one place, the job card, the same in
+/// the Loupe, the grid, and the lightbox: its count, its bar, and its
+/// Stop. Neither the status line (the grid's header, the viewport's
+/// plate) nor the plate's running bar says it too. Stopped, the bar
+/// stays where the frames that ran left it, and the card stays with
+/// what came of it until Close.
+#[test]
+fn a_running_export_is_on_one_card_in_every_view_and_a_stop_stays_said() {
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let (set, dir) = export_three(&app, &state, "export-card");
+    assert_eq!(card_line(&app), "exporting 3 frames...");
+    assert_eq!(card_action(&app), crate::tr!("Stop"));
+    assert_eq!(
+        app.get_status(),
+        "",
+        "the export's own step on the way is taken off"
+    );
+
+    frame_started(&app, &set, 0);
+    frame_back(&app, &state, &set, 0, written(0));
+    frame_started(&app, &set, 1);
+    let line = "exporting 2 of 3: IMG_0001.CR3";
+    let third = 1.0 / 3.0;
+    // The Loupe: the card, and no running bar on the plate.
+    assert!(!app.get_grid_open());
+    assert_eq!(card_line(&app), line);
+    assert!((app.get_export_fraction() - third).abs() < 1e-6);
+    assert_eq!(crate::testing::count_id(&app, "Viewport::busy-bar"), 0);
+    assert!(!app.get_status().contains("of 3"), "{}", app.get_status());
+    // The grid: the same card, the same words, through the switch.
+    app.set_grid_open(true);
+    assert_eq!(card_line(&app), line);
+    assert!(!app.get_status().contains("of 3"), "{}", app.get_status());
+    // The lightbox, and back to the Loupe.
+    app.set_lightbox(true);
+    assert_eq!(card_line(&app), line);
+    app.set_lightbox(false);
+    app.set_grid_open(false);
+    assert_eq!(card_line(&app), line);
+    frame_back(&app, &state, &set, 1, written(1));
+    assert!((app.get_export_fraction() - 2.0 * third).abs() < 1e-6);
+
+    // Its Stop, from the grid: the frame in hand finishes; the button
+    // says so and takes no second press.
+    app.set_grid_open(true);
+    click_on(&app, &card_part(&app, "JobCard::action-button"));
+    assert!(set.is_canceled());
+    assert!(app.get_export_stopping());
+    assert_eq!(card_action(&app), crate::tr!("Stopping..."));
+    assert!(card_line(&app).contains("stopping"), "{}", card_line(&app));
+    // The frame the Stop passed over did not run: the bar stays.
+    frame_back(&app, &state, &set, 2, queue::Done::Canceled);
+    assert!((app.get_export_fraction() - 2.0 * third).abs() < 1e-6);
+    let tally = queue::Tally {
+        exported: 2,
+        canceled: 1,
+        ..queue::Tally::default()
+    };
+    deliver(
+        &app,
+        Outcome::SetDone {
+            set: set.clone(),
+            tally,
+        },
+    );
+    // What came of it, on the card and the status line, held.
+    let status = app.get_status().to_string();
+    assert!(status.starts_with("export stopped: 2 of 3"), "{status}");
+    assert_eq!(card_line(&app), status);
+    assert_eq!(card_action(&app), crate::tr!("Close"));
+    wait(&app, 30);
+    assert_eq!(card_line(&app), status, "held until Close");
+    click_on(&app, &card_part(&app, "JobCard::action-button"));
+    assert_eq!(crate::testing::count_id(&app, "App::export-card"), 0);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// An export that went as asked says so on the card, in the lightbox
+/// as anywhere, and the card goes by itself a few seconds later.
+#[test]
+fn a_finished_export_is_said_on_the_card_then_goes() {
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.set_grid_open(true);
+    app.set_lightbox(true);
+    let (set, dir) = export_three(&app, &state, "export-card-done");
+    let tally = queue::Tally {
+        exported: 3,
+        ..queue::Tally::default()
+    };
+    deliver(&app, Outcome::SetDone { set, tally });
+    let status = app.get_status().to_string();
+    assert!(status.starts_with("exported 3 frames"), "{status}");
+    assert_eq!(card_line(&app), status);
+    assert_eq!(card_action(&app), crate::tr!("Close"));
+    wait(&app, 1);
+    assert_eq!(crate::testing::count_id(&app, "App::export-card"), 1);
+    wait(&app, 6);
+    assert_eq!(crate::testing::count_id(&app, "App::export-card"), 0);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A frame that failed is said on the card, and the card stays until
+/// Close, however long.
+#[test]
+fn a_failed_frame_is_said_on_the_card_until_closed() {
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let (set, dir) = export_three(&app, &state, "export-card-failed");
+    let tally = queue::Tally {
+        exported: 2,
+        failed: vec![("IMG_0001.CR3".into(), "the disk is full".into())],
+        ..queue::Tally::default()
+    };
+    deliver(&app, Outcome::SetDone { set, tally });
+    let line = card_line(&app);
+    assert!(line.contains("1 failed"), "{line}");
+    assert!(line.contains("the disk is full"), "{line}");
+    wait(&app, 60);
+    assert_eq!(crate::testing::count_id(&app, "App::export-card"), 1);
+    // A new export takes the card back.
+    let (set, _) = export_three(&app, &state, "export-card-failed");
+    assert_eq!(card_line(&app), "exporting 3 frames...");
+    assert_eq!(card_action(&app), crate::tr!("Stop"));
+    deliver(
+        &app,
+        Outcome::SetDone {
+            set,
+            tally: queue::Tally {
+                exported: 3,
+                ..queue::Tally::default()
+            },
+        },
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Stopped before its first frame began: nothing ran, the bar never
+/// moved, and the card says so until Close.
+#[test]
+fn a_stop_before_the_first_frame_leaves_the_bar_at_nothing() {
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let (set, dir) = export_three(&app, &state, "export-card-early");
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    assert!(set.is_canceled());
+    for i in 0..3 {
+        frame_back(&app, &state, &set, i, queue::Done::Canceled);
+    }
+    assert_eq!(app.get_export_fraction(), 0.0);
+    let tally = queue::Tally {
+        canceled: 3,
+        ..queue::Tally::default()
+    };
+    deliver(&app, Outcome::SetDone { set, tally });
+    assert!(
+        card_line(&app).starts_with("export stopped: 0 of 3"),
+        "{}",
+        card_line(&app)
+    );
+    assert_eq!(app.get_export_fraction(), 0.0);
+    assert_eq!(card_action(&app), crate::tr!("Close"));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The status line the export did not write is left alone as a set
+/// begins; its own step on the way is taken off.
+#[test]
+fn a_set_takes_off_only_its_own_step_on_the_status_line() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    {
+        let mut st = state.borrow_mut();
+        say_on_the_way(&mut st, &app, "exporting to /out...".into());
+        way_done(&mut st, &app);
+    }
+    assert_eq!(app.get_status(), "");
+    {
+        let mut st = state.borrow_mut();
+        say_on_the_way(&mut st, &app, "exporting to /out...".into());
+        app.set_status("a mask is ready".into());
+        way_done(&mut st, &app);
+    }
+    assert_eq!(app.get_status(), "a mask is ready");
+}
+
+/// A line far longer than the English (a French or Spanish stop)
+/// wraps on the card, never cut, and the card stays inside the window
+/// at its smallest, above the strip in the Loupe and clear of the
+/// grid's foot, letting a wheel over it through.
+#[test]
+fn a_long_line_wraps_on_a_card_inside_the_smallest_window() {
+    // A renderer's own measure of the words, which wraps them.
+    crate::testing::drawing_backend();
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let (w, h) = (app.get_least_width(), app.get_least_height());
+    app.window().set_size(slint::LogicalSize::new(w, h));
+    let (set, dir) = export_three(&app, &state, "export-card-long");
+    // Three lines and more at the card's width: two fit the button's
+    // height, so a third shows the card growing with them.
+    let long = "arrêt de l'exportation après l'image en cours de traitement, \
+                puis la file d'attente reste telle qu'elle est; deteniendo la \
+                exportación después del fotograma en curso, y la cola queda como está...";
+    app.set_export_line(long.into());
+    let wheeled = Rc::new(std::cell::Cell::new(false));
+    {
+        let wheeled = wheeled.clone();
+        // The wheel's way on the sheet ends in the range it asks for.
+        app.on_grid_range(move |_, _, _, _| wheeled.set(true));
+    }
+    for grid in [false, true] {
+        app.set_grid_open(grid);
+        let view = if grid { "grid" } else { "loupe" };
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        if let Some(dir) = std::env::var_os("GREYCARD_EXPORT_CARD_CAPTURES") {
+            image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
+                .unwrap()
+                .save(PathBuf::from(dir).join(format!("long-line-smallest-{view}.png")))
+                .unwrap();
+        }
+        let (at, size) = crate::testing::bounds_of(&export_card(&app));
+        let (lat, lsize) = crate::testing::bounds_of(&card_part(&app, "JobCard::line-text"));
+        assert_eq!(card_line(&app), long);
+        assert!(
+            lsize.height > app.global::<crate::Theme>().get_control_height(),
+            "{view}: wrapped onto lines of its own, {lsize:?}"
+        );
+        assert!(
+            lat.y + lsize.height <= at.y + size.height && lat.x + lsize.width <= at.x + size.width,
+            "{view}: the words {lat:?} {lsize:?} inside the card {at:?} {size:?}"
+        );
+        assert!(
+            at.x >= 0.0 && at.y >= 0.0 && at.x + size.width <= w && at.y + size.height <= h,
+            "{view}: the card {at:?} {size:?} inside the window {w}x{h}"
+        );
+        if grid {
+            wheeled.set(false);
+            wheel(&app, at.x + 4.0, at.y + size.height / 2.0, -40.0);
+            assert!(wheeled.get(), "the wheel over the card reached the grid");
+        } else {
+            // The panes leave the picture no room here: the card is
+            // over the strip, under both panes' feet, never over them.
+            assert!(
+                at.y >= h - app.get_strip_h(),
+                "loupe: over the strip, clear of the panes ({at:?}, strip {})",
+                app.get_strip_h()
+            );
+            // A click on its body is its own, not the frame's under it.
+            let clicked = Rc::new(std::cell::Cell::new(false));
+            {
+                let clicked = clicked.clone();
+                app.on_frame_clicked(move |_, _, _| clicked.set(true));
+            }
+            crate::testing::click(&app, at.x + 12.0, at.y + size.height / 2.0);
+            assert!(!clicked.get(), "the click stayed on the card");
+            assert!(!set.is_canceled(), "nor stopped the export");
+        }
+    }
+    deliver(
+        &app,
+        Outcome::SetDone {
+            set,
+            tally: queue::Tally::default(),
+        },
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A view's load during an export, in the Loupe and in culling: the
+/// loading card goes over the job card, both seen, neither on the
+/// other.
+#[test]
+fn a_loading_card_sits_over_the_export_card() {
+    let app = crate::testing::window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1400.0, 900.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let (set, dir) = export_three(&app, &state, "export-card-loading");
+    app.set_loading_line("reading 40 of 900".into());
+    app.set_loading_fraction(0.05);
+    app.set_loading_shown(true);
+    for culling in [false, true] {
+        app.set_culling(culling);
+        let (eat, esize) = crate::testing::bounds_of(&export_card(&app));
+        let (lat, lsize) = crate::testing::bounds_of(&one(&app, "App::loading-card"));
+        assert!(
+            lat.y + lsize.height <= eat.y,
+            "culling {culling}: the loading card {lat:?} {lsize:?} over the export's {eat:?}"
+        );
+        assert!(lat.y >= 0.0 && eat.y + esize.height <= 900.0);
+    }
+    app.set_culling(false);
+    deliver(
+        &app,
+        Outcome::SetDone {
+            set,
+            tally: queue::Tally::default(),
+        },
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A backup and an export at once: two cards, the export's over the
+/// backup's, apart, and the backup's Cancel still its own.
+#[test]
+fn an_export_and_a_backup_stack_and_each_keeps_its_button() {
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let canceled = Rc::new(std::cell::Cell::new(false));
+    {
+        let canceled = canceled.clone();
+        app.on_archive_cancel(move || canceled.set(true));
+    }
+    app.set_archive_line("backing up 3 of 40".into());
+    app.set_archive_fraction(0.1);
+    app.set_archive_running(true);
+    let (set, dir) = export_three(&app, &state, "export-card-stacked");
+    let backup = one(&app, "App::archive-card");
+    let (eat, esize) = crate::testing::bounds_of(&export_card(&app));
+    let (bat, _) = crate::testing::bounds_of(&backup);
+    assert!(
+        eat.y + esize.height <= bat.y,
+        "the export's over the backup's"
+    );
+    let cancel = backup
+        .query_descendants()
+        .match_id("JobCard::action-button")
+        .find_first()
+        .expect("the backup's button");
+    assert_eq!(crate::testing::words_of(&cancel), crate::tr!("Cancel"));
+    click_on(&app, &cancel);
+    assert!(canceled.get(), "the backup's Cancel");
+    assert!(!set.is_canceled(), "the export runs on");
+    deliver(
+        &app,
+        Outcome::SetDone {
+            set,
+            tally: queue::Tally::default(),
+        },
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A sheet over a running export keeps the clicks and the keys: the
+/// card is under its shade, Enter still answers the sheet, and Tab
+/// goes round the sheet without reaching the card's Stop.
+#[test]
+fn a_sheet_over_a_running_export_keeps_its_keys() {
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let (set, dir) = export_three(&app, &state, "export-card-sheet");
+    let stop = crate::testing::bounds_of(&card_part(&app, "JobCard::action-button"));
+    let answers = Rc::new(std::cell::RefCell::new(Vec::new()));
+    {
+        let answers = answers.clone();
+        app.on_delete_answered(move |a| answers.borrow_mut().push(a));
+    }
+    // The sheet as a delete of the selection puts it up, its trash
+    // Enter's.
+    app.set_delete_title("Delete 1 frame?".into());
+    app.set_delete_trash(true);
+    app.set_delete_open(true);
+    crate::testing::count_id(&app, "App::export-card");
+    crate::testing::press(&app, slint::platform::Key::Return);
+    assert_eq!(
+        answers.borrow().first(),
+        Some(&1),
+        "Enter answers the sheet"
+    );
+    for _ in 0..12 {
+        crate::testing::press(&app, slint::platform::Key::Tab);
+        crate::testing::press(&app, " ");
+    }
+    crate::testing::click(
+        &app,
+        stop.0.x + stop.1.width / 2.0,
+        stop.0.y + stop.1.height / 2.0,
+    );
+    assert!(!set.is_canceled(), "the card's Stop is under the sheet");
+    assert!(!app.get_export_stopping());
+    deliver(
+        &app,
+        Outcome::SetDone {
+            set,
+            tally: queue::Tally::default(),
+        },
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The card is drawn in each theme from the theme's tokens: the dark
+/// ground the plates over the picture share, and the bar in the
+/// theme's accent, the same in the Loupe, the grid, and the lightbox.
+/// With `GREYCARD_EXPORT_CARD_CAPTURES` set, the window is saved
+/// there, a picture a theme and a view.
+#[test]
+fn the_card_is_drawn_from_each_themes_tokens_in_every_view() {
+    crate::testing::drawing_backend();
+    let captures = std::env::var_os("GREYCARD_EXPORT_CARD_CAPTURES").map(PathBuf::from);
+    for theme in crate::settings::THEMES {
+        let app = crate::testing::window(3);
+        let (w, h) = (1200.0f32, 800.0f32);
+        app.window()
+            .set_size(slint::PhysicalSize::new(w as u32, h as u32));
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: slint::LogicalSize::new(w, h),
+            });
+        app.global::<crate::Theme>().set_name(theme.into());
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+        let (set, dir) = export_three(&app, &state, "export-card-themes");
+        frame_started(&app, &set, 1);
+        // A third done.
+        app.set_export_fraction(1.0 / 3.0);
+        let tokens = app.global::<crate::Theme>();
+        let accent = tokens.get_accent().to_argb_u8();
+        let (pad, gap) = (tokens.get_space_3(), tokens.get_space_2());
+        for view in ["loupe", "grid", "lightbox"] {
+            app.set_grid_open(view != "loupe");
+            app.set_lightbox(view == "lightbox");
+            let (at, size) = crate::testing::bounds_of(&export_card(&app));
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+            let shot = app.window().take_snapshot().expect("a drawing backend");
+            let full =
+                image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
+                    .unwrap();
+            if let Some(dir) = &captures {
+                std::fs::create_dir_all(dir).unwrap();
+                full.save(dir.join(format!("{}-{view}.png", theme.to_lowercase())))
+                    .unwrap();
+            }
+            // The bar's filled part, a sixth along its track (inset
+            // by the card's padding), and the ground in the gap under
+            // the track, beside nothing.
+            let bar = full.get_pixel(
+                (at.x + pad + (size.width - 2.0 * pad) / 6.0) as u32,
+                (at.y + pad + 1.5) as u32,
+            );
+            let near = |a: u8, b: u8| a.abs_diff(b) <= 8;
+            assert!(
+                near(bar[0], accent.red) && near(bar[1], accent.green) && near(bar[2], accent.blue),
+                "{theme} {view}: the bar {bar:?} in the accent {accent:?}"
+            );
+            let ground = full.get_pixel(
+                (at.x + pad / 2.0) as u32,
+                (at.y + pad + 3.0 + gap / 2.0) as u32,
+            );
+            assert!(
+                ground[0].max(ground[1]).max(ground[2]) < 72,
+                "{theme} {view}: the ground {ground:?} dark"
+            );
+        }
+        deliver(
+            &app,
+            Outcome::SetDone {
+                set,
+                tally: queue::Tally::default(),
+            },
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// The card's states drawn as a tester meets them: mid-export in the
+/// lightbox, a sheet open over a running export (the card under its
+/// shade), an export over a backup on the grid, and a finish with a
+/// failure in the Loupe. With `GREYCARD_EXPORT_CARD_CAPTURES` set,
+/// each is saved there.
+#[test]
+fn the_cards_states_are_drawn_in_their_views() {
+    crate::testing::drawing_backend();
+    let app = crate::testing::window(3);
+    app.window().set_size(slint::PhysicalSize::new(1200, 800));
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(1200.0, 800.0),
+        });
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let captures = std::env::var_os("GREYCARD_EXPORT_CARD_CAPTURES").map(PathBuf::from);
+    let shoot = |name: &str| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        if let Some(dir) = &captures {
+            std::fs::create_dir_all(dir).unwrap();
+            image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
+                .unwrap()
+                .save(dir.join(format!("{name}.png")))
+                .unwrap();
+        }
+    };
+    // Mid-export in the lightbox.
+    let (set, dir) = export_three(&app, &state, "export-card-states");
+    frame_started(&app, &set, 1);
+    app.set_export_fraction(1.0 / 3.0);
+    app.set_grid_open(true);
+    app.set_lightbox(true);
+    assert_eq!(card_line(&app), "exporting 2 of 3: IMG_0001.CR3");
+    shoot("lightbox-mid-export");
+    // A sheet over it, in the Loupe.
+    app.set_lightbox(false);
+    app.set_grid_open(false);
+    app.set_delete_title("Delete 1 frame?".into());
+    app.set_delete_trash(true);
+    app.set_delete_open(true);
+    assert_eq!(crate::testing::count_id(&app, "App::export-card"), 1);
+    shoot("sheet-over-export");
+    app.set_delete_open(false);
+    // An export over a backup, on the grid.
+    app.set_grid_open(true);
+    app.set_archive_line("backing up 12 of 40 to the archive".into());
+    app.set_archive_fraction(0.3);
+    app.set_archive_running(true);
+    assert_eq!(crate::testing::count_id(&app, "App::archive-card"), 1);
+    shoot("two-cards-stacked");
+    app.set_archive_running(false);
+    // Finished with a failure, in the Loupe.
+    app.set_grid_open(false);
+    let tally = queue::Tally {
+        exported: 2,
+        failed: vec![("IMG_0001.CR3".into(), "the disk is full".into())],
+        ..queue::Tally::default()
+    };
+    deliver(&app, Outcome::SetDone { set, tally });
+    assert!(card_line(&app).contains("1 failed"), "{}", card_line(&app));
+    shoot("finished-with-failures");
+    crate::testing::remove_dir_retry(&dir);
 }

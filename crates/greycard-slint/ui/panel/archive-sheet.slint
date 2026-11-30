@@ -1,7 +1,7 @@
 // The archive sheet (notes §197, §216): what a Back up or a Bring back
 // would copy, before anything is copied, with the folder it goes to
-// shown and editable and the rejects folder's checkbox; and the card
-// that says how far a copy has got, with its Cancel.
+// shown and editable and the rejects folder's checkbox. How far a copy
+// has got is said on the window's job card (`job-card.slint`).
 
 import { LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
@@ -121,56 +121,6 @@ export component ArchiveSheet inherits Rectangle {
                     }
                 }
             }
-        }
-    }
-}
-
-// A copy under way: a bar filled by bytes, the words under it, and a
-// Cancel that takes effect between frames. Over the bottom of the
-// window, not a sheet: everything else goes on working.
-export component ArchiveCard inherits Rectangle {
-    in property <float> fraction;
-    in property <string> line;
-    callback cancel();
-
-    width: 360px;
-    height: 2 * Theme.space-3 + 3px + Theme.space-2 + Theme.control-height;
-    border-radius: Theme.radius-md;
-    background: #000000c8;
-    TouchArea { scroll-event(e) => { return accept; } }
-    track := Rectangle {
-        x: Theme.space-3;
-        y: Theme.space-3;
-        width: parent.width - 2 * Theme.space-3;
-        height: 3px;
-        border-radius: 1.5px;
-        background: Theme.over-track;
-        clip: true;
-        Rectangle {
-            x: 0;
-            width: parent.width * clamp(root.fraction, 0, 1);
-            height: 100%;
-            border-radius: 1.5px;
-            background: Theme.accent;
-        }
-    }
-    HorizontalLayout {
-        x: Theme.space-3;
-        y: track.y + track.height + Theme.space-2;
-        width: parent.width - 2 * Theme.space-3;
-        height: Theme.control-height;
-        spacing: Theme.space-2;
-        Text {
-            text: root.line;
-            color: Theme.over-text-secondary;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        PanelButton {
-            text: @tr("Cancel");
-            clicked => { root.cancel(); }
         }
     }
 }

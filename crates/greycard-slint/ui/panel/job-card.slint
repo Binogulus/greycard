@@ -1,0 +1,78 @@
+// A long job under way, in the one place every view shares: near the
+// window's foot, whatever is open (the grid, the lightbox, the Loupe,
+// culling). A bar filled to the share done, the words under it, and
+// the job's way to stop, or, once it is over, to put its outcome
+// away. Not a sheet: everything else goes on working, and a wheel
+// over it goes on to what is under it. A backup and an export use it
+// today; any job with a count and a stop can.
+
+import { Theme } from "../theme.slint";
+import { PanelButton } from "../controls.slint";
+
+export component JobCard inherits Rectangle {
+    /// How much of the job is done, 0 to 1.
+    in property <float> fraction;
+    /// What is under way, and how far along, in words; wrapped onto as
+    /// many lines as it needs, never cut.
+    in property <string> line;
+    /// The button's words, and whether it can be pressed now (not
+    /// while the job is already finishing).
+    in property <string> action;
+    in property <bool> action-enabled: true;
+    callback action-pressed();
+
+    preferred-width: 360px;
+    height: 2 * Theme.space-3 + 3px + Theme.space-2 + max(Theme.control-height, line-text.height);
+    border-radius: Theme.radius-md;
+    // The plates over the picture are dark in every theme, and so is
+    // this one: it sits over tiles and pictures alike.
+    background: Theme.over-plate-dense;
+    // A click on the card is the card's, never what is under it; a
+    // wheel, which this has no handler for, goes on beneath.
+    TouchArea { }
+    track := Rectangle {
+        x: Theme.space-3;
+        y: Theme.space-3;
+        width: parent.width - 2 * Theme.space-3;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.over-track;
+        clip: true;
+        bar := Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.fraction, 0, 1);
+            height: 100%;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+    }
+    HorizontalLayout {
+        x: Theme.space-3;
+        y: track.y + track.height + Theme.space-2;
+        width: parent.width - 2 * Theme.space-3;
+        height: max(Theme.control-height, line-text.height);
+        spacing: Theme.space-2;
+        line-text := Text {
+            // Spelled out, so the wrap is measured at the width the
+            // words get.
+            width: root.width - 2 * Theme.space-3 - Theme.space-2 - action-button.preferred-width;
+            // At least the button's height, its words centered on it;
+            // more when they wrap.
+            height: max(Theme.control-height, self.preferred-height);
+            text: root.line;
+            color: Theme.over-text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: start;
+            action-button := PanelButton {
+                text: root.action;
+                enabled: root.action-enabled;
+                clicked => { root.action-pressed(); }
+            }
+        }
+    }
+}

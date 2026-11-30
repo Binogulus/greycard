@@ -37,7 +37,8 @@ import { LookRemoveSheet } from "panel/look-remove-sheet.slint";
 import { LookRenameSheet } from "panel/look-rename-sheet.slint";
 import { TimeShiftSheet } from "panel/time-shift-sheet.slint";
 import { OverwriteSheet } from "panel/overwrite-sheet.slint";
-import { ArchiveSheet, ArchiveCard } from "panel/archive-sheet.slint";
+import { ArchiveSheet } from "panel/archive-sheet.slint";
+import { JobCard } from "panel/job-card.slint";
 import { ArchiveRejectsSheet } from "panel/archive-rejects-sheet.slint";
 import { MatchSheet } from "panel/match-sheet.slint";
 import { PresetSheet } from "panel/preset-sheet.slint";
@@ -2606,6 +2607,18 @@ export component App inherits Window {
     in property <bool> export-running: false;
     /// The set was told to stop and is finishing the frame in hand.
     in property <bool> export-stopping: false;
+    /// The running set's words and its share done, on the job card at
+    /// the window's foot: the one place its progress is shown, in
+    /// every view.
+    in property <string> export-line: "";
+    in property <float> export-fraction: 0;
+    /// The export is over and the card says what came of it; held up
+    /// until Close when a frame failed or it was stopped.
+    in-out property <bool> export-ended: false;
+    in property <bool> export-ended-held: false;
+    /// A set running, or a queue's run between its sets: Stop export,
+    /// Escape, and the card's Stop all end it.
+    out property <bool> export-under-way: root.export-running || root.export-queue-busy;
     callback export-stop();
     /// The export queue: sets waiting to be exported later, counted at
     /// the export sheet's foot, run in order by Export the queue.
@@ -3097,7 +3110,7 @@ export component App inherits Window {
     /// Whether the export sheet can open now: a frame open, nothing
     /// developing or exporting, not culling.
     pure function can-export() -> bool {
-        return !root.export-open && !root.busy && !root.export-running && root.selected >= 0 && !root.culling;
+        return !root.export-open && !root.busy && !root.export-under-way && root.selected >= 0 && !root.culling;
     }
     /// Ctrl+Shift+E, and the frame menu's Export...
     public function export-asked() {
@@ -3581,7 +3594,7 @@ export component App inherits Window {
             // Once stopping, Escape is the window's again.
             // A held Escape is one press here too: its repeats, after
             // the press left the crop, say, must not stop the set.
-            if (chord == "Esc" && root.export-running && !root.export-stopping && !root.sheet-open()) {
+            if (chord == "Esc" && root.export-under-way && !root.export-stopping && !root.sheet-open()) {
                 if (!e.repeat) { root.export-stop(); }
                 return accept;
             }
@@ -4210,7 +4223,7 @@ export component App inherits Window {
                 canvas-choice <=> root.canvas-choice;
                 canvas-colors: root.canvas-colors;
                 canvas-light: root.canvas-light;
-                busy: root.busy || root.export-running || root.import-running;
+                busy: root.busy || root.import-running;
                 retouch-mode <=> root.retouch-mode;
                 patch-size <=> root.patch-size;
                 patch-feather <=> root.patch-feather;
@@ -5576,12 +5589,12 @@ export component App inherits Window {
                         }
                         PanelButton {
                             // File menu
-                            text: root.export-running ? @tr("Stop export") : @tr("Export...");
+                            text: root.export-under-way ? @tr("Stop export") : @tr("Export...");
                             icon: @image-url("icons/image-down.svg");
-                            primary: !root.export-running;
-                            enabled: root.export-running || (!root.busy && root.selected >= 0 && !root.culling);
+                            primary: !root.export-under-way;
+                            enabled: root.export-under-way || (!root.busy && root.selected >= 0 && !root.culling);
                             clicked => {
-                                if (root.export-running) { root.export-stop(); } else { root.export-open = true; }
+                                if (root.export-under-way) { root.export-stop(); } else { root.export-open = true; }
                             }
                         }
                     }
@@ -5757,7 +5770,7 @@ export component App inherits Window {
     // the strip it will fill and clear of the status plate, whose own
     // bar is a develop's. Under the grid and the sheets; it takes no
     // clicks.
-    if root.loading-shown && !root.grid-open: LoadingCard {
+    if root.loading-shown && !root.grid-open: loading-card := LoadingCard {
         width: 280px;
         x: root.left-w + (root.width - root.left-w - root.right-w - self.width) / 2;
         // Above the plate's row (24px on a space-3 margin), so a long
@@ -5766,8 +5779,10 @@ export component App inherits Window {
         // says what the key just pressed did and must not be covered;
         // held there for the whole of culling so the card does not jump
         // as the notice comes and goes.
+        // And above the job cards when they share its place.
         y: root.height - root.strip-h - self.height
-            - (root.cull-mode ? 56px + 40px + Theme.space-2 : 24px + Theme.space-3 + Theme.space-4);
+            - (root.cull-mode ? 56px + 40px + Theme.space-2 : 24px + Theme.space-3 + Theme.space-4)
+            - (root.job-view-room && jobs.height > 0 ? jobs.height + Theme.space-2 : 0px);
         fraction: root.loading-fraction;
         line: root.loading-line;
         light-ground: root.canvas-light;
@@ -6642,6 +6657,60 @@ export component App inherits Window {
         clicked => { root.left-hidden = !root.left-hidden; root.panes-by-hand(true, false, false); keys.focus(); }
     }
 
+    // The long jobs under way, the one place each is shown, the same
+    // in every view: its bar, its words, and its stop. Over the foot
+    // of what is open: the grid's, or in the Loupe above the strip and
+    // the status plate's row, where a loading card also sits (and in
+    // culling above its notice). Under the sheets and their shade, so
+    // an open sheet keeps the clicks and the keys; no wheel stops here.
+    // An export's over a backup's when both run.
+    // A view too narrow for a card (the Loupe at the smallest window,
+    // both panes out, leaves the picture no room) puts it over the
+    // strip at the window's foot instead, never over the panes.
+    property <length> job-view-right: root.grid-open ? root.width : root.width - root.right-w;
+    property <bool> job-view-room: root.job-view-right - root.left-w >= 240px + 2 * Theme.space-4;
+    property <length> job-left: root.job-view-room ? root.left-w : 0px;
+    property <length> job-right: root.job-view-room ? root.job-view-right : root.width;
+    property <length> job-foot: root.grid-open ? root.height - Theme.space-4
+        : !root.job-view-room ? root.height - Theme.space-2
+        : root.height - root.strip-h
+            - (root.cull-mode ? 56px + 40px + Theme.space-2 : 24px + Theme.space-3 + Theme.space-4);
+    jobs := VerticalLayout {
+        width: min(420px, root.job-right - root.job-left - 2 * Theme.space-4);
+        x: (root.job-left + root.job-right - self.width) / 2;
+        height: self.preferred-height;
+        y: root.job-foot - self.height;
+        spacing: Theme.space-2;
+        // Up while a set runs or a queue's run looks for its next
+        // set's files, and after, with what came of it: a few seconds
+        // when all went, until Close when a frame failed or it was
+        // stopped.
+        if root.export-under-way || root.export-ended: export-card := JobCard {
+            fraction: root.export-fraction;
+            line: root.export-line;
+            // Escape and the panel's Stop export are the same stop.
+            action: root.export-under-way ? (root.export-stopping ? @tr("Stopping...") : @tr("Stop"))
+                : @tr("Close");
+            action-enabled: !root.export-under-way || !root.export-stopping;
+            action-pressed => {
+                if (root.export-under-way) { root.export-stop(); } else { root.export-ended = false; }
+                if (!root.sheet-open()) { keys.focus(); }
+            }
+        }
+        if root.archive-running: archive-card := JobCard {
+            fraction: root.archive-fraction;
+            line: root.archive-line;
+            action: @tr("Cancel");
+            action-pressed => { root.archive-cancel(); }
+        }
+    }
+    // An outcome with nothing wrong in it goes by itself.
+    Timer {
+        interval: 5s;
+        running: root.export-ended && !root.export-ended-held && !root.export-under-way;
+        triggered => { root.export-ended = false; }
+    }
+
     // Under every sheet, over everything else: a wheel or a touchpad's
     // swipe that the sheet does not take (its dimmed surround, its
     // header and buttons, a list already at its end) stops here, and
@@ -6842,16 +6911,6 @@ export component App inherits Window {
             root.archive-rejects-answered(a);
             keys.focus();
         }
-    }
-
-    // A backup or a bring-back under way, over the window's foot,
-    // whatever is open: its bar and its Cancel.
-    if root.archive-running: ArchiveCard {
-        x: (root.width - self.width) / 2;
-        y: root.height - self.height - 48px;
-        fraction: root.archive-fraction;
-        line: root.archive-line;
-        cancel => { root.archive-cancel(); }
     }
 
     // The camera match sheet: open until closed; while a fit runs it
@@ -7278,7 +7337,7 @@ export component App inherits Window {
         label: root.menu-label;
         file: root.menu-file;
         can-meta: root.menu-can-meta;
-        can-export: !root.export-open && !root.export-running && root.selected >= 0 && !root.culling;
+        can-export: !root.export-open && !root.export-under-way && root.selected >= 0 && !root.culling;
         archive-verb: root.archive-verb;
         archive-choices: root.archive-choices;
         back-count: root.back-count;
