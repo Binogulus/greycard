@@ -269,6 +269,14 @@ the reasoning lives in `docs/notes.md`.
       picture toward the click, on Windows at 1:1 (issue 179); the
       right press's release may never reach the viewport. Unverified
       here
+- [ ] A start whose GPU device cannot be made falls to the software
+      adapter: today only a failed select does, and a device that
+      fails inside the event loop ends the start with a line in the
+      log, the same at every start after (issue 288, an Intel HD 520
+      on Windows)
+- [ ] `WGPU_BACKEND` said in the log at start, and a value naming GL
+      alone warned of or set aside on Linux: the select passes on
+      it and the window's surface then fails (issue 289, perhaps)
 - [ ] On a Mac, the first click in the export sheet opened from the
       picture's menu goes to the picture and zooms it (issue 281);
       the panel's Export button is right. Perhaps the same lost
