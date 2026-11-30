@@ -2759,6 +2759,20 @@ impl Line {
         true
     }
 
+    /// Every edit this line writes, as its `Serialize` does: none for a
+    /// line nobody developed (§724); else the current one, the history,
+    /// and the snapshots. What was undone is written as ids alone.
+    pub fn written_edits(&self) -> impl Iterator<Item = &Edit> {
+        self.recorded
+            .then(|| {
+                std::iter::once(&self.current)
+                    .chain(self.history.iter().map(|s| &s.edit))
+                    .chain(self.snapshots.iter().map(|s| &s.edit))
+            })
+            .into_iter()
+            .flatten()
+    }
+
     /// Every edit of this line: the current one, the history, what was
     /// undone, and the snapshots.
     pub fn edits(&self) -> impl Iterator<Item = &Edit> {

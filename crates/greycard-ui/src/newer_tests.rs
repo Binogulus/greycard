@@ -12,10 +12,10 @@ use greycard_edit::{Edit, Placement, Preset, Section, meta};
 use crate::testing::{remove_scratch, state_for, window};
 use crate::{App, Shared};
 
-/// A sidecar a build at schema 11 wrote: floors read 10, write 11, a
-/// state at 11 with a field this build does not know, a rating, the
+/// A sidecar a build at schema 12 wrote: floors read 10, write 12, a
+/// state at 12 with a field this build does not know, a rating, the
 /// reject flag, and a turn.
-const NEWER: &str = r#"{"floors": {"read": 10, "write": 11}, "current": {"version": 11, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
+const NEWER: &str = r#"{"floors": {"read": 10, "write": 12}, "current": {"version": 12, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
 
 const WORDS: &str = "Read-only: made with a newer greycard";
 
@@ -141,7 +141,7 @@ fn a_key_over_a_newer_build_s_frame_leaves_it_and_says_so() {
         crate::panel::cull::unreject(&mut st, 0);
         assert_eq!(st.sidecars[0].meta.flag, meta::Flag::Reject);
         // An undo of a key on a frame a newer build saved since: left.
-        st.sidecars[1].newer = Some(11);
+        st.sidecars[1].newer = Some(12);
         crate::panel::browser::step_tags(&mut st, &app, true);
         assert_eq!(st.sidecars[1].meta.rating, 5);
         st.sidecars[1].newer = None;

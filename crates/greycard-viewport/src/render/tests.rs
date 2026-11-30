@@ -2489,6 +2489,129 @@ fn a_masks_output_sharpen_on_the_gpu_is_the_cpus() {
     }
 }
 
+/// The picture's grain on the GPU is the CPU's across the Roughness and
+/// up to 200%: both kinds, a fine and a coarse Size, Roughness 0, the
+/// default, and 1, at 100% and 200%, at 1:1 over the whole frame; every
+/// pixel within a level, and what the grain changes within 1% in slope.
+#[test]
+fn the_grains_roughness_and_200_on_the_gpu_are_the_cpus() {
+    use greycard_render::finish::{finish_reaching, grain_drawn};
+    let Some((device, queue)) = device("the grain's roughness") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let mut image = WorkingImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            let i = (y * w + x) * 3;
+            image.data[i..i + 3].copy_from_slice(&[
+                0.12 + 0.1 * u,
+                0.15 + 0.06 * v,
+                0.2 - 0.08 * u,
+            ]);
+        }
+    }
+    let seen: Vec<f32> = image
+        .data
+        .iter()
+        .map(|v| half::f16::from_f32(*v).to_f32())
+        .collect();
+    let full = WorkingImage {
+        width: w,
+        height: h,
+        data: seen,
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let to_out = greycard_render::export::Space::Srgb.matrix();
+    let draw = |renderer: &mut Renderer, edit: &greycard_edit::Edit| {
+        let view = View {
+            zoom: 1.0,
+            center: (w as f32 / 2.0, h as f32 / 2.0),
+            plane: (w as f32, h as f32),
+            frame_size: (w as f32, h as f32),
+            source: Source::SCENE,
+            ..View::with_look(edit)
+        };
+        let target = renderer.render(w as u32, h as u32, &view).0;
+        renderer.read_back(&target).expect("read back")
+    };
+    let cpu = |edit: &greycard_edit::Edit| {
+        let global = Baked::global(edit, Source::SCENE);
+        let grain = grain_drawn(&edit.grain, &[]).map(|(g, _)| g);
+        let (iw, ih) = (w as f32, h as f32);
+        finish_reaching(
+            &full,
+            1.0,
+            None,
+            &global,
+            &[],
+            |x, y| ((x as f32 + 0.5) / iw, (y as f32 + 0.5) / iw),
+            |x, y| {
+                let (u, v) = ((x as f32 + 0.5) / iw, (y as f32 + 0.5) / ih);
+                (0.0, grain.map(|g| g.at(u, v, iw / ih)))
+            },
+            None,
+            None,
+            None,
+            &to_out,
+            |v: f32| v,
+        )
+    };
+    let edit_of = |amount: f32, size: f32, roughness: f32, kind: greycard_edit::grain::Kind| {
+        let mut edit = greycard_edit::Edit::default();
+        edit.light.exposure = 0.4;
+        edit.grain = greycard_edit::Grain {
+            amount,
+            size,
+            roughness,
+            kind,
+            ..Default::default()
+        };
+        edit
+    };
+    let plain = edit_of(0.0, 1.0, 0.5, Default::default());
+    let (before, made_plain) = (draw(&mut renderer, &plain), cpu(&plain));
+    for kind in greycard_edit::grain::Kind::ALL {
+        for size in [0.6f32, 1.8] {
+            for roughness in [0.0f32, 0.5, 1.0] {
+                for amount in [1.0f32, 2.0] {
+                    let edit = edit_of(amount, size, roughness, kind);
+                    let shown = draw(&mut renderer, &edit);
+                    let made = cpu(&edit);
+                    let (mut worst, mut gc, mut cc) = (0.0f32, 0.0f64, 0.0f64);
+                    for y in 0..h {
+                        for x in 0..w {
+                            let g = shown.get_pixel(x as u32, y as u32);
+                            let b = before.get_pixel(x as u32, y as u32);
+                            for k in 0..3 {
+                                let i = (y * w + x) * 3 + k;
+                                worst = worst.max((made[i] - f32::from(g[k]) / 255.0).abs());
+                                let by_cpu = f64::from(made[i] - made_plain[i]) * 255.0;
+                                let by_gpu = f64::from(g[k]) - f64::from(b[k]);
+                                gc += by_gpu * by_cpu;
+                                cc += by_cpu * by_cpu;
+                            }
+                        }
+                    }
+                    let slope = gc / cc;
+                    eprintln!(
+                        "{kind:?} size {size} roughness {roughness} amount {amount}: \
+                         worst {:.2} levels, slope {slope:.4}",
+                        worst * 255.0
+                    );
+                    assert!(worst < 1.0 / 255.0, "{kind:?} {size} {roughness} {amount}");
+                    assert!(
+                        (slope - 1.0).abs() < 0.01,
+                        "{kind:?} {size} {roughness} {amount}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A mask's Grain on the GPU is the CPU's: at 1:1 over the whole
 /// frame, at 1:1 panned so the view is a part of the frame across the
 /// mask's feather (the frame's pixels the export makes there), and at
@@ -5351,11 +5474,13 @@ fn random_case(
     if has("vignette") {
         edit.vignette = vignette;
     }
-    // The grain: amount 0 to 1, size 0.1 to 2, either kind.
+    // The grain: amount 0 to 2, size 0.1 to 2, roughness 0 to 1, either
+    // kind.
     let grain = Grain {
         enabled: !rng.chance(0.1),
-        amount: rng.slider(0.4, 0.0, 1.0, 0.0),
+        amount: rng.slider(0.4, 0.0, 2.0, 0.0),
         size: rng.moved(0.1, 2.0),
+        roughness: rng.slider(0.5, 0.0, 1.0, 0.5),
         kind: Kind::ALL[rng.below(Kind::ALL.len())],
     };
     if has("grain") {
@@ -7394,9 +7519,18 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         enabled,
         amount,
         size,
+        roughness,
         kind,
     } = grain;
-    mark_off!(seen, "grain", Grain::default(), enabled, amount, size);
+    mark_off!(
+        seen,
+        "grain",
+        Grain::default(),
+        enabled,
+        amount,
+        size,
+        roughness
+    );
     for k in greycard_edit::grain::Kind::ALL {
         seen.mark(format!("grain kind {k:?}"), *kind == k);
     }

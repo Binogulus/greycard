@@ -746,6 +746,7 @@ export component GrainSection inherits Section {
     in-out property <bool> collapsed-grain;
     in-out property <float> grain-amount;
     in-out property <float> grain-size;
+    in-out property <float> grain-roughness;
     in-out property <string> grain-kind;
     // A mask's own Grain names the mask it is under, as the other
     // sections of its look do; empty for the picture's. A mask's is an
@@ -780,7 +781,7 @@ export component GrainSection inherits Section {
         label: @tr("Amount");
         enabled: root.grain-enabled;
         minimum: 0;
-        maximum: 1;
+        maximum: 2;
         default: 0;
         step: 0.01;
         steps: Steps.percent;
@@ -799,6 +800,20 @@ export component GrainSection inherits Section {
         steps: Steps.hundredths;
         value <=> root.grain-size;
         text: round(root.grain-size * 100) / 100 + "\u{2030}";
+        changed(v) => { root.view-changed(); }
+    }
+    // 0 to 100, its default (50) the grain as it was before it had one.
+    if !root.local: roughness-slider := EditSlider {
+        label: @tr("Roughness");
+        enabled: root.grain-enabled;
+        minimum: 0;
+        maximum: 1;
+        default: 0.5;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.grain-roughness;
+        scale: 100;
+        text: round(root.grain-roughness * 100) + "";
         changed(v) => { root.view-changed(); }
     }
     if !root.local: Rectangle { height: Theme.space-1; }

@@ -1,0 +1,98 @@
+//! The feature levels a file's write floor is raised to (§724): what a
+//! later build writes into a state at schema [`VERSION`] that an earlier
+//! build would drop on a write.
+//!
+//! The rules:
+//!
+//! - Levels are handed out here, one for each such field, in order from
+//!   [`VERSION`] + 1, and never reused, never renumbered: a build that
+//!   knows level `n` knows every level up to it, and a file at `n`
+//!   holds nothing past it.
+//! - A file's write floor is the highest level any state it writes
+//!   holds, or [`VERSION`] when none does ([`write_floor`]). Only what
+//!   is written counts: a line nobody developed writes no state, and
+//!   its start, which the reader makes, raises nothing.
+//! - An older build opens a file whose write floor passes its own
+//!   [`KNOWN`] read-only: it shows the picture as it would without the
+//!   field, and never writes over the field.
+//! - A [`VERSION`] bump is for a migration or a changed default, not for
+//!   a field these levels can carry; it must skip past [`KNOWN`], so a
+//!   file at one of these levels is never taken for a state's schema.
+
+use crate::{Edit, VERSION};
+
+/// A level: its number, the field it is for, and whether an edit holds
+/// that field away from what an earlier build reads it as.
+pub struct Level {
+    pub level: u32,
+    pub name: &'static str,
+    pub holds: fn(&Edit) -> bool,
+}
+
+/// Every level, in order.
+pub const LEVELS: &[Level] = &[
+    // 2026-11-27: a grain's Roughness away from its default. A build at
+    // 10 reads the grain as the default's and would drop the field.
+    Level {
+        level: 11,
+        name: "grain.roughness",
+        holds: |e| e.grain.roughness != crate::grain::ROUGHNESS,
+    },
+];
+
+/// The highest level this build reads and writes under: the table's
+/// last, or [`VERSION`] when it is empty.
+pub const KNOWN: u32 = {
+    let mut known = VERSION;
+    let mut i = 0;
+    while i < LEVELS.len() {
+        if LEVELS[i].level > known {
+            known = LEVELS[i].level;
+        }
+        i += 1;
+    }
+    known
+};
+
+/// The write floor of a file whose written states are `edits`: the
+/// highest level any of them holds, else [`VERSION`].
+pub fn write_floor<'a>(edits: impl IntoIterator<Item = &'a Edit>) -> u32 {
+    let mut floor = VERSION;
+    for e in edits {
+        for l in LEVELS.iter().rev() {
+            if l.level <= floor {
+                break;
+            }
+            if (l.holds)(e) {
+                floor = l.level;
+                break;
+            }
+        }
+        if floor == KNOWN {
+            break;
+        }
+    }
+    floor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The levels run strictly up from the schema's next, by one, so
+    /// none is ever skipped or given twice, and the highest is known.
+    #[test]
+    fn the_levels_run_up_from_the_schema_s_next() {
+        let mut next = VERSION + 1;
+        for l in LEVELS {
+            assert_eq!(l.level, next, "{}", l.name);
+            next += 1;
+        }
+        assert_eq!(KNOWN, next - 1);
+        assert_eq!(write_floor(&[Edit::default()]), VERSION);
+        let mut rough = Edit::default();
+        rough.grain.roughness = 0.8;
+        assert_eq!(write_floor([&Edit::default(), &rough]), 11);
+        assert!((LEVELS[0].holds)(&rough));
+    }
+}

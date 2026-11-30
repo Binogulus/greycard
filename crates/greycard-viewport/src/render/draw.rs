@@ -66,6 +66,10 @@ struct Params {
     /// (`grain.rs`): radius; spread, floor, tint, norm.
     grain0: [f32; 4],
     grain1: [f32; 4],
+    /// The Roughness (`Grain::rough`, `Rough::shader`): nothing to do at
+    /// its default.
+    grain2: [f32; 4],
+    grain3: [f32; 4],
     /// The canvas outside the frame, encoded: the panel's choice, not
     /// the picture's, so it skips the display table.
     canvas: [f32; 4],
@@ -457,6 +461,8 @@ impl Renderer {
                 let c = grain.kind.character();
                 [c.spread, c.floor, c.tint, c.norm]
             },
+            grain2: grain.rough().shader()[0],
+            grain3: grain.rough().shader()[1],
             canvas: [v.canvas[0], v.canvas[1], v.canvas[2], 1.0],
             bw: [
                 if v.bw.enabled { 1.0 } else { 0.0 },

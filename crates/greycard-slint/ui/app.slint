@@ -1935,6 +1935,7 @@ export component App inherits Window {
     out property <bool> mask-body-moving: view.mask-body-moving;
     in-out property <float> grain-amount: 0;
     in-out property <float> grain-size: 0.5;
+    in-out property <float> grain-roughness: 0.5;
     in-out property <string> grain-kind: "Cubic";
     in-out property <float> output-sharpen-amount: 0;
     in-out property <float> output-sharpen-radius: 1;
@@ -5330,6 +5331,7 @@ export component App inherits Window {
                                     collapsed-grain <=> root.collapsed-grain;
                                     grain-amount <=> root.grain-amount;
                                     grain-size <=> root.grain-size;
+                                    grain-roughness <=> root.grain-roughness;
                                     grain-kind <=> root.grain-kind;
                                     view-changed => { root.view-changed(); }
                                 }

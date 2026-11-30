@@ -320,6 +320,7 @@ pub enum Part {
     VignetteRoundness,
     GrainAmount,
     GrainSize,
+    GrainRoughness,
     GrainKind,
 }
 
@@ -386,6 +387,7 @@ impl Part {
         Part::VignetteRoundness,
         Part::GrainAmount,
         Part::GrainSize,
+        Part::GrainRoughness,
         Part::GrainKind,
     ];
 
@@ -415,7 +417,7 @@ impl Part {
             VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness => {
                 Section::Vignette
             }
-            GrainAmount | GrainSize | GrainKind => Section::Grain,
+            GrainAmount | GrainSize | GrainRoughness | GrainKind => Section::Grain,
         }
     }
 
@@ -470,6 +472,7 @@ impl Part {
             VignetteRoundness => "vignette.roundness",
             GrainAmount => "grain.amount",
             GrainSize => "grain.size",
+            GrainRoughness => "grain.roughness",
             GrainKind => "grain.kind",
         }
     }
@@ -525,6 +528,7 @@ impl Part {
             VignetteRoundness => "Roundness",
             GrainAmount => "Amount",
             GrainSize => "Size",
+            GrainRoughness => "Roughness",
             GrainKind => "Type",
         }
     }
@@ -633,6 +637,7 @@ impl Part {
             VignetteRoundness => o.vignette.roundness = f.vignette.roundness,
             GrainAmount => o.grain.amount = f.grain.amount,
             GrainSize => o.grain.size = f.grain.size,
+            GrainRoughness => o.grain.roughness = f.grain.roughness,
             GrainKind => o.grain.kind = f.grain.kind,
             MixerRed | MixerOrange | MixerYellow | MixerGreen | MixerAqua | MixerBlue
             | MixerPurple | MixerMagenta => unreachable!("a band, laid above"),
@@ -2563,6 +2568,7 @@ mod tests {
         from.vignette.place = crate::vignette::Place::Display;
         from.grain.amount = 0.4;
         from.grain.size = 40.0;
+        from.grain.roughness = 0.9;
         from.grain.kind = crate::grain::Kind::Tabular;
         let plain = Edit::default();
         // The vignette's amount takes where it acts with it.

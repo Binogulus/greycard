@@ -1275,11 +1275,14 @@ fn map(
         };
     }
 
-    // Grain: Lightroom's size 25 is about this engine's default cell.
+    // Grain: Lightroom's size 25 is about this engine's default cell;
+    // its Roughness (`GrainFrequency`, 0 to 100, 50 by default) is ours
+    // on the same scale, its default ours.
     if let Some(amount) = num("GrainAmount") {
         sections.push(Section::Grain);
         edit.grain.amount = (amount / 100.0).clamp(0.0, 1.0);
         edit.grain.size = (num("GrainSize").unwrap_or(25.0) / 50.0).clamp(0.1, 2.0);
+        edit.grain.roughness = (num("GrainFrequency").unwrap_or(50.0) / 100.0).clamp(0.0, 1.0);
     }
 
     // The lens: the profile's switch and the manual distortion, whose
@@ -1481,6 +1484,7 @@ mod tests {
    crs:PostCropVignetteRoundness="+20"
    crs:GrainAmount="30"
    crs:GrainSize="40"
+   crs:GrainFrequency="70"
    crs:LensProfileEnable="1"
    crs:LensManualDistortionAmount="+10"
    crs:ToneCurveName2012="Custom"
@@ -1611,6 +1615,7 @@ mod tests {
         assert!((e.vignette.roundness - 0.2).abs() < 1e-6);
         assert!((e.grain.amount - 0.3).abs() < 1e-6);
         assert!((e.grain.size - 0.8).abs() < 1e-6);
+        assert!((e.grain.roughness - 0.7).abs() < 1e-6);
         assert!(e.lens.profile);
         assert!((e.lens.manual + 0.02).abs() < 1e-6);
         assert_eq!(unmapped, vec!["ColorNoiseReduction"]);
@@ -2172,6 +2177,7 @@ mod tests {
             "PostCropVignetteRoundness",
             "GrainAmount",
             "GrainSize",
+            "GrainFrequency",
             "LensProfileEnable",
             "LensManualDistortionAmount",
             "CropAngle",

@@ -465,6 +465,138 @@ fn a_masks_grain_is_its_own_section_and_a_look_control() {
     assert_eq!(describe(&after, &off, &[]), format!("{name}: Grain off"));
 }
 
+/// The picture's GRAIN: Amount runs to 200%, and Roughness sits beside
+/// Size, 0 to 100 and back to 50 (the grain as it was) on a reset; a
+/// move goes into the edit, names the Grain's history row as Size's
+/// does, goes through the sidecar's JSON and back onto the panel. A
+/// mask's Grain has no Roughness of its own.
+#[test]
+fn the_pictures_grain_has_a_roughness_and_runs_to_200() {
+    use greycard_edit::history::describe;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::ComponentHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let open_grain = || {
+        for (_, _, set) in crate::panel::edit::FOLDS {
+            set(&app, true);
+        }
+        app.set_collapsed_grain(false);
+        crate::testing::settle(&app);
+    };
+    let (amount, roughness) = (
+        "GrainSection::amount-slider",
+        "GrainSection::roughness-slider",
+    );
+    app.set_panel_tab("Develop".into());
+    open_grain();
+    let slider = |id: &str| ElementHandle::find_by_element_id(&app, id).next().unwrap();
+    assert_eq!(slider(amount).accessible_value_maximum(), Some(2.0));
+    let r = slider(roughness);
+    assert_eq!(
+        (r.accessible_value_minimum(), r.accessible_value_maximum()),
+        (Some(0.0), Some(1.0))
+    );
+    let edit = || {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, st.develop.target)
+    };
+    let before = edit();
+    assert_eq!(before.grain.roughness, greycard_edit::grain::ROUGHNESS);
+    // A drag that stops on the pixel shown as 50 is the default exactly.
+    for near in [0.4958f32, 0.5042] {
+        app.set_grain_roughness(near);
+        assert_eq!(edit().grain.roughness, greycard_edit::grain::ROUGHNESS);
+    }
+    // A drag along the slider stores whole steps.
+    {
+        let (at, size) = crate::testing::by_id(&app, roughness);
+        let (left, right) = (at.x + 68.0, at.x + size.width - 60.0);
+        let x = left + 0.5 * (right - left);
+        let y = at.y + size.height / 2.0;
+        crate::testing::drag(&app, &[(x, y), (x + 10.0, y), (x + 37.0, y)]);
+        crate::testing::settle(&app);
+        let dragged = edit().grain.roughness;
+        assert_ne!(
+            dragged,
+            greycard_edit::grain::ROUGHNESS,
+            "the drag moved it"
+        );
+        assert_eq!((dragged * 100.0).round() / 100.0, dragged, "{dragged}");
+    }
+    // A double-click puts it back to the default, the grain as it was.
+    app.set_grain_roughness(0.9);
+    crate::testing::settle(&app);
+    let (at, size) = crate::testing::by_id(&app, roughness);
+    let (x, y) = (at.x + 30.0, at.y + size.height / 2.0);
+    crate::testing::click(&app, x, y);
+    crate::testing::click(&app, x, y);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_grain_roughness(), greycard_edit::grain::ROUGHNESS);
+    assert_eq!(edit().grain.roughness, greycard_edit::grain::ROUGHNESS);
+    app.set_grain_roughness(0.8);
+    app.set_grain_amount(1.6);
+    app.invoke_view_changed();
+    let after = edit();
+    assert_eq!((after.grain.roughness, after.grain.amount), (0.8, 1.6));
+    assert_eq!(describe(&before, &after, &[]), "Grain");
+    let back = greycard_edit::Edit::from_json(&after.to_json()).unwrap();
+    assert_eq!(back, after);
+    app.set_grain_roughness(0.5);
+    {
+        let st = state.borrow();
+        show_edit(&st, &back, &app, st.develop.target);
+    }
+    assert_eq!(app.get_grain_roughness(), 0.8);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_target_changed(1);
+    open_grain();
+    assert_eq!(
+        ElementHandle::find_by_element_id(&app, roughness).count(),
+        0,
+        "a mask's Grain has no Roughness"
+    );
+}
+
+/// A Roughness between the slider's steps (a hand-written preset's or
+/// file's 0.123) is kept by opening and leaving the frame: no step is
+/// recorded, on a developed frame or on one nobody developed, and the
+/// value stays as it was written.
+#[test]
+fn a_roughness_between_steps_survives_opening_and_leaving() {
+    use crate::panel::browser::open_row;
+    let app = window(3);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let mut between = greycard_edit::Edit::default();
+    between.grain.amount = 0.4;
+    between.grain.roughness = 0.123;
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars[0].record(between.clone());
+        st.sidecars[1] = greycard_edit::Sidecar::starting_at(&between);
+    }
+    let before = {
+        let st = state.borrow();
+        (st.sidecars[0].history.len(), st.sidecars[1].recorded())
+    };
+    assert!(!before.1);
+    for row in [0, 1, 2, 0, 2] {
+        open_row(&mut state.borrow_mut(), &app, &worker, row, false);
+        crate::testing::settle(&app);
+    }
+    let st = state.borrow();
+    assert_eq!(
+        (st.sidecars[0].history.len(), st.sidecars[1].recorded()),
+        before,
+        "nothing recorded"
+    );
+    assert_eq!(st.sidecars[0].current().grain.roughness, 0.123);
+    assert_eq!(st.sidecars[1].current().grain.roughness, 0.123);
+}
+
 /// A mask's Output sharpen is a look control beside its Sharpen: the
 /// overlay hidden, its history row, no develop asked (it is the
 /// finish's alone), through the sidecar's JSON and back onto the panel,

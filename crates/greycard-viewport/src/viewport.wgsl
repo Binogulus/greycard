@@ -115,6 +115,13 @@ struct Params {
     // tint, norm.
     grain0: vec4<f32>,
     grain1: vec4<f32>,
+    // The Roughness (`Grain::rough`, `Rough::shader`): how far the
+    // crystals are drawn alike, pulled to their places, and the factor
+    // on the fading candidates' weight, and the scale on the field;
+    // how far they gather into clusters, and the clusters' pitch. At
+    // the default 0, 0, 1, 1; 0, 1.
+    grain2: vec4<f32>,
+    grain3: vec4<f32>,
     // The canvas outside the frame: a UI color (`Theme`'s, the
     // panel's choice), already encoded, so it skips the display
     // table below rather than going through it.
@@ -203,7 +210,7 @@ struct Params {
     minify: vec4<f32>,
     // In x the midtones, stops of shift by the guide plane's
     // luminance as the highlights and shadows are; `finish.rs` says
-    // where it acts. In y the picture's acting grain Amount, 0 to 1,
+    // where it acts. In y the picture's acting grain Amount, 0 to 2,
     // which the masks' Amounts add to (`Grain::drawn`, `grain_share`).
     tone: vec4<f32>,
     // The output sharpen (`output_sharpen.rs`): the picture's amount
@@ -1051,16 +1058,50 @@ fn grain_pick(level: u32, cell: vec2<u32>) -> u32 {
     return grain_hash(cell.x, cell.y, 0x100u + level) & 3u;
 }
 
+// The clumps' slow value noise, -1 to 1, at a place in cells of its
+// lattice, as `clump` in `grain.rs` has it.
+fn grain_clump(at: vec2<f32>) -> f32 {
+    let c = floor(at);
+    let i = u32(c.x);
+    let j = u32(c.y);
+    let t = at - c;
+    let s = t * t * (3.0 - 2.0 * t);
+    let h00 = f32(grain_hash(i, j, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let h10 = f32(grain_hash(i + 1u, j, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let h01 = f32(grain_hash(i, j + 1u, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let h11 = f32(grain_hash(i + 1u, j + 1u, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let top = h00 + (h10 - h00) * s.x;
+    let bottom = h01 + (h11 - h01) * s.x;
+    return top + (bottom - top) * s.y;
+}
+
+// The grain at a place in the frame, as `Grain::at` has it: the field
+// at the size, and away from the default Roughness drawn more alike, or
+// gathered into clumps with a coarser field mixed in.
 fn grain_at(uv: vec2<f32>, aspect: f32) -> vec3<f32> {
-    let level = u32(p.grain0.y);
-    let f = p.grain0.z;
-    let pitch = f32(1u << level);
     let base_cell = 0.1 / 1000.0;
     let x = uv.x / base_cell + 64.0;
     let y = uv.y / aspect / base_cell + 64.0;
+    var sum = grain_field(u32(p.grain0.y), p.grain0.z, x, y);
+    if (p.grain2.w != 1.0) {
+        sum = sum * p.grain2.w;
+    }
+    return clamp(p.grain0.x, 0.0, 2.0) * p.grain1.w * sum;
+}
+
+// The crystals of the cell holding (x, y), in base cells, and its eight
+// neighbors at `level`, `f` of the way through its octave, as the
+// Roughness asks (`grain2`, `grain3`): `field` in `grain.rs`.
+fn grain_field(level: u32, f: f32, x: f32, y: f32) -> vec3<f32> {
+    let even = p.grain2.x;
+    let clumped = p.grain3.x;
+    let pitch = f32(1u << level);
     let ix = u32(max(floor(x / pitch), 1.0));
     let iy = u32(max(floor(y / pitch), 1.0));
-    let fade = (4.0 / (f * f) - 1.0) / 3.0;
+    var fade = (4.0 / (f * f) - 1.0) / 3.0;
+    if (even > 0.0) {
+        fade = fade * p.grain2.z;
+    }
     var sum = vec3<f32>(0.0);
     for (var j = 0u; j < 3u; j = j + 1u) {
         for (var i = 0u; i < 3u; i = i + 1u) {
@@ -1080,26 +1121,47 @@ fn grain_at(uv: vec2<f32>, aspect: f32) -> vec3<f32> {
                     slot = grain_pick(0u, home);
                 }
                 let h = grain_hash(home.x, home.y, slot + 1u);
-                let ox = f32(h & 0x3fu) / 63.0;
-                let oy = f32((h >> 6u) & 0x3fu) / 63.0;
-                let r = f32((h >> 12u) & 0x1fu) / 31.0;
+                var ox = f32(h & 0x3fu) / 63.0;
+                var oy = f32((h >> 6u) & 0x3fu) / 63.0;
+                var r = f32((h >> 12u) & 0x1fu) / 31.0;
                 let amp = f32((h >> 17u) & 0x7fu) / 127.0 * 2.0 - 1.0;
                 let t1 = f32((h >> 24u) & 0xfu) / 15.0 * 2.0 - 1.0;
                 let t2 = f32((h >> 28u) & 0xfu) / 15.0 * 2.0 - 1.0;
+                var strength = p.grain1.y + (1.0 - p.grain1.y) * abs(amp);
+                if (even > 0.0) {
+                    r = r + even * (0.5 - r);
+                    strength = strength + even * (1.0 - strength);
+                    // Towards the middle of the quarter of the cell it
+                    // stands for, in its home cell's own terms.
+                    let half = 0.5 * pitch;
+                    let mx = f32(2u * cell.x + (d & 1u)) * half + 0.5 * half - f32(home.x);
+                    let my = f32(2u * cell.y + (d >> 1u)) * half + 0.5 * half - f32(home.y);
+                    ox = ox + p.grain2.y * (mx - ox);
+                    oy = oy + p.grain2.y * (my - oy);
+                }
                 let radius = (p.grain0.w + p.grain1.x * r) * f * pitch;
                 let dx = f32(home.x) + ox - x;
                 let dy = f32(home.y) + oy - y;
                 let q = (dx * dx + dy * dy) / (radius * radius);
                 if (q >= 1.0) { continue; }
+                if (clumped > 0.0) {
+                    // Where it stands in the clusters: kept by chance,
+                    // and stronger in the thick of one.
+                    let at = vec2<f32>(f32(home.x) + ox, f32(home.y) + oy) / p.grain3.y;
+                    let g = grain_clump(at);
+                    let chance = 1.0 - 0.5 * clumped * (1.0 - g) * 0.5;
+                    let v = f32(grain_hash(home.x, home.y, 0x300u + slot) >> 8u) / 16777216.0;
+                    if (v >= chance) { continue; }
+                    strength = strength * (1.0 + 0.4 * clumped * g);
+                }
                 let bump = (1.0 - q) * (1.0 - q);
-                let strength = sign(amp) * (p.grain1.y + (1.0 - p.grain1.y) * abs(amp));
                 let weight = select(fade, 1.0, d == kept);
-                let g = bump * strength * weight;
+                let g = bump * (sign(amp) * strength) * weight;
                 sum = sum + g * vec3<f32>(1.0 + p.grain1.z * t1, 1.0 + p.grain1.z * t2, 1.0 - p.grain1.z * t1);
             }
         }
     }
-    return clamp(p.grain0.x, 0.0, 1.0) * p.grain1.w * sum;
+    return sum;
 }
 
 // The tonal weighting: peaks at 0.6, in the midtones and upper

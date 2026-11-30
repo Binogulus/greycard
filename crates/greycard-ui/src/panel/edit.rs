@@ -683,6 +683,19 @@ pub(crate) fn read_highlight_fill(app: &App, base: &Edit) -> Option<String> {
     })
 }
 
+/// The grain's Roughness as the panel holds it, over `base`'s: on the
+/// slider's whole steps, as it shows them, so a drag to the pixel that
+/// reads 50 is the default exactly (the grain as it was, no floor raised
+/// in the file); but `base`'s own where the panel shows the same step,
+/// so a value between steps (a hand-written preset's 0.123) is kept as
+/// it is by a read that moved nothing, and opening and leaving a frame
+/// records no step.
+fn read_roughness(shown: f32, base: f32) -> f32 {
+    let step = |r: f32| (r * 100.0).round() / 100.0;
+    let shown = step(shown);
+    if shown == step(base) { base } else { shown }
+}
+
 pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     let mut edit = base.clone();
     // A curve the panel holds in order that `base` has out of order,
@@ -788,6 +801,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         enabled: app.get_grain_enabled(),
         amount: app.get_grain_amount(),
         size: app.get_grain_size(),
+        roughness: read_roughness(app.get_grain_roughness(), base.grain.roughness),
         kind: greycard_edit::grain::Kind::from_name(app.get_grain_kind().as_str())
             .unwrap_or_default(),
     };
@@ -1066,6 +1080,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_grain_enabled(edit.grain.enabled);
     app.set_grain_amount(edit.grain.amount);
     app.set_grain_size(edit.grain.size);
+    app.set_grain_roughness(edit.grain.roughness);
     app.set_grain_kind(edit.grain.kind.name().into());
     app.set_output_sharpen_enabled(edit.output_sharpen.enabled);
     app.set_output_sharpen_amount(edit.output_sharpen.amount);

@@ -66,7 +66,7 @@ use crate::{
 /// variant's is `variant`). One line each; its level is the one
 /// `levels.rs` hands it, never another. A section added whole takes one
 /// line, and its own fields none.
-pub(crate) const LATER: &[(&str, u32, &str)] = &[];
+pub(crate) const LATER: &[(&str, u32, &str)] = &[("grain.roughness", 11, "0.5")];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
 /// the census of a state at 10.
@@ -672,6 +672,7 @@ fn grain_tree(g: &Grain) -> Value {
         enabled,
         amount,
         size,
+        roughness,
         kind => en_of(grain_kind_enum),
     })
 }
@@ -904,6 +905,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
+    e.grain.roughness = 0.8;
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());

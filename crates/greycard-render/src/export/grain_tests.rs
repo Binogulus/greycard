@@ -367,3 +367,46 @@ fn one_rule_says_whether_a_mask_acts_on_the_grain() {
         assert!(plain == take, "a take from nothing is nothing");
     }
 }
+
+/// The Amount past 100% and the Roughness through the export, at both
+/// sizes and with the bands: on midtones, which never clip, what 200%
+/// adds is twice what 100% adds, to the rounding, at every Roughness;
+/// and a mask's +50 over a picture at 150% is 200%, the one field
+/// scaled, with its Roughness.
+#[test]
+fn two_hundred_percent_and_the_roughness_through_the_export() {
+    let image = midtones(240, 90);
+    let at = |amount: f32, roughness: f32| {
+        let mut e = grained(amount);
+        e.grain.roughness = roughness;
+        e
+    };
+    for sharpen in [false, true] {
+        let s = |e: Edit| if sharpen { sharpened(&e) } else { e };
+        for long_edge in SIZES {
+            let off = export(&image, &s(at(0.0, 0.5)), long_edge).2;
+            for roughness in [0.0f32, 0.5, 1.0] {
+                let how = format!("{roughness} at {long_edge:?}, sharpen {sharpen}");
+                let one = export(&image, &s(at(1.0, roughness)), long_edge).2;
+                let two = export(&image, &s(at(2.0, roughness)), long_edge).2;
+                let mut worst_twice = 0i64;
+                for ((o, a), b) in off.iter().zip(&one).zip(&two) {
+                    let (o, a, b) = (i64::from(*o), i64::from(*a), i64::from(*b));
+                    // A rare crystal's peak at 200% may reach an end.
+                    if b == 0 || b == 65535 {
+                        continue;
+                    }
+                    worst_twice = worst_twice.max((b - o - 2 * (a - o)).abs());
+                }
+                assert!(worst_twice <= 3, "{how}: {worst_twice} levels");
+                assert!(one != off, "{how}");
+                let masked = export(
+                    &image,
+                    &s(with_share(&at(1.5, roughness), whole(), 0.5)),
+                    long_edge,
+                );
+                assert!(worst(&masked.2, &two, |_| true) <= 1, "{how}");
+            }
+        }
+    }
+}

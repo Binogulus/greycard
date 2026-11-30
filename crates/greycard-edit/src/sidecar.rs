@@ -368,11 +368,12 @@ impl PartialEq for Sidecar {
 
 /// What may read a file, and what may write it (§724): the oldest
 /// schema a build must know to read it, and to write it. Written at the
-/// top of every file, as this build's own ([`Floors::OURS`]). A later
-/// build raises `write` when it writes what this one would lose on a
-/// write (a field it does not know), and `read` when it writes what
-/// this one would read wrongly (a difference it does not know). A file
-/// with none says nothing, and is judged by its states' versions.
+/// top of every file, as low as what it holds allows ([`Floors::OURS`],
+/// raised by [`Sidecar::floors`]). A later build raises `write` when it
+/// writes what an earlier one would lose on a write (a field it does
+/// not know), and `read` when it writes what that one cannot show at
+/// all. A file with none says nothing, and is judged by its states'
+/// versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct Floors {
     pub read: u32,
@@ -380,11 +381,17 @@ pub struct Floors {
 }
 
 impl Floors {
-    /// This build's: its own schema for both.
+    /// A file's that holds nothing a build at this schema would lose:
+    /// this schema for both.
     pub const OURS: Floors = Floors {
         read: VERSION,
         write: VERSION,
     };
+
+    /// The highest floor this build reads and writes under: the last
+    /// of the feature levels ([`crate::levels`]). A file whose floors
+    /// pass it is a newer build's.
+    pub const KNOWN: u32 = crate::levels::KNOWN;
 
     /// The floors `v` says, loosely: a floor that is not a whole number
     /// is none (0).
@@ -397,6 +404,20 @@ impl Floors {
         Floors {
             read: floor("read"),
             write: floor("write"),
+        }
+    }
+}
+
+impl Sidecar {
+    /// The floors this file is written with: [`Floors::OURS`], its
+    /// write floor raised to the highest feature level any state it
+    /// writes holds ([`crate::levels::write_floor`]). Only what is
+    /// written counts: a line nobody developed writes no state, so its
+    /// start (a seed, an import's or a preset's) raises nothing.
+    pub fn floors(&self) -> Floors {
+        Floors {
+            write: crate::levels::write_floor(self.lines().flat_map(Line::written_edits)),
+            ..Floors::OURS
         }
     }
 }
@@ -530,7 +551,7 @@ impl Serialize for Sidecar {
             original_at: u64,
         }
         let mut out = Out {
-            floors: Floors::OURS,
+            floors: self.floors(),
             line: &self.line,
             stop: None,
             meta: &self.meta,
@@ -845,10 +866,10 @@ impl Sidecar {
     /// is refused when any state is past this schema, as before them.
     pub fn from_value(mut value: serde_json::Value, start: &Edit) -> Result<Self> {
         let floors = value.get("floors").map(Floors::read).unwrap_or_default();
-        if floors.read > VERSION {
+        if floors.read > Floors::KNOWN {
             return Err(crate::Error::Newer(floors.read));
         }
-        let newer = (floors.write > VERSION).then_some(floors.write);
+        let newer = (floors.write > Floors::KNOWN).then_some(floors.write);
         if let Some(obj) = value.as_object_mut() {
             // The turn as the struct reads it, loosely: every state a
             // build before version 10 wrote was turned to it in place.
@@ -1592,7 +1613,7 @@ fn by_newer_build(path: &Path) -> bool {
     serde_json::from_str::<serde_json::Value>(&rest[open..=close])
         .ok()
         .map(|v| Floors::read(&v))
-        .is_some_and(|f| f.read > VERSION || f.write > VERSION)
+        .is_some_and(|f| f.read > Floors::KNOWN || f.write > Floors::KNOWN)
 }
 
 /// What a copy of a frame's sidecar is to this build, for whether it
@@ -1634,7 +1655,7 @@ impl Sidecar {
                 Ok(v)
                     if v.get("floors")
                         .map(Floors::read)
-                        .is_some_and(|f| f.read > VERSION || f.write > VERSION) =>
+                        .is_some_and(|f| f.read > Floors::KNOWN || f.write > Floors::KNOWN) =>
                 {
                     CopyIs::Kept
                 }

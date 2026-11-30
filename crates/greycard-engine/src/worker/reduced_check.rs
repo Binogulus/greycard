@@ -165,8 +165,13 @@ fn drawn(seed: u64, k: u64, looks: &[String]) -> Edit {
     let mut g = Rng::new(seed ^ 0x6772_6169, k);
     if std::env::var_os("GREYCARD_REDUCED_GRAIN").is_some() || g.chance(0.35) {
         edit.grain.enabled = true;
-        edit.grain.amount = g.range(0.2, 1.0);
+        edit.grain.amount = g.range(0.2, 2.0);
         edit.grain.size = g.range(0.3, 2.0);
+        // Its Roughness, even or clumped, at its default a third of the
+        // time.
+        if g.chance(0.67) {
+            edit.grain.roughness = g.range(0.0, 1.0);
+        }
     }
     // A mask's Texture and Dehaze, from a generator of their own for
     // the same reason, so the masks' detail planes are made and
