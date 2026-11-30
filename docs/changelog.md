@@ -7,6 +7,10 @@ design note behind it.
 
 ### Develop
 
+- Grain's **Amount** runs to 200%, and a new **Roughness** makes its
+  clusters more or less even (issue 169).
+- With a brush in hand, a click then a Shift+click draws a straight
+  stroke between them (issue 177).
 - **Fit this camera's look…** takes Hasselblad X2D 100C raws: the
   body has one rendering, so its look is named for the body alone,
   "Hasselblad X2D 100C" (issue 222).
@@ -24,6 +28,14 @@ design note behind it.
 
 ### Export
 
+- **ProPhoto RGB** joins the export color spaces, and **From a
+  file...** exports to an RGB matrix ICC profile you load
+  (discussion 193).
+- 8-bit exports are dithered, so a smooth gradient no longer bands
+  (discussion 59).
+- A frame keeps a caption and a location (sublocation, city, state or
+  province, country) in the Metadata panel, written into its exports
+  (issue 106).
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
   in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
   issue 223)!
@@ -39,6 +51,9 @@ design note behind it.
 
 ### The window
 
+- The frame menu's **Remove from** lists every collection a frame is
+  in, in any view; filter chips that match nothing show disabled, and
+  a label cut short shows whole at the pointer (discussion 59).
 - **Clear history**, in the frame's menu, keeps the Original, the
   current state, and the snapshots, and shrinks the sidecar
   (discussion 167,
@@ -57,6 +72,8 @@ design note behind it.
 
 ### Speed
 
+- A develop stops when a newer request has no use for it, and an
+  export stops at its cancel, where both used to run to the end.
 - An open frame takes less of the GPU's memory: about 400 MB less at
   102 megapixels, and 1.2 GB less with Clarity and Dehaze on
   ([§758](https://github.com/jessolmstead/greycard/blob/master/docs/notes/758-a-picture-on-the-device-as-three-planes.md)).

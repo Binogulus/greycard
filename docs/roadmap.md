@@ -232,9 +232,6 @@ the reasoning lives in `docs/notes.md`.
       monitor profile is the lead
 - [ ] "Finding people" ran forever and the masks broke after, on
       Windows (issue 44): waits on the reporter's log
-- [ ] An 8-bit export is not dithered, which may band a smooth
-      gradient where Lightroom's does not (discussion 59, 2026-11-22);
-      unverified, waits on the tester's raw and both exports
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -1129,13 +1126,6 @@ clears or a tester asks for it.
 - [ ] "Write the XMP, then the sidecar" is written four times:
       `write_file`, culling's unreject, the batch save, and sync
       (§720)
-- [ ] A cancel token through the develop: the worker drops a stale
-      result by generation but never interrupts the develop making
-      it, so a big frame or an export batch runs to the end after
-      the user has moved on. Core's develop takes a stop flag checked
-      between stages, the worker sets it when a newer request
-      supersedes, and the export queue's cancel sets it too. An
-      outside review asked 2026-10-19
 - [ ] A size report in CI: the files and functions over a line count,
       printed on every run and compared with master's, as a report
       and not a gate, so growth is seen when it happens; the five
@@ -1159,12 +1149,8 @@ clears or a tester asks for it.
       turns hue with one; the op in AgX's place takes about 5% of
       chroma from saturated colors with no look at all. Left as it is
       until a frame of the owner's clips under a look
-- [ ] Export to an ICC profile the user loads, matrix or table
-      (discussion 193)
-- [ ] ProPhoto as an export color space, beside sRGB, Display P3,
-      Rec.2020, and Adobe RGB (§20; a pixls tester, 2026-10-22;
-      discussion 193); the
-      viewport shows the chosen one since §42
+- [ ] Export to a table (LUT) ICC profile the user loads; a matrix
+      profile is in (discussion 193)
   - ProPhoto as a working space: no (§84). It stays an output space and
     an intermediate inside the operations defined in it
 - [ ] A scene mode for the R, G and B curves: the color curves on
@@ -1877,12 +1863,12 @@ clears or a tester asks for it.
 - [ ] The IPTC fields kept per frame in the sidecar and written into
       exports, GPS with them (issue 106, 2026-11-09; the author and
       the copyright for every export are §652 and §658). The fields
-      asked for: title, headline, caption, copyright, usage terms,
-      copyright URL, creator, and the creator's address, email, and
-      web address; and by a second tester the location (city,
-      country, sublocation), the model's name and age, and the model
-      and property releases (2026-11-15). Open: the whole IPTC Photo
-      Metadata Standard, or a chosen set
+      asked for and not yet in (the caption and the location are):
+      headline, usage terms, copyright URL, creator, and the
+      creator's address, email, and web address; and by a second
+      tester the model's name and age, and the model and property
+      releases (2026-11-15). Open: the whole IPTC Photo Metadata
+      Standard, or a chosen set
 - [ ] Keywords written into exports (`dc:subject`), and a `{title}`
       token in the export's Name; open: what the token is for a frame
       with no title (discussion 147, 2026-11-28)
@@ -1991,9 +1977,6 @@ clears or a tester asks for it.
       the width of F's mat a setting (discussion 59, 2026-11-10)
 - [ ] White balance presets from the camera's own, where a maker
       note carries them (Canon, Nikon), under the fixed six (§636)
-- [ ] Remove from a collection in any view: the frame menu lists the
-      collections the frame is in, not only the open one (discussion
-      59, 2026-11-15)
 - [ ] A saved filter switched on and off from the left pane for
       whatever is open, without the filter bar showing; today a smart
       collection opens the place it was saved from. Covers "raws
@@ -2062,15 +2045,10 @@ clears or a tester asks for it.
 - [ ] Clear history, what is left (§760): on every selected frame;
       and a copy that synced between a clear and its Undo keeps the
       steps cleared (discussion 167)
-- [ ] More grain: a higher ceiling than Amount's 100%, and a
-      roughness control (issue 169)
 - [ ] Detail by scale, as RawTherapee's Wavelet Levels and ART's
       Local Contrast curve have it: contrast per detail size past
       Texture, Clarity, and Structure's three fixed bands
       (discussions 45 and 161)
-- [ ] Straight strokes for the repair brushes, and a click then a
-      Shift+click joined by a line; Shift on a drag pans today, so
-      the two share the key (issue 177)
 - [ ] Past 1:1 a block straddling a turned or perspective source's
       edge shows part canvas and part the clamped edge color, where
       the export has nothing (found reviewing issue 180)
