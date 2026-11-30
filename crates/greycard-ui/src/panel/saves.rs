@@ -20,9 +20,9 @@
 //! the quit, wait for the batches out ([`finish`]).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use greycard_edit::Sidecar;
@@ -36,12 +36,188 @@ use crate::sidecars::Why;
 #[derive(Default)]
 pub(crate) struct Saves {
     next: u64,
-    /// Each file a batch still holds, by its frame's path, and the
-    /// batch that may rename it. A batch takes its files when it is
-    /// sent and gives each up as it renames it; a save on the window's
-    /// thread takes one back.
-    claims: Arc<Mutex<HashMap<PathBuf, u64>>>,
+    /// Each file a batch still holds or is committing, by its frame's
+    /// path. A batch takes its files when it is sent and commits each
+    /// under a per-path gate without holding the map lock across disk
+    /// I/O; a save on the window's thread takes its file back and waits
+    /// only if a commit of that same file is under way.
+    claims: Arc<Claims>,
     out: HashMap<u64, Out>,
+}
+
+/// Per-path claim and in-flight commit state shared across batch threads
+/// and the window's thread.
+///
+/// `state` is held only for short in-memory map updates, never across
+/// disk I/O (`checked_commit`). A slow or stalled commit on one path
+/// therefore never blocks `prepare`, `take_back`, or another batch's
+/// commit on any unrelated path.
+#[derive(Default)]
+struct Claims {
+    state: Mutex<ClaimsState>,
+    done: Condvar,
+}
+
+#[derive(Default)]
+struct ClaimsState {
+    entries: HashMap<PathBuf, Claim>,
+    waiters: usize,
+}
+
+struct Claim {
+    /// Batch currently allowed to commit this path, if any.
+    owner: Option<u64>,
+    /// True while a batch is inside `checked_commit` for this path.
+    committing: bool,
+}
+
+/// RAII guard for an in-flight `checked_commit` on one path; clears
+/// `committing` and wakes waiters even if `checked_commit` panics.
+struct CommitGuard<'a> {
+    claims: &'a Claims,
+    path: PathBuf,
+}
+
+impl Drop for CommitGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .claims
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(c) = state.entries.get_mut(&self.path) {
+            c.committing = false;
+            if c.owner.is_none() {
+                state.entries.remove(&self.path);
+            }
+        }
+        let notify = state.waiters > 0;
+        drop(state);
+        if notify {
+            self.claims.done.notify_all();
+        }
+    }
+}
+
+impl Claims {
+    fn wait<'a>(&self, mut state: MutexGuard<'a, ClaimsState>) -> MutexGuard<'a, ClaimsState> {
+        state.waiters += 1;
+        let mut state = self
+            .done
+            .wait(state)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.waiters -= 1;
+        state
+    }
+
+    /// Claim `paths` for batch `id`, superseding any earlier batch that
+    /// has not started committing them. Never waits on an in-flight
+    /// commit.
+    fn claim<'a>(&self, id: u64, paths: impl IntoIterator<Item = &'a Path>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut superseded_committing = false;
+        for path in paths {
+            if let Some(c) = state.entries.get_mut(path) {
+                if c.committing && c.owner.is_some_and(|prev| prev != id) {
+                    superseded_committing = true;
+                }
+                c.owner = Some(id);
+            } else {
+                state.entries.insert(
+                    path.to_path_buf(),
+                    Claim {
+                        owner: Some(id),
+                        committing: false,
+                    },
+                );
+            }
+        }
+        let notify = superseded_committing && state.waiters > 0;
+        drop(state);
+        if notify {
+            self.done.notify_all();
+        }
+    }
+
+    /// Begin committing `path` for batch `id`, waiting if an earlier
+    /// batch's commit of `path` is still in flight. Returns `None` if
+    /// `id` no longer owns `path`.
+    fn begin_commit(&self, id: u64, path: &Path) -> Option<CommitGuard<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let c = state.entries.get_mut(path)?;
+            if c.owner != Some(id) {
+                return None;
+            }
+            if !c.committing {
+                c.owner = None;
+                c.committing = true;
+                return Some(CommitGuard {
+                    claims: self,
+                    path: path.to_path_buf(),
+                });
+            }
+            state = self.wait(state);
+        }
+    }
+
+    /// Give up `id`'s claim on `path` without committing (when staging
+    /// failed). Returns whether `id` still held the claim.
+    fn release_if_owner(&self, id: u64, path: &Path) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(c) = state.entries.get_mut(path) else {
+            return false;
+        };
+        if c.owner != Some(id) {
+            return false;
+        }
+        c.owner = None;
+        if !c.committing {
+            state.entries.remove(path);
+        }
+        true
+    }
+
+    /// Release every unstarted claim still held by batch `id` (after a
+    /// panic).
+    fn release_batch(&self, id: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.entries.retain(|_, c| {
+            if c.owner == Some(id) {
+                c.owner = None;
+            }
+            c.owner.is_some() || c.committing
+        });
+    }
+
+    /// Take `path` back from any batch that holds it, waiting only if a
+    /// commit of `path` itself is currently in flight.
+    fn take_back(&self, path: &Path) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let Some(c) = state.entries.get_mut(path) else {
+                return;
+            };
+            let took = c.owner.take().is_some();
+            if !c.committing {
+                state.entries.remove(path);
+                return;
+            }
+            if took && state.waiters > 0 {
+                self.done.notify_all();
+            }
+            state = self.wait(state);
+        }
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .is_empty()
+    }
 }
 
 struct Out {
@@ -233,7 +409,7 @@ fn run(
     items: Vec<Item>,
     placement: greycard_edit::Placement,
     id: u64,
-    claims: &Mutex<HashMap<PathBuf, u64>>,
+    claims: &Claims,
     moved: &AtomicUsize,
 ) -> Vec<Done> {
     let each: Vec<(usize, PathBuf, u64)> = items
@@ -245,10 +421,7 @@ fn run(
         commit_all(staged, placement, id, claims, moved)
     }));
     ran.unwrap_or_else(|_| {
-        claims
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|_, b| *b != id);
+        claims.release_batch(id);
         // The renames made before the panic are not known here: each
         // file is said failed, and one that did land is read as it is.
         each.into_iter()
@@ -294,11 +467,9 @@ fn prepare(st: &mut State, files: &[usize]) -> Option<(u64, Vec<Item>)> {
     let saves = &mut st.work.saves;
     let id = saves.next;
     saves.next += 1;
-    let mut claims = saves.claims.lock().unwrap_or_else(PoisonError::into_inner);
-    for item in &items {
-        claims.insert(item.raw.clone(), id);
-    }
-    drop(claims);
+    saves
+        .claims
+        .claim(id, items.iter().map(|i| i.raw.as_path()));
     Some((id, items))
 }
 
@@ -340,25 +511,27 @@ fn commit_all(
     staged: Vec<(Item, Staged)>,
     placement: greycard_edit::Placement,
     id: u64,
-    claims: &Mutex<HashMap<PathBuf, u64>>,
+    claims: &Claims,
     moved: &AtomicUsize,
 ) -> Vec<Done> {
     staged
         .into_iter()
         .map(|(mut item, staged)| {
             let saved = item.sidecar.saved;
-            let mut claims = claims.lock().unwrap_or_else(PoisonError::into_inner);
-            let ours = claims.get(&item.raw) == Some(&id);
-            if ours {
-                claims.remove(&item.raw);
-            }
             let committed = match staged {
-                // Dropped, its temporary files go with it.
-                _ if !ours => Committed::of(Outcome::TakenBack),
-                Err((e, why)) => Committed::of(Outcome::Failed(e, why)),
-                Ok(staged) => checked_commit(&mut item, staged, placement),
+                Err((e, why)) => {
+                    if claims.release_if_owner(id, &item.raw) {
+                        Committed::of(Outcome::Failed(e, why))
+                    } else {
+                        Committed::of(Outcome::TakenBack)
+                    }
+                }
+                Ok(staged) => match claims.begin_commit(id, &item.raw) {
+                    // Dropped, its temporary files go with it.
+                    None => Committed::of(Outcome::TakenBack),
+                    Some(_guard) => checked_commit(&mut item, staged, placement),
+                },
             };
-            drop(claims);
             moved.fetch_add(1, Ordering::Relaxed);
             let Committed {
                 outcome,
@@ -714,12 +887,7 @@ fn land(st: &mut State, id: u64) {
 /// always the later one.
 pub(crate) fn take_back(st: &State, file: usize) {
     if let Some(path) = st.files.get(file) {
-        st.work
-            .saves
-            .claims
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(path);
+        st.work.saves.claims.take_back(path);
     }
 }
 
@@ -895,7 +1063,7 @@ pub(crate) mod tests {
         assert_eq!(on_disk(&files[1]), 0.1);
         assert_eq!(on_disk(&files[2]), 0.9);
         assert!(temps(&dir).is_empty(), "{:?}", temps(&dir));
-        assert!(st.work.saves.claims.lock().unwrap().is_empty());
+        assert!(st.work.saves.claims.is_empty());
         drop(st);
         crate::testing::remove_dir_retry(&dir);
     }
@@ -1074,5 +1242,236 @@ pub(crate) mod tests {
         }
         drop(st);
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An in-flight commit on one path (for instance a stalled network
+    /// share) must never block `take_back`, `claim`, or another batch's
+    /// commit on unrelated paths — nor `take_back` on another unstarted
+    /// path in the same batch.
+    #[test]
+    fn committing_one_path_does_not_block_other_paths() {
+        use std::sync::mpsc;
+
+        let claims = Arc::new(Claims::default());
+        let a = PathBuf::from("/share/IMG_0001.CR3");
+        let b = PathBuf::from("/share/IMG_0002.CR3");
+        let c = PathBuf::from("/local/IMG_0003.CR3");
+
+        claims.claim(1, [a.as_path(), b.as_path()]);
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let claims_bg = Arc::clone(&claims);
+        let a_bg = a.clone();
+        let worker = std::thread::spawn(move || {
+            let _guard = claims_bg.begin_commit(1, &a_bg).expect("batch 1 owns A");
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker entered commit on A");
+
+        // Unrelated unclaimed local path returns without blocking.
+        claims.take_back(&c);
+        // Unstarted sibling in the same batch returns without blocking
+        // and drops batch 1's claim on B.
+        claims.take_back(&b);
+        assert!(claims.begin_commit(1, &b).is_none());
+
+        // Preparing a new batch (even touching A and C) does not block,
+        // and committing C runs in parallel while A is still committing.
+        claims.claim(2, [c.as_path(), a.as_path()]);
+        {
+            let _guard_c = claims.begin_commit(2, &c).expect("batch 2 owns C");
+        }
+
+        // Release batch 1's commit on A, then commit batch 2 on A.
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+        {
+            let _guard_a = claims.begin_commit(2, &a).expect("batch 2 owns A");
+        }
+        assert!(claims.is_empty());
+    }
+
+    /// `take_back` and a second batch on the same path both wait until
+    /// an in-flight commit of that path completes, preserving write order.
+    #[test]
+    fn same_path_waits_for_in_flight_commit() {
+        use std::sync::mpsc;
+
+        let claims = Arc::new(Claims::default());
+        let a = PathBuf::from("/local/IMG_0001.CR3");
+
+        // 1. `take_back` waits for the active commit on A.
+        claims.claim(1, [a.as_path()]);
+        let guard = claims.begin_commit(1, &a).expect("batch 1 owns A");
+        let (done_tx, done_rx) = mpsc::channel();
+        let claims_tb = Arc::clone(&claims);
+        let a_tb = a.clone();
+        let waiter = std::thread::spawn(move || {
+            claims_tb.take_back(&a_tb);
+            done_tx.send(()).unwrap();
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "take_back must wait while A is committing"
+        );
+        drop(guard);
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("take_back resumes once A finishes");
+        waiter.join().unwrap();
+        assert!(claims.is_empty());
+
+        // 2. A newer batch on A waits for an earlier batch's commit on A.
+        claims.claim(2, [a.as_path()]);
+        let guard = claims.begin_commit(2, &a).expect("batch 2 owns A");
+        claims.claim(3, [a.as_path()]);
+        let (got_tx, got_rx) = mpsc::channel();
+        let claims_b3 = Arc::clone(&claims);
+        let a_b3 = a.clone();
+        let waiter = std::thread::spawn(move || {
+            let g = claims_b3.begin_commit(3, &a_b3);
+            got_tx.send(g.is_some()).unwrap();
+        });
+        assert!(
+            got_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "batch 3 must wait while batch 2 is committing A"
+        );
+        drop(guard);
+        assert!(
+            got_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("batch 3 resumes once batch 2 finishes")
+        );
+        waiter.join().unwrap();
+        assert!(claims.is_empty());
+    }
+
+    /// When batch 2 is waiting behind batch 1's in-flight commit on A and
+    /// `take_back` supersedes batch 2, batch 2 wakes immediately with
+    /// `None` (`TakenBack`) without blocking behind batch 1, while
+    /// `take_back` still waits for batch 1 to finish.
+    #[test]
+    fn take_back_wakes_and_cancels_queued_batch_behind_in_flight_commit() {
+        use std::sync::mpsc;
+
+        let claims = Arc::new(Claims::default());
+        let a = PathBuf::from("/share/IMG_0001.CR3");
+
+        claims.claim(1, [a.as_path()]);
+        let guard1 = claims.begin_commit(1, &a).expect("batch 1 owns A");
+        claims.claim(2, [a.as_path()]);
+
+        let (b2_tx, b2_rx) = mpsc::channel();
+        let claims_b2 = Arc::clone(&claims);
+        let a_b2 = a.clone();
+        let b2 = std::thread::spawn(move || {
+            let acquired = claims_b2.begin_commit(2, &a_b2).is_some();
+            b2_tx.send(acquired).unwrap();
+        });
+
+        // Wait until batch 2 is parked on the condvar.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while claims
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .waiters
+            == 0
+        {
+            assert!(Instant::now() < deadline, "batch 2 did not park");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        let (tb_tx, tb_rx) = mpsc::channel();
+        let claims_tb = Arc::clone(&claims);
+        let a_tb = a.clone();
+        let tb = std::thread::spawn(move || {
+            claims_tb.take_back(&a_tb);
+            tb_tx.send(()).unwrap();
+        });
+
+        // Batch 2 wakes and yields `None` even while batch 1 is still committing.
+        assert!(
+            !b2_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("batch 2 must wake immediately on superseding take_back")
+        );
+        b2.join().unwrap();
+
+        // `take_back` still waits for batch 1's commit to finish.
+        assert!(
+            tb_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "take_back must wait for batch 1"
+        );
+        drop(guard1);
+        tb_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("take_back finishes once batch 1 releases A");
+        tb.join().unwrap();
+        assert!(claims.is_empty());
+    }
+
+    /// A panic while holding a `CommitGuard` clears `committing`, wakes
+    /// waiters, and leaves `release_batch` able to clean up remaining claims.
+    #[test]
+    fn panic_during_commit_releases_guard_and_wakes_waiters() {
+        use std::sync::mpsc;
+
+        let claims = Arc::new(Claims::default());
+        let a = PathBuf::from("/local/IMG_0001.CR3");
+        let b = PathBuf::from("/local/IMG_0002.CR3");
+        claims.claim(1, [a.as_path(), b.as_path()]);
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (panic_tx, panic_rx) = mpsc::channel();
+        let claims_bg = Arc::clone(&claims);
+        let a_bg = a.clone();
+        let worker = std::thread::spawn(move || {
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = claims_bg.begin_commit(1, &a_bg).expect("batch 1 owns A");
+                entered_tx.send(()).unwrap();
+                panic_rx.recv().unwrap();
+                panic!("simulated commit panic");
+            }));
+            assert!(res.is_err());
+            claims_bg.release_batch(1);
+        });
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker entered commit");
+
+        let (tb_tx, tb_rx) = mpsc::channel();
+        let claims_tb = Arc::clone(&claims);
+        let a_tb = a.clone();
+        let tb = std::thread::spawn(move || {
+            claims_tb.take_back(&a_tb);
+            tb_tx.send(()).unwrap();
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while claims
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .waiters
+            == 0
+        {
+            assert!(Instant::now() < deadline, "take_back did not park");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        panic_tx.send(()).unwrap();
+        tb_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("take_back must wake after commit panic");
+        tb.join().unwrap();
+        worker.join().unwrap();
+        assert!(claims.is_empty());
     }
 }
