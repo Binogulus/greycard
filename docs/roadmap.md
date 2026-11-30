@@ -1918,6 +1918,14 @@ clears or a tester asks for it.
       (pixls 61420, 2026-11-28)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the
       sensor the a7R V's; upstream (issue 230, 2026-11-28)
+- [ ] Point color, as Lightroom's Color Mixer has it: a color picked
+      from the picture with a dropper, then its hue, saturation, and
+      luminance shifted, with the range it reaches set on each of the
+      three (how wide a hue, how saturated, how bright) and shown as
+      a mask while it is set; several points on one frame. Finer
+      than the mixer's eight bands: one skin tone or one sky without
+      its neighbors. A color-range mask does the picking already
+      (the owner, 2026-11-29)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as
       darktable's (discussion 147, 2026-11-28)
 - [ ] The guide as a PDF with each release (discussion 59,
