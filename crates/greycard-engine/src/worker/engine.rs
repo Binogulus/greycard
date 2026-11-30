@@ -336,6 +336,9 @@ pub(super) fn run(
                     q.forget_subject = false;
                     ai.forget_subject();
                 }
+                for (id, of) in std::mem::take(&mut q.fills_again) {
+                    fill_again(&mut ai, id, of.as_deref(), opened_path.as_deref());
+                }
                 if q.models_arrived {
                     q.models_arrived = false;
                     for (key, shape, model) in ai.retry_fallbacks() {
@@ -2799,6 +2802,28 @@ pub(super) fn settle_due(q: &mut Queue, now: Instant) {
             }
         }
     }
+}
+
+/// A fill's try again pressed on file `of` lets go of its failure only
+/// where that file is the one open, `open`: patch ids are each edit's
+/// own, so one of a frame since left would let another's go.
+pub(super) fn fill_again(
+    ai: &mut Ai,
+    id: u64,
+    of: Option<&std::path::Path>,
+    open: Option<&std::path::Path>,
+) {
+    if let Some(of) = of
+        && Some(of) != open
+    {
+        tracing::info!(
+            "fill {id}: its try again on {} is let go: {} is open now",
+            of.display(),
+            open.map(|p| p.display().to_string()).unwrap_or_default()
+        );
+        return;
+    }
+    ai.try_fill_again(id);
 }
 
 /// The next mask wanted of the file open, `open`: one of a file left

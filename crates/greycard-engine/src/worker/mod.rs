@@ -355,6 +355,12 @@ pub struct FillReport {
     pub engines: Vec<(u64, crate::ai::Engine)>,
     /// Patches left as they were, and why: the model could not run.
     pub failed: Vec<(String, String)>,
+    /// Of those, the ones no try again can help on this machine: no
+    /// ONNX Runtime and none to fetch, a card whose whole memory is
+    /// under the remove's need, or one whose shaders take no 16-bit
+    /// floats ([`crate::ai::Ai::never_here`]). The window offers a try
+    /// again for the others.
+    pub never: Vec<String>,
     /// Of those, the removals refused for the card's memory: the name,
     /// the need, and the card's free memory, bytes, for the window's
     /// word on them; the reason in `failed` is the log's.
@@ -864,6 +870,11 @@ struct Queue {
     /// so the next Subject mask picks up the new file rather than the
     /// one already running.
     forget_subject: bool,
+    /// Fill patches, by id, whose failure is let go, so the next develop
+    /// asks their model again: the window's try again from a row, with
+    /// the file it was pressed on, so one of a frame since left is let
+    /// go rather than let go of a failure of the frame opened after.
+    fills_again: Vec<(u64, Option<PathBuf>)>,
     /// A model arrived in the store: the learned masks whose second run
     /// failed are asked for again (`Ai::retry_fallbacks`).
     models_arrived: bool,

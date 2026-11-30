@@ -2694,6 +2694,13 @@ export component App inherits Window {
     // Whether the chosen patch is a Fill the generative remove made,
     // whose row offers its next variation.
     in-out property <bool> patch-varies: false;
+    // One per patch: whether its Fill did not run as the edit asks in
+    // the open frame's last develop, and so what its row's sign says
+    // and does: 0 none, 1 it failed (a press asks again), 2 its model
+    // is not downloaded (a press offers it), 3 it cannot run on this
+    // machine (no press).
+    in property <[int]> patch-missed: [];
+    callback patch-retry(int);
     // The Fill's maker, Patch, Fast or Best: shown with the Fill in
     // hand or a Fill chosen, the chosen one's or the next one's, and
     // why each can never run here. The panel's row and the Settings
@@ -5556,6 +5563,8 @@ export component App inherits Window {
                                     patch-names <=> root.patch-names;
                                     patch <=> root.patch;
                                     patch-varies <=> root.patch-varies;
+                                    patch-missed: root.patch-missed;
+                                    patch-retry(a) => { root.patch-retry(a); }
                                     fill-shown: root.fill-shown;
                                     fill-choice <=> root.fill-choice;
                                     fill-why-not: root.fill-why-not;

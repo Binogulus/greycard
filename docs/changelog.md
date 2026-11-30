@@ -65,6 +65,8 @@ design note behind it.
   picture it shows (issues 239 and 240).
 - A learned mask that could not be made shows a sign on its row, and
   a click there tries again.
+- A fill that did not run keeps a sign at its row in the Retouch
+  list, and a click there tries again or fetches its model.
 - Closing Settings with a changed Scale says on the status line that
   it applies at the next start (issue 241).
 - A switch flipped and flipped straight back leaves no steps in

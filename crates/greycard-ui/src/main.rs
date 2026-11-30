@@ -441,7 +441,8 @@ struct Cli {
     #[arg(long, value_name = "KEYS")]
     keys: Option<String>,
     /// Put this Crop-tab tool in hand once the picture is up, for a
-    /// snapshot: crop, level or guide
+    /// snapshot: crop, level or guide; or retouch, the Retouch tab
+    /// with no tool in hand
     #[arg(long, value_name = "NAME", value_parser = capture::Shown::tool)]
     tool: Option<capture::Shown>,
     /// Choose this part from the masks panel's People menu (its label,
@@ -1054,6 +1055,7 @@ impl State {
                 painted: Default::default(),
                 fill_resized: false,
                 fill_engines: HashMap::new(),
+                fills_missed: Default::default(),
                 patch_drag: None,
                 patch_handles: Rc::new(VecModel::default()),
                 patch_shape: None,

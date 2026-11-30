@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::tr;
 use greycard_edit::Edit;
 use greycard_edit::retouch::{FillChoice, Method as RetouchMethod, Patch, Stroke};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::ai::{FillHaves, FillNotHere};
 use crate::panel::assets::offer_model;
@@ -200,7 +200,164 @@ pub(crate) fn show_patches(st: &State, edit: &Edit, app: &App) {
     }
     crate::panel::painted::show(st, app);
     app.set_patch_varies(chosen.is_some_and(|p| made_by_remove(st, p)));
+    show_missed(st, edit, app);
     show_fill(st, chosen, app);
+}
+
+/// Why a Fill of the open frame's edit did not run as it asks, as a
+/// develop said it: its row's sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Missed {
+    /// Its model failed on it: the sign asks again.
+    Failed,
+    /// Its model is not downloaded: the sign offers it.
+    Model(&'static greycard_ai::Model),
+    /// It cannot run on this machine (no ONNX Runtime, no WebGPU for
+    /// the remove, or a card under its need): nothing to try.
+    Here,
+}
+
+/// The Fills that did not run as asked, by patch id, and the frame a
+/// develop said so of: patch ids are each edit's own, so another
+/// frame's panel, put up before its develop lands, shows none of them.
+#[derive(Debug, Default)]
+pub(crate) struct FillsMissed {
+    of: Option<crate::worker::DevelopOf>,
+    by_id: std::collections::HashMap<u64, Missed>,
+}
+
+impl FillsMissed {
+    /// Those of a develop of `of`.
+    pub(crate) fn of(
+        of: Option<crate::worker::DevelopOf>,
+        by_id: std::collections::HashMap<u64, Missed>,
+    ) -> Self {
+        Self { of, by_id }
+    }
+
+    /// Why the patch `id` of the frame current in `st` did not run.
+    pub(crate) fn get(&self, st: &State, id: u64) -> Option<Missed> {
+        if self.of != crate::panel::edit::develop_of(st) {
+            return None;
+        }
+        self.by_id.get(&id).copied()
+    }
+}
+
+impl Missed {
+    /// The row's `patch-missed` value.
+    fn row(self) -> i32 {
+        match self {
+            Missed::Failed => 1,
+            Missed::Model(_) => 2,
+            Missed::Here => 3,
+        }
+    }
+}
+
+/// The Fills of `edit` that a develop's `fills` says did not run as
+/// asked, by patch id: a model missing, the remove with no GPU, or a
+/// failure, the ones no try again helps apart. A remove's model is
+/// not offered where the remove can never run.
+pub(crate) fn missed(
+    st: &State,
+    edit: &Edit,
+    fills: &crate::worker::FillReport,
+) -> std::collections::HashMap<u64, Missed> {
+    // Asked only of a remove's model missing: it reads the store's
+    // files, and every develop's landing comes here.
+    let removes = std::cell::OnceCell::new();
+    let removes = || {
+        *removes.get_or_init(|| {
+            FillHaves::of(st.develop.store.as_ref())
+                .why_not(FillChoice::Best)
+                .is_none()
+        })
+    };
+    let id = |name: &str| {
+        edit.retouch
+            .patches
+            .iter()
+            .find(|p| p.name() == name)
+            .map(|p| p.id)
+    };
+    let missing = fills.missing.iter().map(|(name, model)| {
+        let remove = model.id == greycard_ai::REMOVE.id || model.id == greycard_ai::REMOVE_FAST.id;
+        let why = if remove && !removes() {
+            Missed::Here
+        } else {
+            Missed::Model(model)
+        };
+        (name.as_str(), why)
+    });
+    let no_gpu = fills
+        .no_gpu
+        .iter()
+        .map(|name| (name.as_str(), Missed::Here));
+    let failed = fills.failed.iter().map(|(name, _)| {
+        let why = if fills.never.contains(name) {
+            Missed::Here
+        } else {
+            Missed::Failed
+        };
+        (name.as_str(), why)
+    });
+    missing
+        .chain(no_gpu)
+        .chain(failed)
+        .filter_map(|(name, why)| id(name).map(|id| (id, why)))
+        .collect()
+}
+
+/// Each patch row's sign for a Fill that did not run as asked
+/// ([`Missed`]), set only when it changes.
+pub(crate) fn show_missed(st: &State, edit: &Edit, app: &App) {
+    let rows: Vec<i32> = edit
+        .retouch
+        .patches
+        .iter()
+        .map(|p| st.develop.fills_missed.get(st, p.id).map_or(0, Missed::row))
+        .collect();
+    if !app.get_patch_missed().iter().eq(rows.iter().copied()) {
+        app.set_patch_missed(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+/// The sign at row `row` pressed: a Fill that failed is asked for
+/// again, its failure let go in the worker and the frame developed,
+/// and one waiting on its model has it offered, a decline let go.
+/// True when the frame is to develop again.
+pub(crate) fn missed_pressed(st: &mut State, app: &App, worker: &Worker, row: usize) -> bool {
+    let Some(id) = st.develop.edit.retouch.patches.get(row).map(|p| p.id) else {
+        return false;
+    };
+    match st.develop.fills_missed.get(st, id) {
+        Some(Missed::Failed) => {
+            tracing::info!("fill {id}: asked for again, from its row");
+            st.develop.fills_missed.by_id.remove(&id);
+            // Failed for no runtime where one can be fetched: its offer,
+            // declined with the fill model's, is let go, so the
+            // develop's landing makes it again (`deliver`).
+            if let Err(why) = greycard_ai::runtime::status()
+                && let Some(runtime) = why.fetchable()
+            {
+                st.sheets
+                    .declined
+                    .retain(|d| *d != runtime.id && *d != greycard_ai::FILL.id);
+            }
+            show_missed(st, &st.develop.edit, app);
+            worker.try_fill_again(id);
+            true
+        }
+        Some(Missed::Model(model)) => {
+            st.sheets.declined.retain(|d| *d != model.id);
+            if !st.sheets.fetching {
+                offer_model(st, app, model, false);
+            }
+            false
+        }
+        Some(Missed::Here) | None => false,
+    }
 }
 
 /// Whether the sliders, the wheel and the brush keys set the brush
@@ -447,6 +604,23 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let mut st = state.borrow_mut();
             if another(&mut st, &app) {
+                develop_soon(&mut st, state.clone(), worker.clone(), app.as_weak());
+            }
+        });
+    }
+    // The sign on a Fill that did not run, pressed: asked for again, or
+    // its model offered.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_patch_retry(move |row| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let Ok(row) = usize::try_from(row) else {
+                return;
+            };
+            if missed_pressed(&mut st, &app, &worker, row) {
                 develop_soon(&mut st, state.clone(), worker.clone(), app.as_weak());
             }
         });

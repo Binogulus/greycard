@@ -297,6 +297,136 @@ fn try_again_takes_this_cards_record_off_and_brings_the_tiers_back() {
     crate::testing::remove_dir_retry(&root);
 }
 
+/// The open frame's edit with a Heal and a Fill, on its rows.
+fn with_a_fill(app: &App, state: &crate::Shared) {
+    use greycard_edit::retouch::{Method, Patch};
+    let patch = |id, method| Patch {
+        id,
+        method,
+        points: vec![[0.5, 0.5]],
+        radius: 0.04,
+        ..Default::default()
+    };
+    let mut st = state.borrow_mut();
+    st.develop.edit.retouch.patches = vec![patch(1, Method::Heal), patch(2, Method::Fill)];
+    crate::panel::retouch::show_patches(&st, &st.develop.edit, app);
+}
+
+fn missed_rows(app: &App) -> Vec<i32> {
+    app.get_patch_missed().iter().collect()
+}
+
+/// A Fill that did not run where no ONNX Runtime can be had keeps a
+/// sign at its row, nothing to press, for as long as the develops say
+/// so: through a develop that kept its picture (the engine says it
+/// again), and a turn to another frame and back, whose develop says
+/// it afresh; the status line says it short, the reason the log's. A
+/// develop whose fills all ran takes the sign off.
+#[test]
+fn a_fill_that_did_not_run_keeps_a_sign_at_its_row() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    let app = window(2);
+    let (state, _worker) = state_for(&app, folder(2));
+    let no_runtime = || FillReport {
+        failed: vec![(
+            "Fill 2".into(),
+            "the AI features are off: no libonnxruntime.so beside greycard \
+             (looked in /x/target/release)"
+                .into(),
+        )],
+        never: vec!["Fill 2".into()],
+        ..FillReport::default()
+    };
+    let open = |i: i32| {
+        app.invoke_select(i);
+        with_a_fill(&app, &state);
+        let generation = state.borrow().develop.generation;
+        deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    };
+    open(0);
+    let status = land_develop(&app, &state, LearnedReport::Off, no_runtime());
+    assert_eq!(missed_rows(&app), [0, 3], "the Fill's row, not the Heal's");
+    assert_eq!(status, "Fill 2 left as it was: the fill model failed");
+    // A slider past the retouch: the engine says it again.
+    land_develop(&app, &state, LearnedReport::Off, no_runtime());
+    assert_eq!(missed_rows(&app), [0, 3], "a kept develop");
+    // Another frame's panel, up before its open lands: its Fill of the
+    // same id has none of the last frame's sign.
+    app.invoke_select(1);
+    with_a_fill(&app, &state);
+    assert_eq!(missed_rows(&app), [0, 0], "another frame's panel");
+    // Another frame, whose fill ran: no sign.
+    open(1);
+    assert_eq!(missed_rows(&app), [0, 0], "another frame starts with none");
+    land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    assert_eq!(missed_rows(&app), [0, 0]);
+    // Back: its develop says it again.
+    open(0);
+    land_develop(&app, &state, LearnedReport::Off, no_runtime());
+    assert_eq!(missed_rows(&app), [0, 3], "back on the frame");
+    // A press does nothing where nothing can help.
+    app.invoke_patch_retry(1);
+    assert_eq!(missed_rows(&app), [0, 3]);
+    land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    assert_eq!(missed_rows(&app), [0, 0], "made");
+}
+
+/// A Fill whose model failed on it has a sign that asks again: pressed,
+/// the sign goes and the frame develops; one waiting on its model has a
+/// sign that offers it, a decline let go; the remove with no GPU has
+/// one with nothing to press.
+#[test]
+fn a_fills_sign_asks_again_or_offers_its_model() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    with_a_fill(&app, &state);
+    let failed = FillReport {
+        failed: vec![("Fill 2".into(), "bad input".into())],
+        ..FillReport::default()
+    };
+    let status = land_develop(&app, &state, LearnedReport::Off, failed);
+    assert_eq!(missed_rows(&app), [0, 1]);
+    assert_eq!(status, "Fill 2 left as it was: the fill model failed");
+    app.invoke_patch_retry(1);
+    assert_eq!(missed_rows(&app), [0, 0], "asked for again");
+    assert!(state.borrow().develop.debounce.running(), "a develop asked");
+
+    state
+        .borrow_mut()
+        .sheets
+        .declined
+        .push(greycard_ai::FILL.id);
+    let missing = FillReport {
+        missing: vec![("Fill 2".into(), &greycard_ai::FILL)],
+        ..FillReport::default()
+    };
+    land_develop(&app, &state, LearnedReport::Off, missing);
+    assert_eq!(missed_rows(&app), [0, 2]);
+    assert_eq!(state.borrow().sheets.fetch, None, "declined");
+    app.set_status("".into());
+    app.invoke_patch_retry(1);
+    // Offered again: the sheet, or where ONNX Runtime cannot be had,
+    // why not on the status line (`assets::offered`).
+    match greycard_ai::runtime::status() {
+        Ok(_) => assert!(app.get_fetch_open(), "offered again"),
+        Err(why) => assert!(
+            app.get_fetch_open() || app.get_status() == why.to_string(),
+            "offered again: {}",
+            app.get_status()
+        ),
+    }
+
+    let no_gpu = FillReport {
+        no_gpu: vec!["Fill 2".into()],
+        ..FillReport::default()
+    };
+    land_develop(&app, &state, LearnedReport::Off, no_gpu);
+    assert_eq!(missed_rows(&app), [0, 3]);
+}
+
 /// A removal waiting on its model, on a card under the remove's
 /// need, is not offered the download: the card could never run it.
 #[test]
@@ -352,7 +482,7 @@ fn a_card_short_of_a_fill_now_is_said_once_with_its_figures() {
     assert_eq!(
         status,
         "Needs 6.3 GiB VRAM, 2.1 available. Use Patch. \
-         Fill 3 left as it was: the fill model failed (bad input)"
+         Fill 3 left as it was: the fill model failed"
     );
 }
 

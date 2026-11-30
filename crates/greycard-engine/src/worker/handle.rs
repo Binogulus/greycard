@@ -840,6 +840,18 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// The Fill patch `id` that failed is asked for again: its failure,
+    /// or its refusal for the card's memory, is let go, and the next
+    /// develop makes it as it makes any fill still to come.
+    pub fn try_fill_again(&self, id: u64) {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().expect("worker queue");
+        let of = q.opening.clone();
+        q.fills_again.push((id, of));
+        drop(q);
+        cv.notify_one();
+    }
+
     /// A model arrived in the store: a learned mask that could not be
     /// made again on the retouched picture is tried again.
     pub fn models_arrived(&self) {

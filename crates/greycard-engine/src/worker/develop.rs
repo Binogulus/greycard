@@ -764,7 +764,7 @@ fn develop_with(
     for (name, why) in stood_down(&steps) {
         tracing::debug!("{name} stood down: {why}");
     }
-    models.pending_after(&h.kept);
+    models.unmade_after(&h.kept);
     round.ahead = models.ahead;
     let mut fills = std::mem::take(&mut models.fills);
     // What the card keeps from the picture shown, worked out afresh on

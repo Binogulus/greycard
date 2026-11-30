@@ -2767,6 +2767,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 straight: _,
                 fill_resized: _,
                 fill_engines: _,
+                fills_missed: _,
                 patch_drag: _,
                 patch_handles: _,
                 patch_shape: _,

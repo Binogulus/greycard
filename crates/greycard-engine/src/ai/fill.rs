@@ -175,6 +175,12 @@ pub fn remove_f16_refusal(f16: Option<&(bool, String)>) -> Option<String> {
     }
 }
 
+/// [`Ai::never_here`] of a failure `why`, given whether there is no
+/// runtime for good and the adapter's 16-bit float answer.
+pub(crate) fn never_for(why: &str, no_runtime: bool, f16: Option<&(bool, String)>) -> bool {
+    no_runtime || remove_f16_refusal(f16).is_some_and(|refusal| refusal == why)
+}
+
 /// The sampler a remove's Fill runs: four steps for a Fast one.
 pub fn steps_for(patch: &Patch) -> greycard_ai::remove::Steps {
     match patch.fill_choice() {
@@ -391,6 +397,26 @@ impl Ai {
         }
     }
 
+    /// Whether no fill can run in this process: no ONNX Runtime can be
+    /// had (a test's fills, made with no model, run anyway).
+    pub fn runtime_off(&self) -> bool {
+        !self.fills_by_test() && greycard_ai::runtime::status().is_err()
+    }
+
+    /// Whether a fill that failed with `why` can never run in this
+    /// session, so a try again cannot help: no ONNX Runtime and none to
+    /// fetch (a CPU-only one fetched turns the features on without a
+    /// restart, [`greycard_ai::runtime::refresh`]), or the remove
+    /// refused on a card whose shaders take no 16-bit floats.
+    pub fn never_here(&self, why: &str) -> bool {
+        let no_runtime = self.runtime_off() && greycard_ai::runtime::fetchable().is_none();
+        never_for(
+            why,
+            no_runtime,
+            greycard_ai::runtime::webgpu_shader_f16().as_ref(),
+        )
+    }
+
     /// A UNet held for the queue goes now, the queue going on: a walk of
     /// it is about to load another model (the learned denoiser of a
     /// base made again). The next fill opens it again.
@@ -475,6 +501,50 @@ impl Ai {
             .collect()
     }
 
+    /// Why the patch's fill, left unmade in a picture kept past the
+    /// retouch, is not made, as [`Ai::fill_or_run`] would say it,
+    /// asking nothing of the card and running nothing: a failure kept,
+    /// a card that can never hold it, no runtime, a model missing, no
+    /// WebGPU, or a refusal for the card's memory that stands. None
+    /// where it could be made now: it is still to come.
+    pub fn why_unmade(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        image: &WorkingImage,
+    ) -> Option<NoFill> {
+        let (window, _) = self.window_of(patch, region, image);
+        if let Some(why) = self.failed_before(patch, region, image) {
+            return Some(NoFill::Failed(why));
+        }
+        if let Some((need, have)) = self.never_on_card(patch, window) {
+            return Some(NoFill::Card { need, have });
+        }
+        if self.runtime_off()
+            && let Err(why) = greycard_ai::runtime::status()
+        {
+            return Some(NoFill::Failed(why.to_string()));
+        }
+        if self.store.is_none() {
+            return Some(NoFill::Missing(&greycard_ai::FILL));
+        }
+        let engine = match self.engine(patch, region, image) {
+            Ok(engine) => engine,
+            Err(why) => return Some(why),
+        };
+        if self.held_to_card(patch, window, engine) {
+            return self.still_refused(patch, window).map(NoFill::Failed);
+        }
+        None
+    }
+
+    /// The patch `id`'s fill is asked for again, from its row: the
+    /// failure kept for it, and a refusal for the card's memory, let go.
+    pub fn try_fill_again(&mut self, id: u64) {
+        self.failed.retain(|(p, _), _| *p != id);
+        self.refused.remove(&id);
+    }
+
     /// Why the patch's fill was refused for the card's memory, when it
     /// was as it is, in `window`, with no more free since and no
     /// give-back: a give-back, a patch or window changed, or more memory
@@ -497,7 +567,7 @@ impl Ai {
 
     /// Why the patch's fill failed when its model last ran on it as it
     /// is now, if it did.
-    pub(super) fn failed_before(
+    pub(crate) fn failed_before(
         &mut self,
         patch: &Patch,
         region: &Region,
@@ -514,7 +584,7 @@ impl Ai {
     /// The patch's fill, as it is now, failed with `why` in `window`
     /// of a picture of `size`: kept by what the crop hides of the
     /// window too, so a crop that changes the hole asks again.
-    pub(super) fn remember_failure(
+    pub(crate) fn remember_failure(
         &mut self,
         patch: &Patch,
         window: Window,
@@ -656,7 +726,7 @@ impl Ai {
 
     /// The patch's window and depth in `image`, found once for the
     /// patch as it is and the picture's size.
-    pub(super) fn window_of(
+    pub(crate) fn window_of(
         &mut self,
         patch: &Patch,
         region: &Region,
@@ -722,7 +792,7 @@ impl Ai {
         if let Some((need, have)) = self.never_on_card(patch, window) {
             return Err(NoFill::Card { need, have });
         }
-        if !self.fills_by_test() {
+        if self.runtime_off() {
             greycard_ai::runtime::status().map_err(|why| NoFill::Failed(why.to_string()))?;
         }
         if self.store.is_none() {

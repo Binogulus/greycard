@@ -349,11 +349,14 @@ impl WorkerModels<'_> {
         self.ai.card_shorts(retouch, unmade, pending, failed)
     }
 
-    /// The fills still to make after a walk that did not run the
-    /// retouch but started past it: those its patched picture left
-    /// unmade that could be made on the base, by patch id. A walk that
-    /// ran it said each one as it was asked for.
-    pub(super) fn pending_after(&mut self, kept: &crate::walk::Kept) {
+    /// The fills its patched picture left unmade, after a walk that did
+    /// not run the retouch but started past it: those that could be
+    /// made on the base, by patch id, still to make, and the others
+    /// said again as the walk that left them said them (a model
+    /// missing, no GPU, a failure), so a develop that keeps the
+    /// picture never reads as one whose fills were all made. A walk
+    /// that ran it said each one as it was asked for.
+    pub(super) fn unmade_after(&mut self, kept: &crate::walk::Kept) {
         if self.retouched || self.budget.is_none() {
             return;
         }
@@ -375,6 +378,31 @@ impl WorkerModels<'_> {
             ..patched.retouch.clone()
         };
         self.fills.pending = self.ai.fills_unmade_ids(&left, base);
+        for patch in left
+            .patches
+            .iter()
+            .filter(|p| !self.fills.pending.contains(&p.id))
+        {
+            let Some(region) = patch.region(base.width, base.height) else {
+                continue;
+            };
+            match self.ai.why_unmade(patch, &region, base) {
+                Some(NoFill::Missing(model)) => self.fills.missing.push((patch.name(), model)),
+                Some(NoFill::NoGpu) => self.fills.no_gpu.push(patch.name()),
+                Some(NoFill::Card { need, have }) => {
+                    let why = crate::ai::FillNotHere::Card { need, have }.words();
+                    self.fills.never.push(patch.name());
+                    self.fills.failed.push((patch.name(), why));
+                }
+                Some(NoFill::Failed(why)) => {
+                    if self.ai.never_here(&why) {
+                        self.fills.never.push(patch.name());
+                    }
+                    self.fills.failed.push((patch.name(), why));
+                }
+                Some(NoFill::Later) | None => {}
+            }
+        }
     }
 
     /// The learned denoiser `model`, loaded now if it is not yet; why
@@ -551,6 +579,7 @@ impl crate::walk::Models for WorkerModels<'_> {
                     self.short = Some(format!("fill {}: {why}", patch.name()));
                 }
                 self.fills.short.push((patch.name(), need, have));
+                self.fills.never.push(patch.name());
                 self.fills.failed.push((patch.name(), why));
                 None
             }
@@ -577,6 +606,9 @@ impl crate::walk::Models for WorkerModels<'_> {
                 // of, now or still: its need and the card's free memory.
                 if let Some((need, free)) = self.ai.take_short_figures() {
                     self.fills.short.push((patch.name(), need, free));
+                }
+                if self.ai.never_here(&why) {
+                    self.fills.never.push(patch.name());
                 }
                 self.fills.failed.push((patch.name(), why));
                 None

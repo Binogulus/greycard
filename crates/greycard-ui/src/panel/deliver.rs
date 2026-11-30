@@ -699,6 +699,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::panel::time_shift::seed(&mut st, file, taken);
             }
             crate::panel::time_shift::show_shot_time(&mut st, app);
+            // Another frame: its own develop says which of its fills did
+            // not run.
+            st.develop.fills_missed = Default::default();
+            crate::panel::retouch::show_missed(&st, &st.develop.edit, app);
             match &kind {
                 SourceKind::Raw => {
                     app.set_raw_input(true);
@@ -980,16 +984,42 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     name = name
                 ));
             }
+            // Each Fill that did not run, signed at its row for as long
+            // as the develops say so; the Original's develop is not the
+            // edit's, and the rows keep what the edit's last said.
+            let was: Vec<u64> = (st.develop.edit.retouch.patches.iter())
+                .filter(|p| st.develop.fills_missed.get(&st, p.id).is_some())
+                .map(|p| p.id)
+                .collect();
+            if !original {
+                let missed = crate::panel::retouch::missed(&st, &st.develop.edit, &fills);
+                let of = crate::panel::edit::develop_of(&st);
+                st.develop.fills_missed = crate::panel::retouch::FillsMissed::of(of, missed);
+            }
+            crate::panel::retouch::show_missed(&st, &st.develop.edit, app);
             for (name, why) in &fills.failed {
-                tracing::warn!("fill {name} failed: {why}");
+                // Every develop of the frame reports it: the log warns
+                // once, as its row starts to say it.
+                let signed = st
+                    .develop
+                    .edit
+                    .retouch
+                    .patches
+                    .iter()
+                    .any(|p| p.name() == *name && was.contains(&p.id));
+                if signed {
+                    tracing::debug!("fill {name} failed: {why}");
+                } else {
+                    tracing::warn!("fill {name} failed: {why}");
+                }
                 // A removal the card was short of is said once, below.
                 if fills.short.iter().any(|(n, ..)| n == name) {
                     continue;
                 }
+                // WORDING PENDING the user's approval. Why is the log's.
                 without.push(tr!(
-                    "{name} left as it was: the fill model failed ({why})",
-                    name = name,
-                    why = why
+                    "{name} left as it was: the fill model failed",
+                    name = name
                 ));
             }
             // A sentence of its own, first on the line (below).

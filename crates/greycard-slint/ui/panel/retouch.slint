@@ -4,7 +4,7 @@
 // variation.
 
 import { Theme } from "../theme.slint";
-import { TipArea, Section, EditSlider, Steps, PanelButton, Segmented } from "../controls.slint";
+import { TipArea, Section, EditSlider, Steps, PanelButton, Segmented, ButtonKeys } from "../controls.slint";
 
 export component RetouchSection inherits Section {
     in-out property <bool> retouch-enabled;
@@ -17,6 +17,12 @@ export component RetouchSection inherits Section {
     in-out property <[string]> patch-names;
     in-out property <int> patch;
     in-out property <bool> patch-varies;
+    // One per patch: its Fill did not run as asked in the last develop
+    // (1 failed, 2 its model not downloaded, 3 not on this machine),
+    // or 0; a sign in its row says so, and a press on it asks again
+    // or offers the model where that can help.
+    in property <[int]> patch-missed;
+    callback patch-retry(int);
     // What makes a Fill: shown with the Fill in hand or a Fill chosen,
     // the chosen one's or the next one's, and why each of Patch, Fast
     // and Best cannot run here ("" when it can).
@@ -194,6 +200,75 @@ export component RetouchSection inherits Section {
                             font-weight: on ? Theme.weight-medium : Theme.weight-regular;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                        }
+                        // A Fill that did not run shows the picture as
+                        // it was under it, which only this sign says: a
+                        // press asks again, or offers its model. Lucide's
+                        // triangle alert, drawn, as the mask row's is.
+                        if root.patch-missed[i] == 1 || root.patch-missed[i] == 2: retry-sign := Rectangle {
+                            property <string> words: root.patch-missed[i] == 1
+                                ? @tr("This fill could not be made. Click to try again.")
+                                : @tr("This fill waits for its model. Click to fetch it.");
+                            width: Theme.control-height - 4px;
+                            border-radius: Theme.radius-sm;
+                            border-width: retry-focus.has-focus ? 2px : 0;
+                            border-color: Theme.focus-ring;
+                            background: retry-hit.has-hover ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: self.words;
+                            accessible-id: i;
+                            accessible-action-default => { root.patch-retry(i); }
+                            Path {
+                                width: Theme.icon;
+                                height: Theme.icon;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                commands: "M 21.73 18 l -8 -14 a 2 2 0 0 0 -3.48 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z M 12 9 v 4 M 12 17 h 0.01";
+                                stroke: Theme.warn-red;
+                                stroke-width: 1.5px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+                            retry-focus := FocusScope {
+                                key-pressed(e) => {
+                                    if (e.text == " " || e.text == Key.Return) {
+                                        root.patch-retry(i);
+                                        return accept;
+                                    }
+                                    return ButtonKeys.pass(e) ? accept : reject;
+                                }
+                            }
+                            retry-hit := TipArea {
+                                words: parent.words;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.patch-retry(i); }
+                            }
+                        }
+                        // One that cannot run on this machine: the sign
+                        // alone, nothing to press.
+                        if root.patch-missed[i] == 3: here-sign := Rectangle {
+                            width: Theme.control-height - 4px;
+                            accessible-role: text;
+                            accessible-label: @tr("This fill cannot be made on this machine.");
+                            accessible-id: i;
+                            Path {
+                                width: Theme.icon;
+                                height: Theme.icon;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                commands: "M 21.73 18 l -8 -14 a 2 2 0 0 0 -3.48 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z M 12 9 v 4 M 12 17 h 0.01";
+                                stroke: Theme.warn-red;
+                                stroke-width: 1.5px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+                            TipArea {
+                                words: @tr("This fill cannot be made on this machine.");
+                            }
                         }
                         if on && root.patch-varies: PanelButton {
                             // Fill: another variation of the fill

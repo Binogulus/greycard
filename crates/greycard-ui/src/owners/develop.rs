@@ -283,6 +283,12 @@ pub(crate) struct Develop {
     /// patch id, as the last develop to apply them said: a patch the
     /// generative remove made has "Another" on its row.
     pub(crate) fill_engines: HashMap<u64, crate::ai::Engine>,
+    /// The Fill patches of the open frame's edit that did not run as it
+    /// asks, by patch id, and why, as its last develop said: each row
+    /// has a sign while it is so. Every develop says it again, a kept
+    /// one included, and another frame shows none of them, its panel
+    /// up before its develop lands.
+    pub(crate) fills_missed: crate::panel::retouch::FillsMissed,
     pub(crate) patch_drag: Option<(Patch, usize, (f32, f32))>,
     /// The patch handles' positions on the view, one model for the
     /// life of the window, as the masks' are.

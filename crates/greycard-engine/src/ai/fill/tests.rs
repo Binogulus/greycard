@@ -516,3 +516,19 @@ fn the_inverse_undoes_the_matrix_and_the_transfer_round_trips() {
         assert!((decode(encode(x)) - x).abs() < 1e-5);
     }
 }
+
+/// A failure no try again helps: no runtime for good, or the remove
+/// refused on a card with no 16-bit floats in its shaders. A model's
+/// own failure, or the refusal's words on a card that has them, is
+/// tried again.
+#[test]
+fn a_fill_is_never_made_here_only_for_what_stays() {
+    let none = (false, "the card".to_string());
+    let refusal = remove_f16_refusal(Some(&none)).expect("refused");
+    assert!(never_for("bad input", true, None), "no runtime for good");
+    assert!(!never_for("bad input", false, None), "a model's failure");
+    assert!(never_for(&refusal, false, Some(&none)), "no f16");
+    assert!(!never_for("bad input", false, Some(&none)));
+    let has = (true, "the card".to_string());
+    assert!(!never_for(&refusal, false, Some(&has)), "a card with f16");
+}

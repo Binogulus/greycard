@@ -6351,6 +6351,129 @@ fn a_fill_remade_for_a_crop_shows_the_old_one_until_it_lands() {
     assert_eq!(v, 0.4, "a failed fill has no stand-in");
 }
 
+/// A Fill that did not run (no fill model in the store, or no ONNX
+/// Runtime here) is said so on every develop of the frame, not only
+/// the one that left it: a develop past the retouch, its patched
+/// picture kept, says it again as the first did, and the export's
+/// words for it with it. A fill it is told to try again is asked
+/// for once more.
+#[test]
+fn a_fill_that_did_not_run_says_so_on_every_develop() {
+    use greycard_edit::retouch::{Method, Patch};
+    let mut image = WorkingImage::new(256, 256);
+    image.data.fill(0.4);
+    let input = picture_input(&Arc::new(image));
+    let mut edit = Edit {
+        retouch: Retouch {
+            enabled: true,
+            patches: vec![Patch {
+                id: 1,
+                method: Method::Fill,
+                points: vec![[0.5, 0.5]],
+                radius: 0.04,
+                ..Default::default()
+            }],
+        },
+        ..Default::default()
+    };
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    let deliver: Deliver = Arc::new(|_| {});
+    let mut base = None;
+    let mut develop = |edit: &Edit, ai: &mut Ai| {
+        let (outcome, _) = develop_round(
+            &input,
+            edit,
+            0,
+            1,
+            &mut base,
+            ai,
+            (None, None),
+            &mut None,
+            &deliver,
+            &mut Round::first(),
+            &crate::walk::NoHold,
+        );
+        let Outcome::Developed { fills, .. } = outcome else {
+            panic!("developed");
+        };
+        fills
+    };
+    let said = |fills: &FillReport| {
+        let mut names: Vec<String> = fills.missing.iter().map(|(n, _)| n.clone()).collect();
+        names.extend(fills.failed.iter().map(|(n, _)| n.clone()));
+        names
+    };
+    // No runtime is for good only where none can be fetched.
+    let runtime_off = greycard_ai::runtime::status().is_err();
+    let for_good = runtime_off && greycard_ai::runtime::fetchable().is_none();
+    let first = develop(&edit, &mut ai);
+    assert_eq!(said(&first), ["Fill 1"], "the first develop: {first:?}");
+    assert_eq!(first.never.len(), usize::from(for_good), "{first:?}");
+    // A slider past the retouch: its patched picture is kept.
+    edit.detail.enabled = true;
+    edit.detail.clarity = 0.3;
+    let kept = develop(&edit, &mut ai);
+    assert_eq!(said(&kept), ["Fill 1"], "past the retouch: {kept:?}");
+    assert_eq!(kept.never, first.never);
+    assert_eq!(
+        super::engine::left_out_words(&LearnedReport::Off, None, &kept),
+        super::engine::left_out_words(&LearnedReport::Off, None, &first),
+    );
+    assert!(kept.pending.is_empty(), "nothing to make: {kept:?}");
+
+    // A fill that failed when it ran is kept as failed, said on a
+    // develop past it; told to try again, it is still to come.
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    ai.fill_by_test = Some(0.9);
+    let image = WorkingImage::new(256, 256);
+    let patch = edit.retouch.patches[0].clone();
+    let region = patch.region(256, 256).expect("a region");
+    let (window, _) = ai.window_of(&patch, &region, &image);
+    ai.remember_failure(&patch, window, (256, 256), "bad input".into());
+    let failed = develop(&edit, &mut ai);
+    assert_eq!(
+        failed.failed,
+        [("Fill 1".to_string(), "bad input".to_string())]
+    );
+    assert!(failed.never.is_empty(), "a failure is tried again");
+    edit.detail.clarity = 0.4;
+    let kept = develop(&edit, &mut ai);
+    assert_eq!(kept.failed, failed.failed, "past the retouch");
+    ai.try_fill_again(1);
+    edit.detail.clarity = 0.5;
+    let again = develop(&edit, &mut ai);
+    assert!(again.failed.is_empty(), "{again:?}");
+    assert_eq!(again.pending, [1], "asked for again");
+}
+
+/// A try again pressed on a frame since left lets go of no failure of
+/// the frame open now, whose patch of that id is another; pressed on
+/// the frame open, it lets its failure go.
+#[test]
+fn a_fills_try_again_of_a_frame_left_is_let_go() {
+    use greycard_edit::retouch::{Method, Patch};
+    let patch = Patch {
+        id: 1,
+        method: Method::Fill,
+        points: vec![[0.5, 0.5]],
+        radius: 0.04,
+        ..Default::default()
+    };
+    let image = WorkingImage::new(256, 256);
+    let region = patch.region(256, 256).expect("a region");
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    let (window, _) = ai.window_of(&patch, &region, &image);
+    ai.remember_failure(&patch, window, (256, 256), "bad input".into());
+    let (a, b) = (std::path::Path::new("a.CR3"), std::path::Path::new("b.CR3"));
+    super::engine::fill_again(&mut ai, 1, Some(a), Some(b));
+    assert!(
+        ai.failed_before(&patch, &region, &image).is_some(),
+        "another frame's failure kept"
+    );
+    super::engine::fill_again(&mut ai, 1, Some(b), Some(b));
+    assert_eq!(ai.failed_before(&patch, &region, &image), None, "let go");
+}
+
 /// A removal remade for a crop on a card that refuses it each round:
 /// its stand-in shows while it is still to come, and once its rounds
 /// end stuck the next develop shows the patch as it was, not the old
