@@ -269,6 +269,10 @@ the reasoning lives in `docs/notes.md`.
       picture toward the click, on Windows at 1:1 (issue 179); the
       right press's release may never reach the viewport. Unverified
       here
+- [ ] On a Mac, the first click in the export sheet opened from the
+      picture's menu goes to the picture and zooms it (issue 281);
+      the panel's Export button is right. Perhaps the same lost
+      release; wants the Mac
 - [ ] A right-click while a menu is open does not close it, on
       Windows (issue 179); unverified here
 - [ ] The native context menu on Windows opens away from the pointer
@@ -521,7 +525,7 @@ ask for first.
       and the other makers' modes wait on a file that says by how
       much. Waits on real DR200 and DR400 raws with their JPEGs
       (issue 272)
-- [ ] The rest of a phone's DNG (§474, §513): the file's
+- [ ] The rest of a phone's DNG (§474, §513; issue 284): the file's
       `BaselineExposure` applied as our neutral plus its value, once
       the neutral is measured from one Adobe-converted DNG of a
       reference body; the 3 MB ProfileGainTableMap, the phone's local
@@ -1579,7 +1583,10 @@ clears or a tester asks for it.
       both parity floors; 4-bit fails them. A CPU branch in `Remove`
       with a RAM check, and the file in the registry (issue 153)
 - [ ] A crop copied to other frames, and the crop's numbers shown so
-      one can be typed (discussion 59, 2026-11-12; issue 221)
+      one can be typed (discussion 59, 2026-11-12; issues 221 and
+      282)
+- [ ] A mask renamed by a double-click on its row in the list; today
+      only by the name field of its section (issue 285)
 - [ ] A crop's History row says its size, "Crop (2400 x 1799)", so
       one crop step is told from another (issue 221, 2026-11-28)
 - [ ] A question to answer: what a middle click's sync should do
@@ -1837,7 +1844,8 @@ clears or a tester asks for it.
       leaving the color; kin to the master curve on a norm
       (discussion 59, 2026-11-09). Asked for again as the stand-in
       for darktable's tone equalizer, with more bands than Light's
-      three (reddit, 2026-11-23)
+      three (reddit, 2026-11-23); a per-band equalizer preferred to
+      the curve (discussion 59, 2026-11-30)
 - [ ] A learned denoiser's answer the same fresh and from its disk
       cache: the cache's 16-bit store rounds it, so a first develop
       and a later one differ by up to 6 levels of 255 in the shadows;
