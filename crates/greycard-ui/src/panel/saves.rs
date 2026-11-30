@@ -1474,4 +1474,69 @@ pub(crate) mod tests {
         worker.join().unwrap();
         assert!(claims.is_empty());
     }
+
+    /// A batch stalled in one file's commit (a share that stopped
+    /// answering; here a FIFO in the sidecar's place that nobody writes)
+    /// holds nothing on the window's thread for the other files: a save
+    /// of another frame takes it back, and a new batch is sent, at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_stalled_commit_holds_no_other_file_on_the_window() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::sync::atomic::AtomicBool;
+        let (_app, state, files, dir) = three("batch-stall", 0.1, 0.9);
+        let mut st = state.borrow_mut();
+        let (id, items) = prepare(&mut st, &[0, 1, 2]).expect("three to write");
+        let staged = stage_all(items, Placement::Beside, &AtomicUsize::new(0));
+        let fifo = Sidecar::path_for(&files[0]);
+        std::fs::remove_file(&fifo).expect("removed");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a valid C string, read and nothing else.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let claims = Arc::clone(&st.work.saves.claims);
+        let batch = std::thread::spawn(move || {
+            commit_all(staged, Placement::Beside, id, &claims, &AtomicUsize::new(0))
+        });
+        // The batch is in file 0's commit once it has the FIFO open.
+        let writer = loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo)
+            {
+                Ok(w) => break w,
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        // Should the window wait, the share answers after a while, so
+        // the test fails rather than hangs.
+        let rescued = Arc::new(AtomicBool::new(false));
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let watchdog = {
+            let rescued = Arc::clone(&rescued);
+            std::thread::spawn(move || {
+                if stopped.recv_timeout(Duration::from_secs(3)).is_err() {
+                    rescued.store(true, Ordering::SeqCst);
+                    drop(writer);
+                    return None;
+                }
+                Some(writer)
+            })
+        };
+        take_back(&st, 1);
+        let second = prepare(&mut st, &[2]);
+        let _ = stop.send(());
+        drop(watchdog.join().unwrap());
+        assert!(
+            !rescued.load(Ordering::SeqCst),
+            "the window waited on the stalled file"
+        );
+        let done = batch.join().unwrap();
+        assert!(matches!(done[1].outcome, Outcome::TakenBack));
+        assert!(matches!(done[2].outcome, Outcome::TakenBack));
+        assert!(second.is_some());
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
 }

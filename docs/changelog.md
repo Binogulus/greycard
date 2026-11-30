@@ -49,6 +49,12 @@ design note behind it.
   indexing after three seconds, and the folder tree is no longer
   rebuilt every two seconds while it indexes (issue 251,
   [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
+- A save that stalls on a slow share no longer holds up every other
+  save, and the quit, behind it. Thanks to @jcl4e (PR 248)!
+- Opening a frame from a frozen export queue while cropping no longer
+  crashes. Thanks to @jcl4e (PR 245)!
+- A very narrow picture, a strip a few pixels wide, no longer crashes
+  the making of its thumbnail. Thanks to @jcl4e (PR 234)!
 - A Lightroom catalog whose folders are written with backslashes
   imports, and a path that climbs out of its root folder is refused.
   Thanks to @jcl4e (PR 253)!
