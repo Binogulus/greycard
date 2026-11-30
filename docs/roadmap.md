@@ -235,6 +235,13 @@ the reasoning lives in `docs/notes.md`.
 - [ ] An 8-bit export is not dithered, which may band a smooth
       gradient where Lightroom's does not (discussion 59, 2026-11-22);
       unverified, waits on the tester's raw and both exports
+- [ ] Grain at a high Amount and Size reads as light and dark dots,
+      not crystals (the owner, 2026-11-29, with Amount's range at
+      200): look at it beside scans of real film first. Likely
+      causes to test: one size of blob where film has a spread of
+      them, round where film's clumps are ragged, as strong in the
+      shadows and highlights as in the midtones, and light and dark
+      alike where film's are mostly dark on light
 - [ ] Grain in an export made larger than the frame: check that it is
       drawn at the export's size and not scaled with the picture (a
       pixls tester, 2026-11-22); unverified
