@@ -11599,7 +11599,9 @@ pub(crate) mod tests {
     fn unstamped(v: &mut serde_json::Value) {
         match v {
             serde_json::Value::Object(m) => {
-                m.retain(|k, _| !matches!(k.as_str(), "stamp"));
+                // `head_at` is the second the head was set: two takes may
+                // straddle one.
+                m.retain(|k, _| !matches!(k.as_str(), "stamp" | "head_at"));
                 m.values_mut().for_each(unstamped);
             }
             serde_json::Value::Array(a) => a.iter_mut().for_each(unstamped),
