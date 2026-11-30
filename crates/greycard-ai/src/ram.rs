@@ -25,9 +25,25 @@ pub fn available() -> Option<u64> {
 
 /// [`available`] as the system read it, with no stand-in: `None` where
 /// it has no reader or the read failed, for a caller that must not take
-/// the whole of the memory for what is free.
+/// the whole of the memory for what is free. A zero reading stays
+/// `Some(0)` so [`available`] does not mistake memory exhaustion for a
+/// failed read.
 pub fn measured_available() -> Option<u64> {
-    query_available().filter(|&bytes| bytes > 0)
+    read_available()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_AVAILABLE: std::cell::Cell<Option<Option<u64>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn read_available() -> Option<u64> {
+    #[cfg(test)]
+    if let Some(answer) = TEST_AVAILABLE.with(std::cell::Cell::get) {
+        return answer;
+    }
+    query_available()
 }
 
 #[cfg(unix)]
@@ -178,6 +194,43 @@ mod tests {
         assert_eq!(super::mem_available("MemAvailable: lots kB\n"), None);
         assert_eq!(super::mem_available("MemAvailable: 12 MB\n"), None);
         assert_eq!(super::mem_available("MemAvailable: 4096\n"), Some(4096));
+        assert_eq!(super::mem_available("MemAvailable: 0 kB\n"), Some(0));
+        assert_eq!(super::mem_available("MemAvailable: 0\n"), Some(0));
         assert_eq!(super::mem_available("MemAvailableX: 1 kB\n"), None);
+    }
+
+    struct RestoreAvailable(Option<Option<u64>>);
+
+    impl Drop for RestoreAvailable {
+        fn drop(&mut self) {
+            super::TEST_AVAILABLE.with(|cell| cell.set(self.0));
+        }
+    }
+
+    fn with_query_available<R>(reading: Option<u64>, f: impl FnOnce() -> R) -> R {
+        let prev = super::TEST_AVAILABLE.with(|cell| cell.replace(Some(reading)));
+        let _restore = RestoreAvailable(prev);
+        f()
+    }
+
+    /// Zero bytes free is a real reading under memory pressure, not a
+    /// failed read: `measured_available` keeps `Some(0)` and `available`
+    /// does not stand physical memory in for it. Only a failed read
+    /// (`None`) falls back to `physical`.
+    #[test]
+    fn zero_available_is_preserved_and_does_not_fall_back_to_physical() {
+        let physical = super::physical().expect("the system says");
+        with_query_available(Some(0), || {
+            assert_eq!(super::measured_available(), Some(0));
+            assert_eq!(super::available(), Some(0));
+        });
+        with_query_available(Some(4096), || {
+            assert_eq!(super::measured_available(), Some(4096));
+            assert_eq!(super::available(), Some(4096));
+        });
+        with_query_available(None, || {
+            assert_eq!(super::measured_available(), None);
+            assert_eq!(super::available(), Some(physical));
+        });
     }
 }
