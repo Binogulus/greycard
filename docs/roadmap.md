@@ -7,6 +7,9 @@ the reasoning lives in `docs/notes.md`.
 
 ## Bugs
 
+- [ ] The text fix (§773, issue 271) seen on a Windows machine, then
+      `GREYCARD_TEXT_SNAP` removed; the fix reported to Slint, and the
+      copy under `vendor/` dropped when a release carries it
 - [ ] The editor's window stops drawing on GNOME Wayland after
       sitting covered on another monitor, while clicks go on being
       handled, and comes back minutes later: winit 0.30 waits on a
