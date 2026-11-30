@@ -55,7 +55,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use greycard_edit::meta::{Flag, Label, Meta, STARS};
@@ -694,8 +694,11 @@ fn import_on(
             files.entry(image.file).or_insert(false);
             continue;
         };
-        let path = under(local, &image.relative);
-        let there = *files.entry(image.file).or_insert_with(|| path.exists());
+        let Some(path) = under(local, &image.relative) else {
+            files.entry(image.file).or_insert(false);
+            continue;
+        };
+        let there = *files.entry(image.file).or_insert_with(|| path.is_file());
         if there {
             at.insert(image.id, path);
         }
@@ -1956,9 +1959,15 @@ impl Held {
     fn of(dir: &Path, sample: &[&Image]) -> Held {
         let mut held = Held::default();
         for image in sample {
-            let Ok(meta) = std::fs::metadata(under(dir, &image.relative)) else {
+            let Some(path) = under(dir, &image.relative) else {
                 continue;
             };
+            let Ok(meta) = std::fs::metadata(path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
             held.there += 1;
             if let Some(size) = image.size {
                 held.sized += 1;
@@ -2261,14 +2270,54 @@ fn exif_terms(
     }
 }
 
-/// A file under a folder, the relative path slash-separated as the
-/// catalog keeps it.
-pub(crate) fn under(dir: &Path, relative: &str) -> PathBuf {
-    let mut out = dir.to_path_buf();
-    for part in relative.split('/').filter(|p| !p.is_empty()) {
+/// A path kept strictly under `dir`, split on either slash as a catalog
+/// can carry it, returning `None` for an empty, rooted, drive-prefixed,
+/// NUL-containing, or `.` / `..` traversal path.
+pub(crate) fn under(dir: &Path, relative: &str) -> Option<PathBuf> {
+    if relative.is_empty()
+        || relative.contains('\0')
+        || relative.starts_with(['/', '\\'])
+        || relative.ends_with(['/', '\\'])
+    {
+        return None;
+    }
+    let mut out = PathBuf::with_capacity(dir.as_os_str().len() + relative.len() + 1);
+    out.push(dir);
+    for part in relative.split(['/', '\\']).filter(|p| !p.is_empty()) {
+        if !is_safe_segment(part) {
+            return None;
+        }
         out.push(part);
     }
-    out
+    Some(out)
+}
+
+/// Whether a single separator-free segment is a plain child name with no
+/// traversal, root, or Windows drive prefix.
+fn is_safe_segment(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    let mut comps = Path::new(part).components();
+    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
+/// Combine a catalog folder's `pathFromRoot` with a file's name,
+/// inserting a separator when `pathFromRoot` lacks a trailing slash or
+/// backslash.
+fn join_relative(mut folder: String, name: String) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    if folder.is_empty() {
+        return name;
+    }
+    if !folder.ends_with(['/', '\\']) {
+        folder.push('/');
+    }
+    folder.push_str(&name);
+    folder
 }
 
 /// The sets a node sits in, under `top`, as a slash path.
@@ -2365,15 +2414,21 @@ pub(crate) fn map_roots(
                     return Some((usize::MAX, to.clone()));
                 }
                 let prefix = components(from);
-                (!prefix.is_empty() && parts.starts_with(&prefix)).then(|| {
+                if !prefix.is_empty() && parts.starts_with(&prefix) {
                     let rest: Vec<&str> = root
                         .path
                         .split(['/', '\\'])
                         .filter(|p| !p.is_empty())
                         .skip(prefix.len())
                         .collect();
-                    (prefix.len(), under(to, &rest.join("/")))
-                })
+                    let path = if rest.is_empty() {
+                        to.clone()
+                    } else {
+                        under(to, &rest.join("/"))?
+                    };
+                    return Some((prefix.len(), path));
+                }
+                None
             })
             .max_by_key(|(n, _)| *n)
             .map(|(_, to)| to);
@@ -2390,7 +2445,7 @@ pub(crate) fn map_roots(
         let found_under = |dir: &Path| {
             sample
                 .iter()
-                .filter(|i| under(dir, &i.relative).exists())
+                .filter(|i| under(dir, &i.relative).is_some_and(|p| p.is_file()))
                 .count()
         };
         // Given, it is taken or not on its own word; where the catalog
@@ -2757,7 +2812,7 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
             id,
             file: r.get(1)?,
             root: r.get(7)?,
-            relative: format!("{folder}{name}"),
+            relative: join_relative(folder, name),
             master: r.get(2)?,
             copy_name: r.get::<_, Option<String>>(3).ok().flatten(),
             meta,
@@ -5738,5 +5793,182 @@ pub(crate) mod tests {
         let clip = FrameRead::of(&s.here.join("clip.mov"));
         assert!(clip.stance.is_none() && clip.camera.is_none() && clip.bytes == 0);
         greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    #[test]
+    fn relative_paths_stay_under_root_and_handle_backslashes_and_missing_slash() {
+        let dir = scratch("lrcat-rel-paths");
+        let catalog = dir.join("Paths.lrcat");
+        let here = dir.join("photos");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(here.join("2026").join("harbor")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(
+            here.join("2026").join("harbor").join("win.CR3"),
+            b"not a raw",
+        )
+        .unwrap();
+        std::fs::write(
+            here.join("2026").join("harbor").join("no_slash.CR3"),
+            b"not a raw",
+        )
+        .unwrap();
+        std::fs::write(
+            here.join("2026").join("harbor").join("win_no_slash.CR3"),
+            b"not a raw",
+        )
+        .unwrap();
+        let escaped = outside.join("secret.CR3");
+        std::fs::write(&escaped, b"not a raw").unwrap();
+
+        let db = empty_catalog(&catalog, "1504001");
+        db.execute_batch(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, 'r1', 'D:/Pictures/Shoots/', 'Shoots', NULL);
+             INSERT INTO AgLibraryRootFolder VALUES (2, 'r2', 'D:/Pictures/../outside/', 'EscapedRoot', NULL);
+             INSERT INTO AgLibraryFolder VALUES (10, 'f1', NULL, '2026\\harbor\\', 1);
+             INSERT INTO AgLibraryFolder VALUES (11, 'f2', NULL, '2026/harbor', 1);
+             INSERT INTO AgLibraryFolder VALUES (12, 'f3', NULL, '2026\\harbor', 1);
+             INSERT INTO AgLibraryFolder VALUES (13, 'f4', NULL, '../outside/', 1);
+             INSERT INTO AgLibraryFolder VALUES (14, 'f5', NULL, '..\\outside\\', 1);
+             INSERT INTO AgLibraryFolder VALUES (15, 'f6', NULL, '', 1);
+             INSERT INTO AgLibraryFolder VALUES (16, 'f7', NULL, '', 2);
+             INSERT INTO AgLibraryFile VALUES (20, 'a1', 'win', 'CR3', 10);
+             INSERT INTO AgLibraryFile VALUES (21, 'a2', 'no_slash', 'CR3', 11);
+             INSERT INTO AgLibraryFile VALUES (22, 'a3', 'win_no_slash', 'CR3', 12);
+             INSERT INTO AgLibraryFile VALUES (23, 'a4', 'secret', 'CR3', 13);
+             INSERT INTO AgLibraryFile VALUES (24, 'a5', 'secret', 'CR3', 14);
+             INSERT INTO AgLibraryFile VALUES (25, 'a6', '../outside/secret', 'CR3', 15);
+             INSERT INTO AgLibraryFile VALUES (26, 'a7', '', '', 15);
+             INSERT INTO AgLibraryFile VALUES (27, 'a8', 'secret', 'CR3', 16);
+             INSERT INTO Adobe_images VALUES (100, 'i1', 20, NULL, NULL, 4.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (101, 'i2', 21, NULL, NULL, 3.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (102, 'i3', 22, NULL, NULL, 2.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (103, 'i4', 23, NULL, NULL, 5.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (104, 'i5', 24, NULL, NULL, 5.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (105, 'i6', 25, NULL, NULL, 5.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (106, 'i7', 26, NULL, NULL, 5.0, 1.0, '');
+             INSERT INTO Adobe_images VALUES (107, 'i8', 27, NULL, NULL, 5.0, 1.0, '');",
+        )
+        .unwrap();
+        drop(db);
+
+        let options = Options {
+            roots: vec![
+                ("Shoots".into(), here.clone()),
+                ("D:/Pictures".into(), here.clone()),
+            ],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let report = import(&catalog, &options).unwrap();
+        assert_eq!(
+            report.found, 3,
+            "only the three valid files inside the root should be found: {report}"
+        );
+        assert_eq!(report.missing, 5, "{report}");
+        assert!(
+            Sidecar::load_as_file(&here.join("2026").join("harbor").join("win.CR3"))
+                .unwrap()
+                .is_some(),
+            "backslash pathFromRoot should resolve"
+        );
+        assert!(
+            Sidecar::load_as_file(&here.join("2026").join("harbor").join("no_slash.CR3"))
+                .unwrap()
+                .is_some(),
+            "pathFromRoot without trailing slash should resolve"
+        );
+        assert!(
+            Sidecar::load_as_file(&here.join("2026").join("harbor").join("win_no_slash.CR3"))
+                .unwrap()
+                .is_some(),
+            "backslash pathFromRoot without trailing slash should resolve"
+        );
+        assert!(
+            Sidecar::load_as_file(&escaped).unwrap().is_none(),
+            "no sidecar may be written outside the mapped root"
+        );
+        assert!(
+            !dir.join("photos.gcd").exists() && !dir.join("photos.xmp").exists(),
+            "empty filename must not target the root folder itself"
+        );
+        assert!(
+            report.roots[1].local.is_none(),
+            "root path containing '..' suffix must not escape mapped parent"
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn under_rejects_escapes_and_accepts_both_separators() {
+        let root = Path::new("/photos/root");
+
+        // Ordinary and Windows-separated relative paths.
+        assert_eq!(under(root, "IMG_0001.CR3"), Some(root.join("IMG_0001.CR3")));
+        assert_eq!(
+            under(root, "2026/harbor/IMG_0001.CR3"),
+            Some(root.join("2026").join("harbor").join("IMG_0001.CR3"))
+        );
+        assert_eq!(
+            under(root, "2026\\harbor\\IMG_0001.CR3"),
+            Some(root.join("2026").join("harbor").join("IMG_0001.CR3"))
+        );
+        assert_eq!(
+            under(root, "2026\\harbor/IMG_0001.CR3"),
+            Some(root.join("2026").join("harbor").join("IMG_0001.CR3"))
+        );
+        assert_eq!(
+            under(root, "2026/.hidden/12:30:00.CR3"),
+            Some(root.join("2026").join(".hidden").join("12:30:00.CR3"))
+        );
+
+        // Traversal, rooted, drive-prefixed, NUL, and empty/trailing-slash paths.
+        for bad in [
+            "",
+            "/",
+            "\\",
+            "2026/harbor/",
+            "2026\\harbor\\",
+            "/etc/passwd",
+            "\\Windows\\win.ini",
+            "//server/share/IMG.CR3",
+            "\\\\server\\share\\IMG.CR3",
+            "..",
+            ".",
+            "../secret.CR3",
+            "..\\secret.CR3",
+            "2026/../../secret.CR3",
+            "2026\\..\\..\\secret.CR3",
+            "2026/./IMG.CR3",
+            "2026/.",
+            "C:/Windows/win.ini",
+            "C:\\Windows\\win.ini",
+            "c:relative.CR3",
+            "2026/D:evil.CR3",
+            "2026/IMG\0.CR3",
+        ] {
+            assert_eq!(under(root, bad), None, "must reject {bad:?}");
+        }
+
+        // Folder/filename joining with and without trailing separators.
+        assert_eq!(join_relative(String::new(), "IMG.CR3".into()), "IMG.CR3");
+        assert_eq!(
+            join_relative("2026/harbor/".into(), "IMG.CR3".into()),
+            "2026/harbor/IMG.CR3"
+        );
+        assert_eq!(
+            join_relative("2026/harbor".into(), "IMG.CR3".into()),
+            "2026/harbor/IMG.CR3"
+        );
+        assert_eq!(
+            join_relative("2026\\harbor\\".into(), "IMG.CR3".into()),
+            "2026\\harbor\\IMG.CR3"
+        );
+        assert_eq!(
+            join_relative("2026\\harbor".into(), "IMG.CR3".into()),
+            "2026\\harbor/IMG.CR3"
+        );
+        assert_eq!(join_relative("2026/harbor".into(), String::new()), "");
     }
 }
