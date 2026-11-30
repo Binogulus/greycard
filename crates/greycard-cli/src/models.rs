@@ -97,9 +97,11 @@ pub(crate) fn models(fetch: Option<&str>) -> Result<()> {
         eprintln!("{why}");
     }
     // The CPU-only runtime is listed where it is wanted or had, and
-    // `all` takes it where it is wanted.
-    let runtime = greycard_ai::cpu_runtime()
-        .filter(|r| greycard_ai::runtime::fetchable().is_some() || store.runtime_dir(r).is_dir());
+    // `all` takes it where it is wanted. Had means its library is there:
+    // a download cut off leaves its directory with only a part in it.
+    let runtime = greycard_ai::cpu_runtime().filter(|r| {
+        greycard_ai::runtime::fetchable().is_some() || store.runtime_library(r).is_file()
+    });
     println!("store         {}", store.root().display());
     let Some(what) = fetch else {
         let width = greycard_ai::MODELS

@@ -112,6 +112,9 @@ design note behind it.
 
 ### Fixes
 
+- A model's download picks up where it stopped and tries again by
+  itself when the connection drops, so a slow line finishes (issue 295,
+  [§778](https://github.com/jessolmstead/greycard/blob/master/docs/notes/778-a-download-that-finishes.md)).
 - A linear mask's lines sit where the mask acts on a picture with a
   perspective correction, and Shift's 15° steps with them (issue 291).
 - A mask asked for on one frame is no longer made on the next one

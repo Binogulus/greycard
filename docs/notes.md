@@ -789,3 +789,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§775. A Fujifilm frame at its meant brightness](notes/775-a-fujifilm-frame-at-its-meant-brightness.md) (2026-11-30)
 - [§776. The camera's stars](notes/776-the-cameras-stars.md) (2026-11-30)
 - [§777. rawler at upstream's head](notes/777-rawler-at-upstreams-head.md) (2026-11-30)
+- [§778. A download that finishes](notes/778-a-download-that-finishes.md) (2026-11-30)

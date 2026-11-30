@@ -1,7 +1,6 @@
 //! Where model files live and how they arrive: a cache directory, a
-//! download with a progress callback, resumed for a large file whose
-//! last download failed partway, and a hash check before the file is
-//! trusted.
+//! download with a progress callback, resumed from where a dropped
+//! connection left it, and a hash check before the file is trusted.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,6 +21,15 @@ pub enum Error {
     Hash {
         file: String,
         expected: String,
+        got: String,
+    },
+    /// The host's file is another length than the registry lists:
+    /// another revision, not to be fetched again until they agree.
+    #[error("{file} at {url} is {got}, not the {expected} bytes the registry lists")]
+    Size {
+        file: String,
+        url: String,
+        expected: u64,
         got: String,
     },
     #[error("{archive} {message}")]
@@ -68,6 +76,7 @@ impl Store {
             .spawn(|| {
                 if let Ok(store) = Self::user() {
                     store.sweep(RETIRED);
+                    store.sweep_parts(PART_KEPT_FOR);
                 }
             });
         if let Err(e) = spawned {
@@ -129,6 +138,68 @@ impl Store {
         removed
     }
 
+    /// Remove the parts in a model's or runtime's directory that no
+    /// fetch has written to for `older_than`: one begun for a file the
+    /// registry no longer lists, or for a model never asked for again,
+    /// would otherwise sit in the cache for good. A part whose fetch is
+    /// under way ([`Store::hold`]) is left, its lock held while it is
+    /// removed. The lock files themselves stay: they are empty, and
+    /// removing one could let two fetchers each lock a file of its name.
+    /// What was removed.
+    pub fn sweep_parts(&self, older_than: std::time::Duration) -> Vec<PathBuf> {
+        let mut removed = Vec::new();
+        let Ok(dirs) = std::fs::read_dir(&self.root) else {
+            return removed;
+        };
+        let now = std::time::SystemTime::now();
+        for dir in dirs.flatten() {
+            // Only a directory of the store's own: a link to one
+            // elsewhere is not followed out of it.
+            if !dir.file_type().is_ok_and(|t| t.is_dir()) || dir.file_name() == LOCKS {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(dir.path()) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_none_or(|e| e != "part")
+                    || !entry.file_type().is_ok_and(|t| t.is_file())
+                {
+                    continue;
+                }
+                let old = || {
+                    std::fs::symlink_metadata(&path)
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| now.duration_since(t).ok())
+                        .is_some_and(|age| age > older_than)
+                };
+                if !old() {
+                    continue;
+                }
+                let lock = self.lock_file(&path);
+                if lock
+                    .as_ref()
+                    .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+                {
+                    continue;
+                }
+                // Looked at again under the lock: a fetch may have
+                // written to it since.
+                if old() && std::fs::remove_file(&path).is_ok() {
+                    log::info!(
+                        "model store: removed {}, a part left untouched",
+                        path.display()
+                    );
+                    removed.push(path);
+                }
+                drop(lock);
+            }
+        }
+        removed
+    }
+
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
@@ -158,8 +229,8 @@ impl Store {
 
     /// Fetch the model's files that are missing, checking each hash,
     /// and write the license note beside them. `progress` hears about
-    /// every chunk. A file over [`RESUMABLE`] whose download failed
-    /// partway is resumed from where it stopped.
+    /// every chunk. A download that fails partway is resumed from where
+    /// it stopped, in this fetch or the next ([`fetch_to`]).
     pub fn fetch(&self, model: &Model, mut progress: impl FnMut(Progress)) -> Result<()> {
         let dir = self.dir(model);
         std::fs::create_dir_all(&dir)?;
@@ -168,8 +239,14 @@ impl Store {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() == file.bytes) {
                 continue;
             }
-            let part = path.with_file_name(format!("{}.part", file.name));
+            let part = part_path(&dir, file);
+            let hold = self.hold(&part, file, &mut progress);
+            // Another fetch may have brought it while this one waited.
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() == file.bytes) {
+                continue;
+            }
             fetch_to(file, &part, &mut progress)?;
+            hold.verify(&part, file)?;
             std::fs::rename(&part, &path)?;
         }
         std::fs::write(dir.join(model.license_file()), model.license_note())?;
@@ -238,8 +315,14 @@ impl Store {
         }
         let _done = Done(&path);
         std::fs::create_dir_all(self.dir(model))?;
-        let part = path.with_file_name(format!("{}.part", file.name));
+        let part = part_path(&self.dir(model), file);
+        let hold = self.hold(&part, file, &mut progress);
+        // Another process may have brought it while this one waited.
+        if self.extra_path(model, file).is_some() {
+            return Ok(());
+        }
         fetch_to(file, &part, &mut progress)?;
+        hold.verify(&part, file)?;
         std::fs::rename(&part, &path)?;
         // The file is here whatever becomes of the note.
         let note = self.dir(model).join(model.license_file());
@@ -283,10 +366,11 @@ impl Store {
     /// against its own hash, and write the license note beside them;
     /// the library's path comes back. Nothing is downloaded when every
     /// file is here already, at its size and (the library) its hash.
-    /// The archive is removed once it is unpacked, and on any failure
-    /// of its download or its unpacking, and the runtime's directory
-    /// with it when that leaves it empty, so a failed fetch leaves
-    /// nothing that reads as a runtime half had. `progress` hears
+    /// The archive is removed once it is unpacked or its unpacking
+    /// fails; one whose download failed partway is kept as a part for
+    /// the next fetch to resume, and the runtime's directory is removed
+    /// when a failure leaves it empty, so a failed fetch leaves nothing
+    /// that reads as a runtime half had. `progress` hears
     /// about every chunk of the download.
     pub fn fetch_runtime(
         &self,
@@ -296,12 +380,21 @@ impl Store {
         let dir = self.runtime_dir(runtime);
         std::fs::create_dir_all(&dir)?;
         let fetched = (|| {
-            let kept = runtime.kept.iter().all(|m| {
-                std::fs::metadata(dir.join(m.name)).is_ok_and(|f| f.is_file() && f.len() == m.bytes)
-            });
-            if !(kept && self.have_runtime(runtime)) {
-                let archive = dir.join(format!("{}.part", runtime.archive.name));
+            let had = || {
+                runtime.kept.iter().all(|m| {
+                    std::fs::metadata(dir.join(m.name))
+                        .is_ok_and(|f| f.is_file() && f.len() == m.bytes)
+                }) && self.have_runtime(runtime)
+            };
+            let archive = part_path(&dir, &runtime.archive);
+            // Held only when it is to be fetched, and looked at again
+            // once held, as another may have brought it meanwhile.
+            let hold = (!had()).then(|| self.hold(&archive, &runtime.archive, &mut progress));
+            if let Some(hold) = hold
+                && !had()
+            {
                 fetch_to(&runtime.archive, &archive, &mut progress)?;
+                hold.verify(&archive, &runtime.archive)?;
                 let unpacked = crate::unpack::unpack(
                     &archive,
                     runtime.archive.name,
@@ -333,12 +426,6 @@ impl Store {
     }
 }
 
-/// Files over this size keep what a failed download brought, and the
-/// next fetch asks for the rest: a 5 GB model over a home connection
-/// should not start again at a dropped connection. Smaller ones start
-/// over, which costs little.
-pub const RESUMABLE: u64 = 256 << 20;
-
 /// The user's cache directory: `$XDG_CACHE_HOME` when that is set and
 /// absolute, else the platform's (`~/.cache`, `~/Library/Caches`,
 /// `%LOCALAPPDATA%`). greycard's own things go under `greycard/` in it.
@@ -349,30 +436,479 @@ pub(crate) fn cache_home() -> Option<PathBuf> {
         .or_else(dirs::cache_dir)
 }
 
-/// Download `file` to `part`, checking its hash. On a failure of the
-/// connection or a write, `part` is kept when the file is over
-/// [`RESUMABLE`], for the next fetch to resume, and removed otherwise;
-/// on a hash that does not match it is removed either way, as what it
-/// holds is not the file.
-fn fetch_to(file: &File, part: &Path, progress: &mut impl FnMut(Progress)) -> Result<()> {
-    fetch_resuming(file, part, RESUMABLE, progress)
+/// How long a part no fetch has written to is kept for one to resume
+/// it ([`Store::sweep_parts`]).
+const PART_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// Where `file` is written in `dir` until it arrives whole:
+/// `<name>.<first twelve of its hash>.part`. The hash in the name means
+/// a part is only ever resumed into the file it was begun for; one left
+/// by an older revision of a file of the same name is never appended
+/// to, and [`fetch_to`] removes it.
+fn part_path(dir: &Path, file: &File) -> PathBuf {
+    let tag = file.sha256.get(..12).unwrap_or(file.sha256);
+    dir.join(format!("{}.{tag}.part", file.name))
 }
 
-/// [`fetch_to`] with the size past which a part is kept as a
-/// parameter, for the tests.
-fn fetch_resuming(
+/// The files 0.13.1 and before kept a part for (those over 256 MiB),
+/// by hash. Each has had this one revision since parts were first kept
+/// (§405), so a `<name>.part` beside one of them can only be of it and
+/// is taken over under the new name. Frozen: no part is written under
+/// a name without its hash any more.
+const LEGACY_PARTS: &[&str] = &[
+    "dd4733a6882264d0ab00599acd6ece3dd700f9b61b7976369b956ce41d88c23d",
+    "485e34396e86e6ae8d3e655695234bb83c0e393694638a1ae2295add44ca4ba7",
+    "3c883667b7e45d131d0d45d1339e28d38dfa3c210a3258f2afb637e58cfe50a5",
+    "2beaa20d700c59e191e51fd1d9a0698110a9354c6ec16b7c570ba96e7bff6d33",
+    "4fd4ca1ddc9f28f553dfc9787845e98d7b4b60e4029c0bbe8d76bf561b43bb4b",
+];
+
+/// Remove the parts in `part`'s directory begun for another revision
+/// of `file`'s name (another hash), which will never be resumed. A part
+/// from before parts carried a hash (`<name>.part`) is renamed to
+/// `part` when it can only be of this revision ([`LEGACY_PARTS`]) and
+/// removed otherwise.
+fn remove_stale_parts(file: &File, part: &Path) {
+    let Some(dir) = part.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == part {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(rest) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(file.name))
+            .and_then(|n| n.strip_suffix(".part"))
+        else {
+            continue;
+        };
+        if rest.is_empty()
+            && LEGACY_PARTS.contains(&file.sha256)
+            && !part.exists()
+            && std::fs::rename(&path, part).is_ok()
+        {
+            log::info!(
+                "model store: {} carried over as {}",
+                path.display(),
+                part.display()
+            );
+            continue;
+        }
+        let stale = rest.is_empty()
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|t| t.len() == 12 && t.bytes().all(|b| b.is_ascii_hexdigit()));
+        if stale && std::fs::remove_file(&path).is_ok() {
+            log::info!("model store: removed {}, a stale part", path.display());
+        }
+    }
+}
+
+/// The directory under the store's root that holds the fetch locks.
+const LOCKS: &str = ".locks";
+
+/// An exclusive hold on fetching one file, across the threads of this
+/// process and across processes: an OS lock on a file under
+/// [`LOCKS`], so it goes with the process that held it, a crash
+/// included. Released when dropped. The lock files are never removed,
+/// so no fetcher can lock a file another has just unlinked.
+struct Hold {
+    lock: Option<std::fs::File>,
+}
+
+impl Hold {
+    /// On a fetch that went on without the lock, where another writer
+    /// may have touched the part, its hash read again from disk; the
+    /// running hash is trusted only under the lock. A part that does
+    /// not match is removed.
+    fn verify(&self, part: &Path, file: &File) -> Result<()> {
+        if self.lock.is_some() {
+            return Ok(());
+        }
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut std::fs::File::open(part)?, &mut hasher)?;
+        let got = hex(&hasher.finalize());
+        if got != file.sha256 {
+            let _ = std::fs::remove_file(part);
+            return Err(Error::Hash {
+                file: file.name.to_string(),
+                expected: file.sha256.to_string(),
+                got,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// How often a fetch waiting on another's lock looks at it again, and
+/// reports how far the other has got.
+const HOLD_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl Store {
+    /// The file whose lock holds `part`'s fetch:
+    /// `<root>/.locks/<part's directory>.<part's name less .part>.lock`.
+    fn lock_file(&self, part: &Path) -> std::io::Result<std::fs::File> {
+        let dir = self.root.join(LOCKS);
+        std::fs::create_dir_all(&dir)?;
+        let owner = part
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let stem = part
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let stem = stem.strip_suffix(".part").unwrap_or(&stem);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(format!("{owner}.{stem}.lock")))
+    }
+
+    /// Hold `part`'s fetch, waiting while another thread or process
+    /// holds it (its fetch ends by itself: a stall times out and the
+    /// retries are bounded), and meanwhile reporting the other's part
+    /// as `progress`. The caller looks again for the file once this
+    /// returns, since the other may have brought it. Where files cannot
+    /// be locked (a share whose lock service is down, say) the fetch
+    /// goes on unheld, which is said in the log once.
+    fn hold(&self, part: &Path, file: &File, progress: &mut impl FnMut(Progress)) -> Hold {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        let unheld = |e: &dyn std::fmt::Display| {
+            SAID.call_once(|| log::warn!("model store: fetching without a lock: {e}"));
+            Hold { lock: None }
+        };
+        let lock = match self.lock_file(part) {
+            Ok(lock) => lock,
+            Err(e) => return unheld(&e),
+        };
+        let mut said = false;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Hold { lock: Some(lock) },
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => return unheld(&e),
+            }
+            if !said {
+                log::info!("{}: waiting for another fetch of it", file.name);
+                said = true;
+            }
+            if let Ok(m) = std::fs::metadata(part) {
+                progress(Progress {
+                    file: file.name,
+                    done: m.len().min(file.bytes),
+                    total: file.bytes,
+                });
+            }
+            std::thread::sleep(HOLD_POLL);
+        }
+    }
+}
+
+/// How many attempts in a row may leave the part less than [`STEP`]
+/// longer, together, before a fetch gives up. Growth of a step starts
+/// the count again, so a slow download that keeps advancing, however
+/// often its connection drops, is never given up on.
+const TRIES: u32 = 5;
+
+/// The growth of the part, over at most [`TRIES`] attempts, that counts
+/// as the download moving on.
+const STEP: u64 = 64 << 10;
+
+/// How many times one fetch may start a file over from nothing after
+/// having had some of it, whatever the reason, before it gives up.
+const MAX_FROM_ZERO: u32 = 3;
+
+/// The wait before the first retry, doubled for each attempt in a row
+/// that brought too little, up to eight times this.
+const BACKOFF: std::time::Duration = if cfg!(test) {
+    std::time::Duration::ZERO
+} else {
+    std::time::Duration::from_secs(1)
+};
+
+/// The agent every fetch here goes through. ureq sets no timeout of its
+/// own, so a connection that went silent would hang the fetch forever;
+/// a stall is bounded per read instead, never as a whole, since a large
+/// file over a slow line takes hours and is fine as long as it moves.
+/// No content encoding is asked for: a range counts the file's bytes.
+/// Redirects are not followed here but by [`get`], since ureq reads a
+/// redirect's body to its end, uncounted and unbounded.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(std::time::Duration::from_secs(30)))
+            .timeout_per_read(Some(std::time::Duration::from_secs(60)))
+            .accept_encoding(ureq::config::AutoHeaderValue::None)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .build()
+            .into()
+    });
+    &AGENT
+}
+
+/// What one fetch of one file may spend, across all its attempts,
+/// start-overs, and the restart after a hash that did not match,
+/// counted where each request is sent and each read of a body returns,
+/// so no path around the retry rules can spend more.
+///
+/// Bytes: twice the file and a MiB, so at most about two whole
+/// downloads a fetch.
+///
+/// Requests: the retry rules give up after [`TRIES`] attempts in a row
+/// that grow the part by less than [`STEP`] together, so between two
+/// resets of the count there are at most `TRIES` attempts. Each reset
+/// takes `STEP` bytes of growth, and growth comes only from bytes
+/// received, so there are at most `bytes / STEP` resets. An attempt
+/// asks at most twice (once more after a 416 or a range answered
+/// elsewhere, which ask again without a range), each ask following at
+/// most [`HOPS`] redirects, so `2 * (HOPS + 1)` requests; and the
+/// restart after a hash adds one attempt: at most
+/// `2 * (HOPS + 1) * (TRIES * (bytes / STEP + 1) + 1)`. The rules stay
+/// well inside this; it is there so that a fault in them still ends the
+/// fetch. Redirects' bodies are never read.
+///
+/// It also counts, for the tests, the bytes of the part read back to
+/// hash them, which a fetch does once at most when it finds a part.
+#[derive(Debug)]
+struct Budget {
+    requests: u64,
+    bytes: u64,
+    max_requests: u64,
+    max_bytes: u64,
+    reread: u64,
+}
+
+impl Budget {
+    fn new(file: &File) -> Self {
+        let max_bytes = 2 * file.bytes + (1 << 20);
+        Self {
+            requests: 0,
+            bytes: 0,
+            max_requests: 2
+                * (u64::from(HOPS) + 1)
+                * (u64::from(TRIES) * (max_bytes / STEP + 1) + 1),
+            max_bytes,
+            reread: 0,
+        }
+    }
+
+    /// Count a request about to be sent.
+    fn request(&mut self, file: &File) -> std::result::Result<(), Failed> {
+        self.requests += 1;
+        if self.requests > self.max_requests {
+            return Err(http(
+                file.url,
+                format!("gave up after {} requests", self.max_requests),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Count `n` bytes of body received.
+    fn body(&mut self, file: &File, n: u64) -> std::result::Result<(), Failed> {
+        self.bytes += n;
+        if self.bytes > self.max_bytes {
+            return Err(http(
+                file.url,
+                format!(
+                    "gave up after {} bytes for a file of {}",
+                    self.bytes, file.bytes
+                ),
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+/// Download `file` to `part`, checking its hash. A dropped connection,
+/// a stall, or a server error is tried again from where the part ends
+/// (`Range: bytes=N-`), after a short wait, until [`TRIES`] attempts in
+/// a row grow it by less than [`STEP`] together, or it has been started
+/// over from nothing [`MAX_FROM_ZERO`] times; the part is then kept for
+/// the next fetch to resume. A hash that does not match removes the
+/// part, as what it holds is not the file, and when that part was
+/// resumed the file is fetched once more from nothing. A host whose
+/// file is not the registry's size fails at once and keeps nothing.
+/// Whatever happens, one fetch receives at most about two whole files
+/// ([`Budget`]). `progress` only goes back when the download starts
+/// over, to what is on disk then. The caller holds the file's fetch
+/// ([`Store::hold`]).
+fn fetch_to(file: &File, part: &Path, progress: &mut impl FnMut(Progress)) -> Result<()> {
+    fetch_counted(file, part, progress).0
+}
+
+/// [`fetch_to`], answering what it spent as well.
+fn fetch_counted(
     file: &File,
     part: &Path,
-    resumable_over: u64,
     progress: &mut impl FnMut(Progress),
+) -> (Result<()>, Budget) {
+    let mut budget = Budget::new(file);
+    let result = fetch_within(file, part, progress, &mut budget);
+    (result, budget)
+}
+
+fn fetch_within(
+    file: &File,
+    part: &Path,
+    progress: &mut impl FnMut(Progress),
+    budget: &mut Budget,
 ) -> Result<()> {
-    let resumable = file.bytes > resumable_over;
-    let result = download(file, part, resumable, progress);
-    let keep = resumable && matches!(result, Err(Error::Http { .. } | Error::Io(_)));
-    if result.is_err() && !keep {
-        let _ = std::fs::remove_file(part);
+    remove_stale_parts(file, part);
+    let len = || std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let mut got_bytes = false;
+    let mut stalled = 0u32;
+    let mut grown = 0u64;
+    let mut best = len();
+    let mut restarted = false;
+    let mut from_zero = 0u32;
+    let mut short_end: Option<u64> = None;
+    let mut running = Running::default();
+    loop {
+        let before = len();
+        let failed = match download(file, part, progress, budget, &mut running) {
+            Ok(()) => return Ok(()),
+            Err(failed) => failed,
+        };
+        let after = len();
+        got_bytes |= failed.received > 0;
+        // A body with no length to check it by that ended cleanly short
+        // of the file, twice at one length: the host's file is that long.
+        let failed = match failed.short_end {
+            Some(end) if short_end == Some(end) => Failed {
+                error: size(file, format!("{end} bytes")),
+                ..failed
+            },
+            Some(end) => {
+                short_end = Some(end);
+                failed
+            }
+            None => failed,
+        };
+        match failed.error {
+            Error::Hash { .. } => {
+                let _ = std::fs::remove_file(part);
+                if !failed.resumed || restarted {
+                    return Err(failed.error);
+                }
+                log::info!(
+                    "{}: the resumed part did not hash; starting over",
+                    file.name
+                );
+                restarted = true;
+                best = 0;
+                continue;
+            }
+            Error::Size { .. } => {
+                let _ = std::fs::remove_file(part);
+                return Err(failed.error);
+            }
+            Error::Http { .. } => {}
+            _ => return Err(failed.error),
+        }
+        let retry = match failed.retry {
+            Retry::No => false,
+            Retry::Transient => true,
+            // A name that did not resolve is only worth another try
+            // when the server has answered this fetch before.
+            Retry::NotFound => got_bytes,
+        };
+        let give_up = |error: Error| {
+            let kept = len();
+            if kept > 0 {
+                log::warn!(
+                    "{}: {error}; giving up for now with {kept} of {} bytes kept, which the next fetch resumes",
+                    file.name,
+                    file.bytes
+                );
+            }
+            Err(error)
+        };
+        if !retry {
+            return give_up(failed.error);
+        }
+        // A part that came out shorter than it went in was started over,
+        // whatever happened after.
+        if after < before {
+            from_zero += 1;
+            if from_zero >= MAX_FROM_ZERO {
+                log::info!("{}: started over {from_zero} times; giving up", file.name);
+                return give_up(failed.error);
+            }
+        }
+        // Only growth past the longest the part has been counts: bytes
+        // brought back after a start-over are no progress.
+        grown += after.saturating_sub(best);
+        best = best.max(after);
+        if grown >= STEP {
+            grown = 0;
+            stalled = 0;
+        } else {
+            stalled += 1;
+            if stalled >= TRIES {
+                return give_up(failed.error);
+            }
+        }
+        let wait = BACKOFF * (1 << stalled.min(3));
+        log::info!(
+            "{}: {}; trying again at {after} of {} bytes in {wait:?}",
+            file.name,
+            failed.error,
+            file.bytes
+        );
+        std::thread::sleep(wait);
     }
-    result
+}
+
+/// Whether a failed attempt is worth another.
+#[derive(Debug, Clone, Copy)]
+enum Retry {
+    No,
+    /// A dropped connection, a stall, or a server error.
+    Transient,
+    /// The host's name did not resolve.
+    NotFound,
+}
+
+/// One attempt's failure: the error, whether to try again, whether the
+/// attempt appended to a part it found, the bytes of body it received,
+/// and where a body with no length to check it by ended cleanly short
+/// of the file.
+#[derive(Debug)]
+struct Failed {
+    error: Error,
+    retry: Retry,
+    resumed: bool,
+    received: u64,
+    short_end: Option<u64>,
+}
+
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            retry: Retry::No,
+            resumed: false,
+            received: 0,
+            short_end: None,
+        }
+    }
+}
+
+impl From<std::io::Error> for Failed {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e).into()
+    }
 }
 
 fn http(url: &str, e: impl std::fmt::Display) -> Error {
@@ -382,129 +918,379 @@ fn http(url: &str, e: impl std::fmt::Display) -> Error {
     }
 }
 
-/// Whether a 206 answer's `Content-Range` starts where the part ends.
-fn starts_at(response: &ureq::http::Response<ureq::Body>, offset: u64) -> bool {
-    response
-        .headers()
-        .get("content-range")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("bytes "))
-        .and_then(|v| v.split('-').next())
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        == Some(offset)
+/// A failure worth another attempt.
+fn transient(url: &str, e: impl std::fmt::Display) -> Failed {
+    Failed {
+        retry: Retry::Transient,
+        ..http(url, e).into()
+    }
 }
 
-/// Fetch `file` into `part`. When `resumable` and a part is there
-/// from before, shorter than the file, the request asks for the rest
-/// (`Range: bytes=N-`) and a 206 from where the part ends is appended
-/// to it, the part read into the hash first so the whole file is
-/// checked; any other answer (a 200 from a server that ignores the
-/// range, a 206 from elsewhere, a 416) starts over from nothing.
-/// Progress starts at what is kept and counts to the whole file.
-fn download(
-    file: &File,
-    part: &Path,
-    resumable: bool,
-    progress: &mut impl FnMut(Progress),
-) -> Result<()> {
-    if !crate::registry::published(file) {
-        return Err(Error::Unpublished(file.name.to_string()));
+/// The error for a host whose file is `got` long, not `file.bytes`.
+fn size(file: &File, got: impl std::fmt::Display) -> Error {
+    Error::Size {
+        file: file.name.to_string(),
+        url: file.url.to_string(),
+        expected: file.bytes,
+        got: got.to_string(),
     }
-    let kept = if resumable {
-        std::fs::metadata(part).map(|m| m.len()).unwrap_or(0)
-    } else {
-        0
+}
+
+/// How a request that got no body is to be retried.
+fn retry_of(e: &ureq::Error) -> Retry {
+    match e {
+        ureq::Error::StatusCode(code) if *code >= 500 || *code == 408 || *code == 429 => {
+            Retry::Transient
+        }
+        ureq::Error::Io(_)
+        | ureq::Error::Timeout(_)
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::BodyStalled
+        | ureq::Error::Protocol(_) => Retry::Transient,
+        ureq::Error::HostNotFound => Retry::NotFound,
+        _ => Retry::No,
+    }
+}
+
+/// A 206 answer's `Content-Range`: where it starts, and the whole
+/// file's length when the server gives it.
+fn content_range(response: &ureq::http::Response<ureq::Body>) -> Option<(u64, Option<u64>)> {
+    let v = response
+        .headers()
+        .get("content-range")?
+        .to_str()
+        .ok()?
+        .strip_prefix("bytes ")?;
+    let (span, whole) = v.split_once('/')?;
+    let start = span.split('-').next()?.trim().parse().ok()?;
+    Some((start, whole.trim().parse().ok()))
+}
+
+/// The hash of a part's first `upto` bytes, carried from one attempt of
+/// a fetch to the next so a resume feeds it only the new bytes.
+#[derive(Default)]
+struct Running {
+    hasher: Sha256,
+    upto: u64,
+}
+
+impl Running {
+    /// Make this the hash of the first `kept` bytes of `part`, which is
+    /// that long. It is trusted only when it already covers exactly that
+    /// many; otherwise (a fetch's first look at a part it finds, or a
+    /// part of another length than the running hash has seen) the part
+    /// is read back and hashed again.
+    fn cover(&mut self, part: &Path, kept: u64, budget: &mut Budget) -> std::io::Result<()> {
+        if self.upto == kept {
+            return Ok(());
+        }
+        let mut hasher = Sha256::new();
+        let read = std::io::copy(&mut std::fs::File::open(part)?, &mut hasher)?;
+        budget.reread += read;
+        if read != kept {
+            return Err(std::io::Error::other(format!(
+                "{} changed as it was read: {read} bytes, not {kept}",
+                part.display()
+            )));
+        }
+        *self = Self { hasher, upto: kept };
+        Ok(())
+    }
+}
+
+/// The most redirects one request follows.
+const HOPS: u32 = 5;
+
+/// `location`, resolved against the URL `base` it was given by, as
+/// RFC 3986 says (section 5): absolute only when it has a scheme of its
+/// own; otherwise taking the base's scheme (`//host/path`), its
+/// authority too (`/path`), its path's directory too (`path`, with `.`
+/// and `..` worked out), or its whole path (`?query`). A query is
+/// passed on byte for byte and a fragment dropped. None for an empty
+/// or unparsable one.
+fn resolve(base: &str, location: &str) -> Option<String> {
+    use ureq::http::Uri;
+    let location = location.trim();
+    let location = location.split_once('#').map_or(location, |(l, _)| l);
+    if location.is_empty() {
+        return None;
+    }
+    let checked = |url: String| url.parse::<Uri>().ok().map(|_| url);
+    if location.parse::<Uri>().is_ok_and(|u| u.scheme().is_some()) {
+        return Some(location.to_string());
+    }
+    let base: Uri = base.parse().ok()?;
+    let scheme = base.scheme_str()?;
+    if location.starts_with("//") {
+        return checked(format!("{scheme}:{location}"));
+    }
+    let authority = base.authority()?;
+    let (path, query) = match location.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (location, None),
     };
-    let kept = if kept > file.bytes { 0 } else { kept };
-    let mut hasher = Sha256::new();
-    let mut done = 0u64;
-    if kept == file.bytes && kept > 0 {
-        // All there: a fetch that stopped before its rename.
-        let mut f = std::fs::File::open(part)?;
-        std::io::copy(&mut f, &mut hasher)?;
-        done = kept;
+    let path = if path.is_empty() {
+        base.path().to_string()
+    } else if path.starts_with('/') {
+        without_dots(path)
     } else {
-        let mut request = ureq::get(file.url);
+        let dir = base.path().rsplit_once('/').map_or("", |(dir, _)| dir);
+        without_dots(&format!("{dir}/{path}"))
+    };
+    let query = query.map_or(String::new(), |q| format!("?{q}"));
+    checked(format!("{scheme}://{authority}{path}{query}"))
+}
+
+/// An absolute path with its `.` and `..` segments worked out (RFC 3986
+/// section 5.2.4).
+fn without_dots(path: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut segments = path.split('/').skip(1).peekable();
+    let mut trailing = false;
+    while let Some(segment) = segments.next() {
+        let last = segments.peek().is_none();
+        match segment {
+            "." => trailing = last,
+            ".." => {
+                kept.pop();
+                trailing = last;
+            }
+            _ => {
+                kept.push(segment);
+                trailing = false;
+            }
+        }
+    }
+    let mut out = format!("/{}", kept.join("/"));
+    if trailing && !out.ends_with('/') {
+        out.push('/');
+    }
+    out
+}
+
+/// Whether a redirect from a file at `original` may go to `next`: never
+/// from https to anything else. Schemes are compared without case.
+fn may_follow(original: &str, next: &str) -> bool {
+    let https = |url: &str| {
+        url.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    };
+    !https(original) || https(next)
+}
+
+/// Ask for `file`, from `kept` when a part is there, following up to
+/// [`HOPS`] redirects (301, 302, 303, 307, and 308, each asked again as
+/// a GET with the same range) without reading their bodies, each
+/// request counted in `budget`. An https URL is never followed to
+/// plain http. The outer error is a failure of the redirects, not
+/// tried again; the inner result is the last request's.
+fn get(
+    file: &File,
+    kept: u64,
+    budget: &mut Budget,
+) -> std::result::Result<std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>, Failed>
+{
+    let mut url = file.url.to_string();
+    for hop in 0..=HOPS {
+        budget.request(file)?;
+        let mut request = agent().get(&url);
         if kept > 0 {
             request = request.header("Range", format!("bytes={kept}-"));
         }
-        let mut response = match request.call() {
+        let response = match request.call() {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
+        let status = response.status().as_u16();
+        if !response.status().is_redirection() {
+            return Ok(Ok(response));
+        }
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Err(http(&url, format!("answered {status}")).into());
+        }
+        if hop == HOPS {
+            return Err(http(file.url, format!("more than {HOPS} redirects")).into());
+        }
+        let next = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| resolve(&url, v))
+            .ok_or_else(|| http(&url, format!("a {status} with no place to go")))?;
+        if !may_follow(file.url, &next) {
+            return Err(http(&url, format!("a redirect off https, to {next}")).into());
+        }
+        // Its body is never read.
+        drop(response);
+        url = next;
+    }
+    unreachable!("the last hop returns")
+}
+
+/// One attempt to fetch `file` into `part`, spending from `budget`.
+/// When a part is there from before, shorter than the file, the
+/// request asks for the rest (`Range: bytes=N-`) and a 206 from where
+/// the part ends is appended to it, the part read into the hash first
+/// so the whole file is checked; a 200 from a server that ignores the
+/// range, or a 206 from elsewhere or a 416, starts over from nothing.
+/// An answer that says the host's file is not `file.bytes` long is an
+/// [`Error::Size`], decided from the headers before the body is read.
+/// The body is read up to `file.bytes` and no further. Progress starts
+/// at what is kept and counts to the whole file.
+fn download(
+    file: &File,
+    part: &Path,
+    progress: &mut impl FnMut(Progress),
+    budget: &mut Budget,
+    running: &mut Running,
+) -> std::result::Result<(), Failed> {
+    if !crate::registry::published(file) {
+        return Err(Error::Unpublished(file.name.to_string()).into());
+    }
+    let kept = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let kept = if kept > file.bytes { 0 } else { kept };
+    let mut done = 0u64;
+    let mut received = 0u64;
+    let mut unmeasured = false;
+    let resumed: bool;
+    if kept == file.bytes && kept > 0 {
+        // All there: a fetch that stopped before its rename.
+        running.cover(part, kept, budget)?;
+        done = kept;
+        resumed = true;
+    } else {
+        let mut response = match get(file, kept, budget)? {
             Err(ureq::Error::StatusCode(416)) if kept > 0 => {
                 log::info!(
                     "{}: the server would not resume at {kept} bytes; starting over",
                     file.name
                 );
                 std::fs::remove_file(part)?;
-                return download(file, part, resumable, progress);
+                return download(file, part, progress, budget, running);
             }
-            other => other.map_err(|e| http(file.url, e))?,
+            Err(e) => {
+                return Err(Failed {
+                    retry: retry_of(&e),
+                    ..http(file.url, e).into()
+                });
+            }
+            Ok(r) => r,
         };
-        let resumed = kept > 0 && response.status() == 206 && starts_at(&response, kept);
-        if kept > 0 && response.status() == 206 && !resumed {
+        let status = response.status();
+        let length = response.body().content_length();
+        let range = (status == 206).then(|| content_range(&response)).flatten();
+        let start = if status == 206 {
+            range.map(|(start, _)| start)
+        } else {
+            Some(0)
+        };
+        if let Some((_, Some(whole))) = range
+            && whole != file.bytes
+        {
+            return Err(size(file, format!("{whole} bytes")).into());
+        }
+        if let (Some(start), Some(length)) = (start, length)
+            && (status == 200 && length != file.bytes
+                || status == 206 && start.saturating_add(length) > file.bytes)
+        {
+            return Err(size(file, format!("{} bytes", start.saturating_add(length))).into());
+        }
+        if status == 206 && start != Some(kept) {
+            drop(response);
+            if kept == 0 {
+                return Err(transient(file.url, "a range answered that was not asked"));
+            }
             log::info!(
                 "{}: the server resumed somewhere other than {kept} bytes; starting over",
                 file.name
             );
-            drop(response);
             std::fs::remove_file(part)?;
-            return download(file, part, resumable, progress);
+            return download(file, part, progress, budget, running);
         }
+        resumed = kept > 0 && status == 206;
+        // Nothing tells where the body should end: no length, and no
+        // range that names the whole.
+        unmeasured = length.is_none() && !matches!(range, Some((_, Some(_))));
         let mut out = if resumed {
             log::info!("{}: resuming at {kept} of {} bytes", file.name, file.bytes);
-            let mut f = std::fs::File::open(part)?;
-            std::io::copy(&mut f, &mut hasher)?;
+            running.cover(part, kept, budget)?;
             done = kept;
             std::fs::OpenOptions::new().append(true).open(part)?
         } else {
             if kept > 0 {
                 log::info!(
-                    "{}: the server answered {} to a range; starting over",
-                    file.name,
-                    response.status()
+                    "{}: the server answered {status} to a range; starting over",
+                    file.name
                 );
             }
+            *running = Running::default();
             std::fs::File::create(part)?
-        };
-        let total = if resumed {
-            file.bytes
-        } else {
-            response.body().content_length().unwrap_or(file.bytes)
         };
         let mut reader = response.body_mut().as_reader();
         let mut buf = vec![0u8; 1 << 20];
         progress(Progress {
             file: file.name,
             done,
-            total,
+            total: file.bytes,
         });
-        loop {
-            let n = reader.read(&mut buf).map_err(|e| http(file.url, e))?;
+        // Up to the file's end and no further: a body with no length
+        // that goes quiet after its last byte is not waited on.
+        while done < file.bytes {
+            let want = buf.len().min((file.bytes - done) as usize);
+            let n = match reader.read(&mut buf[..want]) {
+                Ok(n) => n,
+                Err(e) => {
+                    out.flush()?;
+                    return Err(Failed {
+                        resumed,
+                        received,
+                        ..transient(file.url, e)
+                    });
+                }
+            };
             if n == 0 {
                 break;
             }
+            if let Err(over) = budget.body(file, n as u64) {
+                out.flush()?;
+                return Err(over);
+            }
             out.write_all(&buf[..n])?;
-            hasher.update(&buf[..n]);
+            running.hasher.update(&buf[..n]);
+            running.upto += n as u64;
             done += n as u64;
+            received += n as u64;
             progress(Progress {
                 file: file.name,
                 done,
-                total,
+                total: file.bytes,
             });
         }
         out.flush()?;
     }
     if done != file.bytes {
-        return Err(http(
-            file.url,
-            format!("the download ended at {done} of {} bytes", file.bytes),
-        ));
+        return Err(Failed {
+            resumed,
+            received,
+            short_end: unmeasured.then_some(done),
+            ..transient(
+                file.url,
+                format!("the download ended at {done} of {} bytes", file.bytes),
+            )
+        });
     }
-    let got = hex(&hasher.finalize());
+    debug_assert_eq!(running.upto, done);
+    let got = hex(&running.hasher.clone().finalize());
     if got != file.sha256 {
-        return Err(Error::Hash {
-            file: file.name.to_string(),
-            expected: file.sha256.to_string(),
-            got,
+        return Err(Failed {
+            resumed,
+            received,
+            ..Error::Hash {
+                file: file.name.to_string(),
+                expected: file.sha256.to_string(),
+                got,
+            }
+            .into()
         });
     }
     Ok(())
@@ -574,9 +1360,7 @@ mod tests {
             notice: "MIT License",
             archive: File {
                 name: "rt.tgz",
-                // .invalid never resolves: refused at once, with no
-                // socket left waiting on a timeout.
-                url: "http://greycard-store-test.invalid/rt.tgz",
+                url: closed_url(),
                 bytes: 1,
                 sha256: "0000000000000000000000000000000000000000000000000000000000000000",
             },
@@ -653,39 +1437,78 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&root);
     }
 
-    /// A small download that fails leaves no part file: under
-    /// [`RESUMABLE`] a file is not resumed, and a part left would only
-    /// mislead.
+    /// A URL on the loopback where nothing listens: refused at once,
+    /// with nothing asked of the network.
+    fn closed_url() -> &'static str {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        Box::leak(format!("http://{addr}/x").into_boxed_str())
+    }
+
+    /// A download that fails for its connection keeps its part, small
+    /// or large, for the next fetch to resume.
     #[test]
-    fn a_failed_download_leaves_no_part_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "greycard-store-part-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let part = dir.join("x.part");
-        // There from an earlier run: removed with the failure too.
-        std::fs::write(&part, b"half").unwrap();
+    fn a_failed_connection_keeps_the_part() {
+        let dir = scratch("part");
         let file = File {
             name: "x",
-            url: "http://greycard-store-test.invalid/x",
+            url: closed_url(),
             bytes: 4,
             sha256: "0000000000000000000000000000000000000000000000000000000000000000",
         };
-        assert!(fetch_to(&file, &part, &mut |_| {}).is_err());
-        assert!(!part.exists());
+        let part = part_path(&dir, &file);
+        assert_eq!(part, dir.join("x.000000000000.part"));
+        std::fs::write(&part, b"ha").unwrap();
+        assert!(matches!(
+            fetch_to(&file, &part, &mut |_| {}),
+            Err(Error::Http { .. })
+        ));
+        assert_eq!(std::fs::read(&part).unwrap(), b"ha");
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
-    /// A server on the loopback for one file's `body`: the first
-    /// connection is answered with a 200 and dropped halfway through
-    /// the body; after that a `Range: bytes=N-` is answered with a 206
-    /// from N when `ranges`, and everything with the whole body in a
-    /// 200 otherwise. Answers the file and the Range headers it saw.
-    fn serve(
+    /// What one request of the test server is answered with.
+    struct Answer {
+        /// Whether a `Range: bytes=N-` is honored with a 206 from N.
+        range: bool,
+        /// How many bytes of the body to send before dropping the
+        /// connection, at most.
+        send: usize,
+        /// A status to answer with instead, with no body.
+        status: Option<u16>,
+        /// A range answered with a 206 from the start of the file.
+        wrong_offset: bool,
+        /// A wait before answering.
+        pause: std::time::Duration,
+        /// A 200 with no length, its end told only by the close.
+        unmeasured: bool,
+        /// Any range answered with a 416.
+        refuse_ranges: bool,
+    }
+
+    impl Default for Answer {
+        fn default() -> Self {
+            Self {
+                range: true,
+                send: usize::MAX,
+                status: None,
+                wrong_offset: false,
+                pause: std::time::Duration::ZERO,
+                unmeasured: false,
+                refuse_ranges: false,
+            }
+        }
+    }
+
+    /// A server on the loopback for one file's `body`: request `n` (from
+    /// zero) is answered as `answer(n)` says, with a 206 from N when it
+    /// honors the range (a 416 when N is past the body) and the whole
+    /// body in a 200 otherwise, the connection dropped after `send`
+    /// bytes of it. Answers the file and the Range headers it saw.
+    fn serve_with(
         body: &'static [u8],
-        ranges: bool,
+        answer: impl Fn(usize) -> Answer + Send + 'static,
     ) -> (File, std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>) {
         use std::io::BufRead;
         use std::sync::{Arc, Mutex};
@@ -711,31 +1534,48 @@ mod tests {
                     }
                 }
                 log.lock().unwrap().push(range.clone());
+                let answer = answer(n);
+                std::thread::sleep(answer.pause);
                 let from = range
                     .as_deref()
-                    .filter(|_| ranges && n > 0)
+                    .filter(|_| answer.range)
                     .and_then(|r| r.strip_prefix("bytes="))
                     .and_then(|r| r.strip_suffix('-'))
                     .and_then(|r| r.parse::<usize>().ok());
                 let len = body.len();
+                let from = from.map(|f| if answer.wrong_offset { 0 } else { f });
+                let refused = match (answer.status, from) {
+                    (Some(code), _) => Some(format!("HTTP/1.1 {code} No\r\n")),
+                    (None, _) if answer.refuse_ranges && range.is_some() => Some(format!(
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\n"
+                    )),
+                    (None, Some(f)) if f >= len => Some(format!(
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\n"
+                    )),
+                    _ => None,
+                };
+                if let Some(head) = refused {
+                    let head = format!("{head}Content-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    continue;
+                }
                 let head = match from {
                     Some(f) => format!(
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {f}-{}/{len}\r\nConnection: close\r\n\r\n",
                         len - f,
                         len - 1
                     ),
+                    None if answer.unmeasured => {
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_string()
+                    }
                     None => format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
                     ),
                 };
                 let _ = stream.write_all(head.as_bytes());
                 let rest = &body[from.unwrap_or(0)..];
-                let rest = if n == 0 {
-                    &rest[..rest.len() / 2]
-                } else {
-                    rest
-                };
-                let _ = stream.write_all(rest);
+                let _ = stream.write_all(&rest[..rest.len().min(answer.send)]);
                 let _ = stream.flush();
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
@@ -748,6 +1588,21 @@ mod tests {
             sha256: sha,
         };
         (file, seen)
+    }
+
+    /// [`serve_with`] dropping its first answer halfway through the
+    /// body and sending every later one whole, honoring a range when
+    /// `range`.
+    fn serve(
+        body: &'static [u8],
+        range: bool,
+    ) -> (File, std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>) {
+        let half = body.len() / 2;
+        serve_with(body, move |n| Answer {
+            range,
+            send: if n == 0 { half } else { usize::MAX },
+            ..Answer::default()
+        })
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -789,7 +1644,7 @@ mod tests {
             Err(Error::Unpublished(_))
         ));
         let own = store.path(&DEPTH, &DEPTH.files[0]);
-        assert!(!own.exists() && !own.with_file_name("da3-metric-large.onnx.part").exists());
+        assert!(!own.exists() && !part_path(&store.dir(&DEPTH), &DEPTH.files[0]).exists());
         std::fs::File::create(&own)
             .unwrap()
             .set_len(DEPTH.files[0].bytes)
@@ -837,21 +1692,21 @@ mod tests {
         assert!(store.core_ml_path(&MODELS[0]).is_none());
         store.fetch_core_ml(&MODELS[0], |_| panic!()).unwrap();
 
-        // Fetched from a server: the first answer is dropped halfway,
-        // which a small file does not keep; the second arrives whole,
-        // beside the model's own file, which is left as it was.
+        // Fetched from a server: the first answer is dropped halfway
+        // and the fetch asks for the rest, which arrives beside the
+        // model's own file, left as it was.
         let body = body();
-        let (file, _) = serve(body, false);
+        let (file, seen) = serve(body, true);
         let model = Model {
             files: &[],
             ..DENOISE_BEST
         };
-        assert!(store.fetch_extra(&model, &file, |_| {}).is_err());
-        assert!(store.extra_path(&model, &file).is_none());
         store.fetch_extra(&model, &file, |_| {}).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
         let path = root.join(DENOISE_BEST.id).join(file.name);
         assert_eq!(store.extra_path(&model, &file), Some(path.clone()));
         assert_eq!(std::fs::read(&path).unwrap(), body);
+        assert!(!part_path(&store.dir(&model), &file).exists());
         let note = std::fs::read_to_string(root.join(DENOISE_BEST.id).join("LICENSE.txt")).unwrap();
         assert!(
             note.contains(fp16.sha256),
@@ -866,104 +1721,1292 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&root);
     }
 
-    /// A large file whose download is dropped halfway keeps its part;
-    /// the next fetch asks for the rest, appends it, and the whole is
-    /// checked against the hash, the progress starting at what was
-    /// kept.
+    /// The values `reports` fell back to, each time it went down.
+    fn falls(reports: &[u64]) -> Vec<u64> {
+        reports
+            .windows(2)
+            .filter(|w| w[1] < w[0])
+            .map(|w| w[1])
+            .collect()
+    }
+
+    /// A server that drops every connection after a few bytes: one
+    /// fetch asks for the rest each time, from where the part ends,
+    /// and finishes the file, the progress never going back.
     #[test]
-    fn a_large_download_dropped_halfway_resumes_from_its_part() {
+    fn a_connection_dropped_again_and_again_finishes_in_one_fetch() {
         let body = body();
-        let (file, seen) = serve(body, true);
-        let dir = scratch("resume");
-        let part = dir.join("model.bin.part");
-        let first = fetch_resuming(&file, &part, 1000, &mut |_| {});
-        assert!(matches!(first, Err(Error::Http { .. })), "{first:?}");
-        let kept = std::fs::metadata(&part).unwrap().len();
-        assert_eq!(kept, body.len() as u64 / 2);
+        let step = 30_000;
+        let (file, seen) = serve_with(body, move |_| Answer {
+            send: step,
+            ..Answer::default()
+        });
+        let dir = scratch("drops");
+        let part = part_path(&dir, &file);
         let mut reports = Vec::new();
-        fetch_resuming(&file, &part, 1000, &mut |p| reports.push((p.done, p.total))).unwrap();
+        fetch_to(&file, &part, &mut |p| reports.push(p.done)).unwrap();
         assert_eq!(std::fs::read(&part).unwrap(), body);
-        assert_eq!(reports.first(), Some(&(kept, body.len() as u64)));
-        assert_eq!(
-            reports.last(),
-            Some(&(body.len() as u64, body.len() as u64))
-        );
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec![None, Some(format!("bytes={kept}-"))]
-        );
-        // Under the size, the same failure keeps nothing.
-        let (file, _) = serve(body, true);
-        let part = dir.join("small.part");
-        assert!(fetch_resuming(&file, &part, u64::MAX, &mut |_| {}).is_err());
-        assert!(!part.exists());
+        assert!(falls(&reports).is_empty(), "{reports:?}");
+        assert_eq!(reports.last(), Some(&(body.len() as u64)));
+        let want: Vec<Option<String>> = (0..body.len().div_ceil(step))
+            .map(|i| (i > 0).then(|| format!("bytes={}-", i * step)))
+            .collect();
+        assert_eq!(*seen.lock().unwrap(), want);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
-    /// A part left by a process killed mid-download is written over by
-    /// the next fetch of its model, not appended to or left beside the
-    /// file (a large one is resumed instead, as above).
+    /// A server that stops sending: the fetch gives up after [`TRIES`]
+    /// attempts that brought nothing and keeps its part, which the next
+    /// fetch resumes, its progress starting at what was kept.
     #[test]
-    fn a_fetch_writes_over_a_part_left_by_a_killed_process() {
+    fn a_stalled_download_gives_up_and_the_next_fetch_resumes() {
+        let body = body();
+        let kept = 50_000;
+        let (file, seen) = serve_with(body, move |n| Answer {
+            send: if n == 0 { kept } else { 0 },
+            ..Answer::default()
+        });
+        let dir = scratch("stalled");
+        let part = part_path(&dir, &file);
+        let first = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(first, Err(Error::Http { .. })), "{first:?}");
+        // The first answer's 50 000 bytes are less than a step: it and
+        // the empty ones after make up the tries.
+        assert_eq!(seen.lock().unwrap().len(), TRIES as usize);
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), kept as u64);
+
+        let (file, seen) = serve(body, true);
+        let mut reports = Vec::new();
+        fetch_to(&file, &part, &mut |p| reports.push((p.done, p.total))).unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!(reports.first(), Some(&(kept as u64, body.len() as u64)));
+        assert_eq!(seen.lock().unwrap()[0], Some(format!("bytes={kept}-")));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A peer that sends a byte a connection does not count as moving
+    /// the download on: the fetch gives up after [`TRIES`] of them.
+    #[test]
+    fn a_byte_a_connection_gives_up() {
+        let body = body();
+        let (file, seen) = serve_with(body, |_| Answer {
+            send: 1,
+            ..Answer::default()
+        });
+        let dir = scratch("trickle");
+        let part = part_path(&dir, &file);
+        assert!(fetch_to(&file, &part, &mut |_| {}).is_err());
+        assert_eq!(seen.lock().unwrap().len(), TRIES as usize);
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), TRIES as u64);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A part left by a process killed mid-download from before parts
+    /// carried a hash, or for another revision of the file, is removed
+    /// rather than appended to, and the file arrives whole.
+    #[test]
+    fn a_fetch_removes_parts_of_other_revisions() {
         use crate::registry::DENOISE_BEST;
         let body = body();
-        let (file, _) = serve(body, false);
+        let (file, _) = serve(body, true);
         let root = scratch("killed");
-        // The server drops its first answer; spend it elsewhere.
-        assert!(fetch_to(&file, &root.join("spent.part"), &mut |_| {}).is_err());
         let model = Model {
             files: Box::leak(Box::new([file])),
             ..DENOISE_BEST
         };
         let store = Store::at(&root);
         let path = store.path(&model, &file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let part = path.with_file_name(format!("{}.part", file.name));
-        // Longer than the file and not of it.
-        std::fs::write(&part, vec![7u8; body.len() + 1000]).unwrap();
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join("model.bin.part");
+        let other = dir.join("model.bin.0123456789ab.part");
+        let unrelated = dir.join("model.bin.data.0123456789ab.part");
+        for p in [&legacy, &other, &unrelated] {
+            std::fs::write(p, vec![7u8; 1000]).unwrap();
+        }
         store.fetch(&model, |_| {}).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), body);
-        assert!(!part.exists());
+        assert!(!legacy.exists() && !other.exists());
+        assert!(unrelated.exists(), "another file's part is not this one's");
+        assert!(!part_path(&dir, &file).exists());
         assert!(store.have(&model));
         greycard_core::testing::remove_dir_retry(&root);
     }
 
-    /// A server that answers a range with the whole file in a 200:
-    /// the part is started over, not appended to, and the file still
-    /// arrives whole.
+    /// A part 0.13.1 kept for a file that has had one revision since
+    /// is carried over under the new name, not thrown away.
+    #[test]
+    fn a_legacy_part_of_the_one_revision_is_carried_over() {
+        let dir = scratch("legacy");
+        let file = File {
+            name: "unet.onnx_data",
+            url: closed_url(),
+            bytes: 5_134_931_840,
+            sha256: LEGACY_PARTS[2],
+        };
+        let legacy = dir.join("unet.onnx_data.part");
+        std::fs::write(&legacy, b"kept bytes").unwrap();
+        let part = part_path(&dir, &file);
+        remove_stale_parts(&file, &part);
+        assert!(!legacy.exists());
+        assert_eq!(std::fs::read(&part).unwrap(), b"kept bytes");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A server that answers a range with the whole file in a 200: the
+    /// part is started over, not appended to, the file still arrives
+    /// whole, and the progress goes back to zero once, with it.
     #[test]
     fn a_server_that_ignores_the_range_starts_the_file_over() {
         let body = body();
         let (file, seen) = serve(body, false);
         let dir = scratch("norange");
-        let part = dir.join("model.bin.part");
-        assert!(fetch_resuming(&file, &part, 1000, &mut |_| {}).is_err());
-        let kept = std::fs::metadata(&part).unwrap().len();
-        assert!(kept > 0);
+        let part = part_path(&dir, &file);
         let mut reports = Vec::new();
-        fetch_resuming(&file, &part, 1000, &mut |p| reports.push(p.done)).unwrap();
+        fetch_to(&file, &part, &mut |p| reports.push(p.done)).unwrap();
         assert_eq!(std::fs::read(&part).unwrap(), body);
-        assert_eq!(reports.first(), Some(&0));
-        assert_eq!(seen.lock().unwrap()[1], Some(format!("bytes={kept}-")));
+        assert_eq!(falls(&reports), vec![0], "{reports:?}");
+        assert_eq!(reports.last(), Some(&(body.len() as u64)));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![None, Some(format!("bytes={}-", body.len() / 2))]
+        );
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
-    /// A kept part whose whole does not hash to the file's is removed,
-    /// so the next fetch starts clean rather than append to it again.
+    /// A 206 from somewhere other than where the part ends starts the
+    /// file over in the same attempt.
     #[test]
-    fn a_resumed_file_that_does_not_hash_is_removed() {
+    fn a_range_answered_at_another_offset_starts_over() {
         let body = body();
-        let (file, _) = serve(body, true);
+        let (file, seen) = serve_with(body, |_| Answer {
+            wrong_offset: true,
+            ..Answer::default()
+        });
+        let dir = scratch("offset");
+        let part = part_path(&dir, &file);
+        std::fs::write(&part, &body[..50_000]).unwrap();
+        fetch_to(&file, &part, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some("bytes=50000-".to_string()), None]
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A kept part whose whole does not hash to the file's is removed
+    /// and the file fetched once more from nothing, the progress going
+    /// back to zero with it; a fresh download that does not hash is not
+    /// tried again, and leaves no part.
+    #[test]
+    fn a_resumed_part_that_does_not_hash_starts_over() {
+        let body = body();
+        let (file, seen) = serve(body, true);
         let dir = scratch("badpart");
-        let part = dir.join("model.bin.part");
-        assert!(fetch_resuming(&file, &part, 1000, &mut |_| {}).is_err());
-        // The kept half, changed on disk.
-        let mut half = std::fs::read(&part).unwrap();
+        let part = part_path(&dir, &file);
+        // Half the file, changed on disk.
+        let mut half = body[..body.len() / 2].to_vec();
         half[10] ^= 1;
         std::fs::write(&part, &half).unwrap();
-        let resumed = fetch_resuming(&file, &part, 1000, &mut |_| {});
-        assert!(matches!(resumed, Err(Error::Hash { .. })), "{resumed:?}");
+        let mut reports = Vec::new();
+        fetch_to(&file, &part, &mut |p| reports.push(p.done)).unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!(falls(&reports), vec![0], "{reports:?}");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.first(), Some(&Some(format!("bytes={}-", half.len()))));
+        assert_eq!(seen.get(1), Some(&None), "started over: {seen:?}");
+
+        let wrong = File {
+            sha256: "1111111111111111111111111111111111111111111111111111111111111111",
+            ..serve(body, true).0
+        };
+        let part = part_path(&dir, &wrong);
+        let fetched = fetch_to(&wrong, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Hash { .. })), "{fetched:?}");
         assert!(!part.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A host whose file is longer than the registry says fails on the
+    /// first answer's headers, with no body read and nothing kept.
+    #[test]
+    fn a_host_file_longer_than_listed_fails_at_once() {
+        let body = body();
+        let (served, seen) = serve_with(body, |_| Answer::default());
+        let file = File {
+            bytes: body.len() as u64 - 1000,
+            ..served
+        };
+        let dir = scratch("longer");
+        let part = part_path(&dir, &file);
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Size { .. })), "{fetched:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(!part.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A host whose file is shorter than the registry says: a 206 that
+    /// gives the whole length fails at once, and a 416 for a part past
+    /// its end costs one more request's headers, not the file.
+    #[test]
+    fn a_host_file_shorter_than_listed_fails_at_once() {
+        let body = body();
+        let dir = scratch("shorter");
+        let longer = body.len() as u64 + 1000;
+
+        let (served, seen) = serve_with(body, |_| Answer::default());
+        let file = File {
+            bytes: longer,
+            ..served
+        };
+        let part = part_path(&dir, &file);
+        std::fs::write(&part, &body[..1000]).unwrap();
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Size { .. })), "{fetched:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(!part.exists());
+
+        let (served, seen) = serve_with(body, |_| Answer::default());
+        let file = File {
+            bytes: longer,
+            ..served
+        };
+        std::fs::write(&part, vec![0u8; body.len() + 500]).unwrap();
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Size { .. })), "{fetched:?}");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some(format!("bytes={}-", body.len() + 500)), None]
+        );
+        assert!(!part.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A 404 is asked once and not again.
+    #[test]
+    fn a_missing_file_is_asked_for_once() {
+        let body = body();
+        let (file, seen) = serve_with(body, |_| Answer {
+            status: Some(404),
+            ..Answer::default()
+        });
+        let dir = scratch("404");
+        let part = part_path(&dir, &file);
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Http { .. })), "{fetched:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A part that cannot be read or written is a fault of the disk, not
+    /// of the network: said as one, and not tried again.
+    #[test]
+    fn a_write_side_error_is_not_retried() {
+        let body = body();
+        let (file, seen) = serve_with(body, |_| Answer::default());
+        let dir = scratch("write");
+        let part = part_path(&dir, &file);
+        // A directory where the part would be.
+        std::fs::create_dir_all(&part).unwrap();
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Io(_))), "{fetched:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A host whose file is shorter than listed and that gives no length
+    /// for it, refusing every range: the short end comes twice and is
+    /// taken as the file's size, after a bounded few requests.
+    #[test]
+    fn a_short_body_with_no_length_and_ranges_refused_ends() {
+        let body = body();
+        let (served, seen) = serve_with(body, |_| Answer {
+            send: 100_000,
+            unmeasured: true,
+            refuse_ranges: true,
+            ..Answer::default()
+        });
+        let dir = scratch("shortprobe");
+        let part = part_path(&dir, &served);
+        let fetched = fetch_to(&served, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Size { .. })), "{fetched:?}");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![None, Some("bytes=100000-".to_string()), None]
+        );
+        assert!(!part.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The same short body from a server that ignores the range.
+    #[test]
+    fn a_short_body_with_no_length_and_ranges_ignored_ends() {
+        let body = body();
+        let (served, seen) = serve_with(body, |_| Answer {
+            send: 100_000,
+            unmeasured: true,
+            range: false,
+            ..Answer::default()
+        });
+        let dir = scratch("shortignored");
+        let part = part_path(&dir, &served);
+        let fetched = fetch_to(&served, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Size { .. })), "{fetched:?}");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert!(!part.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A server that ignores the range and drops each answer a little
+    /// sooner: each attempt starts the file over, and the fetch gives
+    /// up after [`MAX_FROM_ZERO`] of them.
+    #[test]
+    fn starting_over_is_bounded() {
+        let body = body();
+        let (file, seen) = serve_with(body, |n| Answer {
+            send: 150_000 - 20_000 * n,
+            range: false,
+            ..Answer::default()
+        });
+        let dir = scratch("overs");
+        let part = part_path(&dir, &file);
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Http { .. })), "{fetched:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1 + MAX_FROM_ZERO as usize);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A server for one file that answers each request on a thread of
+    /// its own, says on `asked` when a request comes, and holds its
+    /// first answer halfway through the body, saying so on `mid`, until
+    /// `go`. It counts the most requests it answered at once and the
+    /// whole bodies it sent.
+    struct Gated {
+        file: File,
+        asked: std::sync::mpsc::Receiver<()>,
+        mid: std::sync::mpsc::Receiver<()>,
+        go: std::sync::mpsc::Sender<()>,
+        most_at_once: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        whole: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    fn serve_gated(body: &'static [u8]) -> Gated {
+        use std::io::BufRead;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::{Arc, Mutex, mpsc};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: &'static str = Box::leak(
+            format!("http://{}/model.bin", listener.local_addr().unwrap()).into_boxed_str(),
+        );
+        let (asked_tx, asked) = mpsc::channel();
+        let (mid_tx, mid) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel::<()>();
+        let go_rx = Arc::new(Mutex::new(go_rx));
+        let now = Arc::new(AtomicUsize::new(0));
+        let most_at_once = Arc::new(AtomicUsize::new(0));
+        let whole = Arc::new(AtomicUsize::new(0));
+        let (most, sent) = (most_at_once.clone(), whole.clone());
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let Ok(mut stream) = stream else { return };
+                let (asked_tx, mid_tx, go_rx) = (asked_tx.clone(), mid_tx.clone(), go_rx.clone());
+                let (now, most, sent) = (now.clone(), most.clone(), sent.clone());
+                std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                    }
+                    let at_once = now.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(at_once, SeqCst);
+                    let _ = asked_tx.send(());
+                    let len = body.len();
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(&body[..len / 2]);
+                    let _ = stream.flush();
+                    if n == 0 {
+                        let _ = mid_tx.send(());
+                        let _ = go_rx.lock().unwrap().recv();
+                    }
+                    let _ = stream.write_all(&body[len / 2..]);
+                    let _ = stream.flush();
+                    sent.fetch_add(1, SeqCst);
+                    now.fetch_sub(1, SeqCst);
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        });
+        let sha: &'static str = Box::leak(hex(&Sha256::digest(body)).into_boxed_str());
+        Gated {
+            file: File {
+                name: "model.bin",
+                url,
+                bytes: body.len() as u64,
+                sha256: sha,
+            },
+            asked,
+            mid,
+            go,
+            most_at_once,
+            whole,
+        }
+    }
+
+    /// Two fetches of one model in one process, the second started
+    /// while the first is halfway through the body: the second asks
+    /// nothing while the first is under way, and the file comes once.
+    #[test]
+    fn two_fetches_at_once_download_once() {
+        use crate::registry::DENOISE_BEST;
+        use std::sync::atomic::Ordering::SeqCst;
+        let body = body();
+        let gated = serve_gated(body);
+        let file = gated.file;
+        let root = scratch("twice");
+        let model: &'static Model = Box::leak(Box::new(Model {
+            files: Box::leak(Box::new([file])),
+            ..DENOISE_BEST
+        }));
+        let store = Store::at(&root);
+        let first = {
+            let store = store.clone();
+            std::thread::spawn(move || store.fetch(model, |_| {}))
+        };
+        gated.asked.recv().unwrap();
+        gated.mid.recv().unwrap();
+        // The second says when it starts and reports as it waits, all
+        // while the first is held halfway through its body.
+        let (about_tx, about) = std::sync::mpsc::channel();
+        let (report_tx, reports) = std::sync::mpsc::channel();
+        let second = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                about_tx.send(()).unwrap();
+                store.fetch(model, |p| {
+                    let _ = report_tx.send(p.done);
+                })
+            })
+        };
+        about.recv().unwrap();
+        // A report from the second. Had it not waited on the lock, it
+        // would have reported only after its request was answered, and
+        // the server says a request has come before it answers.
+        let waiting = reports.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(waiting.is_ok(), "the second reports as it waits");
+        assert!(
+            gated.asked.try_recv().is_err(),
+            "the second asked while the first was under way"
+        );
+        let asked = gated
+            .asked
+            .recv_timeout(std::time::Duration::from_millis(300));
+        assert!(
+            asked.is_err(),
+            "the second asked while the first was under way"
+        );
+        gated.go.send(()).unwrap();
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+        assert_eq!(std::fs::read(store.path(model, &file)).unwrap(), body);
+        assert_eq!(gated.most_at_once.load(SeqCst), 1);
+        assert_eq!(gated.whole.load(SeqCst), 1);
+        assert!(gated.asked.try_recv().is_err(), "asked once in all");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A fetch waits while another holds the file's lock, as another
+    /// process would, reporting how far the other's part has got; it
+    /// asks nothing until the lock is let go, then goes on. The lock
+    /// file left behind holds nothing up.
+    #[test]
+    fn a_fetch_waits_for_the_lock() {
+        use crate::registry::DENOISE_BEST;
+        use std::sync::atomic::Ordering::SeqCst;
+        let body = body();
+        let gated = serve_gated(body);
+        let file = gated.file;
+        // Nothing to hold back here.
+        gated.go.send(()).unwrap();
+        let root = scratch("lock");
+        let model: &'static Model = Box::leak(Box::new(Model {
+            files: Box::leak(Box::new([file])),
+            ..DENOISE_BEST
+        }));
+        let store = Store::at(&root);
+        let part = part_path(&store.dir(model), &file);
+        std::fs::create_dir_all(store.dir(model)).unwrap();
+        let hold = store.hold(&part, &file, &mut |_| {});
+        std::fs::write(&part, &body[..1234]).unwrap();
+        let (tx, reports) = std::sync::mpsc::channel();
+        let fetcher = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                store.fetch(model, |p| {
+                    let _ = tx.send(p.done);
+                })
+            })
+        };
+        assert_eq!(
+            reports.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(1234),
+            "the waiter reports the other's part"
+        );
+        let asked = gated
+            .asked
+            .recv_timeout(std::time::Duration::from_millis(500));
+        assert!(asked.is_err(), "asked while the lock was held");
+        drop(hold);
+        fetcher.join().unwrap().unwrap();
+        assert!(gated.asked.try_recv().is_ok());
+        assert_eq!(gated.whole.load(SeqCst), 1);
+        assert!(store.have(model));
+        let locks = std::fs::read_dir(root.join(LOCKS)).unwrap().count();
+        assert_eq!(locks, 1);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A part no fetch has touched for the time given goes; a fresh
+    /// part, one whose fetch holds its lock, a whole file, the lock
+    /// files, and anything behind a link out of the store stay.
+    #[test]
+    fn the_part_sweep_removes_only_old_parts() {
+        let root = scratch("partsweep");
+        let dir = root.join("some-model");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("a.onnx.0123456789ab.part");
+        let fresh = dir.join("b.onnx.0123456789ab.part");
+        let busy = dir.join("e.onnx.0123456789ab.part");
+        let whole = dir.join("c.onnx");
+        let outside = scratch("partsweep-outside");
+        let away = outside.join("d.onnx.0123456789ab.part");
+        for p in [&old, &fresh, &busy, &whole, &away] {
+            std::fs::write(p, b"bytes").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [&old, &busy, &whole, &away] {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        let store = Store::at(&root);
+        let holding = store.lock_file(&busy).unwrap();
+        holding.lock().unwrap();
+        let removed = store.sweep_parts(std::time::Duration::from_secs(60));
+        assert_eq!(removed, vec![old.clone()]);
+        assert!(fresh.exists() && busy.exists() && whole.exists() && away.exists());
+        let locks = std::fs::read_dir(root.join(LOCKS)).unwrap().count();
+        assert_eq!(locks, 2, "lock files are left");
+        drop(holding);
+        greycard_core::testing::remove_dir_retry(&root);
+        greycard_core::testing::remove_dir_retry(&outside);
+    }
+
+    /// What a [`serve_script`] server saw and sent.
+    #[derive(Default)]
+    struct Served {
+        requests: std::sync::atomic::AtomicUsize,
+        /// Bytes written to the sockets, as far as they took them.
+        written: std::sync::atomic::AtomicU64,
+        ranges: std::sync::Mutex<Vec<Option<u64>>>,
+    }
+
+    impl Served {
+        fn load(&self, order: std::sync::atomic::Ordering) -> usize {
+            self.requests.load(order)
+        }
+    }
+
+    /// The start of a scripted answer whose server, after the rest of
+    /// it, sends chunks of a chunked body until the client goes.
+    const ENDLESS: &[u8] = b"ENDLESS";
+
+    /// A server on the loopback for `body` that answers request `n`,
+    /// asked with `Range: bytes=R-` or none, with the raw bytes
+    /// `script(n, R)` gives and then closes, each on a thread of its
+    /// own. Answers the file and what it saw.
+    fn serve_script(
+        body: &'static [u8],
+        script: impl Fn(usize, Option<u64>) -> Vec<u8> + Send + Sync + 'static,
+    ) -> (File, std::sync::Arc<Served>) {
+        use std::io::BufRead;
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::SeqCst;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: &'static str = Box::leak(
+            format!("http://{}/model.bin", listener.local_addr().unwrap()).into_boxed_str(),
+        );
+        let served = Arc::new(Served::default());
+        let counted = served.clone();
+        let script = Arc::new(script);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let n = counted.requests.fetch_add(1, SeqCst);
+                let counted = counted.clone();
+                let script = script.clone();
+                std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut range = None;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                        let lower = line.to_ascii_lowercase();
+                        if let Some(v) = lower.strip_prefix("range:") {
+                            range = v
+                                .trim()
+                                .strip_prefix("bytes=")
+                                .and_then(|r| r.strip_suffix('-'))
+                                .and_then(|r| r.parse::<u64>().ok());
+                        }
+                    }
+                    counted.ranges.lock().unwrap().push(range);
+                    let reply = script(n, range);
+                    let (endless, reply) = match reply.strip_prefix(ENDLESS) {
+                        Some(rest) => (true, rest),
+                        None => (false, &reply[..]),
+                    };
+                    let mut send = |bytes: &[u8]| {
+                        for chunk in bytes.chunks(64 << 10) {
+                            if stream.write_all(chunk).is_err() {
+                                return false;
+                            }
+                            counted.written.fetch_add(chunk.len() as u64, SeqCst);
+                        }
+                        true
+                    };
+                    if send(reply) && endless {
+                        let chunk = [b"10000\r\n".as_slice(), &[0u8; 1 << 16], b"\r\n"].concat();
+                        while send(&chunk) {}
+                    }
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        });
+        let sha: &'static str = Box::leak(hex(&Sha256::digest(body)).into_boxed_str());
+        let file = File {
+            name: "model.bin",
+            url,
+            bytes: body.len() as u64,
+            sha256: sha,
+        };
+        (file, served)
+    }
+
+    /// A raw answer: a status line, headers, and a body.
+    fn raw(status: &str, headers: &[String], body: &[u8]) -> Vec<u8> {
+        let mut out = format!("HTTP/1.1 {status}\r\n").into_bytes();
+        for h in headers {
+            out.extend_from_slice(h.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"Connection: close\r\n\r\n");
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// The kinds of answer the hostile-server table goes through.
+    #[derive(Debug, Clone, Copy)]
+    enum Kind {
+        Whole,
+        Right,
+        WrongOffset,
+        WrongTotal,
+        NoContentRange,
+        Refused,
+        S500,
+        S503,
+        S429,
+        RedirectLoop,
+        RedirectWithBody,
+        EndlessRedirect,
+        CloseBeforeHeaders,
+        CloseMidHeaders,
+    }
+
+    /// How an answer's Content-Length stands to its body.
+    #[derive(Debug, Clone, Copy)]
+    enum Length {
+        Right,
+        Absent,
+        Larger,
+        Smaller,
+    }
+
+    /// One answer of the table to a request ranged at `range`.
+    fn hostile(
+        body: &[u8],
+        kind: Kind,
+        length: Length,
+        honored: bool,
+        cut: Option<usize>,
+        range: Option<u64>,
+    ) -> Vec<u8> {
+        let len = body.len();
+        let start = range.filter(|_| honored).unwrap_or(0) as usize;
+        let empty = |status: &str, extra: &[String]| {
+            let mut h = extra.to_vec();
+            h.push("Content-Length: 0".into());
+            raw(status, &h, b"")
+        };
+        let refused = || {
+            empty(
+                "416 Range Not Satisfiable",
+                &[format!("Content-Range: bytes */{len}")],
+            )
+        };
+        let (status, from, range_header) = match kind {
+            Kind::Whole => ("200 OK", 0, None),
+            Kind::Right if start >= len => return refused(),
+            Kind::Right => (
+                "206 Partial Content",
+                start,
+                Some(format!("bytes {start}-{}/{len}", len - 1)),
+            ),
+            Kind::WrongOffset => {
+                let at = (start + 7) % len;
+                (
+                    "206 Partial Content",
+                    at,
+                    Some(format!("bytes {at}-{}/{len}", len - 1)),
+                )
+            }
+            Kind::WrongTotal if start >= len => return refused(),
+            Kind::WrongTotal => (
+                "206 Partial Content",
+                start,
+                Some(format!("bytes {start}-{}/{}", len - 1, len + 10)),
+            ),
+            Kind::NoContentRange if start >= len => return refused(),
+            Kind::NoContentRange => ("206 Partial Content", start, None),
+            Kind::Refused => return refused(),
+            Kind::S500 => return empty("500 Internal Server Error", &[]),
+            Kind::S503 => return empty("503 Service Unavailable", &[]),
+            Kind::S429 => return empty("429 Too Many Requests", &[]),
+            Kind::RedirectLoop => return empty("302 Found", &["Location: /model.bin".into()]),
+            Kind::RedirectWithBody => {
+                return raw(
+                    "302 Found",
+                    &[
+                        "Location: /model.bin".into(),
+                        format!("Content-Length: {len}"),
+                    ],
+                    body,
+                );
+            }
+            Kind::EndlessRedirect => {
+                let head = raw(
+                    "302 Found",
+                    &[
+                        "Location: /model.bin".into(),
+                        "Transfer-Encoding: chunked".into(),
+                    ],
+                    b"",
+                );
+                return [ENDLESS, &head].concat();
+            }
+            Kind::CloseBeforeHeaders => return Vec::new(),
+            Kind::CloseMidHeaders => return b"HTTP/1.1 200 OK\r\nContent-Le".to_vec(),
+        };
+        let slice = &body[from..];
+        let mut headers = Vec::new();
+        if let Some(r) = range_header {
+            headers.push(format!("Content-Range: {r}"));
+        }
+        match length {
+            Length::Right => headers.push(format!("Content-Length: {}", slice.len())),
+            Length::Absent => {}
+            Length::Larger => headers.push(format!("Content-Length: {}", slice.len() + 100)),
+            Length::Smaller => headers.push(format!(
+                "Content-Length: {}",
+                slice.len().saturating_sub(100)
+            )),
+        }
+        let sent = &slice[..slice.len().min(cut.unwrap_or(usize::MAX))];
+        raw(status, &headers, sent)
+    }
+
+    /// Every hostile server of the table, with and without a part from
+    /// before: the fetch returns, within its budget, and a fetch that
+    /// succeeds has the file whole. Answers that are the file plainly
+    /// sent are fetched.
+    #[test]
+    fn every_hostile_server_ends_within_the_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let body: &'static [u8] = &body()[..70_000];
+        let len = body.len();
+        let kinds = [
+            Kind::Whole,
+            Kind::Right,
+            Kind::WrongOffset,
+            Kind::WrongTotal,
+            Kind::NoContentRange,
+            Kind::Refused,
+            Kind::S500,
+            Kind::S503,
+            Kind::S429,
+            Kind::RedirectLoop,
+            Kind::RedirectWithBody,
+            Kind::EndlessRedirect,
+            Kind::CloseBeforeHeaders,
+            Kind::CloseMidHeaders,
+        ];
+        let lengths = [
+            Length::Right,
+            Length::Absent,
+            Length::Larger,
+            Length::Smaller,
+        ];
+        let cuts = [
+            None,
+            Some(0),
+            Some(1),
+            Some(STEP as usize - 1),
+            Some(STEP as usize),
+            Some(len - 1),
+        ];
+        let mut cases = Vec::new();
+        for kind in kinds {
+            for length in lengths {
+                for honored in [true, false] {
+                    for cut in cuts {
+                        for with_part in [true, false] {
+                            cases.push((kind, length, honored, cut, with_part));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases.len(), 1344);
+        let root = scratch("hostile");
+        let next = AtomicUsize::new(0);
+        let fetched = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, SeqCst);
+                        let Some(&(kind, length, honored, cut, with_part)) = cases.get(i) else {
+                            return;
+                        };
+                        let case = format!(
+                            "{kind:?} {length:?} honored {honored} cut {cut:?} part {with_part}"
+                        );
+                        let (file, requests) = serve_script(body, move |_, range| {
+                            hostile(body, kind, length, honored, cut, range)
+                        });
+                        let dir = root.join(i.to_string());
+                        std::fs::create_dir_all(&dir).unwrap();
+                        let part = part_path(&dir, &file);
+                        if with_part {
+                            std::fs::write(&part, &body[..30_000]).unwrap();
+                        }
+                        let (result, spent) = fetch_counted(&file, &part, &mut |_| {});
+                        assert!(spent.requests <= spent.max_requests, "{case}: {spent:?}");
+                        assert!(spent.bytes <= spent.max_bytes, "{case}: {spent:?}");
+                        let asked = requests.load(SeqCst) as u64;
+                        assert!(asked <= spent.max_requests, "{case}: {asked} requests");
+                        if result.is_ok() {
+                            assert_eq!(std::fs::read(&part).unwrap(), body, "{case}");
+                            fetched.fetch_add(1, SeqCst);
+                        }
+                        let plain = matches!(kind, Kind::Whole | Kind::Right)
+                            && matches!(length, Length::Right | Length::Absent)
+                            && cut.is_none();
+                        if plain {
+                            assert!(result.is_ok(), "{case}: {result:?}");
+                        }
+                    }
+                });
+            }
+        });
+        // At least the plain answers, both kinds, both lengths, ranges
+        // honored or not, with a part or without.
+        assert!(fetched.load(SeqCst) >= 16, "{}", fetched.load(SeqCst));
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The scripts that once fetched the file without end: a 200 cut
+    /// short, then for the range a 416 (or a 206 from the start), then
+    /// a 503 (or a close before the headers), over and over. Each ends
+    /// after a few requests, having taken the file no more than once a start-over.
+    #[test]
+    fn alternating_cut_and_refused_answers_end() {
+        let body = body();
+        let len = body.len();
+        for (cut, from_start, closed) in [
+            (len - 1, false, false),
+            (len / 2, false, false),
+            (len - 1, true, false),
+            (len - 1, false, true),
+            (len / 2, true, true),
+        ] {
+            let (file, requests) = serve_script(body, move |n, range| match n % 3 {
+                0 => raw("200 OK", &[format!("Content-Length: {len}")], &body[..cut]),
+                1 if from_start || range.is_none() => raw(
+                    "206 Partial Content",
+                    &[
+                        format!("Content-Range: bytes 0-{}/{len}", len - 1),
+                        format!("Content-Length: {len}"),
+                    ],
+                    &body[..cut],
+                ),
+                1 => raw(
+                    "416 Range Not Satisfiable",
+                    &[
+                        format!("Content-Range: bytes */{len}"),
+                        "Content-Length: 0".into(),
+                    ],
+                    b"",
+                ),
+                _ if closed => Vec::new(),
+                _ => raw(
+                    "503 Service Unavailable",
+                    &["Content-Length: 0".into()],
+                    b"",
+                ),
+            });
+            let dir = scratch("alternating");
+            let part = part_path(&dir, &file);
+            let (result, spent) = fetch_counted(&file, &part, &mut |_| {});
+            let case = format!("cut {cut} from start {from_start} closed {closed}");
+            assert!(result.is_err(), "{case}");
+            let asked = requests.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(
+                asked <= 3 * MAX_FROM_ZERO as usize + 3,
+                "{case}: {asked} requests"
+            );
+            assert!(
+                spent.bytes <= u64::from(MAX_FROM_ZERO + 1) * len as u64,
+                "{case}: {spent:?}"
+            );
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A 206 whose range names the registry's size is never taken for a
+    /// short file, however it ends: empty answers to a part give up as a
+    /// dropped connection with the part kept, and a 200 with no length
+    /// cut short, then an empty 206, then a good one, arrives whole.
+    #[test]
+    fn a_short_206_that_names_the_size_is_not_a_size_error() {
+        let file_len = 1_048_576usize;
+        let body: &'static [u8] = Box::leak(
+            (0..file_len as u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+                .collect::<Vec<u8>>()
+                .into_boxed_slice(),
+        );
+        let empty_206 = move |from: u64| {
+            raw(
+                "206 Partial Content",
+                &[format!(
+                    "Content-Range: bytes {from}-{}/{file_len}",
+                    file_len - 1
+                )],
+                b"",
+            )
+        };
+        let (file, requests) = serve_script(body, move |_, range| empty_206(range.unwrap_or(0)));
+        let dir = scratch("short206");
+        let part = part_path(&dir, &file);
+        std::fs::write(&part, &body[..300_000]).unwrap();
+        let fetched = fetch_to(&file, &part, &mut |_| {});
+        assert!(matches!(fetched, Err(Error::Http { .. })), "{fetched:?}");
+        assert_eq!(
+            requests.load(std::sync::atomic::Ordering::SeqCst),
+            TRIES as usize
+        );
+        assert_eq!(std::fs::read(&part).unwrap(), &body[..300_000]);
+        std::fs::remove_file(&part).unwrap();
+
+        let (file, _) = serve_script(body, move |n, range| match n {
+            0 => raw("200 OK", &[], &body[..50_000]),
+            1 => empty_206(range.unwrap_or(0)),
+            _ => {
+                let from = range.unwrap_or(0) as usize;
+                raw(
+                    "206 Partial Content",
+                    &[
+                        format!("Content-Range: bytes {from}-{}/{file_len}", file_len - 1),
+                        format!("Content-Length: {}", file_len - from),
+                    ],
+                    &body[from..],
+                )
+            }
+        });
+        fetch_to(&file, &part, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A body with no length that goes quiet after its last byte is not
+    /// waited on: the read stops at the file's size.
+    #[test]
+    fn a_body_with_no_length_is_read_to_the_size_and_no_further() {
+        use std::io::BufRead;
+        let body = body();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: &'static str = Box::leak(
+            format!("http://{}/model.bin", listener.local_addr().unwrap()).into_boxed_str(),
+        );
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let _ = stream.write_all(&raw("200 OK", &[], body));
+            let _ = stream.flush();
+            // Quiet, the connection left open.
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        });
+        let file = File {
+            name: "model.bin",
+            url,
+            bytes: body.len() as u64,
+            sha256: Box::leak(hex(&Sha256::digest(body)).into_boxed_str()),
+        };
+        let dir = scratch("quiet");
+        let part = part_path(&dir, &file);
+        let started = std::time::Instant::now();
+        fetch_to(&file, &part, &mut |_| {}).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A redirect with a large body: its body is never read, the file
+    /// arrives from where it points, and the server could hand over only
+    /// what the socket took before the client went.
+    #[test]
+    fn a_redirect_body_is_not_read() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let body: &'static [u8] = &body()[..70_000];
+        let zeros: &'static [u8] = Box::leak(vec![0u8; 50_000_000].into_boxed_slice());
+        let (file, served) = serve_script(body, move |n, _| match n {
+            0 => raw(
+                "302 Found",
+                &[
+                    "Location: /model.bin".into(),
+                    format!("Content-Length: {}", zeros.len()),
+                ],
+                zeros,
+            ),
+            _ => raw("200 OK", &[format!("Content-Length: {}", body.len())], body),
+        });
+        let dir = scratch("redirectbody");
+        let part = part_path(&dir, &file);
+        let (result, spent) = fetch_counted(&file, &part, &mut |_| {});
+        result.unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!((spent.requests, spent.bytes), (2, body.len() as u64));
+        let written = served.written.load(SeqCst);
+        assert!(written < 25_000_000, "{written} bytes taken");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A chain of [`HOPS`] redirects is followed; one more is an error,
+    /// not tried again.
+    #[test]
+    fn redirects_are_followed_up_to_the_hops() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let body = body();
+        for (chain, ok) in [(HOPS as usize, true), (HOPS as usize + 1, false)] {
+            let (file, served) = serve_script(body, move |n, _| {
+                if n < chain {
+                    raw(
+                        "307 Temporary Redirect",
+                        &["Location: /model.bin".into(), "Content-Length: 0".into()],
+                        b"",
+                    )
+                } else {
+                    raw("200 OK", &[format!("Content-Length: {}", body.len())], body)
+                }
+            });
+            let dir = scratch("hops");
+            let part = part_path(&dir, &file);
+            let fetched = fetch_to(&file, &part, &mut |_| {});
+            assert_eq!(fetched.is_ok(), ok, "{chain}: {fetched:?}");
+            assert_eq!(served.requests.load(SeqCst), HOPS as usize + 1, "{chain}");
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A relative Location is resolved against the URL that gave it,
+    /// and the range goes with each hop, so a part resumes through a
+    /// redirect.
+    #[test]
+    fn a_relative_redirect_keeps_the_range() {
+        let body = body();
+        let (file, served) = serve_script(body, move |n, range| {
+            if n == 0 {
+                raw(
+                    "302 Found",
+                    &["Location: model.bin".into(), "Content-Length: 0".into()],
+                    b"",
+                )
+            } else {
+                let from = range.unwrap_or(0) as usize;
+                raw(
+                    "206 Partial Content",
+                    &[
+                        format!(
+                            "Content-Range: bytes {from}-{}/{}",
+                            body.len() - 1,
+                            body.len()
+                        ),
+                        format!("Content-Length: {}", body.len() - from),
+                    ],
+                    &body[from..],
+                )
+            }
+        });
+        let dir = scratch("relative");
+        let part = part_path(&dir, &file);
+        std::fs::write(&part, &body[..50_000]).unwrap();
+        fetch_to(&file, &part, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!(
+            *served.ranges.lock().unwrap(),
+            vec![Some(50_000), Some(50_000)]
+        );
+        assert_eq!(
+            resolve("https://h.example/a/b/c?x=1", "d").as_deref(),
+            Some("https://h.example/a/b/d")
+        );
+        assert_eq!(
+            resolve("https://h.example/a/b", "/e").as_deref(),
+            Some("https://h.example/e")
+        );
+        assert_eq!(
+            resolve("https://h.example/a", "//cdn.example/f").as_deref(),
+            Some("https://cdn.example/f")
+        );
+        assert_eq!(
+            resolve("https://h.example/a", "http://other.example/g").as_deref(),
+            Some("http://other.example/g")
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Locations resolved as RFC 3986 says, each against one base.
+    #[test]
+    fn a_location_is_resolved_as_the_rfc_says() {
+        let base = "https://h.example/a/b?old=1";
+        for (location, want) in [
+            ("https://x.example/y", Some("https://x.example/y")),
+            ("HTTPS://h.example/x", Some("HTTPS://h.example/x")),
+            ("//cdn.example/f", Some("https://cdn.example/f")),
+            ("/e", Some("https://h.example/e")),
+            (
+                "/p?r=https://x.example/y",
+                Some("https://h.example/p?r=https://x.example/y"),
+            ),
+            ("d", Some("https://h.example/a/d")),
+            ("../c", Some("https://h.example/c")),
+            ("./d/../e", Some("https://h.example/a/e")),
+            ("../../../c", Some("https://h.example/c")),
+            ("..", Some("https://h.example/")),
+            ("?sig=1", Some("https://h.example/a/b?sig=1")),
+            ("d#frag", Some("https://h.example/a/d")),
+            (
+                "/f?X-Amz-Signature=ab%2Fcd%3D&Expires=1&a=b%20c",
+                Some("https://h.example/f?X-Amz-Signature=ab%2Fcd%3D&Expires=1&a=b%20c"),
+            ),
+            ("", None),
+            ("   ", None),
+        ] {
+            assert_eq!(resolve(base, location).as_deref(), want, "{location:?}");
+        }
+        // Each comes out where a redirect may go.
+        for location in ["/p?r=https://x.example/y", "../c", "HTTPS://h.example/x"] {
+            let next = resolve(base, location).unwrap();
+            assert!(may_follow(base, &next), "{location}: {next}");
+        }
+    }
+
+    /// A fetch that went on without the lock has its part hashed again
+    /// from disk before it is taken; one under the lock trusts the
+    /// running hash.
+    #[test]
+    fn an_unlocked_fetch_hashes_its_part_again() {
+        let dir = scratch("unlocked");
+        let bytes = b"the file's bytes";
+        let file = File {
+            name: "x",
+            url: closed_url(),
+            bytes: bytes.len() as u64,
+            sha256: Box::leak(hex(&Sha256::digest(bytes)).into_boxed_str()),
+        };
+        let part = part_path(&dir, &file);
+        std::fs::write(&part, bytes).unwrap();
+        Hold { lock: None }.verify(&part, &file).unwrap();
+        std::fs::write(&part, b"another writer's").unwrap();
+        let locked = Hold {
+            lock: Some(std::fs::File::open(&part).unwrap()),
+        };
+        locked.verify(&part, &file).unwrap();
+        drop(locked);
+        let unlocked = Hold { lock: None }.verify(&part, &file);
+        assert!(matches!(unlocked, Err(Error::Hash { .. })), "{unlocked:?}");
+        assert!(!part.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// An https file is never followed to plain http; an http one, as in
+    /// these tests, may go either way.
+    #[test]
+    fn a_redirect_off_https_is_refused() {
+        assert!(!may_follow("https://a.example/f", "http://b.example/f"));
+        assert!(!may_follow("HTTPS://a.example/f", "http://b.example/f"));
+        assert!(may_follow("https://a.example/f", "HTTPS://b.example/f"));
+        assert!(may_follow("https://a.example/f", "https://b.example/f"));
+        assert!(may_follow("http://a.example/f", "http://b.example/f"));
+        assert!(may_follow("http://a.example/f", "https://b.example/f"));
+    }
+
+    /// Hashing stays linear in the file however often the connection
+    /// drops: a part found at the start is read back once, and nothing
+    /// after.
+    #[test]
+    fn a_part_is_read_back_once_a_fetch() {
+        let body: &'static [u8] = Box::leak(
+            (0..1_000_000u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+                .collect::<Vec<u8>>()
+                .into_boxed_slice(),
+        );
+        let (file, _) = serve_with(body, |_| Answer {
+            send: 30_000,
+            ..Answer::default()
+        });
+        let dir = scratch("reread");
+        let part = part_path(&dir, &file);
+        std::fs::write(&part, &body[..100_000]).unwrap();
+        let (result, spent) = fetch_counted(&file, &part, &mut |_| {});
+        result.unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), body);
+        assert_eq!(spent.reread, 100_000);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
