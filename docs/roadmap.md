@@ -1604,7 +1604,9 @@ clears or a tester asks for it.
 - [ ] An export's "If it exists" gains Overwrite if changed, skipping
       a frame not changed since its last export, as darktable has it;
       and a `/` in the Name makes a subfolder under the destination
-      (issue 293, a pull request offered)
+      (issue 293, a pull request offered). With it the Name wants
+      the date's parts as tokens, `{yyyy}`, `{mm}`, and `{dd}` as the
+      import has them, for a year and month tree (issue 297)
 - [ ] A touchpad's pinch zooming the picture, and its sideways scroll
       panning it, on GNOME Wayland: one tester's pinch does nothing
       and the scroll pans up and down only (issue 296, Ubuntu 20.04);
