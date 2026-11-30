@@ -998,6 +998,14 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
     }
 }
 
+/// greycard, issue 271: whether a glyph run is drawn from a whole-pixel origin. On unless
+/// `GREYCARD_TEXT_SNAP=0`, read once. The switch is for one Windows build to show both; it
+/// goes when the fix lands.
+fn snap_text_origin() -> bool {
+    static SNAP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SNAP.get_or_init(|| std::env::var("GREYCARD_TEXT_SNAP").map_or(true, |v| v.trim() != "0"))
+}
+
 #[derive(Clone)]
 pub enum GlyphBrush {
     Fill(femtovg::Paint),
@@ -1063,15 +1071,37 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GlyphRenderer for GLItemRendere
     ) {
         let font_id = font_cache::FONT_CACHE.with(|cache| cache.borrow_mut().font(font));
 
+        let mut canvas = self.canvas.borrow_mut();
+
+        // greycard, issue 271: femtovg places an atlas glyph's quad at whole pixels of the
+        // canvas's own space (`x.trunc()`, `y.round()`) and samples the atlas with NEAREST.
+        // `pixel_align_origin` puts the text's alignment anchor on the pixel grid, which leaves
+        // the origin half a pixel off whenever the anchor is (a centered label in a box of odd
+        // physical size), so every quad lands on a half pixel and every sample on a texel edge,
+        // where a GPU's rounding drops or doubles rows and columns. We draw from a whole-pixel
+        // origin and hand its fraction to the glyphs, so femtovg snaps them in device pixels.
+        // `GREYCARD_TEXT_SNAP=0` draws as Slint 1.19 does, for the trial.
+        let [a, b, c, d, x, y] = canvas.transform().0;
+        let snap = snap_text_origin()
+            && a.approx_eq(&1.)
+            && b.approx_eq(&0.)
+            && c.approx_eq(&0.)
+            && d.approx_eq(&1.)
+            && (x != x.round() || y != y.round());
+        let (dx, dy) = if snap { (x - x.round(), y - y.round()) } else { (0., 0.) };
+        if snap {
+            canvas.save();
+            canvas.reset_transform();
+            canvas.set_transform(&Transform2D::new(a, b, c, d, x.round(), y.round()));
+        }
+
         let mut glyphs_it = glyphs_it
             .map(|glyph| femtovg::PositionedGlyph {
-                x: glyph.x,
-                y: glyph.y + y_offset.get(),
+                x: glyph.x + dx,
+                y: glyph.y + y_offset.get() + dy,
                 glyph_id: glyph.id as u16,
             })
             .peekable();
-
-        let mut canvas = self.canvas.borrow_mut();
 
         // Faux italic for a font without an italic face: lean the glyphs to the right around
         // the baseline.
@@ -1095,6 +1125,9 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GlyphRenderer for GLItemRendere
         }
 
         if skew.is_some() {
+            canvas.restore();
+        }
+        if snap {
             canvas.restore();
         }
     }
