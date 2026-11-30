@@ -70,7 +70,11 @@ fn written_under(dir: &Path) -> BTreeMap<String, String> {
     let here = dir.to_string_lossy().into_owned();
     let mut out = BTreeMap::new();
     for p in paths {
-        let text = String::from_utf8_lossy(&std::fs::read(&p).unwrap()).replace(&here, "<dir>");
+        // The folder as JSON holds it too: on Windows its separators
+        // are escaped there.
+        let text = String::from_utf8_lossy(&std::fs::read(&p).unwrap())
+            .replace(&here.replace('\\', "\\\\"), "<dir>")
+            .replace(&here, "<dir>");
         let random = at_random(&p);
         let text = match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(mut v) => {
