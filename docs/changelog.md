@@ -49,6 +49,11 @@ design note behind it.
   indexing after three seconds, and the folder tree is no longer
   rebuilt every two seconds while it indexes (issue 251,
   [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
+- A Lightroom catalog whose folders are written with backslashes
+  imports, and a path that climbs out of its root folder is refused.
+  Thanks to @jcl4e (PR 253)!
+- A machine with no memory free is read as having none, not as having
+  all of it free, so the AI tools hold back. Thanks to @jcl4e (PR 252)!
 - On Windows with an AMD graphics driver the window no longer shows
   the desktop through it (issue 267).
 - A paste onto copies of one picture remakes each copy's thumbnail;

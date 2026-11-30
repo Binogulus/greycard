@@ -2293,12 +2293,8 @@ pub(crate) fn under(dir: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// Whether a single separator-free segment is a plain child name with no
-/// traversal, root, or Windows drive prefix.
+/// traversal, root, or (on Windows, where `C:` is one) drive prefix.
 fn is_safe_segment(part: &str) -> bool {
-    let bytes = part.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return false;
-    }
     let mut comps = Path::new(part).components();
     matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
 }
@@ -5942,13 +5938,18 @@ pub(crate) mod tests {
             "2026\\..\\..\\secret.CR3",
             "2026/./IMG.CR3",
             "2026/.",
-            "C:/Windows/win.ini",
-            "C:\\Windows\\win.ini",
-            "c:relative.CR3",
-            "2026/D:evil.CR3",
             "2026/IMG\0.CR3",
         ] {
             assert_eq!(under(root, bad), None, "must reject {bad:?}");
+        }
+        // A drive prefix is one only on Windows; elsewhere `C:` is a
+        // folder name like any other.
+        for drive in ["C:/Windows/win.ini", "c:relative.CR3", "2026/D:evil.CR3"] {
+            if cfg!(windows) {
+                assert_eq!(under(root, drive), None, "must reject {drive:?}");
+            } else {
+                assert!(under(root, drive).is_some(), "must keep {drive:?}");
+            }
         }
 
         // Folder/filename joining with and without trailing separators.
