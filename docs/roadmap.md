@@ -1871,6 +1871,11 @@ clears or a tester asks for it.
 - [ ] Keywords written into exports (`dc:subject`), and a `{title}`
       token in the export's Name; open: what the token is for a frame
       with no title (discussion 147, 2026-11-28)
+- [ ] The camera's rating taken again on request, for frames that
+      already have a sidecar: one action over a selection, which a
+      photographer who rates in camera after a first look asked for;
+      and a camera's rating read from a JPEG as from a raw
+      (issue 276, 2026-11-30)
 - [ ] An XMP greycard has not read, meeting a rating given here: it
       is laid over the rating whatever was set (§124); fill only what
       was never set here, by the stamps and no clock. And a frame
