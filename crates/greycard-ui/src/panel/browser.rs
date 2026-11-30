@@ -2513,6 +2513,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 exporting: _,
+                export_held: _,
+                export_gathered: _,
                 export_one_line: _,
                 export_pending: _,
                 export_queue: _,

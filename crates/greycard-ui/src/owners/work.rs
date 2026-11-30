@@ -13,6 +13,18 @@ pub(crate) struct Work {
     /// A set being exported, until its last frame is done with: held
     /// to cancel it and to know its outcomes from a stale set's.
     pub(crate) exporting: Option<Arc<queue::Set>>,
+    /// The edits of the frames a set begun is still to finish, by its
+    /// index in the set, until each frame's outcome lands (or the set's
+    /// end): a state one of them is stays in the history for its
+    /// record ([`crate::panel::edit::held_edits`]). An Edit in is such
+    /// a set too.
+    pub(crate) export_held: Vec<(Arc<queue::Set>, usize, greycard_edit::Edit)>,
+    /// The edits of the frames an export gathered and has not begun
+    /// yet, waiting on a look at its folder or on the chooser, each
+    /// while its token lives: the waiting closures own the token, so
+    /// whichever way they end (begun, canceled, overtaken) it goes,
+    /// and with it the hold.
+    pub(crate) export_gathered: Vec<(std::sync::Weak<()>, greycard_edit::Edit)>,
     /// A folder chooser for an export is up, or the overwrite sheet:
     /// Export waits for the answer.
     pub(crate) export_choosing: bool,

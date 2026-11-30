@@ -171,6 +171,11 @@ impl<'a> LineMut<'a> {
         self.line.record_as(edit, label, self.turn)
     }
 
+    /// [`Line::record_rested`] under the sidecar's turn.
+    pub fn record_rested(&mut self, edit: Edit, held: &[Edit]) -> bool {
+        self.line.record_rested(edit, self.turn, held)
+    }
+
     /// The line, for as long as the sidecar is borrowed: for a change to
     /// something of it that is no state (a snapshot's name). What it
     /// records takes the turn by hand ([`Line::record`]).

@@ -859,6 +859,8 @@ impl State {
             },
             work: owners::Work {
                 exporting: None,
+                export_held: Vec::new(),
+                export_gathered: Vec::new(),
                 export_choosing: false,
                 export_checks: 0,
                 export_looking: None,

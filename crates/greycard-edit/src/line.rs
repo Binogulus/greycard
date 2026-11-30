@@ -2060,6 +2060,30 @@ impl Line {
     /// line shown under another turn is shown under this one first, so
     /// what undo hands back is in the frame `edit` is.
     pub fn record_as(&mut self, edit: Edit, label: Option<String>, turn: u8) -> bool {
+        self.record_with(edit, label, turn, None)
+    }
+
+    /// [`Self::record`] of the panel at rest: the step its pause makes
+    /// and nothing else (not the record an Undo, a Redo, or a click in
+    /// the history makes of the panel first, whose position the action
+    /// then counts on). A switch flipped back takes the step it undoes
+    /// back instead of adding a second ([`Self::flips_back`]). `held`
+    /// are the edits a job still to finish was given (an export queued,
+    /// asked about, or running; an Edit in): a state one of them is
+    /// stays, so the job's record has its state to go on.
+    pub fn record_rested(&mut self, edit: Edit, turn: u8, held: &[Edit]) -> bool {
+        self.record_with(edit, None, turn, Some(held))
+    }
+
+    /// [`Self::record_as`], and with `rested` the held edits
+    /// [`Self::record_rested`] is given.
+    fn record_with(
+        &mut self,
+        edit: Edit,
+        label: Option<String>,
+        turn: u8,
+        rested: Option<&[Edit]>,
+    ) -> bool {
         let turn = turn % 4;
         if self.shown_elsewhere(turn) {
             self.show(turn, None);
@@ -2075,6 +2099,14 @@ impl Line {
         edit.process = self.current.process;
         if edit == self.current {
             return false;
+        }
+        // A switch flipped back: the step it undoes goes, not a second.
+        let label = label.filter(|l| !l.trim().is_empty());
+        if let Some(held) = rested
+            && !held.contains(&self.current)
+            && self.flips_back(&edit, label.as_deref())
+        {
+            return self.take_back_flip();
         }
         edit.process = crate::process_now();
         // A copy of a state that waits, or an edit made from one (an
@@ -2092,6 +2124,59 @@ impl Line {
             return false;
         }
         self.push_recorded(edit, Written::at(turn), label)
+    }
+
+    /// Whether recording `edit` under `label` would flip back the last
+    /// step: the step just made, this session, from the state before it
+    /// (nothing undone, gone to, or cleared since), by the same words,
+    /// that changed nothing but switches, while `edit` is that state
+    /// before it again. A switch is any field that is true or false in
+    /// the edit (a section's, a mask's or a shape's on and off, the
+    /// tone curve's own, an invert, the flip): a slider moved and moved
+    /// back, or a choice among several, is two steps as before. Not
+    /// when the state it would leave is kept anywhere: an export made
+    /// from it, or a snapshot of it (a job still holding it is the
+    /// caller's to say: [`Self::record_rested`]).
+    ///
+    /// The file then holds what an Undo of that step would leave
+    /// written (its id among the undone), which a join already takes
+    /// as a state this copy moved away from (§724): a copy that saw
+    /// the step does not bring it back, nor lose a step of its own.
+    fn flips_back(&self, edit: &Edit, label: Option<&str>) -> bool {
+        let Some(before) = self.history.last() else {
+            return false;
+        };
+        self.recorded
+            && self.redo.is_empty()
+            && self.clear_undo.is_none()
+            && self.clear_redo.is_none()
+            && self.current_order.tick() != Order::BEFORE.tick()
+            && self.current_parent.is_some()
+            && self.current_parent == before.id
+            && self.current_label.as_deref() == label
+            && self.current_exports.is_empty()
+            && !self.snapshots.iter().any(|s| s.edit == self.current)
+            && !before.written.unturned(&before.edit)
+            && {
+                // The process a state was made under is no step.
+                let mut back = edit.clone();
+                back.process = before.edit.process;
+                back == before.edit
+            }
+            && switches_only(&before.edit, &self.current)
+    }
+
+    /// The last step taken back as [`Self::flips_back`] found it: an
+    /// Undo whose undone state is let go at once, as a step lets the
+    /// redo go, so Redo offers nothing and the history reads as if
+    /// neither step was made.
+    fn take_back_flip(&mut self) -> bool {
+        if !self.step_back() {
+            return false;
+        }
+        self.leave_redo();
+        self.drop_clear_undo();
+        true
     }
 
     /// Whether the state at `index` among [`Self::states`] has its masks
@@ -2770,6 +2855,40 @@ impl Line {
         }
         renamed
     }
+}
+
+/// Whether `a` and `b` differ, as their fields are written, in fields
+/// that are true or false and nothing else: a field one has and the
+/// other leaves out at its default counts when it is one of those.
+/// The process each was made under is no difference.
+fn switches_only(a: &Edit, b: &Edit) -> bool {
+    use serde_json::Value;
+    fn same_but_switches(a: Option<&Value>, b: Option<&Value>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) if a == b => true,
+            (Some(Value::Bool(_)) | None, Some(Value::Bool(_)) | None) => true,
+            (Some(Value::Object(a)), Some(Value::Object(b))) => a
+                .keys()
+                .chain(b.keys())
+                .all(|k| same_but_switches(a.get(k), b.get(k))),
+            (Some(Value::Array(a)), Some(Value::Array(b))) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|(a, b)| same_but_switches(Some(a), Some(b)))
+            }
+            _ => false,
+        }
+    }
+    let (Ok(mut a), Ok(mut b)) = (serde_json::to_value(a), serde_json::to_value(b)) else {
+        return false;
+    };
+    for v in [&mut a, &mut b] {
+        if let Value::Object(m) = v {
+            m.remove("process");
+        }
+    }
+    a != b && same_but_switches(Some(&a), Some(&b))
 }
 
 #[cfg(test)]
@@ -3965,5 +4084,265 @@ mod tests {
         let before = sidecar.clone();
         assert!(!sidecar.rename_look("Neon", "Other"));
         assert_eq!(sidecar, before);
+    }
+
+    /// The current edit of `s` with `change` made, as the panel hands
+    /// a step in.
+    fn changed(s: &Sidecar, change: impl FnOnce(&mut Edit)) -> Edit {
+        let mut e = s.current().clone();
+        change(&mut e);
+        e
+    }
+
+    fn flip_lens(e: &mut Edit) {
+        e.lens.enabled = !e.lens.enabled;
+    }
+
+    /// `change` recorded as the panel's pause records it, no job
+    /// holding any state.
+    fn rest(s: &mut Sidecar, change: impl FnOnce(&mut Edit)) -> bool {
+        let e = changed(s, change);
+        s.line_mut(None).unwrap().record_rested(e, &[])
+    }
+
+    /// A switch flipped and flipped back at rest is no step: the step
+    /// the flip made goes, the history is as it was before it, Redo
+    /// offers nothing, and the state left is kept among the undone, as
+    /// an Undo that a new step followed would keep it. So with a mask's
+    /// switch and its invert, two switches at once, and down to the
+    /// first state.
+    #[test]
+    fn a_switch_flipped_back_takes_its_step_back() {
+        let mut s = Sidecar::default();
+        s.record(exposed(0.5));
+        let before = s.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), 3);
+        let flipped = s.current_id.clone().unwrap();
+        assert!(rest(&mut s, flip_lens), "a change, to be saved");
+        assert_eq!(s.states(), 2);
+        assert_eq!(s.history, before.history);
+        assert_eq!(s.current(), before.current());
+        assert_eq!(s.current_id, before.current_id);
+        assert_eq!(s.current_parent, before.current_parent);
+        assert!(!s.can_redo(), "nothing to redo");
+        assert_eq!(s.undone, vec![flipped]);
+        assert!(s.undo(), "Undo goes on to the step before");
+        assert_eq!(s.current().light.exposure, 0.0);
+        assert!(s.redo());
+
+        // A mask's switch, and its invert with the lens's at once.
+        let mut masked = s.current().clone();
+        masked.adjustments.push(crate::Adjustment {
+            id: 1,
+            ..Default::default()
+        });
+        assert!(s.record(masked));
+        let n = s.states();
+        assert!(rest(&mut s, |e| e.adjustments[0].enabled = false));
+        assert!(rest(&mut s, |e| e.adjustments[0].enabled = true));
+        assert_eq!(s.states(), n, "a mask's switch");
+        let both = |e: &mut Edit| {
+            e.adjustments[0].mask.invert = !e.adjustments[0].mask.invert;
+            flip_lens(e);
+        };
+        assert!(rest(&mut s, both));
+        assert!(rest(&mut s, both));
+        assert_eq!(s.states(), n, "two switches together");
+
+        // The first step of a line taken back leaves its first state.
+        let mut first = Sidecar::default();
+        assert!(rest(&mut first, flip_lens));
+        assert!(rest(&mut first, flip_lens));
+        assert_eq!(first.states(), 1);
+        assert!(first.recorded());
+        assert!(!first.can_undo() && !first.can_redo());
+        assert_eq!(*first.current(), Edit::default());
+    }
+
+    /// At the cap the flip's step pushed the earliest state but one out
+    /// (§757's cap keeps the first): taking the flip back cannot bring
+    /// that state back, so the history is the one before less it, one
+    /// state shorter.
+    #[test]
+    fn a_flip_back_at_the_cap_leaves_the_history_less_what_the_flip_pushed_out() {
+        let mut s = Sidecar::default();
+        for n in 0..HISTORY + 5 {
+            s.record(exposed(n as f32 / 10.0 + 0.1));
+        }
+        assert_eq!(s.history.len(), HISTORY);
+        let before = s.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.history.len(), HISTORY, "the cap took one");
+        assert!(rest(&mut s, flip_lens));
+        let mut expected = before.history.clone();
+        expected.remove(1);
+        assert_eq!(s.history, expected);
+        assert_eq!(s.current(), before.current());
+        assert_eq!(s.current_id, before.current_id);
+        assert!(!s.can_redo());
+    }
+
+    /// What does not flip back: a step that is not the panel's pause (a
+    /// record an Undo, a Redo, or a click makes first), a slider moved
+    /// and moved back, a choice among several, a flip back by other
+    /// words, after an Undo, after a Clear history, one back to a state
+    /// that is not the one before, one whose parent is not the step
+    /// before it though the state before it is the one asked for, a step
+    /// read from the file, and one whose state a snapshot, an export, or
+    /// a job still holds. Each is two steps, as before.
+    #[test]
+    fn only_a_switch_flipped_back_at_rest_takes_its_step_back() {
+        let mut base = Sidecar::default();
+        base.record(exposed(0.5));
+        let n = base.states();
+        let twice = |s: &mut Sidecar, a: &dyn Fn(&mut Edit), b: &dyn Fn(&mut Edit)| {
+            assert!(rest(s, a));
+            assert!(rest(s, b));
+        };
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(s.record(changed(&s, flip_lens)));
+        assert_eq!(s.states(), n + 2, "not at rest");
+
+        let mut s = base.clone();
+        twice(&mut s, &|e| e.light.exposure = 1.5, &|e| {
+            e.light.exposure = 0.5
+        });
+        assert_eq!(s.states(), n + 2, "a slider and back");
+
+        let mut s = base.clone();
+        let agx = |e: &mut Edit| e.display_curve = crate::DisplayCurve::Agx;
+        let back = base.current().display_curve;
+        twice(&mut s, &agx, &|e| e.display_curve = back);
+        assert_eq!(s.states(), n + 2, "a choice and back");
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(s.record_as(changed(&s, flip_lens), Some("Preset: Plain".into())));
+        assert_eq!(s.states(), n + 2, "back by other words");
+
+        // After an Undo the state is not the one a step just made.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(rest(&mut s, |e| e.light.exposure = 2.0));
+        assert!(s.undo());
+        assert!(rest(&mut s, flip_lens));
+        assert!(!s.can_redo(), "a step leaves the redo");
+        assert_eq!(s.states(), n + 2, "the flip after an Undo is a step");
+
+        // A Clear history since the flip (it took only what was
+        // undone, so the flip still hangs off the state before it).
+        let mut s = Sidecar::default();
+        assert!(rest(&mut s, flip_lens));
+        assert!(rest(&mut s, |e| e.light.exposure = 2.0));
+        assert!(s.undo());
+        assert!(s.clear_history());
+        assert!(s.redo.is_empty() && s.clear_undo.is_some());
+        assert_eq!(s.current_parent, s.history[0].id);
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), 3, "after a Clear history");
+        // And after a Clear history's Undo, its Redo waiting.
+        let mut s = Sidecar::default();
+        assert!(rest(&mut s, |e| e.light.exposure = 2.0));
+        assert!(rest(&mut s, flip_lens));
+        assert!(s.clear_history());
+        assert!(s.undo(), "the clear taken back");
+        assert!(s.redo.is_empty() && s.clear_redo.is_some());
+        assert_eq!(s.current_parent, s.history.last().unwrap().id);
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), 4, "after a Clear history's Undo");
+
+        // A flip, then a slider: flipping back is a step of its own.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(rest(&mut s, |e| e.light.exposure = 1.0));
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 3, "not the step before");
+
+        // The state before is the one asked for, but the flip was not
+        // made from it: a branch a join carried in, say.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        s.line.current_parent = Some("a state of another copy".into());
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "another parent");
+
+        // A step read from the file, not made this session.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        let mut s = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "read from the file");
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        s.take_snapshot("Kept", 1);
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "kept by a snapshot");
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        let edit = s.current().clone();
+        let out = Exported {
+            file: "out.jpg".into(),
+            preset: None,
+            at: 1,
+        };
+        assert!(s.record_export(&edit, out));
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "exported from");
+
+        // An export still to finish holds the state: its record will
+        // need it when it lands.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        let held = vec![s.current().clone()];
+        let e = changed(&s, flip_lens);
+        assert!(s.line_mut(None).unwrap().record_rested(e, &held));
+        assert_eq!(s.states(), n + 2, "held by a job");
+    }
+
+    /// The file a flip back leaves is the one an Undo of the flip
+    /// leaves (once a step lets its redo go): the same states, ids and
+    /// undone, all but when the head moved. A copy that saw the flip
+    /// meets in a join what it meets after an Undo (§724).
+    #[test]
+    fn a_flip_back_writes_what_an_undo_writes() {
+        let mut s = Sidecar::default();
+        s.record(exposed(0.5));
+        rest(&mut s, flip_lens);
+        let mut undone = s.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(undone.undo());
+        let file = |s: &Sidecar| {
+            let mut v: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+            v.as_object_mut().unwrap().remove("head_at");
+            v
+        };
+        assert_eq!(file(&s), file(&undone));
+        let read = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+        assert_eq!(read.states(), 2);
+        assert!(read.redo.is_empty());
+    }
+
+    /// `switches_only` reads the fields as written: a switch left out
+    /// at its default on one side counts, and nothing else does.
+    #[test]
+    fn switches_only_is_true_or_false_fields_and_nothing_else() {
+        let a = Edit::default();
+        let mut b = a.clone();
+        assert!(!switches_only(&a, &b), "no difference is no flip");
+        b.process = a.process + 1;
+        assert!(!switches_only(&a, &b), "nor the process alone");
+        b.curves.enabled = !b.curves.enabled;
+        b.geometry.flip = !b.geometry.flip;
+        assert!(switches_only(&a, &b));
+        b.highlight_fill = Some("hl-1".into());
+        assert!(!switches_only(&a, &b));
+        let mut c = a.clone();
+        c.adjustments.push(crate::Adjustment::default());
+        assert!(!switches_only(&a, &c), "a mask added");
     }
 }

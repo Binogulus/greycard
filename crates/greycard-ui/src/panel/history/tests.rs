@@ -2311,3 +2311,278 @@ fn a_rows_preview_ends_when_another_frame_opens() {
     assert!(st.develop.peek.is_none(), "the last frame's");
     assert!(st.develop.status_kept.is_none() && st.develop.view_kept.is_none());
 }
+
+/// The history panel's rows as built, newest first, found by their id,
+/// and which of them is shown chosen.
+fn history_rows(app: &App) -> (usize, Vec<usize>) {
+    let rows = crate::testing::all_by_id(app, "HistorySection::history-row");
+    let chosen = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.accessible_item_selected() == Some(true))
+        .map(|(i, _)| i)
+        .collect();
+    (rows.len(), chosen)
+}
+
+/// The LENS section's switch pressed, and the panel's save timer run
+/// out, as a click and a pause make a step.
+fn flip_lens(app: &App) {
+    press_lens(app);
+    rest();
+}
+
+/// The LENS section's switch pressed, the save timer left running.
+fn press_lens(app: &App) {
+    crate::testing::section_bounds(app, "LensSection", "Section::header-switch");
+    crate::testing::section_part(app, "LensSection", "Section::header-switch")
+        .expect("the lens's switch")
+        .invoke_accessible_default_action();
+}
+
+/// A window on one frame, open in Develop with its exposure moved and
+/// saved, the history pane open.
+fn flip_window() -> (App, Rc<Shared>) {
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    app.set_collapsed_history(false);
+    app.set_exposure(0.5);
+    save(&app, &state);
+    (app, state)
+}
+
+/// The lens's switch as the frame's line has it now.
+fn lens_on(state: &Rc<Shared>) -> bool {
+    state.borrow().sidecars[0].current().lens.enabled
+}
+
+/// Flipped off and rested, flipped back on and Undo at once: the
+/// flip back is a step of its own, so Undo takes it back and the
+/// switch is off, the flip's step still there; Redo puts it on again.
+#[test]
+fn undo_at_once_after_a_flip_back_takes_the_flip_back_back() {
+    let (app, state) = flip_window();
+    let n = state.borrow().sidecars[0].states();
+    flip_lens(&app);
+    assert!(!lens_on(&state));
+    press_lens(&app);
+    app.invoke_undo_edit();
+    assert!(!lens_on(&state), "the switch off again");
+    assert!(!app.get_lens_enabled(), "on the panel too");
+    assert_eq!(state.borrow().sidecars[0].states(), n + 2);
+    assert!(app.get_can_redo());
+    rest();
+    assert!(!lens_on(&state), "the timer after records nothing");
+    app.invoke_redo_edit();
+    assert!(lens_on(&state));
+}
+
+/// Flipped off and rested, flipped back on and the flip's row clicked
+/// before the save timer runs out: that state, the flip off, and the
+/// list shows it chosen; the flip back is a step left to redo.
+#[test]
+fn a_click_at_once_after_a_flip_back_goes_to_the_row_clicked() {
+    let (app, state) = flip_window();
+    let n = state.borrow().sidecars[0].states();
+    flip_lens(&app);
+    let flipped = state.borrow().sidecars[0].current().clone();
+    press_lens(&app);
+    app.invoke_history_clicked(0);
+    assert_eq!(*state.borrow().sidecars[0].current(), flipped);
+    assert!(!app.get_lens_enabled());
+    assert_eq!(state.borrow().sidecars[0].states(), n + 2);
+    assert_eq!(app.get_history_current(), 1, "the flip chosen");
+    assert_eq!(app.get_history_rows().row_count(), n + 2);
+    rest();
+    assert_eq!(*state.borrow().sidecars[0].current(), flipped);
+}
+
+/// Flipped off, an export of it begun, flipped back on at rest before
+/// the export lands: the flip's step stays, for the export's record,
+/// which then has its row and the frame its badge. Once it has landed
+/// nothing holds the state, and a flip back takes its step back again.
+#[test]
+fn a_flip_back_keeps_a_step_an_export_still_holds() {
+    let (app, state) = flip_window();
+    let n = state.borrow().sidecars[0].states();
+    flip_lens(&app);
+    let (source, sent) = {
+        let st = state.borrow();
+        (st.files[0].clone(), st.sidecars[0].current().clone())
+    };
+    let set = crate::panel::deliver::start_set(
+        &mut state.borrow_mut(),
+        &app,
+        crate::panel::deliver::Pending {
+            frames: vec![(source.clone(), sent.clone(), 0, false, None)],
+            folder: Some(PathBuf::from("/out")),
+            sub: None,
+            settings: crate::export::Settings::default(),
+            preset: None,
+            stems: vec!["IMG_0000".into()],
+        },
+        crate::export::OnExists::Increment,
+    )
+    .expect("the set begun");
+    flip_lens(&app);
+    assert!(lens_on(&state), "flipped back");
+    assert_eq!(state.borrow().sidecars[0].states(), n + 2, "the flip kept");
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::SetFrameDone {
+            set: set.clone(),
+            index: 0,
+            source,
+            edit: sent,
+            version: None,
+            done: crate::queue::Done::Exported {
+                path: PathBuf::from("/out/IMG_0000.jpg"),
+                seconds: 1.0,
+                note: None,
+                left_out: Vec::new(),
+            },
+        },
+    );
+    assert!(
+        rows(&app).iter().any(|(_, exported)| *exported),
+        "{:?}",
+        rows(&app)
+    );
+    assert!(marks(&app, 0).1, "the frame's export badge");
+    assert!(state.borrow().work.export_held.is_empty());
+    let m = state.borrow().sidecars[0].states();
+    flip_lens(&app);
+    flip_lens(&app);
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        m,
+        "nothing holds it now"
+    );
+}
+
+/// A section's switch flipped and flipped back through the window, a
+/// pause between: one step and then none, the History's rows as they
+/// were before the flip, the current one chosen, Redo greyed; and so
+/// in a list long enough to scroll, scrolled to its foot.
+#[test]
+fn a_switch_flipped_back_leaves_the_history_as_it_was() {
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    app.set_collapsed_history(false);
+    app.set_exposure(0.5);
+    save(&app, &state);
+    let states = || state.borrow().sidecars[0].states();
+    assert_eq!(states(), 2);
+    assert_eq!(history_rows(&app), (2, vec![0]));
+
+    flip_lens(&app);
+    assert_eq!(states(), 3, "the flip is a step");
+    assert_eq!(history_rows(&app), (3, vec![0]));
+    flip_lens(&app);
+    assert_eq!(states(), 2, "flipped back, the step goes");
+    assert_eq!(history_rows(&app), (2, vec![0]));
+    assert_eq!(app.get_history_current(), 0);
+    assert!(!app.get_can_redo());
+    assert!(app.get_can_undo());
+
+    // A list that scrolls, wheeled to its foot, where only its oldest
+    // rows are built: the row that goes is out of view, the foot stays
+    // in reach with the rows filling the list, and the chosen row is
+    // the current one when the list is wheeled back up.
+    for n in 0..30 {
+        app.set_exposure(1.0 + n as f32 / 10.0);
+        save(&app, &state);
+    }
+    let n = states();
+    let shown = history_rows(&app).0;
+    assert!(shown < n, "the list scrolls: {shown} of {n} rows built");
+    let wheel = |app: &App, dy: f32| {
+        let rows = crate::testing::all_by_id(app, "HistorySection::history-row");
+        let (at, size) = (rows[0].absolute_position(), rows[0].size());
+        for _ in 0..40 {
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(
+                        at.x + size.width / 2.0,
+                        at.y + size.height / 2.0,
+                    ),
+                    delta_x: 0.0,
+                    delta_y: dy,
+                });
+        }
+    };
+    let foot = |app: &App| {
+        let rows = crate::testing::all_by_id(app, "HistorySection::history-row");
+        let last = rows.last().and_then(|r| r.accessible_label());
+        (rows.len(), last.map(|l| l.to_string()))
+    };
+    wheel(&app, -200.0);
+    let at_foot = foot(&app);
+    assert_eq!(at_foot.1.as_deref(), Some("Original"), "{at_foot:?}");
+    assert_eq!(
+        history_rows(&app).1,
+        Vec::<usize>::new(),
+        "the chosen row out of view"
+    );
+    flip_lens(&app);
+    assert_eq!(states(), n + 1);
+    flip_lens(&app);
+    assert_eq!(states(), n, "flipped back at the foot");
+    assert_eq!(foot(&app), at_foot, "the foot as it was");
+    assert_eq!(app.get_history_current(), 0);
+    assert!(!app.get_can_redo());
+    wheel(&app, 200.0);
+    assert_eq!(history_rows(&app), (shown, vec![0]));
+    // Undo goes back past the step before the flip, the choice with it.
+    app.invoke_undo_edit();
+    assert_eq!(history_rows(&app), (shown, vec![1]));
+}
+
+/// Flipped off, Export pressed toward a folder whose look has not
+/// answered, flipped back on at rest: the flip's step stays, for the
+/// export still to begin. The look answers that the folder is not
+/// there, the chooser asks and is canceled: nothing holds the state
+/// then, and a flip back takes its step back again.
+#[test]
+fn a_flip_back_keeps_a_step_an_export_waiting_on_its_folder_holds() {
+    use crate::panel::deliver::{CHOSEN, HELD};
+    let (app, state) = flip_window();
+    let dir = crate::testing::scratch_dir("flip-back-folder");
+    state.borrow_mut().work.export_last_folder = Some(dir.join("gone"));
+    let n = state.borrow().sidecars[0].states();
+    flip_lens(&app);
+    HELD.with(|h| *h.borrow_mut() = Some(Vec::new()));
+    app.invoke_export();
+    let held = HELD.with(|h| h.borrow_mut().take()).expect("the look held");
+    assert_eq!(held.len(), 1, "one look waiting");
+    flip_lens(&app);
+    assert!(lens_on(&state), "flipped back");
+    assert_eq!(state.borrow().sidecars[0].states(), n + 2, "the flip kept");
+
+    // The folder is gone: the chooser asks, and is canceled.
+    CHOSEN.with(|c| *c.borrow_mut() = Some(None));
+    for answer in held {
+        answer(&app);
+    }
+    assert!(state.borrow().work.exporting.is_none(), "not exported");
+    // Off again takes back the flip on; on again, the flip off, which
+    // nothing holds now.
+    flip_lens(&app);
+    assert_eq!(state.borrow().sidecars[0].states(), n + 1);
+    flip_lens(&app);
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        n,
+        "nothing holds it now"
+    );
+    assert!(lens_on(&state));
+    crate::testing::remove_dir_retry(&dir);
+}

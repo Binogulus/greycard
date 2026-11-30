@@ -1594,6 +1594,13 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             let ran = !matches!(done, queue::Done::Canceled);
             let failed = matches!(done, queue::Done::Failed { .. });
+            // Its state no longer held for it: recorded below, or not
+            // to be.
+            state
+                .borrow_mut()
+                .work
+                .export_held
+                .retain(|(of, i, _)| !(Arc::ptr_eq(of, &set) && *i == index));
             crate::panel::edit_in::frame_done(&mut state.borrow_mut(), app, &set, &done);
             match done {
                 queue::Done::Exported {
@@ -1653,6 +1660,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         }
         Outcome::SetDone { set, tally } => {
             let mut st = state.borrow_mut();
+            // Whatever of it was never said done holds nothing now.
+            st.work
+                .export_held
+                .retain(|(of, _, _)| !Arc::ptr_eq(of, &set));
             let one = st
                 .work
                 .export_one_line
@@ -2160,6 +2171,12 @@ pub(crate) fn start_set(
     app.set_export_running(true);
     app.set_export_stopping(false);
     st.work.exporting = Some(set.clone());
+    st.work.export_held.extend(
+        frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (set.clone(), i, f.edit.clone())),
+    );
     WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.send(Job::ExportSet {
@@ -2890,10 +2907,21 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
     // anywhere the row did not name. The look holds nothing up: a
     // later Export or a Choose overtakes it, and its answer is dropped.
     let folder = sheet_folder(&state.borrow(), &raw);
+    // The frames' edits held while the export waits, so a switch
+    // flipped back keeps the state its record will need
+    // (`Line::record_rested`): by a token the waiting closures own, so
+    // the hold goes however they end.
+    let hold = Arc::new(());
     let check = {
         let mut st = state.borrow_mut();
         st.work.export_checks += 1;
         st.work.export_looking = Some(folder.clone());
+        st.work
+            .export_gathered
+            .retain(|(w, _)| w.strong_count() > 0);
+        st.work
+            .export_gathered
+            .extend(frames.iter().map(|f| (Arc::downgrade(&hold), f.1.clone())));
         st.work.export_checks
     };
     say_on_the_way(
@@ -2902,6 +2930,8 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
         tr!("exporting to {folder}...", folder = folder.display()),
     );
     let go = move |app: &App, folder: PathBuf| {
+        // Held until the set is begun, which holds them itself.
+        let _hold = hold;
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
             return;
         };
