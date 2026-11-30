@@ -1605,6 +1605,10 @@ clears or a tester asks for it.
       a frame not changed since its last export, as darktable has it;
       and a `/` in the Name makes a subfolder under the destination
       (issue 293, a pull request offered)
+- [ ] A touchpad's pinch zooming the picture, and its sideways scroll
+      panning it, on GNOME Wayland: one tester's pinch does nothing
+      and the scroll pans up and down only (issue 296, Ubuntu 20.04);
+      Ctrl with the scroll zooms. Unverified here
 - [ ] A radial mask's outline drawn where it acts under a keystone:
       it assumes square axes, so its far side is off at a strong
       tilt; wants the ellipse mapped through the perspective (found
