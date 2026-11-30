@@ -43,6 +43,17 @@ design note behind it.
   current state, and the snapshots, and shrinks the sidecar
   (discussion 167,
   [§760](https://github.com/jessolmstead/greycard/blob/master/docs/notes/760-clear-history.md)).
+- A running export shows on one card, with a bar and its count, in
+  every view (issue 242).
+- A grid or strip tile shows an hourglass while its picture is behind
+  the edit and a warning where making it failed, and says which
+  picture it shows (issues 239 and 240).
+- A learned mask that could not be made shows a sign on its row, and
+  a click there tries again.
+- Closing Settings with a changed Scale says on the status line that
+  it applies at the next start (issue 241).
+- A switch flipped and flipped straight back leaves no steps in
+  History.
 
 ### Speed
 

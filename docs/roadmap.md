@@ -1898,22 +1898,10 @@ clears or a tester asks for it.
       only once it is chosen in the list; and the source set by a
       second click after the repair is placed, as a tester asked
       (issue 233)
-- [ ] A mark on a grid or strip tile whose picture is behind its
-      edit, from queued until the new picture shows, and another
-      where making it failed (issue 239); with it, which picture a
-      tile shows: the camera's preview, the develop, or the
-      companion JPEG (issue 240). Check first that pasted frames
-      near the screen are remade without being opened (§452): a
-      tester's recording shows them waiting
-- [ ] A changed Scale said when Done takes it: the note under Scale
-      shows only while the sheet is open, and Done closes it
-      (issue 241); the live change above ends the need
 - [ ] The pick, reject, and unflag keys rebindable in Settings >
       Keys, their Shift forms following (discussion 59, 2026-11-28)
-- [ ] A running export shown in one place in every view, with a bar
-      and its count: the grid has a small line near the top and the
-      loupe a bar elsewhere, and a tester lost it switching views;
-      the same place for other long jobs (issue 242)
+- [ ] Other long jobs shown where a running export's card is
+      (issue 242)
 - [ ] An export's History record matched by the state's id, not by
       the edit as shown: a frame turned after it was queued gets no
       record today (history-step-back's reviews)
