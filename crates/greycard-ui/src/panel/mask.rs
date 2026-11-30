@@ -556,8 +556,38 @@ pub(crate) fn learned_for(st: &mut State, file: &Path) {
         st.develop.masks_failed.clear();
         tries_afresh(st);
         st.develop.fill_engines.clear();
+        st.develop.opened_shapes.clear();
         st.develop.learned_of = Some(file.to_path_buf());
     }
+}
+
+/// The open frame is sent to the worker under `edit`: its learned
+/// shapes are those it opened with, whose masks are made unasked (read
+/// from the cache or made on open), and the asks from the rows are let
+/// go. A mask made of a shape added or changed since was the user's to
+/// ask for, and is said on the status line once made.
+pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
+    st.develop.opened_shapes = edit
+        .adjustments
+        .iter()
+        .flat_map(|a| {
+            a.mask
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.shape.is_learned())
+                .map(move |(i, c)| ((a.id, i), c.shape.clone()))
+        })
+        .collect();
+    st.develop.sought.clear();
+}
+
+/// Whether the user asked for the mask of `shape` at `key` in this
+/// open of its frame: a shape added or changed since it opened, or one
+/// asked for again from its row. Not one the frame opened with, nor
+/// one the worker made again.
+pub(crate) fn sought(st: &State, key: Key, shape: &Shape) -> bool {
+    st.develop.sought.contains(&key) || st.develop.opened_shapes.get(&key) != Some(shape)
 }
 
 /// Version `version` of the file `learned_for` was given is sent to the
@@ -674,6 +704,7 @@ pub(crate) fn show_failed(st: &State, app: &App, edit: &Edit) {
 /// quiet try again, so it shows once made and a failure is said. Its
 /// tries stay spent, so that failure flags its row at once.
 pub(crate) fn ask_again(st: &mut State, key: Key) {
+    st.develop.sought.insert(key);
     st.develop.masks_failed.remove(&key);
     st.develop.retries.remove(&key);
     st.develop.asked.remove(&key);
@@ -706,7 +737,9 @@ pub(crate) fn shape_removed(st: &mut State, id: u64, removed: usize) {
     shift(&mut d.mask_tries, row);
     shift(&mut d.retries, row);
     shift(&mut d.part_asks, row);
+    shift(&mut d.opened_shapes, row);
     d.quiet = d.quiet.drain().filter_map(row).collect();
+    d.sought = d.sought.drain().filter_map(row).collect();
     d.reasks = d.reasks.drain().filter_map(row).collect();
 }
 

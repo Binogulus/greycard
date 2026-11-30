@@ -346,6 +346,14 @@ pub(crate) struct Develop {
     /// Those of `reasks` asked for: their answers do not turn the
     /// overlay on.
     pub(crate) quiet: std::collections::HashSet<Key>,
+    /// The learned shapes of the edit the open frame was last sent to
+    /// the worker with (`panel::mask::opened_with`): a mask made of one
+    /// of these was made as the frame opened, unasked by the user, and
+    /// is said in the log, not on the status line.
+    pub(crate) opened_shapes: HashMap<Key, Shape>,
+    /// The masks asked for again from their rows in this open: said on
+    /// the status line once made, as a shape just added is.
+    pub(crate) sought: std::collections::HashSet<Key>,
     /// The model store, to know what is there.
     pub(crate) store: Option<greycard_ai::Store>,
     /// What the lens database made of the open file.

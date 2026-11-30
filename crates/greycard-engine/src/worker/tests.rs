@@ -5177,7 +5177,12 @@ fn a_drag_s_new_bases_ask_for_their_masks_once_after_it() {
     // base the panel's mask was not made from.
     for i in 0..5 {
         let at = start + tick * i;
-        super::engine::after_develop(&lock, (Vec::new(), vec![((1, 0), sky.clone(), None)]), at);
+        super::engine::after_develop(
+            &lock,
+            (Vec::new(), vec![((1, 0), sky.clone(), None)]),
+            None,
+            at,
+        );
         let mut q = lock.lock().unwrap();
         super::engine::settle_due(&mut q, at + tick / 2);
         assert!(q.masks.is_empty(), "nothing made during the drag ({i})");
@@ -5188,7 +5193,7 @@ fn a_drag_s_new_bases_ask_for_their_masks_once_after_it() {
         let left = masks::settling_left(&q.settling, last).unwrap();
         assert_eq!(left, masks::SETTLE, "due a settle after the last develop");
         super::engine::settle_due(&mut q, last + masks::SETTLE);
-        let queued: Vec<_> = q.masks.iter().map(|(k, s, _)| (*k, s.clone())).collect();
+        let queued: Vec<_> = q.masks.iter().map(|(k, s, ..)| (*k, s.clone())).collect();
         assert_eq!(queued, vec![((1, 0), sky.clone())], "one mask job");
         assert!(q.settling.is_none());
         q.masks.clear();
@@ -5198,8 +5203,18 @@ fn a_drag_s_new_bases_ask_for_their_masks_once_after_it() {
     // A develop back on the mask's own base asks nothing, and lets go of
     // what a drag's earlier develop held; a fill's moved patches are
     // asked for at once.
-    super::engine::after_develop(&lock, (Vec::new(), vec![((1, 0), sky.clone(), None)]), last);
-    super::engine::after_develop(&lock, (vec![((2, 0), sky.clone(), None)], Vec::new()), last);
+    super::engine::after_develop(
+        &lock,
+        (Vec::new(), vec![((1, 0), sky.clone(), None)]),
+        None,
+        last,
+    );
+    super::engine::after_develop(
+        &lock,
+        (vec![((2, 0), sky.clone(), None)], Vec::new()),
+        None,
+        last,
+    );
     let mut q = lock.lock().unwrap();
     assert!(q.settling.is_none());
     assert_eq!(q.masks.len(), 1);
@@ -5216,16 +5231,17 @@ fn a_mask_asked_again_leaves_a_queued_ask_of_the_same_key() {
     lock.lock()
         .unwrap()
         .masks
-        .push_back(((1, 0), sky.clone(), None));
+        .push_back(((1, 0), sky.clone(), None, None));
     super::engine::ask_again(
         &lock,
         vec![
             ((1, 0), Shape::Subject {}, None),
             ((2, 0), Shape::Subject {}, None),
         ],
+        None,
     );
     let q = lock.lock().unwrap();
-    let queued: Vec<_> = q.masks.iter().map(|(k, s, _)| (*k, s.clone())).collect();
+    let queued: Vec<_> = q.masks.iter().map(|(k, s, ..)| (*k, s.clone())).collect();
     assert_eq!(queued, vec![((1, 0), sky), ((2, 0), Shape::Subject {})]);
 }
 
@@ -8117,6 +8133,47 @@ fn a_learned_mask_not_made_yet_is_asked_for_after_the_picture() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A mask the window asked for on one frame, still queued when the next
+/// is opened, is let go: never made on the next frame's picture and
+/// answered as that frame's, which has no mask at all.
+#[test]
+fn a_mask_asked_for_a_frame_left_is_not_made_on_the_next() {
+    let (dir, paths, edit, store) =
+        sky_frames("mask-left", &[("asked.dng", None), ("bare.dng", None)]);
+    let (worker, seen) = seeing_worker(store);
+    // Sent at once, while the worker opens the first: the mask waits
+    // behind the second open, which goes ahead of it.
+    worker.send(open_with(&paths[0], &edit, 1));
+    worker.send(Job::Mask {
+        key: (1, 0),
+        shape: Shape::Sky { picks: Vec::new() },
+        model: None,
+    });
+    let mut bare = open_with(&paths[1], &Edit::default(), 2);
+    if let Job::Open { learned, .. } = &mut bare {
+        learned.clear();
+    }
+    worker.send(bare);
+    until("the second open develops", &|| {
+        seen.lock().unwrap().contains(&Seen::Developed(2))
+    });
+    std::thread::sleep(masks::SETTLE + std::time::Duration::from_millis(300));
+    let masks: Vec<Seen> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| !matches!(s, Seen::Developed(_)))
+        .cloned()
+        .collect();
+    assert_eq!(
+        masks,
+        Vec::new(),
+        "nothing made or failed on the bare frame"
+    );
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A frame's learned masks held back from its first picture though
 /// made: a Sky the window would offer its model for (not in the
 /// open's list), and a Sky found empty, whose word for the status line
@@ -9333,11 +9390,13 @@ fn the_read_first_asks_whether_anything_is_queued() {
     q.settling = Some(super::masks::Settling {
         due: Instant::now() + std::time::Duration::from_secs(60),
         asks: Vec::new(),
+        of: None,
     });
     assert!(!asked(&q, true), "settling");
     q.settling = Some(super::masks::Settling {
         due: Instant::now() - std::time::Duration::from_millis(1),
         asks: Vec::new(),
+        of: None,
     });
     assert!(asked(&q, true), "settled");
 }

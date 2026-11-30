@@ -338,8 +338,8 @@ pub(super) fn run(
                 if q.models_arrived {
                     q.models_arrived = false;
                     for (key, shape, model) in ai.retry_fallbacks() {
-                        if !q.masks.iter().any(|(k, _, _)| *k == key) {
-                            q.masks.push_back((key, shape, model));
+                        if !q.masks.iter().any(|(k, ..)| *k == key) {
+                            q.masks.push_back((key, shape, model, opened_path.clone()));
                         }
                     }
                 }
@@ -393,8 +393,8 @@ pub(super) fn run(
                 }
                 // A new base's masks once the develops have settled.
                 settle_due(&mut q, Instant::now());
-                if let Some((key, shape, model)) = q.masks.pop_front() {
-                    break Job::Mask { key, shape, model };
+                if let Some(job) = next_mask(&mut q, opened_path.as_deref()) {
+                    break job;
                 }
                 // The whole sharpen of the develop on screen, behind any
                 // develop asked for and the masks (none of which reads
@@ -1508,6 +1508,7 @@ pub(super) fn run(
                         after_develop(
                             lock,
                             masks::to_ask_again(&edit, base.as_ref(), &ai),
+                            opened_path.as_deref(),
                             Instant::now(),
                         );
                         landed = base.is_some().then_some(generation);
@@ -1621,6 +1622,7 @@ pub(super) fn run(
                     after_develop(
                         lock,
                         masks::to_ask_again(&edit, base.as_ref(), &ai),
+                        opened_path.as_deref(),
                         Instant::now(),
                     );
                     developed = matches!(outcome, Outcome::Developed { .. }).then_some(generation);
@@ -1897,6 +1899,7 @@ pub(super) fn run(
                     after_develop(
                         lock,
                         masks::to_ask_again(&due.edit, base.as_ref(), &ai),
+                        opened_path.as_deref(),
                         Instant::now(),
                     );
                     developed = matches!(outcome, Outcome::Developed { .. }).then_some(generation);
@@ -2711,12 +2714,14 @@ fn has_live_part(edit: &Edit) -> bool {
 pub(super) fn after_develop(
     lock: &Mutex<Queue>,
     (now, rebased): (Vec<masks::Ask>, Vec<masks::Ask>),
+    of: Option<&std::path::Path>,
     at: Instant,
 ) {
-    ask_again(lock, now);
+    ask_again(lock, now, of);
     masks::settle(
         &mut lock.lock().expect("worker queue").settling,
         rebased,
+        of.map(std::path::Path::to_path_buf),
         at,
     );
 }
@@ -2725,13 +2730,33 @@ pub(super) fn after_develop(
 /// develops have been quiet long enough at `now`; a key the panel has
 /// queued meanwhile keeps the panel's ask.
 pub(super) fn settle_due(q: &mut Queue, now: Instant) {
-    if let Some(asks) = masks::settled(&mut q.settling, now) {
-        for ask in asks {
-            if !q.masks.iter().any(|(k, _, _)| *k == ask.0) {
-                q.masks.push_back(ask);
+    if let Some((asks, of)) = masks::settled(&mut q.settling, now) {
+        for (key, shape, model) in asks {
+            if !q.masks.iter().any(|(k, ..)| *k == key) {
+                q.masks.push_back((key, shape, model, of.clone()));
             }
         }
     }
+}
+
+/// The next mask wanted of the file open, `open`: one of a file left
+/// since it was asked for is let go, its key and shape another frame's.
+pub(super) fn next_mask(q: &mut Queue, open: Option<&std::path::Path>) -> Option<Job> {
+    while let Some((key, shape, model, of)) = q.masks.pop_front() {
+        if let Some(of) = of.as_deref()
+            && Some(of) != open
+        {
+            tracing::info!(
+                "mask: the {} mask at {key:?} asked for {} is let go: {} is open now",
+                shape.name(),
+                of.display(),
+                open.map(|p| p.display().to_string()).unwrap_or_default()
+            );
+            continue;
+        }
+        return Some(Job::Mask { key, shape, model });
+    }
+    None
 }
 
 /// The learned masks a develop's retouch changed the patches of, queued
@@ -2741,14 +2766,16 @@ pub(super) fn settle_due(q: &mut Queue, now: Instant) {
 pub(super) fn ask_again(
     lock: &Mutex<Queue>,
     again: Vec<(Key, Shape, Option<&'static greycard_ai::Model>)>,
+    of: Option<&std::path::Path>,
 ) {
     if again.is_empty() {
         return;
     }
     let mut q = lock.lock().expect("worker queue");
     for (key, shape, model) in again {
-        if !q.masks.iter().any(|(k, _, _)| *k == key) {
-            q.masks.push_back((key, shape, model));
+        if !q.masks.iter().any(|(k, ..)| *k == key) {
+            q.masks
+                .push_back((key, shape, model, of.map(std::path::Path::to_path_buf)));
         }
     }
 }

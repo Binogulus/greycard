@@ -827,8 +827,13 @@ struct Queue {
     /// Masks wanted, the newest shape for a key replacing an older,
     /// with the model chosen for a learned shape that needs one
     /// picked (Subject; `None` for a shape whose model is not in
-    /// question, Object among them, which always wants SAM).
-    masks: std::collections::VecDeque<(Key, Shape, Option<&'static greycard_ai::Model>)>,
+    /// question, Object among them, which always wants SAM), and the
+    /// file each is of: an ask of a frame since left is let go, never
+    /// made on the frame opened after it.
+    masks: std::collections::VecDeque<masks::Wanted>,
+    /// The file of the last open the window sent: the frame a mask it
+    /// asks for after it is of.
+    opening: Option<PathBuf>,
     /// The masks a develop's new base asks for, moved to `masks` once
     /// the develops have been quiet a while (`masks::Settling`).
     settling: Option<masks::Settling>,

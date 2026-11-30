@@ -292,6 +292,18 @@ pub(super) fn same_retouch(edit: &Retouch, applied: &Retouch) -> bool {
 /// the model it was asked with.
 pub(super) type Ask = (Key, Shape, Option<&'static greycard_ai::Model>);
 
+/// A mask wanted of the worker's queue: the ask, and the file it is of
+/// (`None` for whatever frame is open, a test's). One of a file the
+/// worker no longer has open is let go when it comes up: the key and
+/// the shape name nothing on another frame, and made on its picture it
+/// would be answered as that frame's.
+pub(super) type Wanted = (
+    Key,
+    Shape,
+    Option<&'static greycard_ai::Model>,
+    Option<PathBuf>,
+);
+
 /// The learned components the panel was given a raster of that the
 /// develop of `edit` on `base` asks for again: those whose Fill patches
 /// it changed, at once, and those it gave another base (a white
@@ -326,22 +338,34 @@ pub(super) const SETTLE: std::time::Duration = std::time::Duration::from_secs(1)
 pub(super) struct Settling {
     pub due: Instant,
     pub asks: Vec<Ask>,
+    /// The file the develop that asked them was of.
+    pub of: Option<PathBuf>,
 }
 
 /// After a develop at `now`: its asks of a new base held in `slot` until
 /// [`SETTLE`] from now, in place of any held before (none when it asks
 /// none: the base is the one the masks were made from again).
-pub(super) fn settle(slot: &mut Option<Settling>, asks: Vec<Ask>, now: Instant) {
+pub(super) fn settle(
+    slot: &mut Option<Settling>,
+    asks: Vec<Ask>,
+    of: Option<PathBuf>,
+    now: Instant,
+) {
     *slot = (!asks.is_empty()).then(|| Settling {
         due: now + SETTLE,
         asks,
+        of,
     });
 }
 
-/// The asks held in `slot`, taken once they are due at `now`.
-pub(super) fn settled(slot: &mut Option<Settling>, now: Instant) -> Option<Vec<Ask>> {
+/// The asks held in `slot`, taken once they are due at `now`, with the
+/// file they are of.
+pub(super) fn settled(
+    slot: &mut Option<Settling>,
+    now: Instant,
+) -> Option<(Vec<Ask>, Option<PathBuf>)> {
     if slot.as_ref().is_some_and(|s| s.due <= now) {
-        return slot.take().map(|s| s.asks);
+        return slot.take().map(|s| (s.asks, s.of));
     }
     None
 }

@@ -2782,6 +2782,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 learned_version: _,
                 reasks: _,
                 quiet: _,
+                opened_shapes: _,
+                sought: _,
                 store: _,
                 lens: _,
                 lens_options: _,

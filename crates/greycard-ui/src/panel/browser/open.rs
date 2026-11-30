@@ -762,6 +762,7 @@ pub(crate) fn open_job(st: &mut State, i: usize, edit: Edit) -> Job {
     let file = st.file_of(i);
     crate::panel::mask::learned_for(st, &path);
     crate::panel::mask::learned_anew(st, st.cells[i].version.clone());
+    crate::panel::mask::opened_with(st, &edit);
     let learned = crate::panel::mask::asks_at_open(st, &edit);
     let version = st.cells[i].version.clone();
     sending_open(st, &path, &version);
@@ -867,6 +868,7 @@ pub(crate) fn reread_open(st: &mut State, app: &App, worker: &Worker) -> bool {
     app.set_busy(true);
     let version = st.cells[i].version.clone();
     crate::panel::mask::learned_anew(st, version.clone());
+    crate::panel::mask::opened_with(st, &edit);
     let learned = crate::panel::mask::asks_at_open(st, &edit);
     tracing::info!(
         "{}: written again under the window; read again",

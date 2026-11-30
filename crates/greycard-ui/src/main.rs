@@ -1072,6 +1072,8 @@ impl State {
                 learned_version: None,
                 reasks: Default::default(),
                 quiet: Default::default(),
+                opened_shapes: HashMap::new(),
+                sought: Default::default(),
                 store: None,
                 lens: LensReport::NoDatabase,
                 lens_options: Vec::new(),

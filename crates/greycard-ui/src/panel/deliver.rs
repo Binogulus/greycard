@@ -1260,6 +1260,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // reopen: the user is not to be shown the mask for either.
             let quiet = st.develop.quiet.remove(&key);
             let asked = st.develop.asked.remove(&key).is_some() && !quiet;
+            // Asked for by the user in this open (a shape added or
+            // changed, or asked again from its row), not made as the
+            // frame opened or again by the worker: only that one's
+            // find is said on the status line.
+            let sought = asked && crate::panel::mask::sought(&st, key, &shape);
+            st.develop.sought.remove(&key);
             st.develop.masks_failed.remove(&key);
             st.develop.mask_tries.remove(&key);
             // A try again of one that failed: the mask and the picture
@@ -1328,15 +1334,30 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             } else if let Some(note) = note {
                 app.set_status(note.into());
             } else if let Some(p) = provider {
-                app.set_status(
-                    tr!(
-                        "{name} found on {provider} in {seconds} s",
-                        name = name,
-                        provider = p,
-                        seconds = format!("{seconds:.2}")
-                    )
-                    .into(),
-                );
+                let of = file.as_deref().map(file_name).unwrap_or_default();
+                if sought {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p}, asked for by the user"
+                    );
+                    app.set_status(
+                        tr!(
+                            "{name} found on {provider} in {seconds} s",
+                            name = name,
+                            provider = p,
+                            seconds = format!("{seconds:.2}")
+                        )
+                        .into(),
+                    );
+                } else {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p} in {seconds:.2} s, {}",
+                        if asked {
+                            "made as the frame opened"
+                        } else {
+                            "made again by the worker"
+                        }
+                    );
+                }
             }
             app.window().request_redraw();
         }

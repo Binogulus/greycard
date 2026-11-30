@@ -3266,6 +3266,71 @@ fn a_failed_learned_mask_is_asked_again_after_a_develop_lands() {
     assert!(state.borrow().develop.mask_tries.is_empty());
 }
 
+/// The status line says a learned mask was found only when the user
+/// asked for it in this open: a shape just added, or one asked for
+/// again from its row. One the frame opened with, made as it opens, and
+/// one the worker made again unasked, go to the log.
+#[test]
+fn a_mask_found_is_said_only_when_the_user_asked_for_it() {
+    use greycard_edit::brush::Raster;
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    let key = (state.borrow().develop.edit.adjustments[0].id, 0);
+    let ask = |state: &Rc<Shared>| {
+        let mut st = state.borrow_mut();
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject {});
+        st.develop.asked.insert(key, Shape::Subject {});
+    };
+    let made = || Outcome::Mask {
+        key,
+        shape: Shape::Subject {},
+        file: state.borrow().develop.learned_of.clone(),
+        raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
+        provider: Some("WebGPU"),
+        seconds: 3.62,
+        note: None,
+        part: None,
+    };
+    let found = "subject found on WebGPU in 3.62 s";
+    // Added just now: said.
+    ask(&state);
+    app.set_status("developed".into());
+    deliver(&app, made());
+    assert_eq!(app.get_status().as_str(), found, "a shape added");
+    // The frame sent to open with the shape: its mask is made unasked.
+    let edit = state.borrow().develop.edit.clone();
+    crate::panel::mask::opened_with(&mut state.borrow_mut(), &edit);
+    ask(&state);
+    app.set_status("developed".into());
+    deliver(&app, made());
+    assert!(state.borrow().develop.learned.contains_key(&key), "drawn");
+    assert_eq!(app.get_status().as_str(), "developed", "made on open");
+    // Made again by the worker, not asked for at all.
+    deliver(&app, made());
+    assert_eq!(app.get_status().as_str(), "developed", "made again");
+    // Asked for again from its row: said.
+    crate::panel::mask::ask_again(&mut state.borrow_mut(), key);
+    ask(&state);
+    deliver(&app, made());
+    assert_eq!(app.get_status().as_str(), found, "asked again");
+    // The shape changed since the open: the user's ask.
+    ask(&state);
+    state
+        .borrow_mut()
+        .develop
+        .opened_shapes
+        .insert(key, Shape::Background {});
+    app.set_status("developed".into());
+    deliver(&app, made());
+    assert_eq!(app.get_status().as_str(), found, "a shape changed");
+}
+
 /// A learned mask that failed on every try of an open draws as
 /// nothing, and its row in the Masks panel says so with a warning; one
 /// with tries left does not. A press on the warning lets the next draw

@@ -70,6 +70,9 @@ design note behind it.
 
 ### Fixes
 
+- A mask asked for on one frame is no longer made on the next one
+  opened, which showed "subject found" on a frame with no masks; a
+  mask made as a frame opens no longer takes the status line.
 - The Noise section says so for as long as the learned denoiser an
   edit asks for does not run; before, only the first develop's
   status line did.

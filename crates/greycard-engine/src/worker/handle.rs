@@ -572,9 +572,12 @@ impl Worker {
                     });
                 }
             }
+            // Of the frame the window sent to open last: the ask
+            // follows that open.
             Job::Mask { key, shape, model } => {
-                q.masks.retain(|(k, _, _)| *k != key);
-                q.masks.push_back((key, shape, model));
+                q.masks.retain(|(k, ..)| *k != key);
+                let of = q.opening.clone();
+                q.masks.push_back((key, shape, model, of));
             }
             Job::People => q.people = true,
             Job::Landscape => q.landscape = true,
@@ -614,6 +617,10 @@ impl Worker {
                     }
                     (Job::Open { .. }, _) => q.folded = None,
                     _ => {}
+                }
+                // The masks the window asks for from here are of it.
+                if let Job::Open { path, .. } = &job {
+                    q.opening = Some(path.clone());
                 }
                 // The frame being opened is the open frame from here:
                 // the pool must not develop it for its pictures while
