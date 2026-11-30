@@ -9,7 +9,7 @@ use greycard_edit::mask::{Component, MIN_RADIUS, Mask, Mode, Pick, Shape, on_ang
 use greycard_edit::retouch::{Method as RetouchMethod, Patch};
 use greycard_edit::{Adjustment, Edit, Look};
 use greycard_render::refine::MaskPicture;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::ai::{Key, prompted};
 use crate::finish::{Local, MAX_LOCALS, RasterRef};
@@ -630,6 +630,84 @@ pub(crate) fn failed_ask_again(st: &mut State) {
         }
         st.develop.asked.remove(&key);
     }
+}
+
+/// Whether the learned mask of `shape` at `key` failed for good in this
+/// open of its frame: every try spent, so it draws as nothing until it
+/// is asked for again ([`ask_again`]).
+pub(crate) fn failed_for_good(st: &State, key: Key, shape: &Shape) -> bool {
+    st.develop
+        .masks_failed
+        .get(&key)
+        .is_some_and(|(s, of)| s == shape && *of == st.develop.learned_of)
+        && st
+            .develop
+            .mask_tries
+            .get(&key)
+            .is_some_and(|(tries, _)| *tries >= MASK_TRIES)
+}
+
+/// Which of the chosen mask's shapes in `edit` failed for good, one per
+/// row of its list. Set only when they change: a fresh model tears the
+/// rows down, and the focus on one with them.
+pub(crate) fn show_failed(st: &State, app: &App, edit: &Edit) {
+    let failed: Vec<bool> = st
+        .develop
+        .target
+        .and_then(|i| edit.adjustments.get(i))
+        .map(|a| {
+            a.mask
+                .components
+                .iter()
+                .enumerate()
+                .map(|(i, c)| failed_for_good(st, (a.id, i), &c.shape))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !app.get_shape_failed().iter().eq(failed.iter().copied()) {
+        app.set_shape_failed(ModelRc::new(VecModel::from(failed)));
+    }
+}
+
+/// The mask at `key` that failed for good is asked for again from its
+/// row: the next draw asks for it once, as the user's own ask, not a
+/// quiet try again, so it shows once made and a failure is said. Its
+/// tries stay spent, so that failure flags its row at once.
+pub(crate) fn ask_again(st: &mut State, key: Key) {
+    st.develop.masks_failed.remove(&key);
+    st.develop.retries.remove(&key);
+    st.develop.asked.remove(&key);
+}
+
+/// Shape `removed` of the mask `id` went: what is kept by its row (a
+/// [`Key`]) follows the shapes after it down a row, and its own goes, so
+/// a raster, an ask, or a failure is never another shape's.
+pub(crate) fn shape_removed(st: &mut State, id: u64, removed: usize) {
+    let row = |(a, i): Key| {
+        if a != id || i < removed {
+            Some((a, i))
+        } else if i == removed {
+            None
+        } else {
+            Some((a, i - 1))
+        }
+    };
+    fn shift<V>(map: &mut HashMap<Key, V>, row: impl Fn(Key) -> Option<Key>) {
+        *map = map
+            .drain()
+            .filter_map(|(k, v)| row(k).map(|k| (k, v)))
+            .collect();
+    }
+    let d = &mut st.develop;
+    shift(&mut d.learned, row);
+    shift(&mut d.rasters, row);
+    shift(&mut d.asked, row);
+    shift(&mut d.masks_failed, row);
+    shift(&mut d.mask_tries, row);
+    shift(&mut d.retries, row);
+    shift(&mut d.part_asks, row);
+    d.quiet = d.quiet.drain().filter_map(row).collect();
+    d.reasks = d.reasks.drain().filter_map(row).collect();
 }
 
 /// The status line while the first Whole person of a session loads the
@@ -1283,6 +1361,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 && c < a.mask.components.len()
             {
                 a.mask.components.remove(c);
+                let id = a.id;
+                shape_removed(&mut st, id, c);
             }
             app.set_component(c.saturating_sub(1) as i32);
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
@@ -1314,6 +1394,31 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
             drop(st);
             app.invoke_view_changed();
+        });
+    }
+    // A learned shape that failed for good, asked for again from the
+    // warning in its row.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_retry_shape(move |c| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let Some(id) = st
+                .develop
+                .target
+                .and_then(|i| st.develop.edit.adjustments.get(i))
+                .map(|a| a.id)
+            else {
+                return;
+            };
+            let key = (id, c.max(0) as usize);
+            tracing::info!("mask: asking again for the mask at {key:?}, from its row");
+            ask_again(&mut st, key);
+            show_failed(&st, &app, &st.develop.edit);
+            drop(st);
+            app.window().request_redraw();
         });
     }
     // A shape's own invert, beside it in its row rather than only in

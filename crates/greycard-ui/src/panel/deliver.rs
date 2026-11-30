@@ -1343,15 +1343,24 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::MaskFailed { key, message } => {
             let mut st = state.borrow_mut();
             st.develop.quiet.remove(&key);
-            st.develop.retries.remove(&key);
+            let retry = st.develop.retries.remove(&key).is_some();
             tracing::error!("mask: {message}");
             if let Some(shape) = st.develop.asked.get(&key).cloned() {
                 // Said once: a try again that fails too is the log's.
+                // An ask from the warning in its row is the user's own,
+                // so its failure is said.
                 let (tries, why) = st.develop.mask_tries.entry(key).or_default();
-                if *tries == 0 {
+                if !retry {
                     app.set_status(tr!("mask: {message}", message = message).into());
                 }
                 *why = message;
+                // The last try: its row says so from here on, and the
+                // log once.
+                if *tries >= crate::panel::mask::MASK_TRIES {
+                    tracing::info!(
+                        "mask: the mask at {key:?} failed on every try of this open; its row says so"
+                    );
+                }
                 let file = st.develop.learned_of.clone();
                 st.develop.masks_failed.insert(key, (shape, file));
                 // A capture waiting on this shape is waiting no more.

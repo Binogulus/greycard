@@ -1404,6 +1404,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         app.set_fill_painted(waiting);
                     }
                     show_shape(st, &app, &edit);
+                    crate::panel::mask::show_failed(st, &app, &edit);
                     let chosen = chosen_shape(st, &app, &edit);
                     // An object's boxes and picks, or a sky's picks:
                     // the chosen one's, or, with the tool in hand, the

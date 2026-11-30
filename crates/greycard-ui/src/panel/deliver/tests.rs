@@ -3201,6 +3201,297 @@ fn a_failed_learned_mask_is_asked_again_after_a_develop_lands() {
     assert!(state.borrow().develop.mask_tries.is_empty());
 }
 
+/// A learned mask that failed on every try of an open draws as
+/// nothing, and its row in the Masks panel says so with a warning; one
+/// with tries left does not. A press on the warning lets the next draw
+/// ask for it once, as the user's own ask; the warning goes, and does
+/// not come back once the raster lands.
+#[test]
+fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
+    use crate::panel::mask::{MASK_TRIES, failed_for_good, show_failed};
+    use greycard_edit::brush::Raster;
+    let app = crate::testing::window(1);
+    // Room for the shapes' list, which builds only what is in sight.
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    let key = (state.borrow().develop.edit.adjustments[0].id, 0);
+    let ask = |state: &Rc<Shared>| {
+        let mut st = state.borrow_mut();
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject {});
+        st.develop.asked.insert(key, Shape::Subject {});
+    };
+    let failed = || Outcome::MaskFailed {
+        key,
+        message: "out of memory on the card".into(),
+    };
+    // The flag as the state has it, and the rows as a draw sets them.
+    let flagged = |state: &Rc<Shared>| {
+        let on = {
+            let st = state.borrow();
+            show_failed(&st, &app, &st.develop.edit);
+            failed_for_good(&st, key, &Shape::Subject {})
+        };
+        let shown = app.get_shape_failed().iter().collect::<Vec<_>>();
+        assert_eq!(shown, vec![on], "the row as the state");
+        assert_eq!(
+            crate::testing::count_id(&app, "AdjustmentsSection::retry-button"),
+            usize::from(on),
+            "the warning drawn as the row says"
+        );
+        on
+    };
+    ask(&state);
+    deliver(&app, failed());
+    assert!(!flagged(&state), "a first failure has its tries to come");
+    for tries in 1..=MASK_TRIES {
+        deliver(&app, developed(generation, (60, 40)));
+        ask(&state);
+        deliver(&app, failed());
+        assert_eq!(
+            flagged(&state),
+            tries == MASK_TRIES,
+            "flagged only once every try is spent, try {tries}"
+        );
+    }
+    deliver(&app, developed(generation, (60, 40)));
+    assert!(flagged(&state), "still, past the tries");
+    // Pressed: asked again by the next draw, once, its tries still
+    // spent.
+    crate::testing::click_id(&app, "AdjustmentsSection::retry-button");
+    {
+        let st = state.borrow();
+        assert!(!st.develop.asked.contains_key(&key), "to be asked again");
+        assert_eq!(
+            st.develop.mask_tries.get(&key).map(|(tries, _)| *tries),
+            Some(MASK_TRIES),
+            "its tries still spent"
+        );
+        assert!(!st.develop.retries.contains_key(&key), "the user's own ask");
+    }
+    assert!(
+        app.get_shape_failed().iter().eq([false]),
+        "the warning gone"
+    );
+    assert!(!flagged(&state));
+    // Asked and made: no warning.
+    ask(&state);
+    let file = state.borrow().develop.learned_of.clone();
+    deliver(
+        &app,
+        Outcome::Mask {
+            key,
+            shape: Shape::Subject {},
+            file,
+            raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
+            provider: Some("CPU"),
+            seconds: 0.1,
+            note: None,
+            part: None,
+        },
+    );
+    assert!(state.borrow().develop.learned.contains_key(&key), "drawn");
+    assert!(!flagged(&state), "made: no warning");
+}
+
+/// A raster that lands for a mask failed on every try clears its
+/// warning, as a press on it would.
+#[test]
+fn a_raster_landing_clears_a_mask_failed_for_good() {
+    use crate::panel::mask::{MASK_TRIES, failed_for_good};
+    use greycard_edit::brush::Raster;
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    let key = (state.borrow().develop.edit.adjustments[0].id, 0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.asked.insert(key, Shape::Subject {});
+        st.develop
+            .mask_tries
+            .insert(key, (MASK_TRIES - 1, String::new()));
+    }
+    deliver(
+        &app,
+        Outcome::MaskFailed {
+            key,
+            message: "out of memory on the card".into(),
+        },
+    );
+    let failed = || failed_for_good(&state.borrow(), key, &Shape::Subject {});
+    assert!(!failed(), "a try left");
+    state
+        .borrow_mut()
+        .develop
+        .mask_tries
+        .insert(key, (MASK_TRIES, String::new()));
+    assert!(failed(), "none left");
+    let file = state.borrow().develop.learned_of.clone();
+    deliver(
+        &app,
+        Outcome::Mask {
+            key,
+            shape: Shape::Subject {},
+            file,
+            raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
+            provider: Some("CPU"),
+            seconds: 0.1,
+            note: None,
+            part: None,
+        },
+    );
+    assert!(!failed(), "made");
+}
+
+/// Two shapes of one kind in a mask: only the one that failed for good
+/// is flagged. Asked again from its row and failing once more, it is
+/// flagged again at once, with no further tries, and the failure is
+/// said on the status line.
+#[test]
+fn a_mask_asked_again_from_its_row_that_fails_is_flagged_at_once() {
+    use crate::panel::mask::{MASK_TRIES, show_failed};
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    let key = (state.borrow().develop.edit.adjustments[0].id, 1);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.asked.insert(key, Shape::Subject {});
+        st.develop
+            .mask_tries
+            .insert(key, (MASK_TRIES, String::new()));
+    }
+    let failed = || Outcome::MaskFailed {
+        key,
+        message: "out of memory on the card".into(),
+    };
+    deliver(&app, failed());
+    let rows = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        show_failed(&st, &app, &st.develop.edit);
+        app.get_shape_failed().iter().collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&state), vec![false, true], "only the failed row");
+    crate::testing::click_id(&app, "AdjustmentsSection::retry-button");
+    assert_eq!(rows(&state), vec![false, false], "the warning gone");
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::mask::mask_sent(&mut st, key, &Shape::Subject {});
+        st.develop.asked.insert(key, Shape::Subject {});
+    }
+    app.set_status("".into());
+    deliver(&app, failed());
+    assert_eq!(
+        app.get_status().as_str(),
+        "mask: out of memory on the card",
+        "said"
+    );
+    assert_eq!(rows(&state), vec![false, true], "flagged again at once");
+    // No quiet try again at the next develop.
+    deliver(&app, developed(generation, (60, 40)));
+    assert!(state.borrow().develop.asked.contains_key(&key), "not asked");
+    assert_eq!(rows(&state), vec![false, true]);
+}
+
+/// A shape row removed: what is kept by row follows the shapes after
+/// it, and the removed one's goes. Of two Subjects with the first
+/// failed for good, the second, made, keeps its raster when the first
+/// is removed, and is neither flagged nor asked for again.
+#[test]
+fn a_removed_shape_row_takes_its_records_and_the_rows_after_keep_theirs() {
+    use crate::panel::mask::{MASK_TRIES, show_failed};
+    use greycard_edit::brush::Raster;
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    let id = state.borrow().develop.edit.adjustments[0].id;
+    let raster = Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11]));
+    {
+        let mut st = state.borrow_mut();
+        st.develop.asked.insert((id, 0), Shape::Subject {});
+        st.develop
+            .mask_tries
+            .insert((id, 0), (MASK_TRIES, String::new()));
+        st.develop.asked.insert((id, 1), Shape::Subject {});
+    }
+    deliver(
+        &app,
+        Outcome::MaskFailed {
+            key: (id, 0),
+            message: "out of memory on the card".into(),
+        },
+    );
+    let file = state.borrow().develop.learned_of.clone();
+    deliver(
+        &app,
+        Outcome::Mask {
+            key: (id, 1),
+            shape: Shape::Subject {},
+            file,
+            raster: raster.clone(),
+            provider: Some("CPU"),
+            seconds: 0.1,
+            note: None,
+            part: None,
+        },
+    );
+    let rows = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        show_failed(&st, &app, &st.develop.edit);
+        app.get_shape_failed().iter().collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&state), vec![true, false]);
+    app.invoke_delete_shape_at(0);
+    let st = state.borrow();
+    assert_eq!(st.develop.edit.adjustments[0].mask.components.len(), 1);
+    assert!(
+        st.develop
+            .learned
+            .get(&(id, 0))
+            .is_some_and(|(_, r)| Arc::ptr_eq(r, &raster)),
+        "the survivor keeps its raster"
+    );
+    assert!(!st.develop.learned.contains_key(&(id, 1)));
+    assert!(
+        !st.develop.masks_failed.contains_key(&(id, 0)),
+        "not flagged"
+    );
+    assert!(
+        st.develop.mask_tries.is_empty(),
+        "the removed row's tries go"
+    );
+    assert!(!st.develop.asked.contains_key(&(id, 0)), "nothing out");
+    drop(st);
+    assert_eq!(rows(&state), vec![false]);
+}
+
 /// An export pressed on a frame whose masks wait on a shape nothing can
 /// measure (§724) takes nothing, alone or pressed in a set, and the set
 /// is not exported in its place; a set it is one of leaves it out.

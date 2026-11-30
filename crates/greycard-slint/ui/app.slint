@@ -1763,6 +1763,11 @@ export component App inherits Window {
     in-out property <int> component: 0;
     // One per shape: whether it is inverted, beside it in its row.
     in-out property <[bool]> shape-invert: [];
+    // One per shape: whether its learned mask failed on every try of
+    // this open, so it draws as nothing; a press on its warning asks
+    // again.
+    in property <[bool]> shape-failed: [];
+    callback retry-shape(int);
     in-out property <string> shape-mode: "Add";
     in-out property <[bool]> adjustment-on: [];
     // The shape being placed goes into the chosen mask rather than
@@ -4693,6 +4698,8 @@ export component App inherits Window {
                                     component-names <=> root.component-names;
                                     component-on <=> root.component-on;
                                     shape-invert <=> root.shape-invert;
+                                    shape-failed: root.shape-failed;
+                                    retry-shape(a) => { root.retry-shape(a); }
                                     component <=> root.component;
                                     shape-mode <=> root.shape-mode;
                                     placing-into <=> root.placing-into;
