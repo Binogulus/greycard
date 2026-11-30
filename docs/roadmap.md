@@ -493,6 +493,16 @@ A camera's own profile and look are a picker away, and a chart shot
 makes a new one. This and the library can swap order on what testers
 ask for first.
 
+- [ ] A Fujifilm frame shot at DR200 or DR400 opened at its meant
+      brightness: the camera exposes the raw one or two stops under
+      and lifts it in its own rendering, and we read the setting only
+      as a flag for the camera match, so the frame opens that much
+      dark. Add the stops to the frame's baseline for a new edit, an
+      edit already made keeping its own; the same for the other
+      makers' modes we flag (Canon's Highlight Tone Priority, Nikon's
+      Active D-Lighting, Sony's DRO) only where the file says by how
+      much. It also touches the camera match, whose pairs at these
+      settings register poorly (discussion 247) (issue 272)
 - [ ] The rest of a phone's DNG (§474, §513): the file's
       `BaselineExposure` applied as our neutral plus its value, once
       the neutral is measured from one Adobe-converted DNG of a
