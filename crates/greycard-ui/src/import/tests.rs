@@ -1532,3 +1532,33 @@ fn a_slow_read_beats_in_time() {
     assert_eq!(std::fs::read(&to).unwrap(), body);
     greycard_render::testing::remove_dir_retry(&root);
 }
+
+/// The Name pattern takes the time of day as the export's does: a
+/// frame with no EXIF is named by its file's local time, to the
+/// second, and a specifier the export refuses is refused here too.
+#[test]
+fn an_import_name_takes_the_time_of_day() {
+    let root = dir("time-name");
+    let card = root.join("card/DCIM");
+    let file = card.join("IMG_0001.CR3");
+    write(&file, b"not a raw");
+    let when = std::time::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let dest = root.join("dest");
+    let mut o = options(&card, &dest);
+    o.name = "{date:%Y%m%d-%H%M%S}".into();
+    check(&o).unwrap();
+    let r = go(&o);
+    assert_eq!(r.frames, 1);
+    let local: chrono::DateTime<chrono::Local> = when.into();
+    let want = format!("{}.CR3", local.format("%Y%m%d-%H%M%S"));
+    assert_eq!(std::fs::read(dest.join(&want)).unwrap(), b"not a raw");
+    o.name = "{date:%h%M%s}".into();
+    assert!(check(&o).is_err());
+    greycard_render::testing::remove_dir_retry(&root);
+}

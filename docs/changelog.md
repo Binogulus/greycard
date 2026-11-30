@@ -16,6 +16,12 @@ design note behind it.
   tier's X-Trans network
   ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
 
+### Export
+
+- A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
+  in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
+  issue 223)!
+
 ### Install
 
 - An ARM64 Linux tarball and AppImage, built on a hosted runner and

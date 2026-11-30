@@ -170,6 +170,7 @@ pattern, text with these tokens in it:
 | `{seq:101}` | the same from 101; `{seq:0001}` is at least four digits wide |
 | `{date}` | the day it was taken, as `2026-10-31`; with no capture date, the day the file was last written, and with no file, today |
 | `{date:%Y%m%d}` | the day by `%Y`, `%y`, `%m`, and `%d` (`%%` for a `%`): `20261031` |
+| `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
 
 So `Trip {date} {seq}` names a set of twelve `Trip 2026-10-31 01.jpg`

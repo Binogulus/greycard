@@ -1791,10 +1791,6 @@ clears or a tester asks for it.
 - [ ] Keywords written into exports (`dc:subject`), and a `{title}`
       token in the export's Name; open: what the token is for a frame
       with no title (discussion 147, 2026-11-28)
-- [ ] The time of day in a name: `%H`, `%M`, and `%S` in
-      `{date:FMT}`, for the import's Name and the export's, so files
-      from several cameras sort by time in a file manager (issue 223,
-      2026-11-28)
 - [ ] An XMP greycard has not read, meeting a rating given here: it
       is laid over the rating whatever was set (§124); fill only what
       was never set here, by the stamps and no clock. And a frame

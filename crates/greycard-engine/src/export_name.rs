@@ -8,8 +8,6 @@
 //! names each file exactly as its source is named, as exports always
 //! were.
 
-use chrono::Timelike;
-
 use crate::naming::{self, Day, EXPORT_TOKENS, Fields, PatternError};
 use crate::sheet::NAME;
 use std::path::{Path, PathBuf};
@@ -75,7 +73,7 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, seq: usize) -> Fields 
             day: 1,
             hour: 0,
             minute: 0,
-            second: 0
+            second: 0,
         };
         return Fields {
             day,
@@ -100,12 +98,13 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, seq: usize) -> Fields 
     }
 }
 
-/// The local day a file was last written: what a card's clock stamped
-/// it with, near enough, when the EXIF says nothing. On a FAT card the
-/// time is stored without a zone and read through the mount's idea of
-/// one, so a frame taken near midnight can land on the day either side.
+/// The local day and time a file was last written: what a card's
+/// clock stamped it with, near enough, when the EXIF says nothing. On
+/// a FAT card the time is stored without a zone and read through the
+/// mount's idea of one, so a frame taken near midnight can land on
+/// the day either side.
 pub fn modified_day(file: &Path) -> Day {
-    use chrono::Datelike;
+    use chrono::{Datelike, Timelike};
     let when = std::fs::metadata(file)
         .and_then(|m| m.modified())
         .unwrap_or_else(|_| std::time::SystemTime::now());
@@ -116,7 +115,7 @@ pub fn modified_day(file: &Path) -> Day {
         day: local.day(),
         hour: local.hour(),
         minute: local.minute(),
-        second: local.second()
+        second: local.second(),
     }
 }
 
@@ -183,7 +182,7 @@ pub fn refused(pattern: &str) -> bool {
             day: 1,
             hour: 0,
             minute: 0,
-            second: 0
+            second: 0,
         },
         name: "IMG_0001".into(),
         camera: "Camera".into(),
@@ -249,6 +248,81 @@ mod tests {
             stem("{date}", p, Some(&none), 0, 1, 1).unwrap(),
             format!("{:04}-{:02}-{:02}", today.year, today.month, today.day)
         );
+    }
+
+    /// The time of day is the shifted capture time's, and a shift
+    /// across midnight moves the day with it, either way.
+    #[test]
+    fn the_time_of_day_is_the_shifted_capture_time() {
+        let p = Path::new("/nowhere/IMG_0042.CR3");
+        let shot = Shot {
+            taken: Some("2026:12:31 23:30:15".into()),
+            camera: String::new(),
+        };
+        let at = |shift| stem("{date:%Y%m%d-%H%M%S}", p, Some(&shot), shift, 1, 1).unwrap();
+        assert_eq!(at(0), "20261231-233015");
+        assert_eq!(at(45 * 60), "20270101-001515");
+        assert_eq!(at(-(23 * 3600 + 31 * 60)), "20261230-235915");
+        // The index's spelling, with its `T`.
+        let indexed = Shot {
+            taken: Some("2026-12-31T23:30:15".into()),
+            ..shot.clone()
+        };
+        assert_eq!(
+            stem("{date:%H.%M.%S}", p, Some(&indexed), 30 * 60, 1, 1).unwrap(),
+            "00.00.15"
+        );
+        // A day alone shifts from its midnight.
+        let day = Shot {
+            taken: Some("2026:12:31".into()),
+            ..shot.clone()
+        };
+        assert_eq!(
+            stem("{date:%Y%m%d-%H%M%S}", p, Some(&day), -1, 1, 1).unwrap(),
+            "20261230-235959"
+        );
+        // The pattern is not refused for it.
+        assert!(!refused("{date:%H%M%S}"));
+        assert!(refused("{date:%h%M%s}"));
+    }
+
+    /// With no capture time the file's own, to the second, in local
+    /// time; with no frame read at all, the epoch's day at midnight.
+    #[test]
+    fn the_fallbacks_carry_a_time_too() {
+        let dir = crate::testing::scratch_dir("export-name-mtime");
+        let file = dir.join("IMG_0042.CR3");
+        std::fs::write(&file, b"not a raw").unwrap();
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        let local: chrono::DateTime<chrono::Local> = when.into();
+        let want = local.format("%Y%m%d-%H%M%S").to_string();
+        let pattern = "{date:%Y%m%d-%H%M%S}";
+        assert_eq!(
+            stem(pattern, &file, Some(&Shot::default()), 0, 1, 1).unwrap(),
+            want
+        );
+        // A capture time that is no date falls back the same way.
+        let junk = Shot {
+            taken: Some("    :  :     ".into()),
+            camera: String::new(),
+        };
+        assert_eq!(stem(pattern, &file, Some(&junk), 0, 1, 1).unwrap(), want);
+        crate::testing::remove_dir_retry(&dir);
+        let epoch = Day {
+            year: 1970,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+        };
+        assert_eq!(fields(&file, None, 0, 1).day, epoch);
     }
 
     #[test]
