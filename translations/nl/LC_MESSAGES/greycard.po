@@ -228,6 +228,7 @@ msgstr "Import..."
 msgid "Stop import"
 msgstr "Import stoppen"
 
+#. Escape and the panel's Stop export are the same stop.
 #: crates/greycard-slint/ui/app.slint
 msgid "Stopping..."
 msgstr "Stoppen..."
@@ -284,6 +285,19 @@ msgstr "Een probleem melden..."
 #: crates/greycard-slint/ui/app.slint
 msgid "Left panel"
 msgstr "Linkerpaneel"
+
+#. Escape and the panel's Stop export are the same stop.
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop"
+msgstr "Stoppen"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Close"
+msgstr "Sluiten"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Cancel"
+msgstr "Annuleren"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Search apps"
@@ -356,6 +370,29 @@ msgstr "blauw"
 msgid "purple"
 msgstr "paars"
 
+#. A thumbnail's tip: the picture is made from the frame's edit
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "Showing the edit"
+msgstr "De filterbalk tonen"
+
+#. A thumbnail's tip: the picture is the camera's own preview
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "Showing the camera preview"
+msgstr "cameravoorvertoning"
+
+#. A thumbnail's tip and badge: making the picture from the edit failed
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "The edit's picture could not be made"
+msgstr "het begin kon niet worden gelezen"
+
+#. A thumbnail's tip and badge: the picture from the edit is on its way
+#: crates/greycard-slint/ui/controls.slint
+msgid "The edit's picture is being made"
+msgstr ""
+
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/controls.slint
 msgid "Edited"
@@ -395,10 +432,6 @@ msgstr "Versie {}"
 #: crates/greycard-slint/ui/controls.slint
 msgid "Scroll"
 msgstr "Schuiven"
-
-#: crates/greycard-slint/ui/panel/archive-rejects-sheet.slint
-msgid "Cancel"
-msgstr "Annuleren"
 
 #: crates/greycard-slint/ui/panel/archive-sheet.slint
 msgid "To this folder:"
@@ -1175,6 +1208,11 @@ msgid "TIFF 16-bit"
 msgstr "TIFF 16-bits"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "TIFF 8-bit"
+msgstr "TIFF 16-bits"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Quality"
 msgstr "Kwaliteit"
 
@@ -1222,6 +1260,11 @@ msgstr "Standaard"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Frames with Output sharpen use it instead"
 msgstr "Foto's met Uitvoerverscherping gebruiken in plaats hiervan die"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "From a file..."
+msgstr "Uit het bestand"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Embed profile"
@@ -1598,6 +1641,11 @@ msgid "GRAIN"
 msgstr "KORREL"
 
 #: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+msgid "Roughness"
+msgstr "Rondheid"
+
+#: crates/greycard-slint/ui/panel/edit.slint
 msgid "Type"
 msgstr "Type"
 
@@ -1840,6 +1888,11 @@ msgid "Remove from queue..."
 msgstr "Uit wachtrij verwijderen..."
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Go to folder"
+msgstr "Naar deze map:"
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Reveal in file manager"
 msgstr "Tonen in bestandsbeheer"
 
@@ -2070,10 +2123,6 @@ msgid "No key does that."
 msgstr "Geen toets doet dat."
 
 #: crates/greycard-slint/ui/panel/keys-sheet.slint
-msgid "Close"
-msgstr "Sluiten"
-
-#: crates/greycard-slint/ui/panel/keys-sheet.slint
 msgid "Close the keys"
 msgstr "De sneltoetsen sluiten"
 
@@ -2207,10 +2256,6 @@ msgid "This file goes:"
 msgstr "Dit bestand verdwijnt:"
 
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint
-msgid "Stop"
-msgstr "Stoppen"
-
-#: crates/greycard-slint/ui/panel/look-rename-sheet.slint
 msgid "Renaming..."
 msgstr "Naam wijzigen..."
 
@@ -2260,6 +2305,10 @@ msgid "Shapes"
 msgstr "Vormen"
 
 #: crates/greycard-slint/ui/panel/mask.slint
+msgid "This mask could not be made. Click to try again."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
 msgid "Invert this shape"
 msgstr "Deze vorm omkeren"
 
@@ -2276,6 +2325,27 @@ msgstr "Overgang donker"
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "High fade"
 msgstr "Overgang licht"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Near"
+msgstr ""
+
+#. Depth range: the fade on the near side
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Near fade"
+msgstr "Overgang kleurtoon"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far"
+msgstr "Doezelaar"
+
+#. Depth range: the fade on the far side
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far fade"
+msgstr "Overgang chroma"
 
 #. Color range: the button that reads a color off the picture
 #: crates/greycard-slint/ui/panel/mask.slint
@@ -2434,6 +2504,10 @@ msgstr "Schoenen"
 msgid "All clothing"
 msgstr "Alle kleding"
 
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Depth"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit this camera's look"
 msgstr "De look van deze camera aanpassen"
@@ -2459,10 +2533,16 @@ msgstr "Bestaande looks vervangen"
 msgid "Keyword {}"
 msgstr "Trefwoord {}"
 
+#. Metadata: the Title hint when the chosen frames' titles differ
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Mixed"
+msgstr "Gemengd"
+
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "METADATA"
 msgstr "METAGEGEVENS"
 
+#. and a field there beside its name would run past its edge.
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Title"
 msgstr "Titel"
@@ -2471,10 +2551,9 @@ msgstr "Titel"
 msgid "Frame title"
 msgstr "Titel van de foto"
 
-#. Metadata: the Title hint when the chosen frames' titles differ
 #: crates/greycard-slint/ui/panel/meta.slint
-msgid "Mixed"
-msgstr "Gemengd"
+msgid "Caption"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Keywords"
@@ -2484,6 +2563,24 @@ msgstr "Trefwoorden"
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Add keywords"
 msgstr "Trefwoorden toevoegen"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+msgid "Sublocation"
+msgstr "Selectie"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "City"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "State/Province"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+msgid "Country"
+msgstr "Hoeveelheid"
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid ""
@@ -2656,6 +2753,19 @@ msgstr "Het verwijderen volledig"
 #: crates/greycard-slint/ui/panel/retouch.slint
 msgid "Generate"
 msgstr "Genereren"
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+msgid "This fill could not be made. Click to try again."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+msgid "This fill waits for its model. Click to fetch it."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+#, fuzzy
+msgid "This fill cannot be made on this machine."
+msgstr "Er is geen lookmap op deze computer."
 
 #. Fill: another variation of the fill
 #: crates/greycard-slint/ui/panel/retouch.slint
@@ -6073,6 +6183,10 @@ msgid "learned: not on this graphics card"
 msgstr "aangeleerd: niet op deze videokaart"
 
 #: crates/greycard-ui/src/panel/deliver.rs
+msgid "learned: failed to run"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "{bits}-bit {kind} read as {space}; already rendered"
 msgstr "{bits}-bits {kind} gelezen als {space}; al gerenderd"
 
@@ -6085,10 +6199,11 @@ msgstr "beeld"
 msgid "the engine's denoise until the model is fetched"
 msgstr "de ruisverwijdering van de engine tot het model is opgehaald"
 
+#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid "the engine's denoise: the learned one failed ({message})"
-msgstr ""
-"de ruisverwijdering van de engine: de aangeleerde is mislukt ({message})"
+#, fuzzy
+msgid "learned denoise failed"
+msgstr "geen aangeleerde ruisverwijdering op deze videokaart"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "no denoise: {why}"
@@ -6104,8 +6219,10 @@ msgstr[1] "{names} blijven zoals ze waren tot het vulmodel is opgehaald"
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr "{name} blijft zoals hij was: het verwijderen heeft een GPU nodig"
 
+#. WORDING PENDING the user's approval. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid "{name} left as it was: the fill model failed ({why})"
+#, fuzzy
+msgid "{name} left as it was: the fill model failed"
 msgstr "{name} blijft zoals hij was: het vulmodel is mislukt ({why})"
 
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -6124,7 +6241,7 @@ msgstr "mislukt: {message}"
 msgid "{name} found on {provider} in {seconds} s"
 msgstr "{name} gevonden op {provider} in {seconds} s"
 
-#: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/mask.rs
 msgid "mask: {message}"
 msgstr "masker: {message}"
 
@@ -6271,6 +6388,7 @@ msgid "nothing is exported"
 msgstr "er wordt niets geëxporteerd"
 
 #: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "not exported: {why}"
 msgstr "niet geëxporteerd: {why}"
 
@@ -6312,6 +6430,12 @@ msgstr "de raw lezen"
 msgid "Global"
 msgstr "Globaal"
 
+#. A profile file the export cannot use
+#: crates/greycard-ui/src/panel/export_profiles.rs
+#: crates/greycard-ui/src/panel/export_profiles/tests.rs
+msgid "not loaded: {file} is not a profile an export can use"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "; {n} frame not there, left queued"
 msgid_plural "; {n} frames not there, left queued"
@@ -6343,8 +6467,21 @@ msgid "nothing queued"
 msgstr "niets in de wachtrij"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_queue/tests.rs
 msgid "looking for the queued files..."
 msgstr "de bestanden in de wachtrij zoeken..."
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "the queue is done"
+msgstr "de wachtrij is klaar"
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "{left} left in the queue"
+msgstr "{left} nog in de wachtrij"
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "{line}{behind}; {left}"
+msgstr "{line}{behind}; {left}"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "the queue stopped: {why}; {left} left in the queue"
@@ -6377,18 +6514,6 @@ msgstr[1] "{n} foto's uit de wachtrij exporteren, daarna {sets}...{deleted}"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "nothing left in the queue"
 msgstr "niets meer in de wachtrij"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "{left} left in the queue"
-msgstr "{left} nog in de wachtrij"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "{line}{behind}; {left}"
-msgstr "{line}{behind}; {left}"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "the queue is done"
-msgstr "de wachtrij is klaar"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "the queue is running; stop it first"
@@ -7505,6 +7630,11 @@ msgstr[0] "{thumbs} {n} lokale voorvertoning, {mb} MB van {cap} MB."
 msgstr[1] "{thumbs} {n} lokale voorvertoningen, {mb} MB van {cap} MB."
 
 #: crates/greycard-ui/src/panel/prefs.rs
+#, fuzzy
+msgid "the new scale applies at the next start"
+msgstr "Geldt vanaf de volgende start."
+
+#: crates/greycard-ui/src/panel/prefs.rs
 msgid "Moving the sidecars..."
 msgstr "De sidecars verplaatsen..."
 
@@ -8568,6 +8698,11 @@ msgid "the title"
 msgstr "de titel"
 
 #: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "the metadata"
+msgstr "Metadata"
+
+#: crates/greycard-ui/src/rows.rs
 msgid "the time shift"
 msgstr "de tijdverschuiving"
 
@@ -8636,6 +8771,12 @@ msgid "{n} title"
 msgid_plural "{n} titles"
 msgstr[0] "{n} titel"
 msgstr[1] "{n} titels"
+
+#: crates/greycard-ui/src/rows.rs
+msgid "{n} metadata change"
+msgid_plural "{n} metadata changes"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} time shift"
@@ -8725,6 +8866,13 @@ msgid "the title was not applied to it"
 msgid_plural "the title was not applied to them"
 msgstr[0] "de titel is er niet op toegepast"
 msgstr[1] "de titel is er niet op toegepast"
+
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "the metadata was not applied to it"
+msgid_plural "the metadata was not applied to them"
+msgstr[0] "het opnieuw doen is er niet op toegepast"
+msgstr[1] "het opnieuw doen is er niet op toegepast"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "the time shift was not applied to it"
@@ -9001,6 +9149,14 @@ msgid "No keyword {word}"
 msgstr "Geen trefwoord {word}"
 
 #: crates/greycard-ui/src/tags.rs
+msgid "Capture time {}"
+msgstr "Opnametijd {}"
+
+#: crates/greycard-ui/src/tags.rs
+msgid "Capture time as the camera set it"
+msgstr "Opnametijd zoals de camera hem instelde"
+
+#: crates/greycard-ui/src/tags.rs
 msgid "No title"
 msgstr "Geen titel"
 
@@ -9009,12 +9165,24 @@ msgid "Titled"
 msgstr "Met titel"
 
 #: crates/greycard-ui/src/tags.rs
-msgid "Capture time {}"
-msgstr "Opnametijd {}"
+#, fuzzy
+msgid "No caption"
+msgstr "Geen wijziging"
 
 #: crates/greycard-ui/src/tags.rs
-msgid "Capture time as the camera set it"
-msgstr "Opnametijd zoals de camera hem instelde"
+msgid "Captioned"
+msgstr ""
+
+#. Any of the location's four, set or cleared.
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+msgid "No location"
+msgstr "verzameling"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+msgid "Location set"
+msgstr "Verzamelingsset"
 
 #. In 'N frames rated 3 and hidden by the filter'
 #: crates/greycard-ui/src/tags.rs
@@ -9118,6 +9286,10 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#~ msgid "the engine's denoise: the learned one failed ({message})"
+#~ msgstr ""
+#~ "de ruisverwijdering van de engine: de aangeleerde is mislukt ({message})"
 
 #~ msgid "no learned denoise in an X-Trans merge"
 #~ msgstr "geen aangeleerde ruisverwijdering bij het samenvoegen van X-Trans"

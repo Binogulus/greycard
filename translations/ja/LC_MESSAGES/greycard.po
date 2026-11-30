@@ -228,6 +228,7 @@ msgstr "読み込み..."
 msgid "Stop import"
 msgstr "読み込みを停止"
 
+#. Escape and the panel's Stop export are the same stop.
 #: crates/greycard-slint/ui/app.slint
 msgid "Stopping..."
 msgstr "停止中..."
@@ -284,6 +285,19 @@ msgstr "問題を報告..."
 #: crates/greycard-slint/ui/app.slint
 msgid "Left panel"
 msgstr "左パネル"
+
+#. Escape and the panel's Stop export are the same stop.
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop"
+msgstr "停止"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Close"
+msgstr "閉じる"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Cancel"
+msgstr "キャンセル"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Search apps"
@@ -355,6 +369,29 @@ msgstr "ブルー"
 msgid "purple"
 msgstr "パープル"
 
+#. A thumbnail's tip: the picture is made from the frame's edit
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "Showing the edit"
+msgstr "フィルターバーを表示"
+
+#. A thumbnail's tip: the picture is the camera's own preview
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "Showing the camera preview"
+msgstr "カメラのプレビュー"
+
+#. A thumbnail's tip and badge: making the picture from the edit failed
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "The edit's picture could not be made"
+msgstr "先頭部分を読み取れませんでした"
+
+#. A thumbnail's tip and badge: the picture from the edit is on its way
+#: crates/greycard-slint/ui/controls.slint
+msgid "The edit's picture is being made"
+msgstr ""
+
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/controls.slint
 msgid "Edited"
@@ -394,10 +431,6 @@ msgstr "バージョン{}"
 #: crates/greycard-slint/ui/controls.slint
 msgid "Scroll"
 msgstr "スクロール"
-
-#: crates/greycard-slint/ui/panel/archive-rejects-sheet.slint
-msgid "Cancel"
-msgstr "キャンセル"
 
 #: crates/greycard-slint/ui/panel/archive-sheet.slint
 msgid "To this folder:"
@@ -1167,6 +1200,11 @@ msgid "TIFF 16-bit"
 msgstr "TIFF 16ビット"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "TIFF 8-bit"
+msgstr "TIFF 16ビット"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Quality"
 msgstr "画質"
 
@@ -1214,6 +1252,11 @@ msgstr "標準"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Frames with Output sharpen use it instead"
 msgstr "出力シャープが設定された写真では、代わりにそちらを使います"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "From a file..."
+msgstr "ファイルから"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Embed profile"
@@ -1589,6 +1632,11 @@ msgid "GRAIN"
 msgstr "粒子"
 
 #: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+msgid "Roughness"
+msgstr "丸み"
+
+#: crates/greycard-slint/ui/panel/edit.slint
 msgid "Type"
 msgstr "種類"
 
@@ -1826,6 +1874,11 @@ msgid "Remove from queue..."
 msgstr "キューから削除..."
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Go to folder"
+msgstr "保存先フォルダー："
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Reveal in file manager"
 msgstr "ファイルマネージャーで表示"
 
@@ -2051,10 +2104,6 @@ msgid "No key does that."
 msgstr "該当するキー操作はありません。"
 
 #: crates/greycard-slint/ui/panel/keys-sheet.slint
-msgid "Close"
-msgstr "閉じる"
-
-#: crates/greycard-slint/ui/panel/keys-sheet.slint
 msgid "Close the keys"
 msgstr "キー操作を閉じる"
 
@@ -2188,10 +2237,6 @@ msgid "This file goes:"
 msgstr "次のファイルが削除されます："
 
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint
-msgid "Stop"
-msgstr "停止"
-
-#: crates/greycard-slint/ui/panel/look-rename-sheet.slint
 msgid "Renaming..."
 msgstr "名前を変更中..."
 
@@ -2241,6 +2286,10 @@ msgid "Shapes"
 msgstr "シェイプ"
 
 #: crates/greycard-slint/ui/panel/mask.slint
+msgid "This mask could not be made. Click to try again."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
 msgid "Invert this shape"
 msgstr "このシェイプを反転"
 
@@ -2257,6 +2306,27 @@ msgstr "暗部側のぼかし"
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "High fade"
 msgstr "明部側のぼかし"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Near"
+msgstr ""
+
+#. Depth range: the fade on the near side
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Near fade"
+msgstr "色相のぼかし"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far"
+msgstr "ぼかし"
+
+#. Depth range: the fade on the far side
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far fade"
+msgstr "クロマのぼかし"
 
 #. Color range: the button that reads a color off the picture
 #: crates/greycard-slint/ui/panel/mask.slint
@@ -2415,6 +2485,10 @@ msgstr "靴"
 msgid "All clothing"
 msgstr "衣服全体"
 
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Depth"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit this camera's look"
 msgstr "このカメラにルックをフィット"
@@ -2440,10 +2514,16 @@ msgstr "既存のルックを置き換える"
 msgid "Keyword {}"
 msgstr "キーワード「{}」"
 
+#. Metadata: the Title hint when the chosen frames' titles differ
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Mixed"
+msgstr "混在"
+
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "METADATA"
 msgstr "メタデータ"
 
+#. and a field there beside its name would run past its edge.
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Title"
 msgstr "タイトル"
@@ -2452,10 +2532,9 @@ msgstr "タイトル"
 msgid "Frame title"
 msgstr "写真のタイトル"
 
-#. Metadata: the Title hint when the chosen frames' titles differ
 #: crates/greycard-slint/ui/panel/meta.slint
-msgid "Mixed"
-msgstr "混在"
+msgid "Caption"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Keywords"
@@ -2465,6 +2544,24 @@ msgstr "キーワード"
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Add keywords"
 msgstr "キーワードを追加"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+msgid "Sublocation"
+msgstr "選択"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "City"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "State/Province"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+msgid "Country"
+msgstr "適用量"
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid ""
@@ -2632,6 +2729,19 @@ msgstr "完全な除去"
 #: crates/greycard-slint/ui/panel/retouch.slint
 msgid "Generate"
 msgstr "生成"
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+msgid "This fill could not be made. Click to try again."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+msgid "This fill waits for its model. Click to fetch it."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+#, fuzzy
+msgid "This fill cannot be made on this machine."
+msgstr "このコンピューターにはルックのディレクトリがありません。"
 
 #. Fill: another variation of the fill
 #: crates/greycard-slint/ui/panel/retouch.slint
@@ -5881,6 +5991,10 @@ msgid "learned: not on this graphics card"
 msgstr "学習型：このグラフィックカードでは使用不可"
 
 #: crates/greycard-ui/src/panel/deliver.rs
+msgid "learned: failed to run"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "{bits}-bit {kind} read as {space}; already rendered"
 msgstr "{bits}ビットの{kind}を{space}として読み込み。レンダリング済み"
 
@@ -5893,9 +6007,11 @@ msgstr "画像"
 msgid "the engine's denoise until the model is fetched"
 msgstr "モデルを取得するまではエンジンのノイズ除去"
 
+#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid "the engine's denoise: the learned one failed ({message})"
-msgstr "エンジンのノイズ除去：学習型が失敗しました（{message}）"
+#, fuzzy
+msgid "learned denoise failed"
+msgstr "このグラフィックカードでは学習型ノイズ除去を使えません"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "no denoise: {why}"
@@ -5910,8 +6026,10 @@ msgstr[0] "塗りつぶしモデルを取得するまで、{names}は元のま�
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr "{name}は元のまま：除去にはGPUが必要です"
 
+#. WORDING PENDING the user's approval. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid "{name} left as it was: the fill model failed ({why})"
+#, fuzzy
+msgid "{name} left as it was: the fill model failed"
 msgstr "{name}は元のまま：塗りつぶしモデルが失敗しました（{why}）"
 
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -5930,7 +6048,7 @@ msgstr "失敗：{message}"
 msgid "{name} found on {provider} in {seconds} s"
 msgstr "{provider}で{name}を検出（{seconds}秒）"
 
-#: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/mask.rs
 msgid "mask: {message}"
 msgstr "マスク：{message}"
 
@@ -6071,6 +6189,7 @@ msgid "nothing is exported"
 msgstr "何も書き出されません"
 
 #: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "not exported: {why}"
 msgstr "書き出しませんでした：{why}"
 
@@ -6112,6 +6231,12 @@ msgstr "RAWの読み取り時"
 msgid "Global"
 msgstr "全体"
 
+#. A profile file the export cannot use
+#: crates/greycard-ui/src/panel/export_profiles.rs
+#: crates/greycard-ui/src/panel/export_profiles/tests.rs
+msgid "not loaded: {file} is not a profile an export can use"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "; {n} frame not there, left queued"
 msgid_plural "; {n} frames not there, left queued"
@@ -6141,8 +6266,21 @@ msgid "nothing queued"
 msgstr "キューは空です"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_queue/tests.rs
 msgid "looking for the queued files..."
 msgstr "キューのファイルを探しています..."
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "the queue is done"
+msgstr "キューの処理が完了しました"
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "{left} left in the queue"
+msgstr "キューに{left}が残っています"
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "{line}{behind}; {left}"
+msgstr "{line}{behind}。{left}"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "the queue stopped: {why}; {left} left in the queue"
@@ -6173,18 +6311,6 @@ msgstr[0] "キューから{n}枚を書き出し中、後に{sets}...{deleted}"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "nothing left in the queue"
 msgstr "キューに残っているものはありません"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "{left} left in the queue"
-msgstr "キューに{left}が残っています"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "{line}{behind}; {left}"
-msgstr "{line}{behind}。{left}"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "the queue is done"
-msgstr "キューの処理が完了しました"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "the queue is running; stop it first"
@@ -7237,6 +7363,11 @@ msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
 msgstr[0] "{thumbs}ローカルのプレビュー{n}枚、{cap} MB中{mb} MB。"
 
 #: crates/greycard-ui/src/panel/prefs.rs
+#, fuzzy
+msgid "the new scale applies at the next start"
+msgstr "次回起動時に適用されます。"
+
+#: crates/greycard-ui/src/panel/prefs.rs
 msgid "Moving the sidecars..."
 msgstr "サイドカーを移動中..."
 
@@ -8263,6 +8394,11 @@ msgid "the title"
 msgstr "タイトル"
 
 #: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "the metadata"
+msgstr "メタデータ"
+
+#: crates/greycard-ui/src/rows.rs
 msgid "the time shift"
 msgstr "日時のずらし"
 
@@ -8326,6 +8462,11 @@ msgstr[0] "キーワード{n}件"
 msgid "{n} title"
 msgid_plural "{n} titles"
 msgstr[0] "タイトル{n}件"
+
+#: crates/greycard-ui/src/rows.rs
+msgid "{n} metadata change"
+msgid_plural "{n} metadata changes"
+msgstr[0] ""
 
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} time shift"
@@ -8401,6 +8542,12 @@ msgstr[0] "キーワードは適用されませんでした"
 msgid "the title was not applied to it"
 msgid_plural "the title was not applied to them"
 msgstr[0] "タイトルは適用されませんでした"
+
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "the metadata was not applied to it"
+msgid_plural "the metadata was not applied to them"
+msgstr[0] "やり直しは適用されませんでした"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "the time shift was not applied to it"
@@ -8659,6 +8806,14 @@ msgid "No keyword {word}"
 msgstr "キーワード「{word}」を解除"
 
 #: crates/greycard-ui/src/tags.rs
+msgid "Capture time {}"
+msgstr "撮影日時：{}"
+
+#: crates/greycard-ui/src/tags.rs
+msgid "Capture time as the camera set it"
+msgstr "カメラが記録した撮影日時"
+
+#: crates/greycard-ui/src/tags.rs
 msgid "No title"
 msgstr "タイトルなし"
 
@@ -8667,12 +8822,24 @@ msgid "Titled"
 msgstr "タイトル設定"
 
 #: crates/greycard-ui/src/tags.rs
-msgid "Capture time {}"
-msgstr "撮影日時：{}"
+#, fuzzy
+msgid "No caption"
+msgstr "変更なし"
 
 #: crates/greycard-ui/src/tags.rs
-msgid "Capture time as the camera set it"
-msgstr "カメラが記録した撮影日時"
+msgid "Captioned"
+msgstr ""
+
+#. Any of the location's four, set or cleared.
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+msgid "No location"
+msgstr "コレクション"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+msgid "Location set"
+msgstr "コレクションセット"
 
 #. In 'N frames rated 3 and hidden by the filter'
 #: crates/greycard-ui/src/tags.rs
@@ -8778,6 +8945,9 @@ msgstr "確認中..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "ブラウザーでリリースページを開きました：{url}"
+
+#~ msgid "the engine's denoise: the learned one failed ({message})"
+#~ msgstr "エンジンのノイズ除去：学習型が失敗しました（{message}）"
 
 #~ msgid "no learned denoise in an X-Trans merge"
 #~ msgstr "X-Transの合成では学習型ノイズ除去を使えません"

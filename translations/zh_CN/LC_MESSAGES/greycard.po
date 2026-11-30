@@ -224,6 +224,7 @@ msgstr "导入..."
 msgid "Stop import"
 msgstr "停止导入"
 
+#. Escape and the panel's Stop export are the same stop.
 #: crates/greycard-slint/ui/app.slint
 msgid "Stopping..."
 msgstr "正在停止..."
@@ -280,6 +281,19 @@ msgstr "报告问题..."
 #: crates/greycard-slint/ui/app.slint
 msgid "Left panel"
 msgstr "左侧面板"
+
+#. Escape and the panel's Stop export are the same stop.
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop"
+msgstr "停止"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Close"
+msgstr "关闭"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Cancel"
+msgstr "取消"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Search apps"
@@ -351,6 +365,29 @@ msgstr "蓝色"
 msgid "purple"
 msgstr "紫色"
 
+#. A thumbnail's tip: the picture is made from the frame's edit
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "Showing the edit"
+msgstr "显示过滤栏"
+
+#. A thumbnail's tip: the picture is the camera's own preview
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "Showing the camera preview"
+msgstr "相机预览"
+
+#. A thumbnail's tip and badge: making the picture from the edit failed
+#: crates/greycard-slint/ui/controls.slint
+#, fuzzy
+msgid "The edit's picture could not be made"
+msgstr "无法读取其文件头"
+
+#. A thumbnail's tip and badge: the picture from the edit is on its way
+#: crates/greycard-slint/ui/controls.slint
+msgid "The edit's picture is being made"
+msgstr ""
+
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/controls.slint
 msgid "Edited"
@@ -390,10 +427,6 @@ msgstr "版本 {}"
 #: crates/greycard-slint/ui/controls.slint
 msgid "Scroll"
 msgstr "滚动条"
-
-#: crates/greycard-slint/ui/panel/archive-rejects-sheet.slint
-msgid "Cancel"
-msgstr "取消"
 
 #: crates/greycard-slint/ui/panel/archive-sheet.slint
 msgid "To this folder:"
@@ -1164,6 +1197,11 @@ msgid "TIFF 16-bit"
 msgstr "TIFF 16 位"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "TIFF 8-bit"
+msgstr "TIFF 16 位"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Quality"
 msgstr "品质"
 
@@ -1211,6 +1249,11 @@ msgstr "标准"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Frames with Output sharpen use it instead"
 msgstr "设有输出锐化的照片改用其输出锐化"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "From a file..."
+msgstr "来自文件"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Embed profile"
@@ -1586,6 +1629,11 @@ msgid "GRAIN"
 msgstr "颗粒"
 
 #: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+msgid "Roughness"
+msgstr "圆度"
+
+#: crates/greycard-slint/ui/panel/edit.slint
 msgid "Type"
 msgstr "类型"
 
@@ -1823,6 +1871,11 @@ msgid "Remove from queue..."
 msgstr "从队列移去..."
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Go to folder"
+msgstr "到此文件夹："
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Reveal in file manager"
 msgstr "在文件管理器中显示"
 
@@ -2045,10 +2098,6 @@ msgid "No key does that."
 msgstr "没有执行此操作的快捷键。"
 
 #: crates/greycard-slint/ui/panel/keys-sheet.slint
-msgid "Close"
-msgstr "关闭"
-
-#: crates/greycard-slint/ui/panel/keys-sheet.slint
 msgid "Close the keys"
 msgstr "关闭快捷键表"
 
@@ -2181,10 +2230,6 @@ msgid "This file goes:"
 msgstr "此文件将被移除："
 
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint
-msgid "Stop"
-msgstr "停止"
-
-#: crates/greycard-slint/ui/panel/look-rename-sheet.slint
 msgid "Renaming..."
 msgstr "正在重命名..."
 
@@ -2234,6 +2279,10 @@ msgid "Shapes"
 msgstr "形状"
 
 #: crates/greycard-slint/ui/panel/mask.slint
+msgid "This mask could not be made. Click to try again."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
 msgid "Invert this shape"
 msgstr "反相此形状"
 
@@ -2250,6 +2299,27 @@ msgstr "暗部过渡"
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "High fade"
 msgstr "亮部过渡"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Near"
+msgstr ""
+
+#. Depth range: the fade on the near side
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Near fade"
+msgstr "色相过渡"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far"
+msgstr "羽化"
+
+#. Depth range: the fade on the far side
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+msgid "Far fade"
+msgstr "色度过渡"
 
 #. Color range: the button that reads a color off the picture
 #: crates/greycard-slint/ui/panel/mask.slint
@@ -2408,6 +2478,10 @@ msgstr "鞋子"
 msgid "All clothing"
 msgstr "所有衣服"
 
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Depth"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit this camera's look"
 msgstr "拟合本相机的风格"
@@ -2433,10 +2507,16 @@ msgstr "替换现有风格"
 msgid "Keyword {}"
 msgstr "关键字 {}"
 
+#. Metadata: the Title hint when the chosen frames' titles differ
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Mixed"
+msgstr "混合"
+
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "METADATA"
 msgstr "元数据"
 
+#. and a field there beside its name would run past its edge.
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Title"
 msgstr "标题"
@@ -2445,10 +2525,9 @@ msgstr "标题"
 msgid "Frame title"
 msgstr "照片标题"
 
-#. Metadata: the Title hint when the chosen frames' titles differ
 #: crates/greycard-slint/ui/panel/meta.slint
-msgid "Mixed"
-msgstr "混合"
+msgid "Caption"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Keywords"
@@ -2458,6 +2537,24 @@ msgstr "关键字"
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Add keywords"
 msgstr "添加关键字"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+msgid "Sublocation"
+msgstr "选区"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "City"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "State/Province"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+msgid "Country"
+msgstr "数量"
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid ""
@@ -2622,6 +2719,19 @@ msgstr "完整移除"
 #: crates/greycard-slint/ui/panel/retouch.slint
 msgid "Generate"
 msgstr "生成"
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+msgid "This fill could not be made. Click to try again."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+msgid "This fill waits for its model. Click to fetch it."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/retouch.slint
+#, fuzzy
+msgid "This fill cannot be made on this machine."
+msgstr "此计算机上没有风格目录。"
 
 #. Fill: another variation of the fill
 #: crates/greycard-slint/ui/panel/retouch.slint
@@ -5778,6 +5888,10 @@ msgid "learned: not on this graphics card"
 msgstr "AI：此显卡不支持"
 
 #: crates/greycard-ui/src/panel/deliver.rs
+msgid "learned: failed to run"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "{bits}-bit {kind} read as {space}; already rendered"
 msgstr "{bits} 位 {kind}，按 {space} 读取；已渲染"
 
@@ -5790,9 +5904,11 @@ msgstr "图像"
 msgid "the engine's denoise until the model is fetched"
 msgstr "获取模型前，使用引擎自带的降噪"
 
+#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid "the engine's denoise: the learned one failed ({message})"
-msgstr "引擎自带的降噪：AI 降噪失败（{message}）"
+#, fuzzy
+msgid "learned denoise failed"
+msgstr "此显卡不支持 AI 降噪"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "no denoise: {why}"
@@ -5807,8 +5923,10 @@ msgstr[0] "获取填充模型前，{names} 保持原样"
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr "{name} 保持原样：移除需要 GPU"
 
+#. WORDING PENDING the user's approval. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid "{name} left as it was: the fill model failed ({why})"
+#, fuzzy
+msgid "{name} left as it was: the fill model failed"
 msgstr "{name} 保持原样：填充模型失败（{why}）"
 
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -5827,7 +5945,7 @@ msgstr "失败：{message}"
 msgid "{name} found on {provider} in {seconds} s"
 msgstr "在 {provider} 上找到 {name}，用时 {seconds} s"
 
-#: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/mask.rs
 msgid "mask: {message}"
 msgstr "蒙版：{message}"
 
@@ -5968,6 +6086,7 @@ msgid "nothing is exported"
 msgstr "没有导出任何内容"
 
 #: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "not exported: {why}"
 msgstr "未导出：{why}"
 
@@ -6009,6 +6128,12 @@ msgstr "读取 RAW 文件时"
 msgid "Global"
 msgstr "全局"
 
+#. A profile file the export cannot use
+#: crates/greycard-ui/src/panel/export_profiles.rs
+#: crates/greycard-ui/src/panel/export_profiles/tests.rs
+msgid "not loaded: {file} is not a profile an export can use"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "; {n} frame not there, left queued"
 msgid_plural "; {n} frames not there, left queued"
@@ -6038,8 +6163,21 @@ msgid "nothing queued"
 msgstr "队列为空"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_queue/tests.rs
 msgid "looking for the queued files..."
 msgstr "正在查找已排队的文件..."
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "the queue is done"
+msgstr "队列已完成"
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "{left} left in the queue"
+msgstr "队列中还剩 {left}"
+
+#: crates/greycard-ui/src/panel/export_queue.rs
+msgid "{line}{behind}; {left}"
+msgstr "{line}{behind}；{left}"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "the queue stopped: {why}; {left} left in the queue"
@@ -6070,18 +6208,6 @@ msgstr[0] "正在从队列导出 {n} 张照片，之后还有 {sets}...{deleted}
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "nothing left in the queue"
 msgstr "队列中已没有内容"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "{left} left in the queue"
-msgstr "队列中还剩 {left}"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "{line}{behind}; {left}"
-msgstr "{line}{behind}；{left}"
-
-#: crates/greycard-ui/src/panel/export_queue.rs
-msgid "the queue is done"
-msgstr "队列已完成"
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "the queue is running; stop it first"
@@ -7101,6 +7227,11 @@ msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
 msgstr[0] "{thumbs}{n} 张本地预览，{mb} MB / {cap} MB。"
 
 #: crates/greycard-ui/src/panel/prefs.rs
+#, fuzzy
+msgid "the new scale applies at the next start"
+msgstr "下次启动时生效。"
+
+#: crates/greycard-ui/src/panel/prefs.rs
 msgid "Moving the sidecars..."
 msgstr "正在移动附属文件..."
 
@@ -8107,6 +8238,11 @@ msgid "the title"
 msgstr "标题"
 
 #: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "the metadata"
+msgstr "元数据"
+
+#: crates/greycard-ui/src/rows.rs
 msgid "the time shift"
 msgstr "时间调整"
 
@@ -8170,6 +8306,11 @@ msgstr[0] "{n} 个关键字"
 msgid "{n} title"
 msgid_plural "{n} titles"
 msgstr[0] "{n} 个标题"
+
+#: crates/greycard-ui/src/rows.rs
+msgid "{n} metadata change"
+msgid_plural "{n} metadata changes"
+msgstr[0] ""
 
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} time shift"
@@ -8245,6 +8386,12 @@ msgstr[0] "未应用关键字"
 msgid "the title was not applied to it"
 msgid_plural "the title was not applied to them"
 msgstr[0] "未应用标题"
+
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "the metadata was not applied to it"
+msgid_plural "the metadata was not applied to them"
+msgstr[0] "未应用重做"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "the time shift was not applied to it"
@@ -8498,6 +8645,14 @@ msgid "No keyword {word}"
 msgstr "无关键字 {word}"
 
 #: crates/greycard-ui/src/tags.rs
+msgid "Capture time {}"
+msgstr "拍摄时间 {}"
+
+#: crates/greycard-ui/src/tags.rs
+msgid "Capture time as the camera set it"
+msgstr "相机设定的拍摄时间"
+
+#: crates/greycard-ui/src/tags.rs
 msgid "No title"
 msgstr "无标题"
 
@@ -8506,12 +8661,24 @@ msgid "Titled"
 msgstr "有标题"
 
 #: crates/greycard-ui/src/tags.rs
-msgid "Capture time {}"
-msgstr "拍摄时间 {}"
+#, fuzzy
+msgid "No caption"
+msgstr "无更改"
 
 #: crates/greycard-ui/src/tags.rs
-msgid "Capture time as the camera set it"
-msgstr "相机设定的拍摄时间"
+msgid "Captioned"
+msgstr ""
+
+#. Any of the location's four, set or cleared.
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+msgid "No location"
+msgstr "收藏夹"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+msgid "Location set"
+msgstr "收藏夹集"
 
 #. In 'N frames rated 3 and hidden by the filter'
 #: crates/greycard-ui/src/tags.rs
@@ -8610,6 +8777,9 @@ msgstr "正在检查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在浏览器中打开发布页面：{url}"
+
+#~ msgid "the engine's denoise: the learned one failed ({message})"
+#~ msgstr "引擎自带的降噪：AI 降噪失败（{message}）"
 
 #~ msgid "no learned denoise in an X-Trans merge"
 #~ msgstr "X-Trans 合并不支持 AI 降噪"
