@@ -884,6 +884,13 @@ brackets and the panorama to shoot for testing are in
 - [ ] A focus stack's placing tried on real frames at one exposure:
       a tripod, fifteen frames or more, a flat textured target at an
       angle, shot both ways (§746; issue 134)
+- [ ] A focus stack shot on a rail placed by a shift alone: with a
+      fixed objective and the camera moved, every plane is taken at
+      one magnification, so the scale we fit for a breathing lens has
+      nothing to find and can only mislead on frames that are mostly
+      blur. Told from the frames or chosen; waits on a tester's
+      reference stack of 400 to 500 frames with Helicon's results
+      (email, 2026-11-29)
 - [ ] A focus stack of two to five frames, or of coarse steps, placed
       blind to blur: the guard turns most of their links away, and a
       stack that is mostly blur stays 10 px out (§746)
