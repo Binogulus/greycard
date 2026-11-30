@@ -188,24 +188,31 @@ fn write_back(
 
 /// A frame's sidecar to lay something over: the one it has, wherever
 /// it is, or a new one at the edit the editor would open the frame at,
-/// a raw's lens section as `fresh` says.
+/// a raw's lens section as `fresh` says, read as an open reads it (the
+/// XMP's word, and for a raw with no `.gcd` the camera's stars).
 fn sidecar_for(
     file: &std::path::Path,
     fresh: greycard_edit_io::on_disk::Fresh,
 ) -> Result<greycard_edit::Sidecar> {
-    use greycard_edit::Sidecar;
+    use greycard_edit_io::on_disk::{Trouble, frame_shape, read_sidecar_fresh};
     // A line nobody developed holds no state (§724): it starts where the
-    // editor would open the frame, with nothing recorded.
-    let fresh = greycard_edit_io::on_disk::fresh_sidecar(file, fresh);
-    let mut sidecar = match Sidecar::load(file, fresh.line.current())
-        .with_context(|| format!("reading the sidecar of {}", file.display()))?
-    {
-        Some(s) => s,
-        None if greycard_core::picture::is_picture_path(file) => fresh,
+    // editor would open the frame, with nothing recorded. What waits on
+    // the frame's shape (a sidecar from before schema 4, whose
+    // `Original` crop does not know which way up it goes, or a state
+    // placed under another turn the file has no shape for) is shown by
+    // its header before anything is written back.
+    // Its capture lift and its camera's stars read in, as an open lays
+    // them, for a line holding no state and a raw with no `.gcd`.
+    let lift = greycard_edit_io::on_disk::Lift::Read;
+    let (mut sidecar, trouble) = read_sidecar_fresh(file, fresh, frame_shape, lift);
+    match trouble {
+        Some(Trouble::Unreadable(e)) => {
+            anyhow::bail!("reading the sidecar of {}: {e}", file.display())
+        }
         // A raw's learned-denoiser blend starts from its ISO, probed
         // without a full decode; a probe that fails says so and
         // leaves it at the old constant.
-        None => {
+        Some(Trouble::Missing) if !greycard_core::picture::is_picture_path(file) => {
             let iso = match greycard_core::decode::probe_path(file) {
                 Ok(p) => p.iso,
                 Err(e) => {
@@ -216,26 +223,12 @@ fn sidecar_for(
                     None
                 }
             };
-            let mut sidecar = fresh;
             sidecar
                 .line
                 .seed(|e| e.noise.learned_strength = greycard_edit::Noise::blend_for_iso(iso));
-            sidecar
         }
-    };
-    // What waits on the frame's shape (a sidecar from before schema 4,
-    // whose `Original` crop does not know which way up it goes, or a
-    // state placed under another turn the file has no shape for, §724):
-    // the file is here, so its header is asked before anything is
-    // written back (see `Edit::migrate_with_frame`).
-    sidecar.settle_shape(|turn| greycard_edit_io::on_disk::frame_shape(file, turn));
-    // A line holding no state carries the frame's capture lift, as every
-    // reader's does.
-    greycard_edit_io::on_disk::lift_unrecorded(
-        file,
-        &mut sidecar,
-        greycard_edit_io::on_disk::Lift::Read,
-    );
+        _ => {}
+    }
     if sidecar.needs_frame() {
         tracing::warn!(
             "{}: will not say which way up it is, so its Original crop \
@@ -335,6 +328,26 @@ mod tests {
         let kept = super::sidecar_for(&raw, off).unwrap();
         assert!(kept.current().lens.enabled, "the file's own");
         assert_eq!(kept.meta.rating, 4);
+        greycard_core::testing::remove_dir_retry(&d);
+    }
+
+    /// A raw its camera rated, with no `.gcd`: the sidecar a preset is
+    /// laid over holds the camera's stars, so the first `.gcd` written
+    /// for it keeps them.
+    #[test]
+    fn a_preset_on_a_camera_rated_raw_keeps_its_stars() {
+        let d = greycard_engine::testing::scratch_dir("cli-preset-stars");
+        let raw = d.join("IMG_0001.CR3");
+        let three = greycard_library::fixture::camera_packet("3");
+        greycard_library::fixture::write_cr3_head(&raw, Some(&three));
+        let mut sidecar = super::sidecar_for(&raw, Fresh::default()).unwrap();
+        assert_eq!(sidecar.meta.rating, 3);
+        let mut grain = sidecar.current().clone();
+        grain.grain.amount = 0.4;
+        assert!(sidecar.record_as(grain, Some("Preset: Fine Grain".into())));
+        super::write_back(&mut sidecar, &raw).unwrap();
+        let back = greycard_edit::Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert_eq!(back.meta.rating, 3, "the camera's stars");
         greycard_core::testing::remove_dir_retry(&d);
     }
 

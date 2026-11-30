@@ -129,3 +129,10 @@ path = "fuzz_targets/canon_modes.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "camera_rating"
+path = "fuzz_targets/camera_rating.rs"
+test = false
+doc = false
+bench = false

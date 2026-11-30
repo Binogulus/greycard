@@ -4536,7 +4536,7 @@ mod tests {
                 (probe.clone(), mosaic, len),
                 "{name}"
             );
-            let ((p, m, style, _), _) = index_read_counted(&path).unwrap();
+            let ((p, m, style, ..), _) = index_read_counted(&path).unwrap();
             assert_eq!((p, m), (probe.clone(), mosaic), "{name}");
             assert_eq!(
                 format!("{style:?}"),
@@ -4621,7 +4621,7 @@ mod tests {
             mosaic.unwrap(),
             format!("{:?}", super::super::style::CameraStyle::read(&path)),
         );
-        let ((p, m, style, _), read) = index_read_counted(&path).unwrap();
+        let ((p, m, style, ..), read) = index_read_counted(&path).unwrap();
         assert_eq!((p, m, format!("{style:?}")), whole);
         assert!(read < len / 2, "{read} of {len}");
 
@@ -4642,7 +4642,7 @@ mod tests {
             assert!(at > 0, "no compression tag");
             Ok(true)
         };
-        let ((p, m, style, _), read) = index_read_with(&path, unknown).unwrap();
+        let ((p, m, style, ..), read) = index_read_with(&path, unknown).unwrap();
         assert_eq!((p, m, format!("{style:?}")), whole);
         assert!(read > len, "{read} of {len}");
 
@@ -4768,7 +4768,7 @@ mod tests {
             };
             // The index's read: the probe and the mosaic as the whole
             // file gives them, and the style as the file read whole.
-            let ((probe, mosaic, style, frame), index_read) = index_read_counted(path).unwrap();
+            let ((probe, mosaic, style, frame, _), index_read) = index_read_counted(path).unwrap();
             let (whole_probe, whole_mosaic) = probe_and_mosaic_source(&whole(), path).unwrap();
             assert_eq!(probe, whole_probe, "{}", path.display());
             assert_eq!(
@@ -5105,7 +5105,7 @@ mod tests {
         let bytes = tfr_like((80, 60), 1);
         let path = dir.0.join("B.3FR");
         std::fs::write(&path, &bytes).unwrap();
-        let ((probe, mosaic, _, _), read) = index_read_counted(&path).unwrap();
+        let ((probe, mosaic, ..), read) = index_read_counted(&path).unwrap();
         assert_eq!(
             (probe.make.as_str(), probe.model.as_str()),
             ("Hasselblad", "X2D 100C")
@@ -5128,7 +5128,7 @@ mod tests {
         let path = dir.0.join("B.3FR");
         std::fs::write(&path, &bytes).unwrap();
         let len = bytes.len() as u64;
-        let ((probe, mosaic, _, _), read) = index_read_counted(&path).unwrap();
+        let ((probe, mosaic, ..), read) = index_read_counted(&path).unwrap();
         assert_eq!(probe.make, "Hasselblad");
         assert!(probe.model.contains("X2D II 100C"), "{}", probe.model);
         assert_eq!(probe.lens_model.as_deref(), Some("XCD 75P"));
@@ -5404,13 +5404,15 @@ fn probe_and_mosaic_with(path: &Path, ends: Ends) -> Result<(Probe, MosaicRead, 
 
 /// What the library's index reads of a raw: its probe, its kind of
 /// mosaic, the maker's style ([`CameraStyle::read`]), the style's failure
-/// apart, since the probe beside it stands, and the camera's frame
-/// (`decode::camera_frame_path`), none where it will not read.
+/// apart, since the probe beside it stands, the camera's frame
+/// (`decode::camera_frame_path`), none where it will not read, and the
+/// rating the camera wrote ([`super::CameraRating`]).
 pub type IndexRead = (
     Probe,
     MosaicRead,
     Result<Option<super::style::CameraStyle>>,
     Option<crate::raw::CameraFrame>,
+    super::CameraRating,
 );
 
 /// [`IndexRead`] from the pieces of the file its metadata is in (see
@@ -5444,8 +5446,9 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
         let (probe, mosaic, read) = probe_and_mosaic_with(path, cr3_ends)?;
         let frame = super::camera_frame_path(path).ok().flatten();
+        let style = super::style::CameraStyle::read(path);
         return Ok((
-            (probe, mosaic, super::style::CameraStyle::read(path), frame),
+            (probe, mosaic, style, frame, super::CameraRating::default()),
             read,
         ));
     };
@@ -5473,6 +5476,10 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
             false
         }
     };
+    // The camera's rating from the same file, its packet a block or two
+    // past what the pieces brought in at the most, so the pieces kept
+    // for the reads after this one hold it too.
+    let rating = super::rating::read(&mut sparse);
     let (buf, tried) = sparse.into_parts();
     let buf = std::sync::Arc::new(buf);
     let source = RawSource::new_from_shared_vec(buf.clone()).with_path(path);
@@ -5493,7 +5500,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
                 // Kept for a probe or a stance of the file after this
                 // read, which need no more of it than this one did.
                 crate::kept::keep_raw(path, &buf);
-                return Ok(((probe, m, style, frame), tried));
+                return Ok(((probe, m, style, frame, rating), tried));
             }
             // Told by the compression tag, or by a make and model the
             // decoder's table lacks, which the pieces hold: the whole
@@ -5503,7 +5510,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
                 // The probe read from them; a stance that wants more
                 // reads the file again.
                 crate::kept::keep_raw(path, &buf);
-                return Ok(((probe, MosaicRead::Unknown, style, frame), tried));
+                return Ok(((probe, MosaicRead::Unknown, style, frame, rating), tried));
             }
             Ok((_, Err(e))) => {
                 log::debug!(
@@ -5528,7 +5535,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
                 log::warn!("{}: its mosaic: {e}", path.display());
                 MosaicRead::Unknown
             });
-            Ok(((probe, mosaic, style, frame), tried + read))
+            Ok(((probe, mosaic, style, frame, rating), tried + read))
         },
     )
 }

@@ -145,7 +145,7 @@ struct Remerge {
 fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: Fresh) -> anyhow::Result<Edit> {
     use greycard_edit_io::on_disk::Lift;
     let sidecar = if write_sidecars {
-        greycard_edit_io::on_disk::read_sidecar_fresh(
+        greycard_edit_io::on_disk::read_edit_fresh(
             path,
             fresh,
             greycard_edit_io::on_disk::frame_shape,

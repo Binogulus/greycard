@@ -264,6 +264,9 @@ pub(crate) struct Image {
     pub(crate) master: Option<i64>,
     pub(crate) copy_name: Option<String>,
     pub(crate) meta: Meta,
+    /// The catalog states a rating, 0 included; a NULL says nothing of
+    /// it.
+    pub(crate) rated: bool,
     /// A label whose text is no color's (a renamed label set).
     pub(crate) odd_label: Option<String>,
     pub(crate) develop: Option<String>,
@@ -1768,6 +1771,12 @@ fn write_frame(
         sidecar.lightroom = laid;
         changed = true;
     }
+    // A catalog silent on the rating (NULL: never rated in Lightroom)
+    // leaves the first `.gcd` the camera's stars, as an open would lay
+    // them; a 0 it states is a rating, and stays.
+    if !image.rated {
+        greycard_edit_io::on_disk::camera_stars_on_first(raw, &mut sidecar);
+    }
     let label = greycard_edit::history::import_label("Lightroom");
     let turn = sidecar.turn;
     let mut tally = |cropped: Cropped, turned: Turned| {
@@ -2883,7 +2892,9 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
-        let rating = r.get::<_, Option<f64>>(4)?.unwrap_or(0.0);
+        let rating = r.get::<_, Option<f64>>(4)?;
+        let rated = rating.is_some();
+        let rating = rating.unwrap_or(0.0);
         let pick = r.get::<_, Option<f64>>(5)?.unwrap_or(0.0);
         let label_text = text(r, 6)?;
         let (label, odd_label) = label_of(&label_text);
@@ -2926,6 +2937,7 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
             master: r.get(2)?,
             copy_name: r.get::<_, Option<String>>(3).ok().flatten(),
             meta,
+            rated,
             odd_label,
             develop: develop_text,
             process,
@@ -5215,6 +5227,57 @@ pub(crate) mod tests {
         );
         assert_eq!((report.exif_rules, report.exif_rules_skipped), (1, 0));
         greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// Two raws their camera rated 3, labeled in Lightroom: one the
+    /// catalog never rated (a NULL), one it rated none (a 0). The first
+    /// `.gcd` of the one takes the camera's stars, as an open would; the
+    /// other keeps the catalog's 0.
+    #[test]
+    fn a_catalog_silent_on_the_rating_leaves_the_camera_s_stars() {
+        use crate::fixture::{Rated, camera_packet, write_rated_dng};
+        let dir = scratch("lrcat-camera-stars");
+        let catalog = dir.join("Stars.lrcat");
+        let here = dir.join("photos");
+        let shoot = here.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let three = camera_packet("3");
+        let rated = Rated {
+            packet: Some(&three),
+            tag: None,
+        };
+        for name in ["IMG_0001.DNG", "IMG_0002.DNG"] {
+            write_rated_dng(&shoot.join(name), (320, 240), &rated);
+        }
+        let db = empty_catalog(&catalog, "1504001");
+        db.execute_batch(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/Shoots/', 'Shoots', NULL);
+             INSERT INTO AgLibraryFolder VALUES (2, 'f', NULL, 'shoot/', 1);
+             INSERT INTO AgLibraryFile VALUES (10, 'a', 'IMG_0001', 'DNG', 2);
+             INSERT INTO AgLibraryFile VALUES (11, 'b', 'IMG_0002', 'DNG', 2);
+             INSERT INTO Adobe_images VALUES (100, 'i', 10, NULL, NULL, NULL, 0.0, 'Red');
+             INSERT INTO Adobe_images VALUES (101, 'j', 11, NULL, NULL, 0.0, 0.0, 'Red');",
+        )
+        .unwrap();
+        drop(db);
+        let options = Options {
+            roots: vec![("D:/Shoots".into(), here.clone())],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let report = import(&catalog, &options).unwrap();
+        assert_eq!(report.written.as_ref().unwrap().sidecars, 2, "{report}");
+        let meta = |name: &str| {
+            Sidecar::load_as_file(&shoot.join(name))
+                .unwrap()
+                .unwrap()
+                .meta
+        };
+        let (silent, none) = (meta("IMG_0001.DNG"), meta("IMG_0002.DNG"));
+        greycard_core::testing::remove_dir_retry(&dir);
+        assert_eq!((silent.rating, silent.label), (3, Label::Red), "a NULL");
+        assert_eq!((none.rating, none.label), (0, Label::Red), "a 0");
     }
 
     /// The import applies the body's offset where the user takes it:

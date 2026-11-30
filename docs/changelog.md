@@ -80,6 +80,10 @@ design note behind it.
 - **Go to folder** in a frame's menu opens the frame's own folder from
   a collection, a search, or All roots, with the frame selected
   (discussion 259).
+- A star rating given in the camera shows on the frame and is kept in
+  its first sidecar; an XMP's rating stands over it, and yours over
+  both (issue 276,
+  [§776](https://github.com/jessolmstead/greycard/blob/master/docs/notes/776-the-cameras-stars.md)).
 
 ### Speed
 

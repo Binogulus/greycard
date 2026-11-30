@@ -94,8 +94,35 @@ pub fn load_sidecar_said(
     shape: FrameShape,
     lift: Lift,
 ) -> (Sidecar, Option<Trouble>) {
+    load_sidecar_stars(f, sidecars, fresh, shape, lift, CameraStars::Read)
+}
+
+/// Where a read of a raw with no `.gcd` takes the stars its camera
+/// wrote ([`xmp::camera_under`]): laid into the sidecar as it is
+/// loaded, as read, so no reader ever holds one whose stars are still
+/// to come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraStars {
+    /// From the raw's head, once, at the load. A raw that will not read
+    /// (a share away) loads with none, and the next load reads again.
+    Read,
+    /// As a reader that knows them has them (the index's row), with no
+    /// raw read.
+    Given(Option<u8>),
+}
+
+/// [`load_sidecar_said`] with the camera's stars taken as `stars`
+/// says.
+pub fn load_sidecar_stars(
+    f: &Path,
+    sidecars: Option<Placement>,
+    fresh: Fresh,
+    shape: FrameShape,
+    lift: Lift,
+    stars: CameraStars,
+) -> (Sidecar, Option<Trouble>) {
     match sidecars {
-        Some(placement) => load(f, Some(placement), fresh, true, shape, lift),
+        Some(placement) => load(f, Some(placement), fresh, true, shape, lift, stars),
         None => {
             let mut sidecar = fresh_sidecar(f, fresh);
             lift_unrecorded(f, &mut sidecar, lift);
@@ -148,6 +175,40 @@ pub fn lift_unrecorded(f: &Path, sidecar: &mut Sidecar, lift: Lift) {
     sidecar.line.lift_start(lift);
     for v in &mut sidecar.versions {
         v.line.lift_start(lift);
+    }
+}
+
+/// The stars the camera wrote into raw `f`, read from its head; none
+/// for a file that is not a raw, or says none. Off the window's thread.
+pub fn camera_stars_of(f: &Path) -> Option<u8> {
+    camera_stars_read(f).flatten()
+}
+
+/// [`camera_stars_of`], none when the raw could not be read at all (a
+/// share away, no permission), which says nothing of its stars: said
+/// in the log.
+pub fn camera_stars_read(f: &Path) -> Option<Option<u8>> {
+    match greycard_core::decode::camera_rating_read(f) {
+        Ok(found) => Some(xmp::camera_stars(&found)),
+        Err(e) => {
+            log::warn!("{}: its camera's rating not read: {e}", f.display());
+            None
+        }
+    }
+}
+
+/// The camera's stars laid into `sidecar`, the first sidecar a writer
+/// makes for raw `f` from an edit of its own (an import of another
+/// tool's develop) rather than an open's read, which lays them itself:
+/// read from the raw's head, as read; none for a frame with a `.gcd`,
+/// and none over a rating the writer has already said.
+pub fn camera_stars_on_first(f: &Path, sidecar: &mut Sidecar) {
+    if sidecar.meta.rating == 0
+        && greycard_core::decode::is_raw_path(f)
+        && Sidecar::find(f).is_none()
+        && let Some(Some(stars)) = camera_stars_read(f)
+    {
+        sidecar.rating_as_read(stars);
     }
 }
 
@@ -227,34 +288,55 @@ pub fn frame_lift(f: &Path) -> Option<f32> {
 /// [`load_sidecar_said`] for a reader that does not know where
 /// sidecars go (the reduced develop, the masks): the sidecar as it is,
 /// nothing taken and nothing written, a raw with none at the default.
-/// Each of those readers gives up on a sidecar that is not there. Off
+/// Each of those readers gives up on a sidecar that is not there, and
+/// takes only the edit, so no raw is read for its camera's stars. Off
 /// the window's thread: what waits on the frame's shape asks the
 /// frame's header ([`frame_shape`]).
 pub fn read_sidecar_said(f: &Path, lift: Lift) -> (Sidecar, Option<Trouble>) {
-    load(f, None, Fresh::default(), true, frame_shape, lift)
+    read_edit_fresh(f, Fresh::default(), frame_shape, lift)
 }
 
 /// [`read_sidecar_said`] with a raw with no sidecar starting as
-/// `fresh` says, and the frame's shape said by `shape`: for a reader
-/// that holds the editor's settings (a merge's frame the window has not
-/// read).
+/// `fresh` says, and the frame's shape said by `shape`, for a reader
+/// that writes what it read (an export's record, a preset from the
+/// command line): the camera's stars read in, as an open lays them.
 pub fn read_sidecar_fresh(
     f: &Path,
     fresh: Fresh,
     shape: FrameShape,
     lift: Lift,
 ) -> (Sidecar, Option<Trouble>) {
-    load(f, None, fresh, true, shape, lift)
+    load(f, None, fresh, true, shape, lift, CameraStars::Read)
+}
+
+/// [`read_sidecar_fresh`] for a reader that takes only the edit (a
+/// merge's frame the window has not read): no raw read for its stars.
+pub fn read_edit_fresh(
+    f: &Path,
+    fresh: Fresh,
+    shape: FrameShape,
+    lift: Lift,
+) -> (Sidecar, Option<Trouble>) {
+    load(f, None, fresh, true, shape, lift, CameraStars::Given(None))
 }
 
 /// [`read_sidecar_said`] for a reader that only looks ahead (the
 /// prefetch of a neighbor), which says for itself what it does about a
 /// sidecar that will not read, and says nothing else of it: nothing
 /// starts from the default edit and nothing is turned or left out, so
-/// the reader says none of what it says for an open. The window's own
-/// read says it when the frame is opened.
+/// the reader says none of what it says for an open, nor reads the
+/// raw for its stars. The window's own read says it when the frame is
+/// opened.
 pub fn peek_sidecar(f: &Path, lift: Lift) -> (Sidecar, Option<Trouble>) {
-    load(f, None, Fresh::default(), false, frame_shape, lift)
+    load(
+        f,
+        None,
+        Fresh::default(),
+        false,
+        frame_shape,
+        lift,
+        CameraStars::Given(None),
+    )
 }
 
 /// The sidecar read, and with `takes` a Lightroom develop beside it
@@ -264,7 +346,8 @@ pub fn peek_sidecar(f: &Path, lift: Lift) -> (Sidecar, Option<Trouble>) {
 /// the log ([`said`]). `shape` says the frame's shape where a state, or a
 /// turn the XMP asks for, waits on it. `lift` is what the reader knows
 /// of the frame's capture lift, which every line with no state takes
-/// ([`lift_unrecorded`]).
+/// ([`lift_unrecorded`]); `stars` where the camera's stars come from
+/// ([`load_sidecar_stars`]).
 fn load(
     f: &Path,
     takes: Option<Placement>,
@@ -272,6 +355,7 @@ fn load(
     say: bool,
     shape: FrameShape,
     lift: Lift,
+    stars: CameraStars,
 ) -> (Sidecar, Option<Trouble>) {
     let mut trouble = None;
     // A picture that is not a raw starts from its own default.
@@ -366,6 +450,17 @@ fn load(
         |turn| shape(f, turn),
         say,
     );
+    // The camera's rating, for a raw with no `.gcd`: read from the
+    // pieces a metadata read kept, where one did, or from the raw's
+    // head; or as `stars` gives it.
+    if matches!(trouble, Some(Trouble::Missing)) && !took.rated {
+        match stars {
+            CameraStars::Read => {
+                xmp::camera_under(&mut sidecar, took, || camera_stars_read(f).flatten())
+            }
+            CameraStars::Given(given) => xmp::camera_under(&mut sidecar, took, || given),
+        }
+    }
     // A turn taken from somebody else's file turns the
     // picture under the user without their having pressed
     // anything, and records no state to undo it with, so it

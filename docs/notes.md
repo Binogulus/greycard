@@ -787,3 +787,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§773. Text on the pixel grid](notes/773-text-on-the-pixel-grid.md) (2026-11-29)
 - [§774. A Leica M11's film style](notes/774-a-leica-m11s-film-style.md) (2026-11-29)
 - [§775. A Fujifilm frame at its meant brightness](notes/775-a-fujifilm-frame-at-its-meant-brightness.md) (2026-11-30)
+- [§776. The camera's stars](notes/776-the-cameras-stars.md) (2026-11-30)

@@ -13,10 +13,12 @@ use crate::raw::{Orientation, RawFrame};
 
 mod focus;
 mod pef;
+mod rating;
 pub mod rawler_backend;
 mod sparse;
 pub mod style;
 
+pub use rating::CameraRating;
 pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
@@ -283,6 +285,42 @@ fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> s
 /// in; see `rawler_backend::index_read_path`.
 pub fn index_read_path(path: impl AsRef<Path>) -> Result<rawler_backend::IndexRead> {
     rawler_backend::index_read_path(path.as_ref())
+}
+
+/// The rating a raw's camera wrote into it, as bytes ([`CameraRating`]),
+/// for a reader that has not the index's read of it: from the pieces a
+/// metadata read on this thread kept ([`crate::kept`]), and otherwise
+/// from the file, its head and the few pieces the rating is in. Nothing
+/// for a file that is not a raw, or will not open.
+pub fn camera_rating_path(path: impl AsRef<Path>) -> CameraRating {
+    camera_rating_read(path).unwrap_or_default()
+}
+
+/// [`camera_rating_path`], telling a raw that says nothing from one that
+/// could not be read at all (gone, a share away, no permission): the
+/// error, for a caller that must not take the one for the other.
+pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRating> {
+    let path = path.as_ref();
+    if !is_raw_path(path) {
+        return Ok(CameraRating::default());
+    }
+    if let Some(pieces) = crate::kept::kept_raw(path) {
+        return Ok(camera_rating_bytes(&pieces));
+    }
+    crate::kept::note_read(path);
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let Some(mut sparse) = sparse::Sparse::new(file, len) else {
+        return Ok(CameraRating::default());
+    };
+    sparse.fetch(0, sparse::HEAD)?;
+    Ok(rating::read(&mut sparse))
+}
+
+/// [`camera_rating_path`] of a file held in memory, whole or as the
+/// pieces a metadata read brought in with zeros between them.
+pub fn camera_rating_bytes(bytes: &[u8]) -> CameraRating {
+    rating::read(&mut &bytes[..])
 }
 
 /// The tag a merge of ours carries, read from the file's first IFD

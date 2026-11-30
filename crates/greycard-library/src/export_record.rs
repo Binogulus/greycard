@@ -306,6 +306,45 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// An export of a raw its camera rated 3 and with no `.gcd`: the
+    /// first `.gcd`, written by the export's record, has the stars.
+    #[test]
+    fn an_export_s_record_writes_the_camera_s_stars_in_the_first_gcd() {
+        use crate::fixture::{Rated, camera_packet, write_rated_dng};
+        let dir =
+            std::env::temp_dir().join(format!("greycard-record-stars-{}", std::process::id()));
+        greycard_core::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0001.dng");
+        let three = camera_packet("3");
+        let rated = Rated {
+            packet: Some(&three),
+            tag: None,
+        };
+        write_rated_dng(&raw, (320, 240), &rated);
+        let exported = Exported {
+            file: "/out/IMG_0001.jpg".into(),
+            preset: None,
+            at: 1_700_000_000,
+        };
+        let recorded = record_export_on_disk(
+            &raw,
+            &Edit::default(),
+            None,
+            exported,
+            Placement::Beside,
+            false,
+            |_, _| None,
+        );
+        let rating = Sidecar::load_as_file(&raw)
+            .ok()
+            .flatten()
+            .map(|s| s.meta.rating);
+        greycard_core::testing::remove_dir_retry(&dir);
+        assert!(recorded);
+        assert_eq!(rating, Some(3), "the first .gcd has the camera's stars");
+    }
+
     /// The command line's export of a frame a window has open, the
     /// window's slider moved since: the window's next save joins the
     /// export's record, and keeps no copy aside.

@@ -1780,6 +1780,8 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
             .ok()
             .flatten()
             .unwrap_or_default();
+        // A first `.gcd` keeps the camera's stars, laid here as read.
+        greycard_edit_io::on_disk::camera_stars_on_first(&frame, &mut sidecar);
         if greycard_edit_io::lightroom::beside::take_and_save(&frame, &mut sidecar, placement)
             .is_some_and(|t| t.saved)
         {
@@ -1801,6 +1803,7 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
         match greycard_edit::Sidecar::load_as_file(&frame) {
             Ok(sidecar) => {
                 let mut sidecar = sidecar.unwrap_or_default();
+                greycard_edit_io::on_disk::camera_stars_on_first(&frame, &mut sidecar);
                 crate::preset_fit::preset_at_start(
                     &mut sidecar,
                     None,

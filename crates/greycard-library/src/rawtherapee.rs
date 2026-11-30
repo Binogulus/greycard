@@ -815,6 +815,11 @@ fn import_frame(file: &Path, options: &Options, stems: &mut RawStems) -> Option<
             None => Placement::of(file),
             Some(in_folder) => crate::lightroom_catalog::placement_for(file, in_folder),
         };
+        // A profile with no rank leaves the camera's stars to the first
+        // `.gcd`, as an open would have laid them.
+        if imported.rated.rating.is_none() {
+            greycard_edit_io::on_disk::camera_stars_on_first(file, &mut sidecar);
+        }
         // Checked (§233): read just before, so a save another writer made
         // since is joined or kept, never written over.
         match sidecar.save_checked(file, placement, &greycard_edit::sync::Stamp::now()) {

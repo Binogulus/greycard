@@ -4604,6 +4604,7 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         focus: None,
         camera_frame: None,
         lift,
+        camera_stars: None,
     };
     {
         let mut st = state.borrow_mut();

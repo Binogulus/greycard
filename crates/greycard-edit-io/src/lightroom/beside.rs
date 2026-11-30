@@ -271,8 +271,9 @@ pub fn take(raw: &Path, sidecar: &mut Sidecar) -> Option<Taken> {
 }
 
 /// [`take`], the packet's meta laid on each field `disk` (the meta the
-/// `.gcd` holds) leaves empty; `sidecar`'s own kept on the rest, as an
-/// open's adoption left it.
+/// `.gcd` holds) leaves empty; `sidecar`'s own kept on the rest, and on
+/// the rating when the packet says nothing of it, as an open's adoption
+/// left it (the camera's stars among them).
 fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
     if !greycard_core::decode::is_raw_path(raw) || !no_edit_of_ours(sidecar) {
         return None;
@@ -356,7 +357,10 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         }
         let mut out = sidecar.meta.clone();
         let empty = Meta::default();
-        if disk.rating == empty.rating && disk.flag == empty.flag {
+        // A packet silent on the rating leaves the stars the frame holds
+        // (the camera's, under an open's adoption); a 0 it writes is a
+        // rating, and stands over them.
+        if disk.rating == empty.rating && disk.flag == empty.flag && packet.rates() {
             // One field in an XMP: a -1 rating is a reject.
             out.rating = theirs.rating;
             out.flag = theirs.flag;
@@ -649,6 +653,37 @@ pub(crate) mod tests {
         assert!(read.line.history.is_empty());
         assert_eq!(read.meta.rating, 3, "the meta adopted as before");
         assert!(Sidecar::find(&other).is_none());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A take over a frame with no `.gcd` whose sidecar holds stars (the
+    /// camera's, as an open lays them) and a label: an XMP silent on the
+    /// rating leaves the stars; one that writes 0, as Lightroom writes a
+    /// rating cleared, is a rating of none and stands over them. The
+    /// label, silent in both, goes as it always went.
+    #[test]
+    fn a_take_keeps_the_stars_only_where_its_xmp_says_no_rating() {
+        let dir = folder("silent-rating");
+        let develop = |rating: &str| {
+            format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" {rating}crs:ProcessVersion="11.0" crs:Exposure2012="+1.00" crs:HasSettings="True"/></rdf:RDF></x:xmpmeta>"#
+            )
+        };
+        for (name, rating, stars) in [("silent", "", 3), ("cleared", r#"xmp:Rating="0" "#, 0)] {
+            let raw = raw_in(&dir, &format!("{name}.CR3"));
+            std::fs::write(xmp::short_path(&raw), develop(rating)).unwrap();
+            let mut sidecar = Sidecar::default();
+            sidecar.rating_as_read(3);
+            sidecar.meta.label = greycard_edit::meta::Label::Green;
+            assert!(take_and_save(&raw, &mut sidecar, Placement::Beside).is_some());
+            let saved = Sidecar::load_as_file(&raw).unwrap().unwrap();
+            assert_eq!(saved.meta.rating, stars, "{name}");
+            assert_eq!(
+                saved.meta.label,
+                greycard_edit::meta::Label::None,
+                "{name}: the label as before"
+            );
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

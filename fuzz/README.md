@@ -23,6 +23,7 @@ crash.
 | `dcp`                | a DCP camera profile, its map and look table on pixels       |
 | `focus_point`        | a raw's head to its focus point, every maker read            |
 | `canon_modes`        | a CR3's maker note to the capture modes its decode reads     |
+| `camera_rating`      | a raw's head to the rating its camera wrote, and its stars   |
 
 The seeds in `corpus/<target>/seed-*` are taken from the crates' own
 tests and fixtures (`canon_modes`'s notes by the core's ignored

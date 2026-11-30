@@ -1320,6 +1320,17 @@ impl Sidecar {
         base.turn = base.turn % 4 + 4;
     }
 
+    /// The rating `stars` as a read found it, not as one set here: a
+    /// camera's, laid as a frame with no `.gcd` is loaded. The next save
+    /// stamps no time on it, and a file another writer saved meanwhile
+    /// with a rating set, none included, is told from what this one
+    /// read, so that rating is believed over these stars (§233).
+    pub fn rating_as_read(&mut self, stars: u8) {
+        self.known_as_changed(|s| s.meta.set_rating(stars));
+        let base = self.baseline.get_or_insert_with(meta::Facts::default);
+        base.meta.set_rating(stars);
+    }
+
     /// Whether any state of any version has something a turn needs the
     /// frame's shape for: work placed on the picture ([`Edit::placed`]),
     /// or version 4's step still to do ([`Edit::needs_frame`]).

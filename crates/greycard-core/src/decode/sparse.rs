@@ -117,6 +117,11 @@ impl<R: Read + Seek> Sparse<R> {
         Ok(&self.buf[at as usize..end as usize])
     }
 
+    /// The file's length.
+    pub(crate) fn file_len(&self) -> u64 {
+        self.len
+    }
+
     /// The buffer and the bytes read from the file into it.
     pub(crate) fn into_parts(self) -> (Vec<u8>, u64) {
         (self.buf, self.read)

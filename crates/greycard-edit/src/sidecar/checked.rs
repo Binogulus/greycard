@@ -453,6 +453,31 @@ impl Sidecar {
         });
     }
 
+    /// `change` made to this sidecar as though the file it knows held
+    /// it: where nothing had moved since the read, what it knows of the
+    /// file's facts moves with it, so a file another writer saved with
+    /// the facts as they were before is told from this one's.
+    pub(crate) fn known_as_changed(&mut self, change: impl FnOnce(&mut Self)) {
+        let unmoved = self
+            .on_disk
+            .as_ref()
+            .is_some_and(|k| k.known.facts == self.facts_hash());
+        change(self);
+        if !unmoved {
+            return;
+        }
+        let facts = self.facts_hash();
+        if let Some(k) = &mut self.on_disk {
+            k.known = Arc::new(Known {
+                lines: k.known.lines,
+                facts,
+                turn: k.known.turn,
+                revision: k.known.revision.clone(),
+                made: k.known.made,
+            });
+        }
+    }
+
     /// This sidecar, written as `bytes` to the file `stat` found: what
     /// the next save asks the disk about. The stat is the staged file's,
     /// taken before the rename ([`super::Staged::stat`]), so a write

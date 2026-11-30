@@ -379,3 +379,29 @@ mod tests {
         assert_eq!(turn_into(&mut sidecars, &[2], 1, |_| None), vec![2]);
     }
 }
+
+/// The camera's stars as a load lays them, then a key over them.
+#[cfg(test)]
+mod camera_stars {
+    use crate::meta::{Change, Facts, Field};
+    use crate::{Sidecar, sync};
+
+    /// A 0 over the camera's 3, laid at the load as read, is a change,
+    /// stamped as replacing the 3, as master stamps any rating cleared.
+    #[test]
+    fn a_zero_over_laid_stars_is_stamped_as_replacing_them() {
+        let mut s = Sidecar::default();
+        s.rating_as_read(3);
+        let mut all = [s];
+        let (_, moved) = super::meta_into(&mut all, &[0], Change::Rating(0));
+        let [mut s] = all;
+        s.advance(&sync::Stamp {
+            at: 200,
+            host: "desk".into(),
+        });
+        let mut three = Facts::default();
+        three.meta.set_rating(3);
+        assert_eq!(moved, vec![0]);
+        assert_eq!(s.meta_at.rating.was, Field::Rating.value_hash(&three));
+    }
+}

@@ -1878,6 +1878,13 @@ clears or a tester asks for it.
       photographer who rates in camera after a first look asked for;
       and a camera's rating read from a JPEG as from a raw
       (issue 276, 2026-11-30)
+- [ ] The camera's stars, what §776 left: with sidecars off and a
+      library from before, a row that a sidecar or XMP rates has its
+      raw's head read at every listing, which a pass reading every
+      empty row once would end; a frame with neither row nor sidecar
+      has its head read twice, for the stars and for a lift (§775),
+      which one read in core could serve; a load that read the stars
+      does not hand them to the index
 - [ ] An XMP greycard has not read, meeting a rating given here: it
       is laid over the rating whatever was set (§124); fill only what
       was never set here, by the stamps and no clock. And a frame

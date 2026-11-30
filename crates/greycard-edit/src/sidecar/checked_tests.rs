@@ -1431,3 +1431,108 @@ fn not_lines_names_what_the_join_carries() {
     carried.extend(["shape".to_string(), "set_aside".to_string()]);
     assert_eq!(carried, not_lines);
 }
+
+/// a frame with no `.gcd` whose load laid the camera's 3, as
+/// read; `ours` given here, then a save that finds another writer's
+/// first `.gcd`, which also laid the 3 and then gave `theirs`.
+fn laid_then_other(
+    name: &str,
+    ours: Option<crate::meta::Change>,
+    theirs: Option<crate::meta::Change>,
+) -> (Sidecar, Sidecar, usize) {
+    let dir = scratch(name);
+    let raw = dir.join("IMG_0001.CR3");
+    let laid = |c: Option<crate::meta::Change>| {
+        let mut s = Sidecar::default();
+        s.remember_fresh();
+        s.rating_as_read(3);
+        let mut all = [s];
+        if let Some(c) = c {
+            crate::meta_into(&mut all, &[0], c);
+        }
+        let [s] = all;
+        s
+    };
+    let mut other = laid(theirs);
+    other
+        .save_checked(&raw, Placement::Beside, &stamp(150))
+        .unwrap();
+    let mut s = laid(ours);
+    s.save_checked(&raw, Placement::Beside, &stamp(200))
+        .unwrap();
+    let disk = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    let kept = kept_beside(&Sidecar::path_for(&raw)).len();
+    greycard_core::testing::remove_dir_retry(&dir);
+    (s, disk, kept)
+}
+
+/// Another writer's explicit 0 or 2 over the camera's 3, saved before
+/// our first save of a label: theirs stands, ours the label, nothing
+/// kept aside.
+#[test]
+fn another_writer_s_rating_beats_laid_stars() {
+    use crate::meta::{Change, Label};
+    for want in [0u8, 2] {
+        let (held, disk, kept) = laid_then_other(
+            &format!("laid-beats-{want}"),
+            Some(Change::Label(Label::Green)),
+            Some(Change::Rating(want)),
+        );
+        assert_eq!(
+            (disk.meta.rating, disk.meta.label, kept),
+            (want, Label::Green, 0),
+            "{want}"
+        );
+        assert_eq!(held.meta.rating, want, "{want}");
+    }
+}
+
+/// Another writer's label only (its 3 laid, unstamped, as ours): the 3
+/// stays, nobody stamped as having given it.
+#[test]
+fn two_laid_threes_stay_unstamped() {
+    use crate::meta::{Change, Label};
+    let (_, disk, kept) = laid_then_other(
+        "laid-both-laid",
+        Some(Change::Label(Label::Green)),
+        Some(Change::Label(Label::Red)),
+    );
+    assert_eq!((disk.meta.rating, kept), (3, 0));
+    assert!(
+        disk.meta_at.rating.rev.is_empty(),
+        "{:?}",
+        disk.meta_at.rating
+    );
+}
+
+/// Two machines' first `.gcd`s of the same frame, each over the laid 3:
+/// one rated 5, the other cleared to 0 later; and one only labeled,
+/// the other cleared. A join gives the user's actions, either way round,
+/// and never the 3 over a stamped 0.
+#[test]
+fn a_join_never_brings_back_the_laid_stars() {
+    use crate::meta::{Change, Label};
+    let first = |c: Change, at: u64| {
+        let mut s = Sidecar::default();
+        s.rating_as_read(3);
+        let mut all = [s];
+        crate::meta_into(&mut all, &[0], c);
+        let [mut s] = all;
+        s.advance(&stamp(at));
+        Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap()
+    };
+    let five = first(Change::Rating(5), 100);
+    let zero = first(Change::Rating(0), 200);
+    let label = first(Change::Label(Label::Green), 300);
+    for (i, (a, b, want)) in [
+        (&five, &zero, 0u8),
+        (&zero, &five, 0),
+        (&label, &zero, 0),
+        (&zero, &label, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(sync::join(a, b).meta.rating, want, "{i}");
+    }
+}

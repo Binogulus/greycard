@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 22;
+pub const SCHEMA_VERSION: i32 = 23;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -224,7 +224,11 @@ macro_rules! taken_at {
 /// none, NULL not read yet), which a listing gives a frame's start
 /// without opening its raw; a schema 21 row that is not a RAF has none
 /// and is marked read, and a RAF row's next pass reads the file's head
-/// for it, once, and nothing else.
+/// for it, once, and nothing else. Schema 23 adds `camera_stars`: the
+/// stars the raw's own head gives, 0 for none, apart from the frame's
+/// rating (a `.gcd`'s or an XMP's may stand over them); NULL until
+/// read, so every row before it is, and a later pass over its folder
+/// reads the raw's head once for a frame nothing else rates.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -329,6 +333,10 @@ const MIGRATIONS: &[(i32, &str)] = &[
         21,
         "UPDATE files SET lift = 0 WHERE lower(name) NOT LIKE '%.raf';",
     ),
+    // Every row is from before the camera's stars: the column comes in
+    // NULL (`COLUMNS_ADDED`), so each is read once more by a later pass
+    // over its folder that needs them, and no row is written here.
+    (22, ""),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -336,7 +344,11 @@ const MIGRATIONS: &[(i32, &str)] = &[
 /// step met again (a library a build of this schema wrote and an older
 /// one marked back) adds nothing twice. The steps before these add
 /// theirs in their statements.
-const COLUMNS_ADDED: &[(i32, &str, &str)] = &[(16, "camera_frame", "TEXT"), (21, "lift", "REAL")];
+const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
+    (16, "camera_frame", "TEXT"),
+    (21, "lift", "REAL"),
+    (22, "camera_stars", "INTEGER"),
+];
 
 /// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
 /// lacks it.
@@ -497,7 +509,8 @@ CREATE TABLE IF NOT EXISTS files (
     ") VIRTUAL,
     focus         REAL,
     camera_frame  TEXT,
-    lift          REAL
+    lift          REAL,
+    camera_stars  INTEGER
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -603,7 +616,7 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
      v.develop_key) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
     files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
-    files.lift";
+    files.lift, files.camera_stars";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -1065,6 +1078,11 @@ pub struct RowMeta {
     /// `Some(None)` for none; `None` for a RAF row not read yet, until a
     /// pass fills it, which a load of the frame reads for itself.
     pub lift: Option<Option<f32>>,
+    /// The stars the raw's own head gives, `Some(0)` for none, apart
+    /// from `meta.rating`; `None` until the index has read them. What a
+    /// load of a frame with no `.gcd` lays, with no raw read, and what
+    /// the frame shows with sidecars off.
+    pub camera_stars: Option<u8>,
 }
 
 /// One version of a file as the index mirrors it from the sidecar: what
@@ -3157,6 +3175,9 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
         lift: row
             .get::<_, Option<f64>>(from + 19)?
             .map(|v| greycard_edit::baseline::lift(Some(v as f32))),
+        camera_stars: row
+            .get::<_, Option<i64>>(from + 20)?
+            .map(|v| v.clamp(0, 5) as u8),
     })
 }
 

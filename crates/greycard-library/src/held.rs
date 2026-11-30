@@ -6,9 +6,28 @@
 use std::path::Path;
 
 use greycard_edit::Sidecar;
-use greycard_edit_io::on_disk::{FrameShape, Fresh, Lift, Trouble, load_sidecar_said};
+use greycard_edit_io::on_disk::{
+    CameraStars, FrameShape, Fresh, Lift, Trouble, load_sidecar_stars,
+};
 
 use crate::RowMeta;
+
+/// What a reader knows of a frame before its sidecar is read, from its
+/// row: its capture lift and its camera's stars, each as the row has
+/// it, or nothing, to read from the raw's head where the load needs it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knows {
+    pub lift: Lift,
+    pub stars: CameraStars,
+}
+
+impl Knows {
+    /// Nothing known: both read from the raw's head where needed.
+    pub const NOTHING: Knows = Knows {
+        lift: Lift::Read,
+        stars: CameraStars::Read,
+    };
+}
 
 /// What a frame's row stands in for while its sidecar has not been
 /// read, kept beside the sidecar in `State::from_row`.
@@ -57,6 +76,10 @@ pub struct FromRow {
     /// `None` for a row not read for it: what a read of the sidecar
     /// gives its lines with no state, or reads for itself.
     pub lift: Option<Option<f32>>,
+    /// The camera's stars as the row has them ([`RowMeta::camera_stars`]):
+    /// a load of a raw with no `.gcd` takes them from here, with no read
+    /// of the raw.
+    pub camera_stars: Option<u8>,
 }
 
 impl FromRow {
@@ -74,6 +97,7 @@ impl FromRow {
             develop_key: None,
             versions: Vec::new(),
             lift: None,
+            camera_stars: None,
         }
     }
 
@@ -81,6 +105,20 @@ impl FromRow {
     /// or none, to read from the file.
     pub fn lift(&self) -> Lift {
         self.lift.map_or(Lift::Read, Lift::Known)
+    }
+
+    /// What a read of the frame's sidecar knows of its camera's stars:
+    /// the row's, or none, to read from the raw's head.
+    pub fn stars(&self) -> CameraStars {
+        stars_of(self.camera_stars)
+    }
+
+    /// [`Self::lift`] and [`Self::stars`].
+    pub fn knows(&self) -> Knows {
+        Knows {
+            lift: self.lift(),
+            stars: self.stars(),
+        }
     }
 
     /// A frame standing in from `row`.
@@ -97,6 +135,7 @@ impl FromRow {
             develop_key: row.develop_key.filter(|&k| k != 0),
             versions: row.versions.clone(),
             lift: row.lift,
+            camera_stars: row.camera_stars,
         }
     }
 
@@ -173,7 +212,14 @@ pub static DISK_READS: std::sync::Mutex<Vec<std::path::PathBuf>> =
 /// when there is none.
 pub fn from_row(path: &Path, row: &RowMeta, write_sidecars: bool, fresh: Fresh) -> Held {
     if !write_sidecars {
-        return from_nothing(path, fresh, row.lift.map_or(Lift::Read, Lift::Known));
+        // Nothing to stand in for, but the camera's stars, as the
+        // row has them, or the raw's head when it has none yet: never
+        // the row's rating, which may be a sidecar's.
+        let knows = Knows {
+            lift: row.lift.map_or(Lift::Read, Lift::Known),
+            stars: stars_of(row.camera_stars),
+        };
+        return from_disk_knowing(path, None, fresh, |_, _| None, knows);
     }
     // The start as the row knows it, its capture's lift and all: a
     // listing opens no raw.
@@ -209,15 +255,49 @@ pub fn from_disk(
     shape: FrameShape,
     lift: Lift,
 ) -> Held {
+    let stars = CameraStars::Read;
+    from_disk_knowing(path, sidecars, fresh, shape, Knows { lift, stars })
+}
+
+/// What a read knows of a frame's camera's stars from a row's
+/// `camera_stars`: them, or nothing, to read from the raw's head.
+pub fn stars_of(camera_stars: Option<u8>) -> CameraStars {
+    camera_stars.map_or(CameraStars::Read, |s| {
+        CameraStars::Given((s > 0).then_some(s))
+    })
+}
+
+/// [`from_disk`] with the frame's lift and, for a raw with no `.gcd`,
+/// its camera's stars taken as `knows` says.
+pub fn from_disk_knowing(
+    path: &Path,
+    sidecars: Option<greycard_edit::Placement>,
+    fresh: Fresh,
+    shape: FrameShape,
+    knows: Knows,
+) -> Held {
+    let Knows { lift, stars } = knows;
     let Some(placement) = sidecars else {
-        return from_nothing(path, fresh, lift);
+        // Nothing to read beside it, but the camera's stars, which the
+        // index's row has too: the window shows what a search finds.
+        let mut held = from_nothing(path, fresh, lift);
+        match stars {
+            CameraStars::Read => {
+                if let Some(stars) = greycard_edit_io::on_disk::camera_stars_of(path) {
+                    held.sidecar.rating_as_read(stars);
+                }
+            }
+            CameraStars::Given(Some(stars)) => held.sidecar.rating_as_read(stars),
+            CameraStars::Given(None) => {}
+        }
+        return held;
     };
     #[cfg(any(test, feature = "fixtures"))]
     DISK_READS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(path.to_path_buf());
-    let (sidecar, trouble) = load_sidecar_said(path, Some(placement), fresh, shape, lift);
+    let (sidecar, trouble) = load_sidecar_stars(path, Some(placement), fresh, shape, lift, stars);
     Held {
         sidecar,
         from_row: FromRow::read(),
@@ -235,5 +315,69 @@ pub fn from_nothing(path: &Path, fresh: Fresh, lift: Lift) -> Held {
         from_row: FromRow::read(),
         id: None,
         trouble: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::fixture::{Rated, write_rated_dng};
+    use greycard_edit::meta::Change;
+    use greycard_edit::{Placement, Sidecar, sync};
+    use greycard_edit_io::on_disk::{CameraStars, Lift, frame_shape, load_sidecar_stars};
+
+    /// A raw whose camera wrote no rating, loaded as the window loads
+    /// one with no row (its head read for the stars), against the same
+    /// load told there are none, which reads nothing and is master's
+    /// load: the first `.gcd` after a save with no rating given, after a
+    /// 3, and after a 0 on the 0 shown, is byte for byte master's, and
+    /// the 0 moves nothing, so writes nothing, on either.
+    #[test]
+    fn a_raw_with_no_camera_rating_writes_master_s_first_gcd() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-library-no-camera-rating-{}",
+            std::process::id()
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0001.dng");
+        let unrated = Rated {
+            packet: None,
+            tag: None,
+        };
+        write_rated_dng(&raw, (320, 240), &unrated);
+        let read = |stars| {
+            let beside = Some(Placement::Beside);
+            load_sidecar_stars(
+                &raw,
+                beside,
+                Default::default(),
+                frame_shape,
+                Lift::Read,
+                stars,
+            )
+            .0
+        };
+        let (ours, master) = (read(CameraStars::Read), read(CameraStars::Given(None)));
+        greycard_core::testing::remove_dir_retry(&dir);
+        let stamp = sync::Stamp {
+            at: 1_000,
+            host: "desk".into(),
+        };
+        let first = |s: Sidecar, change: Option<Change>| {
+            let mut all = [s];
+            let moved = change.map(|c| greycard_edit::meta_into(&mut all, &[0], c).1);
+            let [mut s] = all;
+            s.advance(&stamp);
+            (moved, s.to_json())
+        };
+        for change in [None, Some(Change::Rating(3)), Some(Change::Rating(0))] {
+            let (a, b) = (
+                first(ours.clone(), change.clone()),
+                first(master.clone(), change.clone()),
+            );
+            assert_eq!(a, b, "{change:?}");
+        }
+        let (moved, _) = first(ours, Some(Change::Rating(0)));
+        assert_eq!(moved, Some(vec![]), "a 0 on the 0 shown writes nothing");
     }
 }

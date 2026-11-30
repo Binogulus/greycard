@@ -346,6 +346,9 @@ pub struct Packet {
     /// [`Packet::turn_over`] takes the turn back out of it.
     orientation: Orientation,
     present: u16,
+    /// The number `xmp:Rating` gave, rounded and before it was held to
+    /// the stars or read as a reject, when it gave one.
+    rating_said: Option<i64>,
     /// Lightroom's keyword paths (`lr:hierarchicalSubject`), slashed
     /// as the meta keeps a path, when the packet has them.
     paths: Option<Vec<String>>,
@@ -392,6 +395,18 @@ impl Packet {
         self.present != 0
     }
 
+    /// The stars `xmp:Rating` gave as a camera means them: 1 to 5, and
+    /// none for 0, for a reject's -1, and for a number past five, which
+    /// is no rating a camera gives. None when the packet gave none.
+    fn camera_stars(&self) -> Option<Option<u8>> {
+        self.rating_said.map(stars_of)
+    }
+
+    /// Whether the packet carried `xmp:Rating` at all, 0 included.
+    pub(crate) fn rates(&self) -> bool {
+        self.has(Prop::Rating)
+    }
+
     /// This packet's word laid over `base`: the fields it carried
     /// replace `base`'s, and the ones it was silent about keep
     /// theirs.
@@ -427,6 +442,26 @@ impl Packet {
         }
         out
     }
+}
+
+/// 1 to 5 as stars, and anything else as none.
+fn stars_of(n: i64) -> Option<u8> {
+    (1..=i64::from(STARS)).contains(&n).then_some(n as u8)
+}
+
+/// The stars a camera wrote into its raw ([`greycard_core::decode::CameraRating`]):
+/// the embedded packet's `xmp:Rating` when it gives one, and the EXIF
+/// `Rating` tag when it does not, each as [`Packet::camera_stars`] reads
+/// it, so 1 to 5 and nothing else. A packet that will not parse gives
+/// nothing, and the tag stands.
+pub fn camera_stars(found: &greycard_core::decode::CameraRating) -> Option<u8> {
+    let said = found.packet.as_deref().and_then(|bytes| {
+        let text = String::from_utf8_lossy(bytes);
+        read(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n']))
+            .ok()?
+            .camera_stars()
+    });
+    said.unwrap_or_else(|| found.tag.and_then(|t| stars_of(i64::from(t))))
 }
 
 /// The meta an XMP packet holds. Every field falls back to its
@@ -510,6 +545,8 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
                 } else {
                     meta.set_rating(n.min(STARS as f64) as u8);
                 }
+                // Saturating: a rating of 1e30 is past five all the same.
+                packet.rating_said = Some(n as i64);
                 packet.mark(Prop::Rating);
             }
         }
@@ -1521,6 +1558,10 @@ pub struct Adoption {
     /// top of what the sidecar already had, when it asked for any and
     /// the frame was turned.
     pub turned: Option<i32>,
+    /// A packet read now said a rating (a reject's -1 among them),
+    /// whether or not the meta moved for it: a weaker word on the
+    /// rating, the camera's, is not laid under it ([`camera_under`]).
+    pub rated: bool,
     /// `tiff:Orientation` asked for a turn and nothing could measure the
     /// frame (the sidecar's shape, its file's header), so it was not
     /// turned ([`greycard_edit::Sidecar::turn_by`]), and is owed
@@ -1616,6 +1657,7 @@ fn adopt_beside_said(
 ) -> Adoption {
     let mut took = adopt_own(found.own.as_deref(), sidecar, camera, shape, say);
     if let Some(shared) = &found.shared {
+        took.rated |= shared.packet.has(Prop::Rating);
         let now = shared.culled();
         let was = sidecar.xmp_shared.take();
         let meta = taken_over(&sidecar.meta, &shared.packet, &now, was.as_ref());
@@ -1813,12 +1855,34 @@ fn adopt_own(
         }
     }
     sidecar.xmp = Some(mark);
+    took.rated = packet.has(Prop::Rating);
     let merged = packet.over(&sidecar.meta);
     if merged != sidecar.meta {
         sidecar.meta = merged;
         took.meta = true;
     }
     took
+}
+
+/// The camera's stars (`stars`, asked only when they can matter) laid
+/// on a frame nothing of ours was written for, where the packets beside
+/// it (`took`) said nothing of the rating: an XMP beside the frame is the
+/// stronger word, and a `.gcd`'s rating, none included, was set here, so
+/// the caller asks only for a frame with no `.gcd`. Nothing is written:
+/// the stars ride in memory to the frame's next real save, as a packet's
+/// meta does, and as read rather than set
+/// ([`greycard_edit::Sidecar::rating_as_read`]), so a rating set on
+/// another copy meanwhile is not taken for older than they are.
+pub fn camera_under(
+    sidecar: &mut greycard_edit::Sidecar,
+    took: Adoption,
+    stars: impl FnOnce() -> Option<u8>,
+) {
+    if !took.rated
+        && let Some(stars) = stars()
+    {
+        sidecar.rating_as_read(stars);
+    }
 }
 
 /// Put `meta` into the XMP beside `frame`, making one if there is
@@ -1929,6 +1993,61 @@ mod tests {
 
     fn meta_of(xml: &str) -> Meta {
         read(xml).unwrap().meta
+    }
+
+    /// The stars a camera's packet or tag gives: 1 to 5 as written,
+    /// element or attribute, padded as a camera pads its box; a packet's
+    /// word over the tag's, its 0 included; and none for 0, a reject, a
+    /// rating past five, or a packet that will not parse, whose tag then
+    /// stands.
+    #[test]
+    fn a_camera_s_stars_are_one_to_five_and_nothing_else() {
+        use greycard_core::decode::CameraRating;
+        let element = |r: &str| {
+            let mut p = format!(
+                "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta \
+                 xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description \
+                 rdf:about=\"\" xmlns:xmp=\"{XMP}\"><xmp:Rating>{r}</xmp:Rating>\
+                 </rdf:Description></rdf:RDF></x:xmpmeta>"
+            )
+            .into_bytes();
+            p.extend([b' '; 64]);
+            p.push(0);
+            p
+        };
+        let attribute = |r: &str| {
+            format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\">\
+                 <rdf:Description xmlns:xmp=\"{XMP}\" xmp:Rating=\"{r}\"/></rdf:RDF></x:xmpmeta>"
+            )
+            .into_bytes()
+        };
+        let stars =
+            |packet: Option<Vec<u8>>, tag: Option<u16>| camera_stars(&CameraRating { packet, tag });
+        for (r, want) in [
+            ("1", Some(1)),
+            ("3", Some(3)),
+            ("5", Some(5)),
+            ("3.0", Some(3)),
+        ] {
+            assert_eq!(stars(Some(element(r)), None), want, "{r}");
+            assert_eq!(stars(Some(attribute(r)), None), want, "{r}");
+        }
+        for r in ["0", "-1", "6", "9", "1e30", "three", ""] {
+            assert_eq!(stars(Some(element(r)), None), None, "{r}");
+        }
+        assert_eq!(stars(Some(element("0")), Some(4)), None, "the packet's 0");
+        assert_eq!(stars(Some(element("2")), Some(4)), Some(2));
+        assert_eq!(
+            stars(Some(b"<x:xmpmeta><rdf:RDF>".to_vec()), Some(4)),
+            Some(4)
+        );
+        assert_eq!(stars(Some(attribute("1")[..40].to_vec()), None), None);
+        assert_eq!(stars(None, Some(4)), Some(4));
+        for tag in [0, 6, 99, u16::MAX] {
+            assert_eq!(stars(None, Some(tag)), None, "{tag}");
+        }
+        assert_eq!(stars(None, None), None);
     }
 
     /// Found by fuzzing: a carriage return read from a reference was

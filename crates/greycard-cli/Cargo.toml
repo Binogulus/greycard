@@ -44,6 +44,8 @@ greycard-core = { path = "../greycard-core", features = ["testing"] }
 greycard-library = { path = "../greycard-library", features = ["fixtures"] }
 # The off-card record's seam: no test reads the user's store.
 greycard-ai = { path = "../greycard-ai", features = ["testing"] }
+# The scratch folder the tests make.
+greycard-engine = { path = "../greycard-engine", features = ["testing"] }
 
 [features]
 # Nikon High Efficiency raws; off by default, see greycard-core.

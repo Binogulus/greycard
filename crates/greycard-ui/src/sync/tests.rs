@@ -1846,3 +1846,73 @@ fn an_empty_folder_keeps_the_row_of_a_frame_that_was_in_it() {
     assert!(pending_for(&db, &nas).is_empty());
     crate::testing::remove_scratch(state, &dir);
 }
+
+/// Two camera-rated raws never read, in a local root with
+/// an archive copy of each, loaded with their stars laid. Two batches
+/// of labels, the second before the first lands: the archive write
+/// queued from the window's copy in memory (`Source::Memory`) carries
+/// the stars, as the local file does.
+#[test]
+fn an_archive_write_from_memory_carries_the_laid_stars() {
+    use crate::panel::saves::{finish, tests::HOLD, tests::wait_moved};
+    use greycard_edit::meta::{Change, Label};
+    let dir = scratch("archive-laid-stars");
+    let (local, nas) = (dir.join("local"), dir.join("nas"));
+    let (shoot, there) = (local.join("shoot"), nas.join("shoot"));
+    std::fs::create_dir_all(&shoot).unwrap();
+    std::fs::create_dir_all(&there).unwrap();
+    let three = greycard_library::fixture::camera_packet("3");
+    let rated = greycard_library::fixture::Rated {
+        packet: Some(&three),
+        tag: None,
+    };
+    let files: Vec<PathBuf> = ["a.dng", "b.dng"].iter().map(|n| shoot.join(n)).collect();
+    for (i, f) in files.iter().enumerate() {
+        greycard_library::fixture::write_rated_dng(f, (320 + 2 * i, 240), &rated);
+        std::fs::copy(f, there.join(f.file_name().unwrap())).unwrap();
+    }
+    let db = dir.join("library.sqlite");
+    {
+        let mut lib = Library::open(&db).unwrap();
+        lib.index_tree(&local, &mut |_| {}).unwrap();
+        lib.index_tree(&nas, &mut |_| {}).unwrap();
+    }
+    let app = window(2);
+    let (state, worker) = opened(&app, &dir, files.clone(), &local, &nas, &db);
+    {
+        let mut st = state.borrow_mut();
+        st.window.placement = Placement::Beside;
+        for (i, f) in files.iter().enumerate() {
+            st.sidecars[i] = greycard_edit_io::on_disk::load_sidecar_stars(
+                f,
+                Some(Placement::Beside),
+                Default::default(),
+                greycard_edit_io::on_disk::frame_shape,
+                greycard_edit_io::on_disk::Lift::Read,
+                greycard_edit_io::on_disk::CameraStars::Read,
+            )
+            .0;
+            assert_eq!(st.sidecars[i].meta.rating, 3, "laid at the load");
+        }
+        HOLD.set(true);
+        crate::panel::browser::set_meta(&mut st, &app, &[0, 1], Change::Label(Label::Green));
+        wait_moved(&st);
+        crate::panel::browser::set_meta(&mut st, &app, &[0, 1], Change::Label(Label::Red));
+        wait_moved(&st);
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+    }
+    let sent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        land_sent(&state, &app, &worker)
+    }));
+    let copy = Sidecar::load_as_file(&there.join("a.dng")).ok().flatten();
+    let here = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+    crate::testing::remove_scratch(state, &dir);
+    assert!(sent.is_ok(), "the archive write");
+    let copy = copy.expect("the archive's copy written");
+    assert_eq!(
+        (copy.meta.rating, copy.meta.label),
+        (here.meta.rating, here.meta.label)
+    );
+    assert_eq!(here.meta.rating, 3);
+}

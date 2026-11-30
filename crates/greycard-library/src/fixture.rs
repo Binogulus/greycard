@@ -130,7 +130,72 @@ pub fn write_mosaic_dng_of(
     pattern: &str,
     make: &str,
     model: &str,
+    size: (usize, usize),
+) {
+    write_dng(path, pattern, make, model, size, &Rated::default());
+}
+
+/// What a camera says of a frame's rating in a raw it writes: an XMP
+/// packet in IFD0 (tag 700), and IFD0's EXIF `Rating` tag (0x4746).
+#[derive(Default)]
+pub struct Rated<'a> {
+    pub packet: Option<&'a [u8]>,
+    pub tag: Option<u16>,
+}
+
+/// The XMP packet a camera writes into a raw for a rating of `rating`,
+/// as Canon spells one: the property as an element, and nothing else.
+pub fn camera_packet(rating: &str) -> Vec<u8> {
+    format!(
+        "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta \
+         xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+         rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"><xmp:Rating>{rating}\
+         </xmp:Rating></rdf:Description></rdf:RDF></x:xmpmeta>"
+    )
+    .into_bytes()
+}
+
+/// A small synthetic mosaic DNG of `size` samples, as
+/// [`write_mosaic_dng_of`] writes one, carrying `rated`: a raw whose
+/// camera rated it, every byte of it made up here.
+pub fn write_rated_dng(path: &Path, size: (usize, usize), rated: &Rated<'_>) {
+    write_dng(path, "RGGB", "Canon", "Canon EOS R5", size, rated);
+}
+
+/// The head of a CR3 made up here, as far as its samples' box and a few
+/// samples: `ftyp`, a `moov` of zeros, the XMP box Canon writes after
+/// it holding `packet` padded to 64 KB as Canon pads it, and the
+/// `mdat`. The decoder reads no picture from it; the rating reads.
+pub fn write_cr3_head(path: &Path, packet: Option<&[u8]>) {
+    let boxed = |kind: &[u8], body: &[u8]| {
+        let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(kind);
+        b.extend_from_slice(body);
+        b
+    };
+    let mut file = boxed(b"ftyp", b"crx \0\0\0\x01crx isom");
+    file.extend(boxed(b"moov", &vec![0; 60_000]));
+    if let Some(packet) = packet {
+        let mut body = vec![
+            0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3,
+            0xaf, 0xac,
+        ];
+        body.extend_from_slice(packet);
+        body.resize(16 + 65_536, b' ');
+        file.extend(boxed(b"uuid", &body));
+    }
+    file.extend(boxed(b"mdat", &[9; 4096]));
+    std::fs::write(path, file).unwrap();
+}
+
+fn write_dng(
+    path: &Path,
+    pattern: &str,
+    make: &str,
+    model: &str,
     (w, h): (usize, usize),
+    rated: &Rated<'_>,
 ) {
     use rawler::RawImage;
     use rawler::cfa::{CFA, PlaneColor};
@@ -173,6 +238,13 @@ pub fn write_mosaic_dng_of(
     .unwrap();
     main.finalize().unwrap();
     dng.load_base_tags(&raw).unwrap();
+    if let Some(packet) = rated.packet {
+        dng.xpacket(packet).unwrap();
+    }
+    if let Some(tag) = rated.tag {
+        dng.root_ifd_mut()
+            .add_tag(rawler::tags::ExifTag::Rating, tag);
+    }
     dng.close().unwrap();
     std::fs::write(path, file.into_inner()).unwrap();
 }

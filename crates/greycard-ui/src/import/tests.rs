@@ -1562,3 +1562,34 @@ fn an_import_name_takes_the_time_of_day() {
     assert!(check(&o).is_err());
     greycard_render::testing::remove_dir_retry(&root);
 }
+
+/// A raw its camera rated, imported off the card with a preset: the
+/// `.gcd` the import writes for it holds the camera's stars, which the
+/// first `.gcd` would otherwise keep out of the frame for good.
+#[test]
+fn an_import_with_a_preset_keeps_the_camera_s_stars() {
+    let root = dir("camera-stars");
+    let card = root.join("card/DCIM");
+    std::fs::create_dir_all(&card).unwrap();
+    let three = greycard_library::fixture::camera_packet("3");
+    let rated = greycard_library::fixture::Rated {
+        packet: Some(&three),
+        tag: None,
+    };
+    greycard_library::fixture::write_rated_dng(&card.join("IMG_0001.dng"), (400, 300), &rated);
+    let mut edit = greycard_edit::Edit::default();
+    edit.light.exposure = 0.7;
+    let preset = Preset::from_edit("Press", &edit, &[greycard_edit::Section::Light]);
+    let dest = root.join("dest");
+    let mut o = options(&card, &dest);
+    o.preset = Some(preset);
+    o.placement = Some(Placement::Beside);
+    let r = go(&o);
+    assert_eq!((r.frames, r.preset), (1, 1), "{r:?}");
+    let s = greycard_edit::Sidecar::load_as_file(&dest.join("IMG_0001.dng"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.current_label(), Some("Preset: Press"));
+    assert_eq!(s.meta.rating, 3, "the camera's stars");
+    greycard_render::testing::remove_dir_retry(&root);
+}
