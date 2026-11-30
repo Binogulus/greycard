@@ -2052,6 +2052,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "weezl",
 ]
 
 [[package]]
@@ -2197,6 +2198,7 @@ dependencies = [
  "image",
  "image-webp",
  "lcms2",
+ "rawler",
  "rayon",
  "tracing",
  "unicode-script",

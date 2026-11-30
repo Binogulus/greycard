@@ -616,7 +616,7 @@ pub fn write_rgb16_tiff_tagged<W: Write + Seek>(
     icc: Option<&[u8]>,
     tags: Tags<'_>,
 ) -> Result<()> {
-    write_16_tiff(out, (width, height), 3, data, icc, tags)
+    write_tiff(out, (width, height), 3, Samples::Sixteen(data), icc, tags)
 }
 
 /// [`write_rgb16_tiff_tagged`] of one channel, black at 0.
@@ -628,27 +628,65 @@ pub fn write_grey16_tiff_tagged<W: Write + Seek>(
     icc: Option<&[u8]>,
     tags: Tags<'_>,
 ) -> Result<()> {
-    write_16_tiff(out, (width, height), 1, data, icc, tags)
+    write_tiff(out, (width, height), 1, Samples::Sixteen(data), icc, tags)
 }
 
-/// A 16-bit TIFF of three channels, RGB, or of one.
-fn write_16_tiff<W: Write + Seek>(
+/// [`write_rgb16_tiff_tagged`] of 8-bit samples: the same file, its
+/// strips, predictor, profile, and tags, but for the samples' size.
+pub fn write_rgb8_tiff_tagged<W: Write + Seek>(
+    out: W,
+    width: u32,
+    height: u32,
+    data: &[u8],
+    icc: Option<&[u8]>,
+    tags: Tags<'_>,
+) -> Result<()> {
+    write_tiff(out, (width, height), 3, Samples::Eight(data), icc, tags)
+}
+
+/// [`write_rgb8_tiff_tagged`] of one channel, black at 0.
+pub fn write_grey8_tiff_tagged<W: Write + Seek>(
+    out: W,
+    width: u32,
+    height: u32,
+    data: &[u8],
+    icc: Option<&[u8]>,
+    tags: Tags<'_>,
+) -> Result<()> {
+    write_tiff(out, (width, height), 1, Samples::Eight(data), icc, tags)
+}
+
+/// A TIFF's samples, of one size or the other.
+#[derive(Clone, Copy)]
+enum Samples<'a> {
+    Eight(&'a [u8]),
+    Sixteen(&'a [u16]),
+}
+
+/// The rows in a strip of an 8-bit TIFF, as rawler strips a 16-bit one.
+const STRIP_ROWS: usize = 256;
+
+/// A TIFF of three channels, RGB, or of one, 8 or 16 bits a sample.
+fn write_tiff<W: Write + Seek>(
     out: W,
     (width, height): (u32, u32),
     channels: usize,
-    data: &[u16],
+    data: Samples<'_>,
     icc: Option<&[u8]>,
     tags: Tags<'_>,
 ) -> Result<()> {
     let (w, h) = (width as usize, height as usize);
-    if data.len() != w * h * channels {
+    let (len, bits) = match data {
+        Samples::Eight(d) => (d.len(), 8u16),
+        Samples::Sixteen(d) => (d.len(), 16),
+    };
+    if len != w * h * channels {
         return Err(Error::Encode(format!(
-            "{}x{} {} wants {} samples, got {}",
+            "{}x{} {}{bits} wants {} samples, got {len}",
             width,
             height,
-            if channels == 1 { "grey16" } else { "RGB16" },
+            if channels == 1 { "grey" } else { "RGB" },
             w * h * channels,
-            data.len()
         )));
     }
     if w == 0 || h == 0 {
@@ -658,15 +696,22 @@ fn write_16_tiff<W: Write + Seek>(
     let mut root = DirectoryWriter::new();
     let mut exif = DirectoryWriter::new();
 
-    let differenced = horizontal_differences(data, w * channels, channels);
-    let (rows_per_strip, strips) = tiff
-        .write_strips_lzw(&differenced, channels, Dim2 { w, h }, 0)
-        .map_err(encode)?;
+    let (rows_per_strip, strips) = match data {
+        Samples::Sixteen(data) => {
+            let differenced = horizontal_differences(data, w * channels, channels);
+            tiff.write_strips_lzw(&differenced, channels, Dim2 { w, h }, 0)
+                .map_err(encode)?
+        }
+        Samples::Eight(data) => {
+            let differenced = horizontal_differences(data, w * channels, channels);
+            write_strips_lzw8(&mut tiff, &differenced, w * channels, h)?
+        }
+    };
     let offsets: Vec<u32> = strips.iter().map(|s| s.0).collect();
     let counts: Vec<u32> = strips.iter().map(|s| s.1).collect();
     root.add_tag(TiffCommonTag::ImageWidth, width);
     root.add_tag(TiffCommonTag::ImageLength, height);
-    root.add_tag(TiffCommonTag::BitsPerSample, &[16u16; 3][..channels]);
+    root.add_tag(TiffCommonTag::BitsPerSample, &[bits; 3][..channels]);
     // 5 is LZW; 2 is RGB, and 1 grey with black at 0.
     root.add_tag(TiffCommonTag::Compression, 5u16);
     root.add_tag(
@@ -709,14 +754,58 @@ pub const ORIGINAL_RAW_FILE_NAME: u16 = 0xC68B;
 /// TIFF's horizontal predictor: each sample as its difference from the
 /// same channel one pixel to the left, wrapping, rows of `row` samples
 /// with `channels` to a pixel.
-fn horizontal_differences(data: &[u16], row: usize, channels: usize) -> Vec<u16> {
+fn horizontal_differences<S: Wrapping>(data: &[S], row: usize, channels: usize) -> Vec<S> {
     let mut out = data.to_vec();
     for line in out.chunks_exact_mut(row) {
         for i in (channels..line.len()).rev() {
-            line[i] = line[i].wrapping_sub(line[i - channels]);
+            line[i] = line[i].wrapping_less(line[i - channels]);
         }
     }
     out
+}
+
+/// A sample the predictor takes differences of, wrapping.
+trait Wrapping: Copy {
+    fn wrapping_less(self, other: Self) -> Self;
+}
+
+impl Wrapping for u8 {
+    fn wrapping_less(self, other: Self) -> Self {
+        self.wrapping_sub(other)
+    }
+}
+
+impl Wrapping for u16 {
+    fn wrapping_less(self, other: Self) -> Self {
+        self.wrapping_sub(other)
+    }
+}
+
+/// 8-bit samples into LZW strips of [`STRIP_ROWS`] rows of `row` bytes,
+/// as rawler's `write_strips_lzw` writes 16-bit ones: TIFF's LZW, the
+/// code size switched early, each strip on its own. The rows a strip
+/// holds, and each strip's offset and length.
+fn write_strips_lzw8<W: Write + Seek>(
+    tiff: &mut TiffWriter<W>,
+    data: &[u8],
+    row: usize,
+    height: usize,
+) -> Result<(u32, Vec<(u32, u32)>)> {
+    use rayon::prelude::*;
+    let rows = STRIP_ROWS.min(height);
+    let encoded = data
+        .par_chunks(row * rows)
+        .map(|strip| {
+            weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8).encode(strip)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    let mut strips = Vec::with_capacity(encoded.len());
+    for strip in encoded {
+        let offset = tiff.write_data(&strip).map_err(encode)?;
+        strips.push((offset, strip.len() as u32));
+    }
+    Ok((rows as u32, strips))
 }
 
 /// The source's tags into the directories, then the export's own over
@@ -1249,6 +1338,87 @@ mod tests {
         assert!(root.get_entry(TiffCommonTag::StripOffsets).unwrap().count() > 1);
         // The wrong number of samples is refused.
         assert!(write_rgb16_tiff(Cursor::new(Vec::new()), w, h, &data[1..], None, None).is_err());
+    }
+
+    /// An 8-bit TIFF is the 16-bit one's file, tag for tag and value for
+    /// value, but for its BitsPerSample and its strips' places and
+    /// sizes; its samples read back as written, in RGB and in grey.
+    #[test]
+    fn an_8_bit_tiff_is_the_16_bit_one_but_for_its_samples() {
+        let (w, h) = (37u32, 300u32);
+        let m = metadata();
+        let icc = b"not really a profile".to_vec();
+        let rights = Rights {
+            author: Some("A. Author".into()),
+            copyright: Some("(c) A. Author".into()),
+            caption: Some("A caption".into()),
+            city: Some("A city".into()),
+            ..Rights::default()
+        };
+        let provenance = Provenance {
+            metadata: &m,
+            software: "greycard test",
+            width: w,
+            height: h,
+            srgb: false,
+            written: None,
+            source_name: Some("a.dng"),
+            output: Some("TIFF, ProPhoto RGB"),
+            edit: Some("{\"version\": 2}"),
+            rights: &rights,
+        };
+        let tags = Tags::Provenance(&provenance);
+        // Offsets differ with the strips' sizes, and so where each value
+        // lies; the tags and their values must not.
+        let placed = [
+            u16::from(TiffCommonTag::BitsPerSample),
+            TiffCommonTag::StripOffsets.into(),
+            TiffCommonTag::StripByteCounts.into(),
+            TiffCommonTag::ExifIFDPointer.into(),
+            ExifTag::GPSInfo.into(),
+        ];
+        let kept = |ifd: &IFD| -> Vec<(u16, Value)> {
+            ifd.entries()
+                .values()
+                .filter(|e| !placed.contains(&e.tag))
+                .map(|e| (e.tag, e.value.clone()))
+                .collect()
+        };
+        for channels in [3usize, 1] {
+            let n = (w * h) as usize * channels;
+            let eight: Vec<u8> = (0..n)
+                .map(|i| (i.wrapping_mul(2654435761) >> 8) as u8)
+                .collect();
+            let sixteen: Vec<u16> = eight.iter().map(|&v| u16::from(v) * 257).collect();
+            let (mut a, mut b) = (Cursor::new(Vec::new()), Cursor::new(Vec::new()));
+            if channels == 3 {
+                write_rgb8_tiff_tagged(&mut a, w, h, &eight, Some(&icc), tags).unwrap();
+                write_rgb16_tiff_tagged(&mut b, w, h, &sixteen, Some(&icc), tags).unwrap();
+            } else {
+                write_grey8_tiff_tagged(&mut a, w, h, &eight, Some(&icc), tags).unwrap();
+                write_grey16_tiff_tagged(&mut b, w, h, &sixteen, Some(&icc), tags).unwrap();
+            }
+            let (a, b) = (a.into_inner(), b.into_inner());
+            let back = image::load_from_memory(&a).unwrap();
+            assert_eq!(back.color().bits_per_pixel(), 8 * channels as u16);
+            assert_eq!(back.as_bytes(), &eight[..], "{channels} channels");
+            let ((root8, exif8), (root16, exif16)) = (read(&a), read(&b));
+            assert_eq!(kept(&root8), kept(&root16), "{channels} channels");
+            assert_eq!(kept(&exif8), kept(&exif16), "{channels} channels");
+            let bits = root8.get_entry(TiffCommonTag::BitsPerSample).unwrap();
+            assert_eq!(bits.count() as usize, channels);
+            assert!((0..channels).all(|i| bits.force_u16(i) == 8));
+            for tag in [TiffCommonTag::Compression, TiffCommonTag::Predictor] {
+                assert!(root8.get_entry(tag).is_some(), "{tag:?}");
+            }
+            // As many strips as the 16-bit file's, so as many rows to one.
+            let strips = |root: &IFD| root.get_entry(TiffCommonTag::StripOffsets).unwrap().count();
+            assert_eq!(strips(&root8), strips(&root16));
+            assert!(strips(&root8) > 1);
+        }
+        assert!(
+            write_rgb8_tiff_tagged(Cursor::new(Vec::new()), w, h, &[0; 3], None, tags).is_err()
+        );
     }
 
     /// A grey TIFF is one channel, read back sample for sample with its

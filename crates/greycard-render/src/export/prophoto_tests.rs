@@ -236,7 +236,7 @@ fn every_format_embeds_prophoto_and_reads_back() {
         let path = dir.join(format!("{}.{}", space.name(), format.extension()));
         write(&rendered, &settings, &path, None, &Origin::default()).unwrap();
         let want = space.icc().unwrap();
-        if format == Format::Tiff {
+        if matches!(format, Format::Tiff | Format::Tiff8) {
             // The TIFF's profile is its tag's bytes as they are.
             let bytes = std::fs::read(&path).unwrap();
             assert!(bytes.windows(want.len()).any(|b| b == want), "{space:?}");
@@ -253,6 +253,7 @@ fn every_format_embeds_prophoto_and_reads_back() {
     for (format, within) in [
         (Format::Tiff, 2e-4),
         (Format::Png, 8e-3),
+        (Format::Tiff8, 8e-3),
         (Format::WebP, 8e-3),
         (Format::Jpeg, 2.5e-2),
     ] {

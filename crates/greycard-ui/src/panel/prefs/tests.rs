@@ -1258,6 +1258,17 @@ fn the_export_rows_are_the_export_sheets_own() {
     open_editing(&app);
     assert_eq!(row_shows(&app, "format-row"), crate::tr!("TIFF 16-bit"));
     assert_eq!(row_shows(&app, "space-row"), "Rec.2020");
+    // The 8-bit TIFF, on either sheet, is the same choice.
+    click_row(&app, "format-row", "TIFF 8-bit");
+    assert_eq!(kept().shared.export.format, "TIFF 8-bit");
+    app.set_settings_open(false);
+    app.set_export_open(true);
+    assert_eq!(app.get_export_format(), "TIFF 8-bit");
+    crate::testing::click_segment(&app, "ExportSheet::format-row", "TIFF 16-bit");
+    crate::testing::click_segment(&app, "ExportSheet::format-row", "TIFF 8-bit");
+    assert_eq!(kept().shared.export.format, "TIFF 8-bit");
+    app.set_export_open(false);
+    open_editing(&app);
     // ProPhoto and the grey spaces are the same choice, on a row of
     // their own.
     let more = [crate::export::Space::ProPhotoRgb]

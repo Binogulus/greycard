@@ -586,6 +586,30 @@ mod tests {
         );
     }
 
+    /// The 8-bit TIFF keeps its format by name, in a preset as in the
+    /// settings file; a build without it reads the name as one from
+    /// another version, the default's JPEG.
+    #[test]
+    fn an_8_bit_tiff_preset_round_trips() {
+        let preset = ExportPreset {
+            name: "Scan".into(),
+            sheet: Sheet {
+                format: export::Format::Tiff8.name().into(),
+                ..web()
+            },
+        };
+        let json = serde_json::to_string(&preset).unwrap();
+        assert!(json.contains(r#""export_format":"TIFF 8-bit""#), "{json}");
+        let back: ExportPreset = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, preset);
+        assert_eq!(back.sheet.settings().format, export::Format::Tiff8);
+        let sixteen = Sheet {
+            format: export::Format::Tiff.name().into(),
+            ..web()
+        };
+        assert_eq!(sixteen.settings().format, export::Format::Tiff);
+    }
+
     #[test]
     fn a_border_is_asked_for_only_when_on_and_its_width_is_kept_in_range() {
         assert_eq!(Sheet::default().settings().border, None);

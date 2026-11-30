@@ -31,6 +31,8 @@ design note behind it.
 - **ProPhoto RGB** joins the export color spaces, and **From a
   file...** exports to an RGB matrix ICC profile you load
   (discussion 193).
+- **TIFF 8-bit** joins the export formats: the 16-bit TIFF's file with
+  8-bit samples, dithered as a PNG is (issue 260).
 - 8-bit exports are dithered, so a smooth gradient no longer bands
   (discussion 59).
 - A frame keeps a caption and a location (sublocation, city, state or

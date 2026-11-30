@@ -441,7 +441,9 @@ fn a_grey_file_is_one_channel_under_its_profile() {
             };
             assert_eq!(back.color(), color, "{what}");
             match (&r.pixels, format) {
-                (Pixels::Eight(p), Format::Png) => assert_eq!(back.as_bytes(), p, "{what}"),
+                (Pixels::Eight(p), Format::Png | Format::Tiff8) => {
+                    assert_eq!(back.as_bytes(), p, "{what}")
+                }
                 (Pixels::Eight(p), Format::WebP) => {
                     let rgb = back.as_bytes().as_chunks::<3>().0;
                     assert!(rgb.iter().zip(p).all(|(c, v)| *c == [*v; 3]), "{what}");
@@ -451,7 +453,7 @@ fn a_grey_file_is_one_channel_under_its_profile() {
             // The image crate reads no profile out of a TIFF this small.
             let icc = wrote.icc().unwrap();
             let embedded = |path: &Path, bytes: &[u8]| match format {
-                Format::Tiff => carries(bytes, &icc).then(|| icc.clone()),
+                Format::Tiff | Format::Tiff8 => carries(bytes, &icc).then(|| icc.clone()),
                 _ => {
                     let mut d = image::ImageReader::open(path)
                         .unwrap()

@@ -22,6 +22,8 @@ thiserror.workspace = true
 libm.workspace = true
 # rawler's table of cameras, for the names a body is sold under.
 toml.workspace = true
+# LZW for the 8-bit TIFF's strips, as rawler compresses the 16-bit one's.
+weezl.workspace = true
 
 [dev-dependencies]
 # The layering test reads `cargo metadata`'s JSON.

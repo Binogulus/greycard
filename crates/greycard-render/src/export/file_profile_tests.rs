@@ -548,7 +548,7 @@ fn every_format_embeds_the_file_and_reads_back() {
             ));
             write(&rendered, &settings, &out, None, &Origin::default()).unwrap();
             let want = space.icc().unwrap();
-            if format == Format::Tiff {
+            if matches!(format, Format::Tiff | Format::Tiff8) {
                 let bytes = std::fs::read(&out).unwrap();
                 assert!(bytes.windows(want.len()).any(|b| b == want), "{name}");
             } else {
@@ -564,6 +564,7 @@ fn every_format_embeds_the_file_and_reads_back() {
         for (format, within) in [
             (Format::Tiff, 3e-4),
             (Format::Png, 1e-2),
+            (Format::Tiff8, 1e-2),
             (Format::WebP, 1e-2),
             (Format::Jpeg, 2.5e-2),
         ] {

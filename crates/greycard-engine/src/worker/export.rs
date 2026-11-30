@@ -173,7 +173,7 @@ pub(super) fn encoded_reckoning(
     use greycard_render::export::Format;
     let copies = if packet { 2 } else { 1 };
     match format {
-        Format::Tiff | Format::WebP => pixels,
+        Format::Tiff | Format::Tiff8 | Format::WebP => pixels,
         Format::Png => pixels.saturating_mul(copies),
         Format::Jpeg => (pixels / 2).saturating_mul(copies),
     }

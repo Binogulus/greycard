@@ -52,3 +52,5 @@ testing = ["greycard-core/testing"]
 greycard-core = { path = "../greycard-core", features = ["testing"] }
 # The WebP export read back: its pixels, profile, EXIF, and XMP.
 image = { workspace = true, features = ["webp"] }
+# The TIFF exports' directories read back, tag by tag.
+rawler.workspace = true

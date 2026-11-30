@@ -29,13 +29,22 @@ pub enum Format {
     Png,
     /// 16-bit, lossless.
     Tiff,
+    /// 8-bit, lossless: the 16-bit TIFF's file but for the samples'
+    /// size, dithered as a PNG is.
+    Tiff8,
     /// 8-bit, lossless; WebP's lossy mode is libwebp's, a C library,
     /// and not here.
     WebP,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Format::Jpeg, Format::Png, Format::Tiff, Format::WebP];
+    pub const ALL: [Format; 5] = [
+        Format::Jpeg,
+        Format::Png,
+        Format::Tiff8,
+        Format::Tiff,
+        Format::WebP,
+    ];
 
     /// The name the panel shows.
     pub fn name(self) -> &'static str {
@@ -43,6 +52,7 @@ impl Format {
             Format::Jpeg => "JPEG",
             Format::Png => "PNG",
             Format::Tiff => "TIFF 16-bit",
+            Format::Tiff8 => "TIFF 8-bit",
             Format::WebP => "WebP",
         }
     }
@@ -55,12 +65,13 @@ impl Format {
         match self {
             Format::Jpeg => "jpg",
             Format::Png => "png",
-            Format::Tiff => "tif",
+            Format::Tiff | Format::Tiff8 => "tif",
             Format::WebP => "webp",
         }
     }
 
-    /// The format a path's extension asks for.
+    /// The format a path's extension asks for: a `.tif` is the 16-bit
+    /// TIFF ([`Format::over_path`] keeps an 8-bit one asked for).
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
@@ -72,13 +83,24 @@ impl Format {
         }
     }
 
+    /// The format to write `path` in when `self` was asked for: the one
+    /// its extension names, but `self` where the two share an
+    /// extension (an 8-bit TIFF to a `.tif`); `self` when it names none.
+    pub fn over_path(self, path: &Path) -> Self {
+        match Self::from_path(path) {
+            Some(f) if f.extension() == self.extension() => self,
+            Some(f) => f,
+            None => self,
+        }
+    }
+
     /// The file chooser's filter for the format.
     #[cfg(any(test, feature = "testing"))]
     pub fn globs(self) -> &'static [&'static str] {
         match self {
             Format::Jpeg => &["*.jpg", "*.jpeg"],
             Format::Png => &["*.png"],
-            Format::Tiff => &["*.tif", "*.tiff"],
+            Format::Tiff | Format::Tiff8 => &["*.tif", "*.tiff"],
             Format::WebP => &["*.webp"],
         }
     }
@@ -1043,7 +1065,7 @@ pub fn render_framed(
                     .map(|k| (space.recode(k, px[k]) * 65535.0).round() as u16));
             (Pixels::Sixteen(p), size)
         }
-        Format::Jpeg | Format::Png | Format::WebP => {
+        Format::Jpeg | Format::Png | Format::Tiff8 | Format::WebP => {
             let (p, size) = finished!(|px: [f32; 3], x, y| [0, 1, 2].map(|k| eight(
                 space.recode(k, px[k]),
                 x,
@@ -1719,6 +1741,15 @@ pub fn write(
             };
             write(&mut cursor, w, h, p, icc.as_deref(), tags).context("writing the TIFF")?;
         }
+        (Pixels::Eight(p), Format::Tiff8) => {
+            let mut cursor = std::io::Cursor::new(&mut bytes);
+            let write = if grey {
+                exif::write_grey8_tiff_tagged
+            } else {
+                exif::write_rgb8_tiff_tagged
+            };
+            write(&mut cursor, w, h, p, icc.as_deref(), tags).context("writing the TIFF")?;
+        }
         // image-webp straight, not through the image crate, whose
         // encoder takes no XMP: here the packet goes in as a chunk of
         // its own, with the profile and the EXIF.
@@ -1936,10 +1967,12 @@ mod tests {
     fn names_and_extensions_round_trip() {
         for f in Format::ALL {
             assert_eq!(Format::from_name(f.name()), Some(f));
+            // A `.tif` is the 16-bit TIFF unless the 8-bit one is asked for.
             assert_eq!(
                 Format::from_path(Path::new(&format!("a.{}", f.extension()))),
-                Some(f)
+                Some(if f == Format::Tiff8 { Format::Tiff } else { f })
             );
+            assert_eq!(f.over_path(Path::new(&format!("a.{}", f.extension()))), f);
         }
         assert_eq!(Format::from_path(Path::new("a.JPEG")), Some(Format::Jpeg));
         assert_eq!(Format::from_path(Path::new("a.cr3")), None);
@@ -3080,7 +3113,7 @@ mod tests {
             // sizes the tiff crate's buffers by the picture, and refuses a
             // packet longer than this small one's pixels; exiv2 reads it).
             let xmp = match format {
-                Format::Tiff => bytes.clone(),
+                Format::Tiff | Format::Tiff8 => bytes.clone(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3103,7 +3136,7 @@ mod tests {
             );
             // The camera and the software, wherever the container keeps them.
             let exif = match format {
-                Format::Tiff => bytes,
+                Format::Tiff | Format::Tiff8 => bytes,
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3343,7 +3376,7 @@ mod tests {
             // crate reads none out of a TIFF, whose bytes hold it whole.
             let icc = settings.space.icc().unwrap();
             let profile = match format {
-                Format::Tiff => carries(&bytes, &icc),
+                Format::Tiff | Format::Tiff8 => carries(&bytes, &icc),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3430,7 +3463,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             let xmp = match format {
                 // The TIFF's packet lies in the file as it is.
-                Format::Tiff => bytes.clone(),
+                Format::Tiff | Format::Tiff8 => bytes.clone(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3578,7 +3611,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(back.metadata.exif.artist, None, "{what}");
             assert_eq!(back.metadata.exif.copyright, None, "{what}");
-            if format != Format::Tiff {
+            if !matches!(format, Format::Tiff | Format::Tiff8) {
                 let mut decoder = image::ImageReader::open(&path)
                     .unwrap()
                     .into_decoder()
@@ -4203,5 +4236,7 @@ mod grey_tests;
 mod output_sharpen_tests;
 #[cfg(test)]
 mod prophoto_tests;
+#[cfg(test)]
+mod tiff8_tests;
 #[cfg(test)]
 mod vignette_tests;

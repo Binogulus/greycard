@@ -78,6 +78,7 @@ half = "2"
 lcms2 = "6"
 libc = "0.2"
 libm = "0.2"
+weezl = "0.1"
 memmap2 = "0.9"
 naga = { version = "30", features = ["wgsl-in"] }
 pollster = "0.4"
