@@ -790,6 +790,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.sheets.models.asked = models_asked;
         st.work.export_presets = export_presets;
         st.work.export_last_folder = export_last_folder;
+        crate::panel::export_profiles::remember_at_start(
+            &mut st,
+            &app,
+            remembered.export_profiles.clone(),
+        );
         let apps = remembered.edit_in.iter().map(PathBuf::from).collect();
         crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, apps);
         st.culling.cull_move_on = cull_move_on;
@@ -2454,6 +2459,7 @@ pub(crate) fn take_state_choices(settings: &mut settings::Settings, st: &State) 
         .as_ref()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
+    settings.export_profiles = crate::panel::export_profiles::keys(&st.work.export_profiles);
 }
 
 /// How often the panel's choices are compared with those last written.
@@ -2594,6 +2600,7 @@ fn merged(
         hide_right,
         hide_strip,
         export_last_folder: _,
+        export_profiles: _,
         scope: _,
         curve_mode: _,
         warn_shadows: _,
@@ -2881,6 +2888,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         },
         // Kept by the caller: written when a chooser answers.
         export_last_folder: String::new(),
+        // Kept by the caller: written when a profile is loaded.
+        export_profiles: Vec::new(),
         // Written as the first export starts; the caller keeps the file's.
         exported: false,
         // Written as an app is added or taken off; the caller keeps the

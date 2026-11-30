@@ -253,6 +253,9 @@ pub fn plan(
     let (sheet, chosen) =
         remembered.opening_sheet(req.export_preset.as_deref(), req.long_edge, req.on_exists)?;
     let sheet_settings = sheet.settings();
+    // A profile file the sheet names that does not serve stops the run
+    // before any frame is read, rather than fail each.
+    sheet_settings.space.check()?;
     // Metadata None writes nothing, the author and copyright included:
     // the choice wins over the flags, and the run says so.
     let rights = if sheet_settings.metadata == export::Metadata::None {
@@ -1792,6 +1795,30 @@ mod tests {
         assert!(e.contains("--also names a set"), "{e}");
         let e = refused(&to(&[&scratch.0.join("missing.CR3")], &out), &remembered);
         assert!(e.contains("there is no"), "{e}");
+        // An export preset naming a profile file that is gone: refused
+        // with the file, never written in sRGB instead.
+        let gone = scratch.0.join("paper.icc");
+        let remembered = Shared {
+            export_presets: vec![crate::sheet::ExportPreset {
+                name: "Print".into(),
+                sheet: crate::sheet::Sheet {
+                    space: gone.to_string_lossy().into_owned(),
+                    ..Default::default()
+                },
+            }],
+            ..Shared::default()
+        };
+        let e = refused(
+            &Request {
+                export_preset: Some("Print".into()),
+                ..to(&[&files[0]], &out)
+            },
+            &remembered,
+        );
+        assert!(
+            e.contains("paper.icc") && e.contains("cannot be exported to"),
+            "{e}"
+        );
     }
 
     /// One frame's file must name a format an export writes and must

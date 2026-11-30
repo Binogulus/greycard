@@ -303,7 +303,7 @@ fn the_blue_light_gradient_exports_without_a_seam() {
     for space in OUTPUTS {
         let settings = Settings {
             format: Format::Tiff,
-            space,
+            space: space.into(),
             ..Settings::default()
         };
         let r = render(

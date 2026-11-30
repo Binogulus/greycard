@@ -1453,11 +1453,47 @@ pub(crate) fn view_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
     zoom::cell(vw, vh, compared(st))
 }
 
+/// The output the export sheet's color space `key` names, for the
+/// viewport: read again only when the key changes, since the display is
+/// synced every frame and a profile file is looked at on disk. A key
+/// naming no space or a file that does not serve is shown in sRGB, and
+/// the log says so once.
+fn shown_output(key: &str) -> export::Output {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(String, export::Output)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        if let Some((k, output)) = last.as_ref()
+            && k == key
+        {
+            return output.clone();
+        }
+        let output = match export::Output::from_key(key) {
+            Some(export::Output::Unusable { path, why }) => {
+                tracing::warn!(
+                    "the viewport shows sRGB: the export profile {} does not serve: {why}",
+                    path.display()
+                );
+                export::Space::Srgb.into()
+            }
+            Some(output) => output,
+            None => {
+                tracing::warn!("the viewport shows sRGB: no color space is called {key:?}");
+                export::Space::Srgb.into()
+            }
+        };
+        *last = Some((key.to_string(), output.clone()));
+        output
+    })
+}
+
 /// The monitor's table on the renderer, for the panel's output
 /// space, its proof and its monitor, rebuilt when any of them moved.
 pub(crate) fn sync_display(
     lut_for: &mut Option<(
-        export::Space,
+        export::Output,
         Option<display::Proof>,
         display::MonitorProfile,
     )>,
@@ -1471,26 +1507,26 @@ pub(crate) fn sync_display(
     // monitor's profile is the panel's.
     // A grey space is shown in color, in the sRGB its picture is
     // finished in before it is taken to one channel.
-    let space = export::Space::from_name(app.get_export_space().as_str())
-        .unwrap_or(export::Space::Srgb)
-        .in_color();
+    // A profile loaded from a file is shown as it exports: its matrix,
+    // and its colorants under the finish's curve in the table.
+    let space = shown_output(app.get_export_space().as_str()).in_color();
     renderer.set_output(space.matrix());
     let proof = app.get_proofing().then(|| proof_settings(app)).flatten();
     let (monitor, from) = monitor_settings(app, monitors);
-    let key = (space, proof.clone(), monitor.clone());
+    let key = (space.clone(), proof.clone(), monitor.clone());
     if lut_for.as_ref() != Some(&key) {
         if lut_for.as_ref().map(|k| &k.2) != Some(&monitor) {
             app.set_display_note(monitor_note(&monitor, &from).into());
         }
         let srgb = display::MonitorProfile::Srgb;
-        let lut = display::Lut3d::build(space, &monitor, proof.as_ref())
+        let lut = display::Lut3d::build(space.clone(), &monitor, proof.as_ref())
             .or_else(|e| {
                 tracing::warn!("proof: {e:#}");
-                display::Lut3d::build(space, &monitor, None)
+                display::Lut3d::build(space.clone(), &monitor, None)
             })
             .or_else(|e| {
                 tracing::warn!("monitor profile: {e:#}");
-                display::Lut3d::build(space, &srgb, None)
+                display::Lut3d::build(space.clone(), &srgb, None)
             })
             .unwrap_or_else(|e| {
                 tracing::warn!("display table: {e:#}");

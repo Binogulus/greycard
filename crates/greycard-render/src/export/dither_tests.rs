@@ -38,7 +38,7 @@ fn rendered(image: &WorkingImage, format: Format, space: Space) -> Rendered {
         image,
         &Settings {
             format,
-            space,
+            space: space.into(),
             quality: 100,
             ..Settings::default()
         },
@@ -221,7 +221,7 @@ fn a_slow_dark_ramp_exports_without_bands() {
             if channels == 3 {
                 let at = |dither| Settings {
                     format: Format::Jpeg,
-                    space,
+                    space: space.into(),
                     quality: DITHER_JPEG_QUALITY,
                     dither,
                     ..Settings::default()

@@ -2761,6 +2761,11 @@ export component App inherits Window {
     /// The row's Choose button.
     callback export-folder-choose();
     in-out property <string> export-space: "sRGB";
+    /// The ICC profiles loaded from files, by path, and their
+    /// descriptions; and the button that loads another.
+    in property <[string]> export-profile-keys: [];
+    in property <[string]> export-profile-labels: [];
+    callback export-profile-choose();
     in-out property <bool> export-embed: true;
     in-out property <string> export-sharpen: "Standard";
     /// What an export does when a file of that name is already there.
@@ -7144,6 +7149,9 @@ export component App inherits Window {
         export-folder-choose => { root.export-folder-choose(); }
         export-subfolder-problem(a) => { return root.export-subfolder-problem(a); }
         export-space <=> root.export-space;
+        export-profile-keys: root.export-profile-keys;
+        export-profile-labels: root.export-profile-labels;
+        export-profile-choose => { root.export-profile-choose(); }
         export-embed <=> root.export-embed;
         export-sharpen <=> root.export-sharpen;
         export-on-exists <=> root.export-on-exists;

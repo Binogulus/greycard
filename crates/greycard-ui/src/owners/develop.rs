@@ -430,7 +430,7 @@ pub(crate) struct Develop {
     /// What the display table on the renderer was built for: the
     /// output space, the proof if one is on, and the monitor.
     pub(crate) lut_for: Option<(
-        export::Space,
+        export::Output,
         Option<display::Proof>,
         display::MonitorProfile,
     )>,

@@ -141,7 +141,7 @@ impl Sheet {
             format: export::Format::from_name(&self.format).unwrap_or(defaults.format),
             quality: self.quality.round().clamp(1.0, 100.0) as u8,
             long_edge: export::long_edge(&self.size, &self.custom),
-            space: Space::from_name(&self.space).unwrap_or(defaults.space),
+            space: export::Output::from_key(&self.space).unwrap_or(defaults.space),
             embed_profile: self.embed,
             sharpen: Sharpen::from_name(&self.sharpen).unwrap_or(defaults.sharpen),
             metadata: Metadata::from_name(&self.metadata).unwrap_or_default(),
@@ -509,6 +509,56 @@ mod tests {
         let json = r#"{"name":"Print","export_space":"ProPhoto RGB"}"#;
         let preset: ExportPreset = serde_json::from_str(json).unwrap();
         assert_eq!(preset.sheet.settings().space, Space::ProPhotoRgb);
+    }
+
+    /// A preset of a profile loaded from a file keeps the file's path
+    /// as its space, and its settings export in that profile; with the
+    /// file gone, they refuse the export with the file's name rather
+    /// than fall back to sRGB.
+    #[test]
+    fn a_profile_files_preset_round_trips_and_refuses_when_it_is_gone() {
+        let dir = crate::testing::scratch_dir("sheet-profile");
+        let path = dir.join("Paper Luster.icc");
+        std::fs::write(&path, Space::AdobeRgb.icc().unwrap()).unwrap();
+        let preset = ExportPreset {
+            name: "Print".into(),
+            sheet: Sheet {
+                space: path.to_string_lossy().into_owned(),
+                ..web()
+            },
+        };
+        let json = serde_json::to_string(&preset).unwrap();
+        let back: ExportPreset = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, preset);
+        let settings = back.sheet.settings();
+        match &settings.space {
+            export::Output::File(p) => {
+                assert_eq!(p.path(), path);
+                assert_eq!(p.description(), "Adobe RGB (compatible)");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(settings.space.check().is_ok());
+        assert!(settings.describe().contains("Adobe RGB (compatible)"));
+        std::fs::remove_file(&path).unwrap();
+        let gone = back.sheet.settings();
+        assert!(matches!(gone.space, export::Output::Unusable { .. }));
+        let err = gone.space.check().unwrap_err().to_string();
+        assert!(err.contains("Paper Luster.icc"), "{err}");
+        // A whole path is a profile file whatever its name ends in, and
+        // refused when it is none; a relative one is a name from
+        // another version, never read against the working folder.
+        let odd = Sheet {
+            space: dir.join("notes").to_string_lossy().into_owned(),
+            ..Sheet::default()
+        };
+        assert!(odd.settings().space.check().is_err());
+        let relative = Sheet {
+            space: "paper.icc".into(),
+            ..Sheet::default()
+        };
+        assert_eq!(relative.settings().space, Space::Srgb);
+        crate::testing::remove_dir_retry(&dir);
     }
 
     /// A WebP preset keeps its format by name, as a PNG one does, and

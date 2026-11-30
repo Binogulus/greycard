@@ -473,7 +473,18 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
         .map_err(|e| Error::Decode(e.to_string()))?;
     let format = reader.format();
     let mut decoder = reader.into_decoder().map_err(decode_error)?;
-    let icc = decoder.icc_profile().ok().flatten();
+    let icc = match decoder.icc_profile() {
+        Ok(Some(icc)) => Some(icc),
+        // The image crate reads a TIFF's tag into no more than the
+        // picture's own bytes allow, so a small picture's large profile
+        // is not read there: it is read from the file's first directory.
+        Ok(None) | Err(_) if format == Some(image::ImageFormat::Tiff) => tiff_icc(bytes),
+        Ok(None) => None,
+        Err(e) => {
+            log::warn!("the embedded profile could not be read: {e}");
+            None
+        }
+    };
     // The EXIF: a JPEG's or PNG's chunk is a bare TIFF structure; a
     // TIFF's directories are the file's own.
     let exif_bytes = match format {
@@ -507,6 +518,31 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
         bits,
         white: transform.white,
     })
+}
+
+/// A TIFF's embedded profile read from its first directory, no larger
+/// than an export's may be; none when it has none or it cannot be read.
+fn tiff_icc(bytes: &[u8]) -> Option<Vec<u8>> {
+    use ::rawler::formats::tiff::reader::TiffReader;
+    use ::rawler::formats::tiff::{GenericTiffReader, Value};
+    const MOST: usize = 16 << 20;
+    let reader = GenericTiffReader::new_with_buffer(bytes, 0, 0, None)
+        .map_err(|e| log::warn!("the TIFF's profile could not be read: {e}"))
+        .ok()?;
+    match &reader
+        .root_ifd()
+        .get_entry(::rawler::tags::ExifTag::IccProfile)?
+        .value
+    {
+        Value::Undefined(v) | Value::Byte(v) if v.len() <= MOST => Some(v.clone()),
+        other => {
+            log::warn!(
+                "the TIFF's profile is not one to read: {}",
+                other.value_type_name()
+            );
+            None
+        }
+    }
 }
 
 /// The transform the samples of a file with this embedded profile go
@@ -1391,6 +1427,42 @@ mod tests {
     /// the decode into the working space taken on to sRGB: in ProPhoto
     /// (its own colorants and a gamma of 1.8), at 8 bits and 16, and as
     /// floats.
+    ///
+    /// A small TIFF carrying a large profile (sampled curves of 4096
+    /// steps, 24 KB) reopens through it: the image crate leaves such a
+    /// tag unread, and the file's own directory is read for it.
+    #[test]
+    fn a_small_tiff_reopens_through_its_large_profile() {
+        let mut curve = b"curv\0\0\0\0".to_vec();
+        curve.extend(4096u32.to_be_bytes());
+        for i in 0..4096u32 {
+            let v = (i as f64 / 4095.0).powf(2.2);
+            curve.extend(((v * 65535.0).round() as u16).to_be_bytes());
+        }
+        let curves = [b"rTRC", b"gTRC", b"bTRC"].map(|s| (*s, curve.clone()));
+        let icc = profile_with(
+            [0.4361, 0.2225, 0.0139],
+            [0.3851, 0.7169, 0.0971],
+            [0.1431, 0.0606, 0.7141],
+            "Large here",
+            curves.to_vec(),
+        );
+        assert!(icc.len() > 24_000, "{}", icc.len());
+        let mut tiff = Cursor::new(Vec::new());
+        crate::exif::write_rgb16_tiff(
+            &mut tiff,
+            32,
+            32,
+            &[30000u16; 32 * 32 * 3],
+            Some(&icc),
+            None,
+        )
+        .unwrap();
+        let bytes = tiff.into_inner();
+        let pic = decode_picture(&bytes).unwrap();
+        assert_eq!(pic.space, "Large here");
+    }
+
     #[test]
     fn samples_to_srgb_agree_with_the_decode() {
         use crate::color::srgb_encode;

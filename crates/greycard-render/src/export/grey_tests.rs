@@ -35,7 +35,7 @@ fn photo() -> WorkingImage {
 fn settings(format: Format, space: Space) -> Settings {
     Settings {
         format,
-        space,
+        space: space.into(),
         quality: 100,
         ..Settings::default()
     }
@@ -277,7 +277,7 @@ fn a_toned_picture_is_one_channel_of_its_luma() {
                 let curve = s.file_space();
                 let want = |px: &[f32; 3], levels: f32| {
                     let v = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
-                    (curve.recode(v) * levels).round().clamp(0.0, levels)
+                    (curve.recode(0, v) * levels).round().clamp(0.0, levels)
                 };
                 let (got, want): (Vec<f32>, Vec<f32>) = match &r.pixels {
                     Pixels::Eight(p) => (
@@ -287,7 +287,7 @@ fn a_toned_picture_is_one_channel_of_its_luma() {
                             .enumerate()
                             .map(|(i, px)| {
                                 let v = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
-                                f32::from(dithered(curve.recode(v), i % W, i / W, 0))
+                                f32::from(dithered(curve.recode(0, v), i % W, i / W, 0))
                             })
                             .collect(),
                     ),
@@ -548,7 +548,7 @@ fn the_border_and_the_mark_on_a_grey_picture() {
             } else {
                 255.0
             };
-            let want = (s.file_space().recode(luma([1.0, 0.0, 0.0])) * levels).round() / levels;
+            let want = (s.file_space().recode(0, luma([1.0, 0.0, 0.0])) * levels).round() / levels;
             assert_eq!(px[cy * r.width as usize + cx], want, "{}", format.name());
             let path = dir.join(format!("m.{}", format.extension()));
             write(&r, &s, &path, None, &Origin::default()).unwrap();

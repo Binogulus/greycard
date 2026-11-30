@@ -45,7 +45,7 @@ fn peak_memory_of_a_100_mp_grey_export() {
     };
     let settings = Settings {
         format: Format::Tiff,
-        space,
+        space: space.into(),
         ..Settings::default()
     };
     let before = peak_kib();

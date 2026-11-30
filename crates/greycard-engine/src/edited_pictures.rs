@@ -1345,7 +1345,7 @@ pub fn make(
     let settings = greycard_render::export::Settings {
         format: greycard_render::export::Format::Jpeg,
         long_edge: None,
-        space: greycard_render::export::Space::Srgb,
+        space: greycard_render::export::Space::Srgb.into(),
         sharpen: greycard_render::export::Sharpen::Off,
         watermark: None,
         // Kept as a JPEG under the dither's quality: rounded.

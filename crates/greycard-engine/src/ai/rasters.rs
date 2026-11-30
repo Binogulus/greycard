@@ -1056,7 +1056,7 @@ fn display(
     let settings = greycard_render::export::Settings {
         format: greycard_render::export::Format::Jpeg,
         long_edge,
-        space: greycard_render::export::Space::Srgb,
+        space: greycard_render::export::Space::Srgb.into(),
         // The models see the picture as it is, not sharpened for a
         // screen.
         sharpen: greycard_render::export::Sharpen::Off,

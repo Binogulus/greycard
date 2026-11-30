@@ -66,18 +66,18 @@ impl Color {
     /// the mean of `pixels` (interleaved RGB) for Match.
     #[cfg(test)]
     pub fn fill<T: Channel>(self, pixels: &[T]) -> [T; 3] {
-        self.fill_in(pixels, |l| l)
+        self.fill_in(pixels, |_, l| l)
     }
 
     /// As `fill`, with a neutral's level (given for the sRGB curve)
-    /// recoded for the picture's own curve by `recode`.
+    /// recoded for the picture's own curve, channel by channel, by `recode`.
     pub fn fill_in<T: Channel, const N: usize>(
         self,
         pixels: &[T],
-        recode: impl Fn(f32) -> f32,
+        recode: impl Fn(usize, f32) -> f32,
     ) -> [T; N] {
         match self.level() {
-            Some(l) => [T::from_f32(recode(l) * T::MAX); N],
+            Some(l) => std::array::from_fn(|k| T::from_f32(recode(k, l) * T::MAX)),
             None => mean(pixels),
         }
     }
@@ -108,7 +108,7 @@ impl Border {
     /// the new size.
     #[cfg(test)]
     pub fn apply<T: Channel>(&self, pixels: &[T], width: u32, height: u32) -> (Vec<T>, u32, u32) {
-        self.apply_in(pixels, width, height, |l| l)
+        self.apply_in(pixels, width, height, |_, l| l)
     }
 
     /// As `apply`, for a picture on another curve than sRGB's: see
@@ -118,15 +118,15 @@ impl Border {
         pixels: &[T],
         width: u32,
         height: u32,
-        recode: impl Fn(f32) -> f32,
+        recode: impl Fn(usize, f32) -> f32,
     ) -> (Vec<T>, u32, u32) {
         let band = self.pixels(width, height);
         // Three channels, or the one of a grey picture.
         let out = if pixels.len() == width as usize * height as usize {
-            let color: [T; 1] = self.color.fill_in(pixels, recode);
+            let color: [T; 1] = self.color.fill_in(pixels, &recode);
             add(pixels, width, height, band, color)
         } else {
-            let color: [T; 3] = self.color.fill_in(pixels, recode);
+            let color: [T; 3] = self.color.fill_in(pixels, &recode);
             add(pixels, width, height, band, color)
         };
         (out, width + 2 * band, height + 2 * band)

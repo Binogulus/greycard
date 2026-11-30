@@ -2703,6 +2703,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let st = state.borrow();
             if let Some(p) = sheet::find(&st.work.export_presets, &name) {
                 show_sheet(&app, &p.sheet);
+                // A profile file the preset names is on show with it.
+                crate::panel::export_profiles::show(&st, &app);
                 app.set_status(tr!("export preset {name}", name = p.name).into());
             }
             show_presets_picker(&app, &st.work.export_presets, Some(&name));
@@ -2952,6 +2954,14 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
     // A mark asked for with nothing to draw: say so and keep
     // the sheet up, rather than write the picture unmarked.
     if let Some(Err(e)) = settings.watermark.as_ref().map(|m| m.check()) {
+        app.set_status(tr!("not exported: {why}", why = format!("{e:#}")).into());
+        app.set_export_open(true);
+        return;
+    }
+    // A profile file the sheet names that is gone or no longer serves:
+    // the same, rather than write the picture in another space.
+    if let Err(e) = settings.space.check() {
+        tracing::warn!("{e:#}");
         app.set_status(tr!("not exported: {why}", why = format!("{e:#}")).into());
         app.set_export_open(true);
         return;

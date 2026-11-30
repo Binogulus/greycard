@@ -5348,3 +5348,28 @@ fn the_wheel_steps_through_whole_zooms_with_the_switch_on() {
         assert!(near(wheel(1.3), 2.6), "a pinch at {scale}");
     }
 }
+
+/// The viewport shows a profile loaded from a file in the profile's
+/// own matrix, as the export finishes it, and a key naming nothing it
+/// can show (a name from another version, a file gone) in sRGB.
+#[test]
+fn the_viewport_takes_a_loaded_profiles_matrix() {
+    let dir = crate::testing::scratch_dir("viewport-profile");
+    let path = dir.join("wide");
+    std::fs::write(
+        &path,
+        greycard_render::testing::matrix_profile(true, "Wide"),
+    )
+    .unwrap();
+    let key = path.to_string_lossy().into_owned();
+    let shown = shown_output(&key);
+    let export::Output::File(p) = &shown else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(shown.matrix(), p.matrix());
+    assert_ne!(shown.matrix(), export::Space::Srgb.matrix());
+    assert_eq!(shown_output("Dot Gain 20%"), export::Space::Srgb);
+    let gone = dir.join("gone.icc").to_string_lossy().into_owned();
+    assert_eq!(shown_output(&gone), export::Space::Srgb);
+    crate::testing::remove_dir_retry(&dir);
+}

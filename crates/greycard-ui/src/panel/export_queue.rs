@@ -315,7 +315,15 @@ fn queue_pressed(state: &Rc<Shared>, app: &App, pressed: &crate::versions::Key, 
     let sheet = read_sheet(app);
     // A mark asked for with nothing to draw would fail every frame
     // when the queue runs: say so now and keep the sheet up.
-    if let Some(Err(e)) = sheet.settings().watermark.as_ref().map(|m| m.check()) {
+    let settings = sheet.settings();
+    if let Some(Err(e)) = settings.watermark.as_ref().map(|m| m.check()) {
+        app.set_status(tr!("not queued: {why}", why = format!("{e:#}")).into());
+        app.set_export_open(true);
+        return;
+    }
+    // A profile file that does not serve would fail every frame too.
+    if let Err(e) = settings.space.check() {
+        tracing::warn!("{e:#}");
         app.set_status(tr!("not queued: {why}", why = format!("{e:#}")).into());
         app.set_export_open(true);
         return;

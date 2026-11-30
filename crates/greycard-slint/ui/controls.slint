@@ -2569,6 +2569,9 @@ export component Segmented inherits Rectangle {
                 font-weight: on ? Theme.weight-medium : Theme.weight-regular;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                // Only an equal-width option can be narrower than its
+                // words: a long one (a profile's description) is cut.
+                overflow: elide;
             }
             t := TipArea {
                 enabled: root.enabled;

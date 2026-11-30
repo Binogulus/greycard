@@ -15,6 +15,7 @@ pub(crate) mod deliver;
 pub(crate) mod develop_wait;
 pub(crate) mod edit;
 pub(crate) mod edit_in;
+pub(crate) mod export_profiles;
 pub(crate) mod export_queue;
 pub(crate) mod handed;
 pub(crate) mod history;

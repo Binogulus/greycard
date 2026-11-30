@@ -1025,7 +1025,7 @@ pub(crate) fn settings() -> export::Settings {
     export::Settings {
         format: export::Format::Tiff,
         long_edge: Some(LONG_EDGE),
-        space: export::Space::Srgb,
+        space: export::Space::Srgb.into(),
         sharpen: export::Sharpen::Off,
         metadata: export::Metadata::None,
         watermark: None,

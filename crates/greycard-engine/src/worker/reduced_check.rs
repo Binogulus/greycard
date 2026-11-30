@@ -342,7 +342,7 @@ fn the_reduced_develop_is_the_full_one_within_the_limit() {
             let settings = |edge: u32| greycard_render::export::Settings {
                 format: greycard_render::export::Format::Jpeg,
                 long_edge: Some(edge),
-                space: greycard_render::export::Space::Srgb,
+                space: greycard_render::export::Space::Srgb.into(),
                 sharpen: greycard_render::export::Sharpen::Off,
                 watermark: None,
                 ..greycard_render::export::Settings::default()

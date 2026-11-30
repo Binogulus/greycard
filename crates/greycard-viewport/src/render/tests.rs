@@ -4157,6 +4157,95 @@ fn a_grey_look_on_the_gpu_gives_no_color() {
     );
 }
 
+/// The viewport in a profile loaded from a file is its export: the
+/// finish into a wide one (D50) and a narrow one (inside sRGB) on the
+/// GPU is the CPU's that the export writes from, the gamut op bringing
+/// the saturated lights into the profile's own gamut, at three
+/// exposures under each display curve, for a scene and a picture
+/// already rendered. Read back in eight bits, under one level.
+#[test]
+fn the_finish_into_a_loaded_profile_on_the_gpu_is_the_exports() {
+    let Some((device, queue)) = device("the loaded profile's check") else {
+        return;
+    };
+    let image = saturated_frame();
+    let (w, h) = (image.width, image.height);
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let seen: Vec<f32> = image
+        .data
+        .iter()
+        .map(|v| half::f16::from_f32(*v).to_f32())
+        .collect();
+    use greycard_render::export::{FileProfile, Space};
+    let mut worst = (0.0f32, [0.0f32; 3], [0.0f32; 3], [0.0f32; 3], String::new());
+    for wide in [true, false] {
+        let icc = greycard_render::testing::matrix_profile(wide, "Loaded");
+        let p = FileProfile::from_bytes(std::path::Path::new("/t.icc"), icc).unwrap();
+        let to_out = p.matrix();
+        // Not a space of ours: the test means something only if the
+        // matrix is the profile's own.
+        assert!(to_out != Space::Srgb.matrix() && to_out != Space::Rec2020.matrix());
+        renderer.set_output(to_out);
+        for source in [Source::SCENE, Source::Display] {
+            for (stops, curve) in [-2.0f32, 0.0, 2.0]
+                .into_iter()
+                .flat_map(|s| greycard_edit::DisplayCurve::ALL.map(|c| (s, c)))
+            {
+                let mut edit = greycard_edit::Edit {
+                    display_curve: curve,
+                    ..Default::default()
+                };
+                edit.light.exposure = stops;
+                let view = View {
+                    center: (w as f32 / 2.0, h as f32 / 2.0),
+                    plane: (w as f32, h as f32),
+                    frame_size: (w as f32, h as f32),
+                    source,
+                    ..View::with_look(&edit)
+                };
+                let target = renderer.render(w as u32, h as u32, &view).0;
+                let shown = renderer.read_back(&target).expect("read back");
+                let global = Baked::global(&edit, source);
+                for y in 0..h {
+                    for x in 0..w {
+                        let i = (y * w + x) * 3;
+                        let px = [seen[i], seen[i + 1], seen[i + 2]];
+                        let cpu = greycard_render::finish::finish_pixel_with(
+                            px,
+                            &global,
+                            &[],
+                            0.0,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            &to_out,
+                        );
+                        let gpu = shown.get_pixel(x as u32, y as u32);
+                        let gpu = [0, 1, 2].map(|k| f32::from(gpu[k]) / 255.0);
+                        for k in 0..3 {
+                            let d = (cpu[k] - gpu[k]).abs();
+                            if d > worst.0 {
+                                worst = (
+                                    d,
+                                    px,
+                                    cpu,
+                                    gpu,
+                                    format!("wide {wide} {source:?} {stops} {curve:?}"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("the finish into a loaded profile, GPU against CPU: {worst:?}");
+    assert!(worst.0 < 1.0 / 255.0, "{worst:?}");
+}
+
 /// The whites down, the white point and its roll over display white
 /// (issue 132): on the GPU it is the CPU's, at the slider's steps and
 /// past its limit as a picture's and its masks' add, under both display

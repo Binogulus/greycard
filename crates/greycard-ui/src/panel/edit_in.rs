@@ -406,12 +406,19 @@ fn start(
     let Some(frame) = frames.into_iter().next() else {
         return;
     };
+    let settings = settings_for(app);
+    // A profile file the sheet names that does not serve: said, and
+    // nothing handed over in another space.
+    if let Err(e) = settings.space.check() {
+        tracing::warn!("{e:#}");
+        app.set_status(tr!("not exported: {why}", why = format!("{e:#}")).into());
+        return;
+    }
     let mut st = state.borrow_mut();
     let source = frame.0.clone();
     let version = frame.4.clone();
     let out = out_of(&source, version.as_ref().map(|v| v.name.as_str()));
     tracing::info!("edit in: {} to {}", source.display(), out.display());
-    let settings = settings_for(app);
     let set = crate::panel::deliver::start_set(
         &mut st,
         app,

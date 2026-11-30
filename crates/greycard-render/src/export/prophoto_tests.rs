@@ -216,7 +216,7 @@ fn every_format_embeds_prophoto_and_reads_back() {
     let read = |space: Space, format: Format| {
         let settings = Settings {
             format,
-            space,
+            space: space.into(),
             quality: 100,
             ..Settings::default()
         };

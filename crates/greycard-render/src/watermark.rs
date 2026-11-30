@@ -14,11 +14,10 @@
 //! Linux, Core Text on the Mac, DirectWrite on Windows) and rasterized
 //! with ab_glyph; both were in the tree before this.
 
-use crate::export::{Space, luma};
+use crate::export::{Output, luma};
 use ab_glyph::{Font, FontRef, ScaleFont};
 use anyhow::{Context, Result, bail};
-use greycard_core::RgbSpace;
-use greycard_core::color::{CAT, srgb_decode, srgb_encode};
+use greycard_core::color::{srgb_decode, srgb_encode};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -146,7 +145,7 @@ impl Mark {
     /// Draw the mark `target` pixels wide for an export in `space`; for
     /// a `grey` picture, one channel, its colors taken to their luma
     /// as the picture's are.
-    pub fn raster(&self, target: u32, space: Space, grey: bool) -> Result<Raster> {
+    pub fn raster(&self, target: u32, space: &Output, grey: bool) -> Result<Raster> {
         self.check()?;
         match &self.kind {
             Kind::Text { text, white } => {
@@ -178,7 +177,7 @@ impl Mark {
         pixels: &mut [T],
         width: u32,
         height: u32,
-        space: Space,
+        space: &Output,
     ) -> Result<()> {
         let grey = pixels.len() == width as usize * height as usize;
         let (raster, at) = self.fitted(width, height, space, grey)?;
@@ -195,7 +194,7 @@ impl Mark {
         &self,
         width: u32,
         height: u32,
-        space: Space,
+        space: &Output,
         grey: bool,
     ) -> Result<(Raster, (i64, i64))> {
         let long = width.max(height);
@@ -329,26 +328,23 @@ pub fn composite<T: Channel>(
 /// clear pixels hold, and its colors taken from sRGB, which is what a
 /// PNG without a profile means, into the export's space; for a `grey`
 /// picture, their luma on the space's curve, in every channel.
-fn picture_mark(picture: &image::Rgba32FImage, target: u32, space: Space, grey: bool) -> Raster {
-    let convert = (!grey && space != Space::Srgb).then(|| {
-        RgbSpace::SRGB
-            .to_space_matrix(&space.rgb(), CAT)
-            .expect("sRGB reaches every output space")
-            .rows
-            .map(|row| row.map(|v| v as f32))
-    });
+fn picture_mark(picture: &image::Rgba32FImage, target: u32, space: &Output, grey: bool) -> Raster {
+    let convert = if grey { None } else { space.srgb_to_this() };
     let mut premultiplied = picture.clone();
     for p in premultiplied.pixels_mut() {
         let a = p.0[3].clamp(0.0, 1.0);
         let mut rgb = [p.0[0], p.0[1], p.0[2]].map(|v| v.clamp(0.0, 1.0));
         if grey {
-            rgb = [space.recode(luma(rgb)); 3];
+            rgb = [space.recode(0, luma(rgb)); 3];
         } else if let Some(m) = &convert {
             let lin = rgb.map(srgb_decode);
             rgb = [0, 1, 2].map(|r| {
-                space.recode(srgb_encode(
-                    (m[r][0] * lin[0] + m[r][1] * lin[1] + m[r][2] * lin[2]).clamp(0.0, 1.0),
-                ))
+                space.recode(
+                    r,
+                    srgb_encode(
+                        (m[r][0] * lin[0] + m[r][1] * lin[1] + m[r][2] * lin[2]).clamp(0.0, 1.0),
+                    ),
+                )
             });
         }
         p.0 = [rgb[0] * a, rgb[1] * a, rgb[2] * a, a];
@@ -598,6 +594,7 @@ fn set_text(text: &str, target: u32) -> Result<(u32, u32, Vec<f32>)> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::export::Space;
 
     pub(crate) use crate::testing::bar_png;
 
@@ -636,7 +633,7 @@ pub(crate) mod tests {
             opacity: 1.0,
         };
         let mut p = flat(200, 100, 0);
-        assert!(mark.apply(&mut p, 200, 100, Space::Srgb).is_err());
+        assert!(mark.apply(&mut p, 200, 100, &Space::Srgb.into()).is_err());
         // Japanese: the sans-serif here is Latin, so a second face
         // comes from the script's fallback, and every character is
         // drawn by a face that has it.
@@ -667,7 +664,7 @@ pub(crate) mod tests {
                 margin: 0.02,
                 opacity: 1.0,
             };
-            let (raster, at) = mark.fitted(w, h, Space::Srgb, false).unwrap();
+            let (raster, at) = mark.fitted(w, h, &Space::Srgb.into(), false).unwrap();
             let m = mark.margin_on(h) as i64;
             assert!(raster.width <= w - 2 * m as u32, "{}", raster.width);
             assert!(
@@ -692,7 +689,7 @@ pub(crate) mod tests {
                 margin: 0.05,
                 opacity: 1.0,
             };
-            let (raster, at) = mark.fitted(150, 500, Space::Srgb, false).unwrap();
+            let (raster, at) = mark.fitted(150, 500, &Space::Srgb.into(), false).unwrap();
             assert!(raster.width <= 150 - 50, "{}", raster.width);
             assert_eq!(at.0, 25);
         }
@@ -716,7 +713,7 @@ pub(crate) mod tests {
                 margin: 0.0,
                 opacity: 1.0,
             };
-            assert!(mark.fitted(100, 100, Space::Srgb, false).is_err());
+            assert!(mark.fitted(100, 100, &Space::Srgb.into(), false).is_err());
         }
         crate::testing::remove_dir_retry(&dir);
     }
@@ -779,7 +776,7 @@ pub(crate) mod tests {
             opacity: 0.5,
         };
         let mut pixels = flat(w, h, bg);
-        mark.apply(&mut pixels, w, h, Space::Srgb).unwrap();
+        mark.apply(&mut pixels, w, h, &Space::Srgb.into()).unwrap();
         // 200 wide (a quarter of 800), 100 high (the PNG is 2:1), the
         // bar its middle half; 16 in from the top and the left.
         // Everything that moved is inside the mark's box, the bar runs
@@ -823,7 +820,8 @@ pub(crate) mod tests {
             opacity: 0.5,
         };
         let mut pixels = flat(w, h, bg);
-        mark.apply(&mut pixels, w, h, Space::DisplayP3).unwrap();
+        mark.apply(&mut pixels, w, h, &Space::DisplayP3.into())
+            .unwrap();
         let (x0, y0, x1, y1) = changed(&pixels, w, h, bg).expect("a mark");
         // 360 wide, its right and bottom 30 in from the edges.
         let width = x1 - x0 + 1;
@@ -861,7 +859,7 @@ pub(crate) mod tests {
             };
             let width = |w: u32, h: u32| {
                 let mut p = flat(w, h, 128);
-                mark.apply(&mut p, w, h, Space::Srgb).unwrap();
+                mark.apply(&mut p, w, h, &Space::Srgb.into()).unwrap();
                 let (x0, _, x1, _) = changed(&p, w, h, 128).unwrap();
                 (x1 - x0 + 1) as i64
             };

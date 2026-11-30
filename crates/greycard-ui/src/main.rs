@@ -874,6 +874,7 @@ impl State {
                 queue_busy: None,
                 export_presets: Vec::new(),
                 export_last_folder: None,
+                export_profiles: Vec::new(),
                 edit_in: Default::default(),
                 merge_relist: false,
                 merge_edits: HashMap::new(),
@@ -1170,6 +1171,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
+    panel::export_profiles::install(app, &state);
     panel::export_queue::install(app, &state, &worker);
     panel::queue_view::install(app, &state, &worker);
     panel::edit::install(app, &state, &worker);

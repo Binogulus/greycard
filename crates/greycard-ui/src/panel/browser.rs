@@ -2555,6 +2555,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 export_looking: _,
                 export_queue_file: _,
                 export_last_folder: _,
+                export_profiles: _,
                 export_choosing: _,
                 export_checks: _,
                 queue_probes: _,

@@ -31,6 +31,11 @@ pub struct Settings {
     /// preset that names a subfolder never asks, and one that asks
     /// opens where the last export went. Empty for none.
     pub export_last_folder: String,
+    /// The ICC profiles last loaded from files for the export sheet's
+    /// color space, by path, the latest first, a few at most: offered
+    /// again by their descriptions. One whose file is gone is dropped
+    /// at the next start.
+    pub export_profiles: Vec<String>,
     /// Whether an export has gone out from the sheet, in this run or
     /// an earlier one: Ctrl+E then sends the selection as the sheet
     /// stands, with no sheet, and before it opens the sheet. Written
@@ -793,6 +798,7 @@ impl Default for Settings {
         Self {
             shared: Shared::default(),
             export_last_folder: String::new(),
+            export_profiles: Vec::new(),
             exported: false,
             edit_in: Vec::new(),
             scope: crate::scope::Scope::default().name().into(),
@@ -1446,6 +1452,7 @@ mod tests {
             preset_favorites: vec!["warm.gcp".into(), "Film/portra.gcp".into()],
             preset_folds: vec!["group:Film".into()],
             export_last_folder: "/home/x/Pictures/out".into(),
+            export_profiles: vec!["/home/x/profiles/paper.icc".into()],
             exported: true,
             edit_in: vec![
                 "/Applications/Photoshop.app".into(),

@@ -15,7 +15,7 @@ use lcms2::{
     Transform,
 };
 
-use greycard_render::export::Space;
+use greycard_render::export::{Output, Space};
 
 /// Points per axis; 33 is the usual compromise of size and smoothness
 /// for a display transform.
@@ -221,7 +221,12 @@ impl Lut3d {
     /// proofed for sRGB would never warn, though the picture had
     /// colors sRGB cannot hold. The shader looks the mark up at the
     /// color before the output matrix.
-    pub fn build(output: Space, monitor: &MonitorProfile, proof: Option<&Proof>) -> Result<Self> {
+    pub fn build(
+        output: impl Into<Output>,
+        monitor: &MonitorProfile,
+        proof: Option<&Proof>,
+    ) -> Result<Self> {
+        let output: Output = output.into();
         if output == Space::Srgb && *monitor == MonitorProfile::Srgb && proof.is_none() {
             return Ok(Self::identity());
         }
@@ -496,6 +501,54 @@ mod tests {
         }
         eprintln!("adobe table against the file's values, worst {worst:e}");
         assert!(worst < 2.0 / 255.0, "{worst}");
+    }
+
+    /// A profile loaded from a file, wide (D50) or narrow (D65, a curve
+    /// a channel), is shown on an sRGB monitor as it exports: a color
+    /// inside both gamuts, finished into the profile's matrix, comes
+    /// out as sRGB's own value for it. The table reads the finish's
+    /// values through the profile's colorants under the sRGB curve.
+    #[test]
+    fn the_table_for_a_loaded_profile_shows_srgbs_colors() {
+        use greycard_core::RgbSpace;
+        use greycard_core::color::{CAT, WORKING_SPACE, apply3, invert3, mul3, srgb_decode};
+        use greycard_render::export::FileProfile;
+        use greycard_render::finish::encode;
+        let from_srgb = RgbSpace::SRGB
+            .to_space_matrix(&WORKING_SPACE, CAT)
+            .unwrap()
+            .rows
+            .map(|r| r.map(|v| v as f32));
+        for wide in [true, false] {
+            let icc = greycard_render::testing::matrix_profile(wide, "Loaded");
+            let p = std::sync::Arc::new(
+                FileProfile::from_bytes(std::path::Path::new("/t.icc"), icc).unwrap(),
+            );
+            let lut = Lut3d::build(Output::File(p.clone()), &MonitorProfile::Srgb, None).unwrap();
+            let to_srgb = invert3(mul3(p.matrix(), from_srgb)).unwrap();
+            let (mut worst, mut checked) = (0f32, 0);
+            // At the grid's points, where the finish's value in the
+            // profile is, those inside sRGB too.
+            for r in (8..=32).step_by(4) {
+                for g in (8..=32).step_by(4) {
+                    for b in (8..=32).step_by(4) {
+                        let finished = [r, g, b].map(|v| v as f32 / 32.0);
+                        let srgb = apply3(&to_srgb, finished.map(srgb_decode));
+                        if !srgb.iter().all(|v| (0.0..=1.0).contains(v)) {
+                            continue;
+                        }
+                        checked += 1;
+                        let (_, shown) = lut.at(finished);
+                        for k in 0..3 {
+                            worst = worst.max((shown[k] - encode(srgb[k])).abs());
+                        }
+                    }
+                }
+            }
+            assert!(checked > 20, "{wide}: {checked}");
+            eprintln!("loaded profile (wide {wide}) table against sRGB's values, worst {worst:e}");
+            assert!(worst < 2.0 / 255.0, "{wide}: {worst}");
+        }
     }
 
     /// ProPhoto's white is D50 and the working space's D65: the

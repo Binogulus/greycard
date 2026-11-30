@@ -93,3 +93,41 @@ pub fn bar_png(dir: &std::path::Path, size: u32) -> PathBuf {
 
 /// The body the GFX 100S II's raws name, as the decoder reads them.
 pub const GFX: (&str, &str) = ("FUJIFILM", "GFX100S II");
+
+/// An RGB matrix ICC profile built here, as a file a user might load:
+/// its white and primaries as chromaticities, a gamma a channel, and
+/// its description. Wide: Wide Gamut RGB's primaries under D50. Narrow:
+/// primaries inside sRGB's, under D65.
+pub fn matrix_profile(wide: bool, words: &str) -> Vec<u8> {
+    use lcms2::{CIExyY, CIExyYTRIPLE, Locale, MLU, Profile, Tag, TagSignature, ToneCurve};
+    let point = |x: f64, y: f64| CIExyY { x, y, Y: 1.0 };
+    let (white, primaries, gammas) = if wide {
+        (
+            point(0.3457, 0.3585),
+            [(0.7347, 0.2653), (0.1152, 0.8264), (0.1566, 0.0177)],
+            [2.2, 2.2, 2.2],
+        )
+    } else {
+        (
+            point(0.3127, 0.3290),
+            [(0.58, 0.33), (0.32, 0.55), (0.17, 0.10)],
+            [1.8, 2.0, 2.4],
+        )
+    };
+    let [r, g, b] = primaries.map(|(x, y)| point(x, y));
+    let curves = gammas.map(ToneCurve::new);
+    let mut profile = Profile::new_rgb(
+        &white,
+        &CIExyYTRIPLE {
+            Red: r,
+            Green: g,
+            Blue: b,
+        },
+        &[&curves[0], &curves[1], &curves[2]],
+    )
+    .expect("lcms builds the profile");
+    let mut description = MLU::new(1);
+    description.set_text_ascii(words, Locale::none());
+    profile.write_tag(TagSignature::ProfileDescriptionTag, Tag::MLU(&description));
+    profile.icc().expect("lcms writes the profile")
+}

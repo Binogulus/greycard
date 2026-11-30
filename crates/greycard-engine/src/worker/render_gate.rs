@@ -581,7 +581,7 @@ fn render(case: &Case, edit: &Edit, gpu: &mut Option<greycard_gpu::Context>) -> 
     let settings = Settings {
         format: Format::Png,
         long_edge: case.long_edge,
-        space: Space::Srgb,
+        space: Space::Srgb.into(),
         embed_profile: false,
         sharpen: case.sharpen,
         metadata: Metadata::None,

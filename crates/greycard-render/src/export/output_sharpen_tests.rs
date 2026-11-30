@@ -457,7 +457,7 @@ fn the_clip_guard_holds_under_a_masks_share() {
             format: Format::Tiff,
             sharpen: Sharpen::Off,
             long_edge,
-            space: Space::Rec2020,
+            space: Space::Rec2020.into(),
             ..Settings::default()
         };
         let edit = with_share(&sharpened(0.0), whole(), 1.0);
