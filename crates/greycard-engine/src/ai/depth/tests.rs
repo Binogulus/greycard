@@ -1,0 +1,500 @@
+use super::*;
+use crate::ai::test_support::patch_at;
+
+/// A stand-in for the model that reads the picture: the map is its
+/// luma, so two pictures that differ give two maps.
+fn from_luma(rgb: &Rgb8) -> greycard_ai::Mask {
+    let luma = rgb.luma();
+    let most = luma.iter().cloned().fold(1e-6f32, f32::max);
+    greycard_ai::Mask::new(
+        rgb.width,
+        rgb.height,
+        luma.iter().map(|v| v / most).collect(),
+    )
+}
+
+/// A frame of our own writing, in a scratch folder, and its size.
+fn frame(what: &str) -> (PathBuf, PathBuf, (usize, usize)) {
+    let dir = crate::testing::scratch_dir(what);
+    let file = dir.join("frame.dng");
+    crate::testing::linear_dng(&file, 192, 128, "Greycard", "Depth Test");
+    (dir, file, (192, 128))
+}
+
+fn ai_on(dir: &Path) -> Ai {
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    ai.depth_by_test = Some(from_luma);
+    ai
+}
+
+fn picture(w: usize, h: usize) -> WorkingImage {
+    let mut image = WorkingImage::new(w, h);
+    let c = WorkingImage::CHANNELS;
+    for y in 0..h {
+        for x in 0..w {
+            for k in 0..3 {
+                image.data[(y * w + x) * c + k] = 0.05 + 0.4 * x as f32 / w as f32;
+            }
+        }
+    }
+    image
+}
+
+/// The map is the stand-in's, snapped and brought to the raster's
+/// size, in sixteen bits.
+#[test]
+fn the_map_is_sixteen_bits_at_the_rasters_size() {
+    let (dir, file, size) = frame("depth-size");
+    let mut ai = ai_on(&dir);
+    let made = ai
+        .depth_map(&file, size, &Edit::default(), 0, None)
+        .unwrap();
+    let (w, h, _) = depth_size(size);
+    assert_eq!((made.map.width, made.map.height), (w, h));
+    assert_eq!(w, RASTER_WIDTH);
+    assert!(made.map.data().iter().any(|&v| v > 30000));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// What the model's picture does not depend on reruns nothing: the
+/// tone, the white balance, the profile, the Detail section, a crop,
+/// and a straighten all read the kept map; the lens correction, which
+/// moves pixels, makes it again, from its own picture.
+#[test]
+fn only_the_lens_and_the_turns_rerun_the_model() {
+    let (dir, file, size) = frame("depth-rerun");
+    let mut ai = ai_on(&dir);
+    let plain = Edit::default();
+    let first = ai.depth_map(&file, size, &plain, 0, None).unwrap();
+    let moved: Vec<(&str, Edit)> = vec![
+        ("the tone", {
+            let mut e = plain.clone();
+            e.light.exposure = 1.3;
+            e.light.tone.contrast = 0.4;
+            e
+        }),
+        ("the white balance", {
+            let mut e = plain.clone();
+            e.white_balance = greycard_edit::WhiteBalance::Offset {
+                mired: 30.0,
+                tint: 5.0,
+            };
+            e
+        }),
+        ("the profile", {
+            let mut e = plain.clone();
+            e.camera.profile = greycard_edit::camera::ProfileChoice::Named("Another".into());
+            e
+        }),
+        ("the Detail section", {
+            let mut e = plain.clone();
+            e.detail.enabled = true;
+            e.detail.texture = 0.5;
+            e
+        }),
+        ("a crop", {
+            let mut e = plain.clone();
+            e.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
+            e
+        }),
+        ("a straighten", {
+            let mut e = plain.clone();
+            e.geometry.angle = 4.0;
+            e
+        }),
+    ];
+    for (what, edit) in &moved {
+        let made = ai.depth_map(&file, size, edit, 0, None).unwrap();
+        assert!(made.provider.is_none(), "{what} reran the model");
+        assert!(Arc::ptr_eq(&made.map, &first.map), "{what}");
+    }
+    assert_eq!(ai.depth_runs(), 1);
+    let mut lens = plain.clone();
+    lens.lens.enabled = true;
+    lens.lens.profile = false;
+    lens.lens.manual = 0.4;
+    let bent = ai.depth_map(&file, size, &lens, 0, None).unwrap();
+    assert_eq!(ai.depth_runs(), 2, "the lens moves pixels");
+    assert_ne!(bent.map.data(), first.map.data(), "from its own picture");
+    let turned = ai.depth_map(&file, (128, 192), &plain, 1, None).unwrap();
+    assert_eq!(ai.depth_runs(), 3, "a quarter turn");
+    assert!(turned.provider.is_some());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Two copies of one frame, their lens settings apart, made in turn by
+/// one session (an export of both): each map is made from its own
+/// picture and kept under its own key, whatever stamp the base had.
+#[test]
+fn two_copies_with_their_own_lens_get_their_own_maps() {
+    let (dir, file, size) = frame("depth-copies");
+    let mut ai = ai_on(&dir);
+    let plain = Edit::default();
+    let mut lens = plain.clone();
+    lens.lens.enabled = true;
+    lens.lens.profile = false;
+    lens.lens.manual = 0.4;
+    let a = ai.depth_map(&file, size, &plain, 0, None).unwrap();
+    let b = ai.depth_map(&file, size, &lens, 0, None).unwrap();
+    assert_ne!(a.map.data(), b.map.data());
+    // Read back cold, each from its own slot.
+    let mut cold = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    let ra = cold.depth_cached(&file, size, &plain, 0, None).unwrap();
+    let rb = cold.depth_cached(&file, size, &lens, 0, None).unwrap();
+    assert_eq!(ra.data(), a.map.data());
+    assert_eq!(rb.data(), b.map.data());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The key: the version names the slot, as the size and a fill's print
+/// do; the key itself is the lens and the turns.
+#[test]
+fn the_maps_slot_is_the_version_the_size_and_the_fills() {
+    let file = Path::new("/a/frame.dng");
+    let slot = depth_slot(file, 0, (2048, 1365), None, DEPTH_VERSION);
+    assert_ne!(depth_slot(file, 0, (2048, 1365), None, "depth-0"), slot);
+    assert_ne!(depth_slot(file, 0, (2048, 1366), None, DEPTH_VERSION), slot);
+    assert_ne!(
+        depth_slot(file, 0, (2048, 1365), Some(7), DEPTH_VERSION),
+        slot
+    );
+    assert_ne!(depth_slot(file, 1, (2048, 1365), None, DEPTH_VERSION), slot);
+    let plain = Edit::default();
+    let mut white = plain.clone();
+    white.white_balance = greycard_edit::WhiteBalance::Offset {
+        mired: 30.0,
+        tint: 0.0,
+    };
+    white.noise.enabled = !white.noise.enabled;
+    white.demosaic = Default::default();
+    assert_eq!(
+        Ai::depth_key(file, &plain, 0),
+        Ai::depth_key(file, &white, 0)
+    );
+    let mut lens = plain.clone();
+    lens.lens.enabled = !lens.lens.enabled;
+    assert_ne!(
+        Ai::depth_key(file, &plain, 0),
+        Ai::depth_key(file, &lens, 0)
+    );
+}
+
+/// A map made is a 16-bit grey PNG beside the rasters, read back by
+/// the next session with no model, to the bit.
+#[test]
+fn a_map_comes_back_from_disk() {
+    let (dir, file, size) = frame("depth-disk");
+    let mut ai = ai_on(&dir);
+    let edit = Edit::default();
+    let made = ai.depth_map(&file, size, &edit, 0, None).unwrap();
+    assert!(ai.depth_path_of(&file, &edit, 0, size).unwrap().is_file());
+    let mut again = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    assert_eq!(
+        again.depth_ready(&file, &edit, 0, Some(size)),
+        Ready::Cached
+    );
+    assert_eq!(again.depth_ready(&file, &edit, 0, None), Ready::Cached);
+    let read = again.depth_cached(&file, size, &edit, 0, None).unwrap();
+    assert_eq!(read.data(), made.map.data());
+    assert_eq!(again.depth_runs(), 0);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// While the model is unlisted: the store cannot fetch it, a map is
+/// not made without it and says so, and the shape is not offered.
+#[test]
+fn without_the_model_the_map_is_said_missing_and_never_fetched() {
+    let (dir, file, size) = frame("depth-missing");
+    let store = Store::at(dir.join("models"));
+    assert!(matches!(
+        store.fetch(&greycard_ai::DEPTH, |_| {}),
+        Err(greycard_ai::store::Error::Unpublished(_))
+    ));
+    assert!(!depth_offered(Some(&store)) && !depth_offered(None));
+    let mut ai = Ai::for_test_on_disk(store);
+    let edit = Edit::default();
+    assert_eq!(
+        ai.depth_ready(&file, &edit, 0, Some(size)),
+        Ready::NoModel(greycard_ai::DEPTH.name)
+    );
+    let why = ai.depth_map(&file, size, &edit, 0, None).err().unwrap();
+    // Where ONNX Runtime is not to be had, that is the word, as for
+    // every learned mask.
+    assert!(
+        why.contains("not downloaded") || greycard_ai::runtime::status().is_err(),
+        "{why}"
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A store holding the model's file by hand offers the shape while it
+/// is unlisted.
+#[test]
+fn a_store_holding_the_model_offers_the_shape() {
+    let dir = crate::testing::scratch_dir("depth-offered");
+    let store = Store::at(dir.join("models"));
+    let file = &greycard_ai::DEPTH.files[0];
+    let path = store.path(&greycard_ai::DEPTH, file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // `have` goes by the file's length, not its contents.
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(file.bytes)
+        .unwrap();
+    assert!(store.have(&greycard_ai::DEPTH));
+    assert!(depth_offered(Some(&store)));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The fills' print: what changes a fill's pixels moves it, nothing
+/// else of the patch (its id); a fill not made yet, or none, gives
+/// none.
+#[test]
+fn the_fills_print_is_what_changes_their_pixels() {
+    let image = picture(8, 4);
+    let print = |patches: Vec<Patch>, unmade: &[u64]| {
+        let retouch = Retouch {
+            enabled: true,
+            patches,
+        };
+        fills_print(Retouched {
+            retouch: &retouch,
+            image: &image,
+            unmade,
+        })
+        .map(|p| p.0)
+    };
+    let at = patch_at(1, 0.4, 0);
+    let base = print(vec![at.clone()], &[]).unwrap();
+    let renamed = Patch {
+        id: 9,
+        ..at.clone()
+    };
+    assert_eq!(print(vec![renamed], &[]), Some(base), "its id");
+    assert_ne!(print(vec![patch_at(1, 0.5, 0)], &[]), Some(base), "moved");
+    assert_ne!(
+        print(vec![patch_at(1, 0.4, 2)], &[]),
+        Some(base),
+        "its seed"
+    );
+    assert_eq!(print(vec![at.clone()], &[1]), None, "not made");
+    let heal = Patch {
+        method: greycard_edit::retouch::Method::Heal,
+        ..at
+    };
+    assert_eq!(print(vec![heal], &[]), None, "no fill");
+}
+
+/// Under made fills the map is made again once, with the fills'
+/// pixels laid into the picture, and kept under their print; the
+/// same fills read it again.
+#[test]
+fn a_map_is_made_again_under_its_fills() {
+    let (dir, file, size) = frame("depth-fills");
+    let mut ai = ai_on(&dir);
+    let edit = Edit::default();
+    let base = picture(96, 64);
+    let mut patched = base.clone();
+    for v in patched
+        .data
+        .iter_mut()
+        .take(96 * 20 * WorkingImage::CHANNELS)
+    {
+        *v = 0.9;
+    }
+    let retouch = Retouch {
+        enabled: true,
+        patches: vec![patch_at(1, 0.4, 0)],
+    };
+    let fills = Fills {
+        retouched: Retouched {
+            retouch: &retouch,
+            image: &patched,
+            unmade: &[],
+        },
+        base: &base,
+        edit: &edit,
+        kind: greycard_render::finish::Source::default(),
+    };
+    let plain = ai.depth_map(&file, size, &edit, 0, None).unwrap();
+    let under = ai.depth_map(&file, size, &edit, 0, Some(fills)).unwrap();
+    assert_eq!(ai.depth_runs(), 2);
+    assert_ne!(plain.map.data(), under.map.data(), "the fill laid in");
+    ai.depth_map(&file, size, &edit, 0, Some(fills)).unwrap();
+    assert_eq!(ai.depth_runs(), 2, "read again");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The reduced develop names the model a map wants while it has none,
+/// is ready once the map is in the cache, and reads the window's own
+/// map: a crop, a straighten, or a Detail change reads it still.
+#[test]
+fn the_thumbnails_read_the_windows_map() {
+    let (dir, file, size) = frame("depth-reduced");
+    let mut edit = Edit::default();
+    let mut a = greycard_edit::Adjustment {
+        id: 1,
+        ..Default::default()
+    };
+    a.mask.components.push(greycard_edit::mask::Component {
+        shape: greycard_edit::mask::Shape::DEPTH,
+        ..Default::default()
+    });
+    edit.adjustments.push(a);
+    assert!(crate::reduced::draws_learned(&edit));
+    let mut reader = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    assert!(matches!(
+        crate::reduced::masks_ready(&mut reader, &file, &edit, 0),
+        Err(crate::reduced::Why::NoModel(_))
+    ));
+    let mut ai = ai_on(&dir);
+    let made = ai.depth_map(&file, size, &edit, 0, None).unwrap();
+    edit.geometry.angle = 3.0;
+    edit.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.1, 0.6, 0.6]));
+    edit.detail.enabled = true;
+    edit.detail.clarity = 0.4;
+    let mut reader = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    assert!(crate::reduced::masks_ready(&mut reader, &file, &edit, 0).is_ok());
+    let full = (size.0 as u32, size.1 as u32);
+    let rasters = crate::reduced::rasters(&mut reader, &file, &edit, 0, full).unwrap();
+    assert_eq!(rasters.depth.unwrap().data(), made.map.data());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// What has a develop ask for the map again (through the masks'
+/// settling, `worker::masks::to_ask_again`): the map the window holds
+/// against the copy now open, a lens moved or new made fills; a white
+/// balance or a crop does not, nor a map never given. A map made since
+/// for another copy (an export's) changes nothing.
+#[test]
+fn a_map_is_stale_by_the_lens_and_the_fills_alone() {
+    let (dir, file, size) = frame("depth-stale");
+    let mut ai = ai_on(&dir);
+    let plain = Edit::default();
+    assert!(!ai.depth_stale(&file, &plain, 0, None), "none given");
+    ai.depth_map(&file, size, &plain, 0, None).unwrap();
+    ai.gave_depth(&file, &plain, 0, None);
+    let mut white = plain.clone();
+    white.white_balance = greycard_edit::WhiteBalance::Offset {
+        mired: 30.0,
+        tint: 0.0,
+    };
+    white.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
+    assert!(!ai.depth_stale(&file, &white, 0, None));
+    let mut lens = plain.clone();
+    lens.lens.enabled = !lens.lens.enabled;
+    assert!(ai.depth_stale(&file, &lens, 0, None));
+    assert!(ai.depth_stale(&file, &plain, 0, Some(7)), "new fills");
+    // Another copy's map made (an export): the window still holds the
+    // plain one, and the lens copy still wants its own.
+    ai.depth_map(&file, size, &lens, 0, None).unwrap();
+    assert!(!ai.depth_stale(&file, &plain, 0, None));
+    assert!(ai.depth_stale(&file, &lens, 0, None));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// With the model not in the store the map says so before anything is
+/// read of the frame: a file that is not there is not opened.
+#[test]
+fn without_the_model_nothing_is_decoded() {
+    let dir = crate::testing::scratch_dir("depth-no-decode");
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    let gone = dir.join("not-there.dng");
+    let why = ai
+        .depth_map(&gone, (192, 128), &Edit::default(), 0, None)
+        .err()
+        .unwrap();
+    assert!(!why.contains("picture"), "decoded: {why}");
+    assert!(
+        why.contains("not downloaded") || greycard_ai::runtime::status().is_err(),
+        "{why}"
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The thumbnails' masks of many frames (a paste) hold one session
+/// while they are made, and let it go when they end.
+#[test]
+fn many_frames_kept_load_the_model_once() {
+    let (dir, _, size) = frame("depth-many");
+    let mut ai = ai_on(&dir);
+    ai.keep_depth(true);
+    for i in 0..3 {
+        let file = dir.join(format!("frame-{i}.dng"));
+        crate::testing::linear_dng(&file, 192, 128, "Greycard", "Depth Test");
+        ai.depth_map(&file, size, &Edit::default(), 0, None)
+            .unwrap();
+    }
+    assert_eq!((ai.depth_runs(), ai.depth_loads()), (3, 1));
+    ai.keep_depth(false);
+    let file = dir.join("frame-3.dng");
+    crate::testing::linear_dng(&file, 192, 128, "Greycard", "Depth Test");
+    ai.depth_map(&file, size, &Edit::default(), 0, None)
+        .unwrap();
+    assert_eq!(ai.depth_loads(), 2, "let go when they ended");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The fills' print is the fill's own identity, not the picture's: a
+/// base of other pixels (a white balance or a profile moved, or the
+/// window's GPU base beside the export's CPU one) prints the same, so
+/// none of them makes the map again; a fill made again with another
+/// seed or by the other engine (`fast`) prints anew.
+#[test]
+fn the_fills_print_is_the_fills_own_identity() {
+    let window = picture(64, 32);
+    let mut export = window.clone();
+    for v in export.data.iter_mut() {
+        *v *= 1.07;
+    }
+    let print = |patch: Patch, image: &WorkingImage| {
+        let retouch = Retouch {
+            enabled: true,
+            patches: vec![patch],
+        };
+        fills_print(Retouched {
+            retouch: &retouch,
+            image,
+            unmade: &[],
+        })
+        .map(|p| p.0)
+    };
+    let made = patch_at(1, 0.4, 0);
+    let base = print(made.clone(), &window);
+    assert_eq!(print(made.clone(), &export), base, "the picture under it");
+    assert_ne!(print(patch_at(1, 0.4, 1), &window), base, "another seed");
+    let other_engine = Patch {
+        fast: !made.fast,
+        ..made
+    };
+    assert_ne!(print(other_engine, &window), base, "the other engine");
+}
+
+/// Two frames made, the queue then giving way to the editor (let go),
+/// and the rest after: one load more, and the rest on it. A give-back
+/// of the card (§421) lets a held session go as well.
+#[test]
+fn a_give_way_lets_the_session_go_and_the_rest_load_once() {
+    let (dir, _, size) = frame("depth-give-way");
+    let mut ai = ai_on(&dir);
+    let made = |ai: &mut Ai, i: usize| {
+        let file = dir.join(format!("frame-{i}.dng"));
+        crate::testing::linear_dng(&file, 192, 128, "Greycard", "Depth Test");
+        ai.depth_map(&file, size, &Edit::default(), 0, None)
+            .unwrap();
+    };
+    ai.keep_depth(true);
+    made(&mut ai, 0);
+    made(&mut ai, 1);
+    ai.keep_depth(false);
+    assert_eq!(ai.depth_loads(), 1);
+    ai.keep_depth(true);
+    for i in 2..5 {
+        made(&mut ai, i);
+    }
+    assert_eq!(ai.depth_loads(), 2, "one more for the rest");
+    ai.drop_sessions();
+    made(&mut ai, 5);
+    assert_eq!(ai.depth_loads(), 3, "given back, loaded again");
+    crate::testing::remove_dir_retry(&dir);
+}

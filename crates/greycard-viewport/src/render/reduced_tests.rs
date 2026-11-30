@@ -212,6 +212,7 @@ fn a_picture_past_the_devices_textures_draws_reduced_in_its_own_geometry() {
         enabled: true,
         rasters: Vec::new(),
         refined: None,
+        depth: None,
         opacity: 1.0,
     };
     local.baked.light.exposure = 1.0;
@@ -354,6 +355,7 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
         enabled: true,
         rasters: vec![Some(raster)],
         refined: None,
+        depth: None,
         opacity: 1.0,
     };
     local.baked.light.exposure = 1.0;
@@ -501,6 +503,7 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
                 enabled: true,
                 rasters: Vec::new(),
                 refined: None,
+                depth: None,
                 opacity: 1.0,
             };
             l.baked.light.exposure = 0.7;

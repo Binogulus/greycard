@@ -1645,10 +1645,12 @@ clears or a tester asks for it.
       (§751)
 - [ ] Dot Gain 20% as a grey export space, once its curve is compared
       with the profile it is named after (§751)
-- [ ] A Depth mask: a feathered range, with the Luminance mask's
-      controls, over a depth map a model estimates, and a phone's
-      embedded depth where the file carries one (issue 217). The map
-      is what a depth blur needs too
+- [ ] A Depth mask: built over a depth map a model estimates
+      (Near, Far, and their fades), and hidden until its model is
+      hosted: the registry's two URLs want their commit and DEPTH
+      moves from UNLISTED to MODELS. Waits on where the weights
+      live. Still to build: a phone's embedded depth where the file
+      carries one (issue 217). The map is what a depth blur needs too
 - [ ] Lens blur: a blur by depth with a chosen focus distance and
       aperture, highlights opening into the lens's discs, over the
       Depth mask's map; asked for by a tester for portraits, in

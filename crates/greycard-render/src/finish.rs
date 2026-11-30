@@ -11,7 +11,7 @@ use std::sync::Arc;
 use greycard_core::color::Matrix3;
 use greycard_core::image::WorkingImage;
 use greycard_core::lut;
-use greycard_edit::brush::Raster;
+use greycard_edit::brush::{Raster, Raster16};
 use greycard_edit::curve::{CurveLut, color_shift, lookup};
 use greycard_edit::mask::Sample;
 use greycard_edit::mixer::{BANDS, MEAN_RADIUS, confidence};
@@ -406,6 +406,54 @@ impl PartialEq for RasterRef {
     }
 }
 
+/// The frame's depth map, shared: the same one when it is the same
+/// allocation at the same version, as [`RasterRef`].
+#[derive(Debug, Clone)]
+pub struct DepthRef(pub Arc<Raster16>);
+
+impl PartialEq for DepthRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) && self.0.version == other.0.version
+    }
+}
+
+/// The learned masks a picture is finished with: their rasters by
+/// adjustment id and component, and the frame's depth map, which every
+/// Depth shape reads. Reads as its rasters' map.
+#[derive(Debug, Clone, Default)]
+pub struct Learned {
+    pub rasters: std::collections::HashMap<(u64, usize), Arc<Raster>>,
+    pub depth: Option<Arc<Raster16>>,
+}
+
+impl Learned {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl std::ops::Deref for Learned {
+    type Target = std::collections::HashMap<(u64, usize), Arc<Raster>>;
+    fn deref(&self) -> &Self::Target {
+        &self.rasters
+    }
+}
+
+impl std::ops::DerefMut for Learned {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.rasters
+    }
+}
+
+impl From<std::collections::HashMap<(u64, usize), Arc<Raster>>> for Learned {
+    fn from(rasters: std::collections::HashMap<(u64, usize), Arc<Raster>>) -> Self {
+        Self {
+            rasters,
+            depth: None,
+        }
+    }
+}
+
 /// A local adjustment baked: its look, and where it acts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Local {
@@ -423,6 +471,10 @@ pub struct Local {
     /// Refine edge is on and the picture it is made against is there
     /// ([`crate::refine::refined`]).
     pub refined: Option<RasterRef>,
+    /// The frame's depth map, which its Depth shapes read: set for a
+    /// mask with one ([`Local::with_depth`]), none until the map is
+    /// made, when they are nothing.
+    pub depth: Option<DepthRef>,
 }
 
 impl Local {
@@ -450,7 +502,17 @@ impl Local {
             opacity: a.strength(),
             rasters,
             refined: None,
+            depth: None,
         }
+    }
+
+    /// This local with the frame's depth map, `depth`, when its mask
+    /// has a Depth shape switched on; without one it holds none.
+    pub fn with_depth(mut self, depth: Option<&Arc<Raster16>>) -> Self {
+        self.depth = depth
+            .filter(|_| self.mask.reads_depth())
+            .map(|d| DepthRef(d.clone()));
+        self
     }
 
     /// Its mask refined against `picture`, the picture `aspect` (height
@@ -465,8 +527,15 @@ impl Local {
         exposure: f32,
         stops: f32,
     ) {
-        self.refined =
-            crate::refine::refined(&self.mask, &self.rasters, picture, aspect, exposure, stops);
+        self.refined = crate::refine::refined(
+            &self.mask,
+            &self.rasters,
+            self.depth.as_ref().map(|d| &*d.0),
+            picture,
+            aspect,
+            exposure,
+            stops,
+        );
     }
     /// The mask's value at (u, v), its brushes from their rasters.
     #[cfg(test)]
@@ -482,10 +551,12 @@ impl Local {
             return r.0.at(u, v);
         }
         let raster = |i: usize| self.rasters.get(i).and_then(|r| r.as_ref());
+        let depth = self.depth.as_ref().map(|d| d.0.at(u, v));
         self.mask.at_cut(
             u,
             v,
             sample,
+            depth,
             |i, u, v| raster(i).map_or(0.0, |r| r.0.at(u, v)),
             |i, u, v| raster(i).map_or(0.0, |r| r.0.cut_at(u, v)),
         )
@@ -6399,6 +6470,7 @@ mod tests {
             enabled: true,
             rasters: vec![None],
             refined: None,
+            depth: None,
             opacity: 1.0,
         };
         let m = crate::export::Space::Srgb.matrix();
@@ -6673,6 +6745,7 @@ mod tests {
             mask,
             enabled: true,
             refined: None,
+            depth: None,
             opacity: 1.0,
         };
         let both = local(Mask {
@@ -6787,6 +6860,7 @@ mod tests {
                 enabled: true,
                 rasters: vec![None],
                 refined: None,
+                depth: None,
                 opacity: 1.0,
             }
         };
@@ -8003,5 +8077,101 @@ mod shipped_presets {
         // neutral to eight bits.
         let mono = mean_saturation(&of("red-filter-mono"));
         assert!(mono < 0.05, "Red-Filter Mono: {mono:.3}");
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+    use greycard_edit::mask::{Component, Shape};
+
+    /// A map 4 texels wide, near on the left and far on the right, the
+    /// last column the sky at exactly the top of the scale.
+    fn map() -> Arc<Raster16> {
+        let row = [0u16, 20000, 45000, 65535];
+        Arc::new(Raster16::from_data(0.5, 4, [row, row].concat()))
+    }
+
+    fn local(shape: Shape) -> Local {
+        let mut a = greycard_edit::Adjustment::default();
+        a.mask.components = vec![Component {
+            shape,
+            ..Default::default()
+        }];
+        Local::of(&a, vec![None], None)
+    }
+
+    /// The CPU reference of the op: a Depth shape's weight is its
+    /// window over the frame's map at the point, read between texels;
+    /// the map's ends are whole in a window to them; without the map
+    /// the shape is nothing.
+    #[test]
+    fn a_depth_shape_weighs_its_window_over_the_map() {
+        let near = local(Shape::Depth {
+            near: 0.0,
+            far: 0.35,
+            near_feather: 0.0,
+            far_feather: 0.0,
+        });
+        assert_eq!(near.weight(0.125, 0.125), 0.0, "no map, nothing");
+        let near = near.with_depth(Some(&map()));
+        assert_eq!(near.weight(0.125, 0.125), 1.0);
+        assert_eq!(near.weight(0.375, 0.125), 1.0);
+        assert_eq!(near.weight(0.625, 0.125), 0.0);
+        let sky = local(Shape::Depth {
+            near: 0.9,
+            far: 1.0,
+            near_feather: 0.0,
+            far_feather: 0.0,
+        })
+        .with_depth(Some(&map()));
+        assert_eq!(sky.weight(0.875, 0.125), 1.0);
+        // Past the last texel's center, clamped: still the sky.
+        assert_eq!(sky.weight(0.999, 0.249), 1.0);
+        assert_eq!(sky.weight(0.625, 0.125), 0.0);
+        // Halfway between two texels: their mean, through the window.
+        let band = local(Shape::Depth {
+            near: 0.55,
+            far: 0.6,
+            near_feather: 0.2,
+            far_feather: 0.0,
+        })
+        .with_depth(Some(&map()));
+        let mid = (20000.0 + 45000.0) / 2.0 / 65535.0;
+        let want = window(mid, 0.55, 0.6, 0.2, 0.0);
+        assert!(want > 0.1 && want < 0.9, "{want}");
+        assert!((band.weight(0.5, 0.125) - want).abs() < 1e-5);
+    }
+
+    /// A sidecar an earlier build of the Depth mask wrote, at write
+    /// floor 11 before Grain's Roughness took that level, opens here and
+    /// its Depth shape draws over the map as one made now does.
+    #[test]
+    fn a_depth_mask_from_a_file_written_at_11_draws() {
+        let text = r#"{"floors": {"read": 10, "write": 11}, "current": {"version": 10, "id": "b", "adjustments": [{"id": 1, "name": "Far", "mask": {"components": [{"shape": {"kind": "depth", "near": 0.6, "far": 1.0, "near_feather": 0.0, "far_feather": 0.0}}]}}]}}"#;
+        let sidecar =
+            greycard_edit::Sidecar::from_json(text, &greycard_edit::Edit::default()).unwrap();
+        assert!(!sidecar.read_only());
+        let a = &sidecar.current().adjustments[0];
+        let far = Local::of(a, vec![None], None).with_depth(Some(&map()));
+        assert_eq!(far.weight(0.125, 0.125), 0.0, "near");
+        assert_eq!(far.weight(0.625, 0.125), 1.0);
+        assert_eq!(far.weight(0.875, 0.125), 1.0, "the sky");
+    }
+
+    /// Only a mask with a Depth shape switched on holds the map.
+    #[test]
+    fn only_a_depth_mask_holds_the_map() {
+        let map = map();
+        let other = local(Shape::LUMINANCE).with_depth(Some(&map));
+        assert!(other.depth.is_none());
+        let mut off = local(Shape::DEPTH);
+        off.mask.components[0].enabled = false;
+        assert!(off.with_depth(Some(&map)).depth.is_none());
+        assert!(local(Shape::DEPTH).with_depth(Some(&map)).depth.is_some());
+    }
+
+    fn window(x: f32, low: f32, high: f32, lf: f32, hf: f32) -> f32 {
+        greycard_edit::mask::open_window(x, low, high, lf, hf)
     }
 }

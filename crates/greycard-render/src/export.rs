@@ -13,7 +13,6 @@ use greycard_core::develop::sharpen;
 pub use greycard_core::exif::Rights;
 use greycard_core::exif::{self, Provenance, Tags};
 use greycard_core::image::WorkingImage;
-use greycard_edit::brush::Raster;
 use std::path::Path;
 
 /// What an export does when a file of that name is already there,
@@ -914,7 +913,7 @@ impl Rendered {
 /// after it, then the viewport's transform into the output space,
 /// the local adjustments placed by the developed picture's size
 /// `source`, their learned masks from `learned` by adjustment id and
-/// component. `clip_level` is the develop's: the value a channel is
+/// component and their Depth shapes from its depth map. `clip_level` is the develop's: the value a channel is
 /// clipped at or above, which the sharpen leaves alone.
 ///
 /// `kind` says whether the image is a raw's scene or a picture
@@ -939,7 +938,7 @@ pub fn render(
     loader: &dyn greycard_edit::Loader,
     source: (u32, u32),
     settings: &Settings,
-    learned: &std::collections::HashMap<(u64, usize), std::sync::Arc<Raster>>,
+    learned: &finish::Learned,
     clip_level: f32,
     guide: Option<&finish::Guide>,
     kind: finish::Source,
@@ -986,7 +985,7 @@ pub fn render_framed(
     loader: &dyn greycard_edit::Loader,
     source: (u32, u32),
     settings: &Settings,
-    learned: &std::collections::HashMap<(u64, usize), std::sync::Arc<Raster>>,
+    learned: &finish::Learned,
     clip_level: f32,
     guide: Option<&finish::Guide>,
     kind: finish::Source,
@@ -1073,7 +1072,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     loader: &dyn greycard_edit::Loader,
     source: (u32, u32),
     settings: &Settings,
-    learned: &std::collections::HashMap<(u64, usize), std::sync::Arc<Raster>>,
+    learned: &finish::Learned,
     clip_level: f32,
     guide: Option<&finish::Guide>,
     kind: finish::Source,
@@ -1178,7 +1177,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .take(finish::MAX_LOCALS)
         .map(|a| {
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
-            let mut local = finish::Local::of(a, rasters, white);
+            let mut local = finish::Local::of(a, rasters, white).with_depth(learned.depth.as_ref());
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {

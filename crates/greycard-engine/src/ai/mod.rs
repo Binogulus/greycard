@@ -38,6 +38,7 @@ use greycard_edit::mask::Shape;
 use greycard_edit::retouch::{Patch, Retouch};
 
 mod card;
+mod depth;
 mod fill;
 mod fill_disk;
 mod mattes;
@@ -49,6 +50,7 @@ mod rasters;
 mod test_support;
 
 pub use card::*;
+pub use depth::*;
 pub use fill::*;
 pub use fill_disk::*;
 pub use mattes::*;
@@ -186,6 +188,35 @@ pub struct Ai {
     /// The print a raster is being made again under: hashed into its
     /// disk slot, so it is kept apart from the base's.
     salt: Option<u64>,
+    /// The last depth map made or read, by its key ([`Ai::depth_map`]):
+    /// one for every Depth shape on the frame.
+    depth: Option<depth::KeptDepth>,
+    /// The depth model's session, held for an export set alone
+    /// ([`Ai::set_patience`]); the window's runs let it go.
+    depth_session: Option<greycard_ai::Depth>,
+    /// The lens database the depth picture is corrected with, loaded
+    /// at its first use.
+    depth_lenses: Option<(Option<String>, Option<Arc<greycard_lens::Database>>)>,
+    /// The depth model's session held while the thumbnails' masks are
+    /// made frame after frame ([`Ai::keep_depth`]).
+    depth_kept: bool,
+    /// The key and fills of the map last given to the window
+    /// ([`Ai::gave_depth`]): what a develop's map is stale against.
+    depth_given: Option<(Print, Option<u64>)>,
+    /// The test's stand-in counts as loaded until it would be let go.
+    #[cfg(any(test, feature = "testing"))]
+    depth_test_loaded: bool,
+    /// How many times the depth model was loaded: for a test.
+    #[cfg(any(test, feature = "testing"))]
+    depth_loads: usize,
+    /// A depth map made with no model, from the model's picture, at
+    /// the model's own scale, near 0 and far 1: for a test of when the
+    /// map is made and what reads it.
+    #[cfg(any(test, feature = "testing"))]
+    pub depth_by_test: Option<fn(&Rgb8) -> greycard_ai::Mask>,
+    /// How many times the depth model, or the test's stand-in, ran.
+    #[cfg(any(test, feature = "testing"))]
+    depth_runs: usize,
     /// The retouched picture's kept work while the base's is in the
     /// fields, and the other way round while a shape is made again.
     other_side: Side,
@@ -379,6 +410,19 @@ impl Ai {
             given: HashMap::new(),
             fell_back: std::collections::HashSet::new(),
             salt: None,
+            depth: None,
+            depth_session: None,
+            depth_lenses: None,
+            depth_kept: false,
+            depth_given: None,
+            #[cfg(any(test, feature = "testing"))]
+            depth_test_loaded: false,
+            #[cfg(any(test, feature = "testing"))]
+            depth_loads: 0,
+            #[cfg(any(test, feature = "testing"))]
+            depth_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            depth_runs: 0,
             other_side: Side::default(),
             awaiting_fp16: None,
             disk: true,
@@ -449,6 +493,11 @@ impl Ai {
         crate::mask_base::print(self.file.as_deref(), edit, turn, size)
     }
 
+    /// The open file, which the frame's depth picture is read from.
+    pub fn open_file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
     /// Another file: nothing made so far applies.
     pub fn forget(&mut self, file: Option<PathBuf>) {
         self.file = file;
@@ -456,6 +505,8 @@ impl Ai {
         self.retouched.clear();
         self.given.clear();
         self.fell_back.clear();
+        self.depth = None;
+        self.depth_given = None;
         self.other_side = Side::default();
         self.fills.clear();
         self.failed.clear();

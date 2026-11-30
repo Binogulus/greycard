@@ -1831,3 +1831,131 @@ fn an_export_s_sky_is_the_viewport_s() {
 fn share(data: &[u8]) -> f64 {
     100.0 * data.iter().filter(|&&v| v > 127).count() as f64 / data.len().max(1) as f64
 }
+
+/// The Depth mask on one real frame with the real model: the map made
+/// on the viewport's base is plausible (the sky, the top rows, far at
+/// the top of the scale; the foreground, the bottom rows, near), a
+/// tone slider moved reads it again with no run, a window over the
+/// near part takes the foreground and leaves the sky, and an export
+/// of the frame draws the same map. Set `GREYCARD_SAMPLE` to a raw
+/// with a sky over a foreground (the cliff frame) and `GREYCARD_MODELS`
+/// to a store holding the Depth model; run with `--ignored
+/// --nocapture`; without both it passes at once.
+#[test]
+#[ignore]
+fn a_real_frames_depth_map_puts_the_sky_far_and_the_foreground_near() {
+    let (Some(sample), Some(models)) = (
+        std::env::var_os("GREYCARD_SAMPLE").map(PathBuf::from),
+        std::env::var_os("GREYCARD_MODELS").map(PathBuf::from),
+    ) else {
+        return;
+    };
+    let store = greycard_ai::Store::at(&models);
+    assert!(
+        store.have(&greycard_ai::DEPTH),
+        "the Depth model in the store"
+    );
+    let (input, _) = timed_open(&sample).unwrap();
+    let mut edit = Edit::default();
+    let mut a = greycard_edit::Adjustment {
+        id: 1,
+        ..Default::default()
+    };
+    a.mask.components.push(greycard_edit::mask::Component {
+        shape: Shape::Depth {
+            near: 0.0,
+            far: 0.3,
+            near_feather: 0.0,
+            far_feather: 0.1,
+        },
+        ..Default::default()
+    });
+    a.look.light.exposure = 0.7;
+    edit.adjustments.push(a);
+    let deliver: Deliver = Arc::new(|_| {});
+    let mut gpu = None;
+    let mut ai = Ai::for_test_on_disk(store.clone());
+    ai.forget(Some(sample.clone()));
+    let mut base = None;
+    develop_job(
+        &input, &edit, 0, 1, &mut base, &mut ai, None, None, &mut gpu, &deliver,
+    );
+    let b = base.as_ref().expect("a base");
+    let frame = (b.image.width, b.image.height);
+    let made = ai
+        .depth_map(&sample, frame, &edit, b.turn, None)
+        .expect("the map");
+    let map = made.map.clone();
+    println!(
+        "map {}x{} made on {:?} in {:.2} s",
+        map.width, map.height, made.provider, made.seconds
+    );
+    let rows = |from: f32, to: f32| {
+        let (y0, y1) = (
+            (from * map.height as f32) as usize,
+            (to * map.height as f32) as usize,
+        );
+        let n = (y1 - y0) * map.width;
+        let sum: f64 = map.data()[y0 * map.width..y1 * map.width]
+            .iter()
+            .map(|&v| v as f64 / 65535.0)
+            .sum();
+        sum / n as f64
+    };
+    let (sky, ground) = (rows(0.0, 0.3), rows(0.9, 1.0));
+    println!("the top 30% at {sky:.3}, the bottom 10% at {ground:.3}");
+    assert!(sky > 0.95, "the sky far: {sky}");
+    assert!(ground < 0.2, "the foreground near: {ground}");
+    // A tone slider and a white balance: the same map, no run.
+    let mut toned = edit.clone();
+    toned.light.exposure = 1.0;
+    toned.light.tone.contrast = 0.4;
+    toned.white_balance = greycard_edit::WhiteBalance::Offset {
+        mired: 25.0,
+        tint: 0.0,
+    };
+    let again = ai.depth_map(&sample, frame, &toned, b.turn, None).unwrap();
+    assert!(again.provider.is_none() && Arc::ptr_eq(&again.map, &map));
+    // The window's run let the session go.
+    assert!(!ai.holds_sessions());
+    assert_eq!(ai.depth_loads(), 1);
+    // An export set keeps one session for its frames (two lens
+    // settings, two maps, one load) and lets it go when it ends.
+    ai.set_patience(Some(crate::ai::Patience::of(1)));
+    for manual in [0.2, -0.2] {
+        let mut bent = edit.clone();
+        bent.lens.enabled = true;
+        bent.lens.profile = false;
+        bent.lens.manual = manual;
+        let made = ai.depth_map(&sample, frame, &bent, b.turn, None).unwrap();
+        assert!(made.provider.is_some());
+    }
+    assert_eq!(ai.depth_loads(), 2, "one load for the set");
+    assert!(ai.holds_sessions());
+    ai.set_patience(None);
+    assert!(!ai.holds_sessions());
+    // The window over the near part: the foreground in, the sky out.
+    let local = greycard_render::finish::Local::of(&edit.adjustments[0], vec![None], None)
+        .with_depth(Some(&map));
+    let aspect = map.aspect;
+    assert_eq!(local.weight_sampled(0.5, 0.05 * aspect, None), 0.0);
+    assert!(local.weight_sampled(0.5, 0.98 * aspect, None) > 0.9);
+    // An export of the frame draws the same map, read from the disk.
+    let settings = greycard_render::export::Settings::default();
+    let mut alone = Ai::for_test_on_disk(store.clone());
+    alone.forget(Some(sample.clone()));
+    let (_, finish, left_out) = super::export::walk_for_export(
+        input.walked(),
+        &edit,
+        0,
+        &mut WorkerModels::new(&mut alone, None, &deliver, 0),
+        None,
+        &settings,
+        &mut crate::walk::Kept::new(),
+        &mut None,
+    )
+    .expect("the export's walk");
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let exported = finish.rasters.depth.as_ref().expect("the export's map");
+    assert_eq!(exported.data(), map.data());
+}

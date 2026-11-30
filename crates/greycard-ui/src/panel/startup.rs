@@ -813,6 +813,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.develop.zoom = zoom;
         st.develop.mat = remembered.mat;
         st.develop.scope = scope;
+        app.set_depth_offered(greycard_engine::ai::depth_offered(store.as_ref()));
+        st.develop.depth_in_store = store.as_ref().is_some_and(|s| s.have(&greycard_ai::DEPTH));
         st.develop.store = store;
         st.develop.monitors = monitors;
         st.develop.presets = presets;
@@ -1463,13 +1465,19 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     sync_rows(&st.develop.person_boxes, people);
                     let st = &mut *st;
                     let shift = crate::panel::color::local_white_shift(st, white_key);
-                    let (mut locals, wants) = bake_locals(
+                    let (mut locals, mut wants) = bake_locals(
                         &edit,
                         &mut st.develop.rasters,
                         &mut st.develop.learned,
                         sh / sw.max(1.0),
                         shift.as_ref(),
                     );
+                    let depth = crate::panel::mask::depth_held(st);
+                    wants.extend(crate::panel::mask::depth_locals(
+                        &edit,
+                        &mut locals,
+                        depth.as_ref(),
+                    ));
                     // The refined masks, against the picture of the
                     // open frame's own develop at its turn; asked of
                     // the worker when that develop came without one.

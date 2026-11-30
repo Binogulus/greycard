@@ -642,6 +642,20 @@ pub enum Outcome {
         key: Key,
         message: String,
     },
+    /// The frame's depth map made (or found made), asked for by the
+    /// Depth shape at `key`, on `file`, the picture open when it was
+    /// made: every Depth shape on the frame reads it.
+    Depth {
+        key: Key,
+        file: Option<PathBuf>,
+        map: Arc<greycard_edit::brush::Raster16>,
+        /// What of the edit it was made for: the window draws it only on
+        /// a copy that wants the same.
+        made_for: crate::ai::DepthFor,
+        /// The provider that ran it; none when it was cached.
+        provider: Option<&'static str>,
+        seconds: f64,
+    },
     /// A learned mask of `file`, the picture open, runs on the CPU, the
     /// card short of it once the engine let go of what it could: the
     /// mask at `key`, or the People or Landscape model (none). `status`

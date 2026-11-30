@@ -1069,6 +1069,8 @@ impl State {
                 guide_kept: Rc::new(VecModel::default()),
                 stances: HashMap::new(),
                 learned: HashMap::new(),
+                depth: None,
+                depth_in_store: false,
                 asked: HashMap::new(),
                 masks_failed: HashMap::new(),
                 mask_tries: HashMap::new(),

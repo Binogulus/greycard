@@ -306,6 +306,13 @@ export component AdjustmentsSection inherits Section {
     in-out property <float> range-hue-feather;
     in-out property <float> range-chroma;
     in-out property <float> range-chroma-feather;
+    // A depth window: fractions of the frame's depth map, 0 nearest.
+    in-out property <float> depth-near;
+    in-out property <float> depth-far;
+    in-out property <float> depth-near-feather;
+    in-out property <float> depth-far-feather;
+    // The Depth shape's model is in the store or can be had.
+    in property <bool> depth-offered;
     in property <brush> hue-circle;
     in-out property <string> picking;
     // The color pick's square, its side in the picture's pixels.
@@ -707,7 +714,7 @@ export component AdjustmentsSection inherits Section {
             // Object) — a card with nothing in it but the row's own
             // name would say it twice.
             if root.component-kind != ""
-                && (root.has-feather || root.component-kind == "Luminance" || root.component-kind == "Color"): Rectangle {
+                && (root.has-feather || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -794,6 +801,69 @@ export component AdjustmentsSection inherits Section {
                             value <=> root.lum-high-feather;
                             scale: 100;
                             text: round(root.lum-high-feather * 100);
+                            changed(v) => { root.view-changed(); }
+                        }
+                    }
+                    // A depth window: the depth it takes in full, from Near
+                    // to Far, and how far past each it fades to nothing; an
+                    // end at 0 or 1 is open.
+                    if root.component-kind == "Depth": VerticalLayout {
+                        spacing: Theme.space-2;
+                        near-slider := EditSlider {
+                            label: @tr("Near");
+                            minimum: 0;
+                            maximum: 1;
+                            default: 0;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-near;
+                            scale: 100;
+                            text: round(root.depth-near * 100);
+                            // Near pushes Far ahead of it.
+                            changed(v) => {
+                                if (root.depth-far < v) { root.depth-far = v; }
+                                root.view-changed();
+                            }
+                        }
+                        near-fade-slider := EditSlider {
+                            // Depth range: the fade on the near side
+                            label: @tr("Near fade");
+                            minimum: 0;
+                            maximum: 0.5;
+                            default: 0;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-near-feather;
+                            scale: 100;
+                            text: round(root.depth-near-feather * 100);
+                            changed(v) => { root.view-changed(); }
+                        }
+                        far-slider := EditSlider {
+                            label: @tr("Far");
+                            minimum: 0;
+                            maximum: 1;
+                            default: 0.3;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-far;
+                            scale: 100;
+                            text: round(root.depth-far * 100);
+                            changed(v) => {
+                                if (root.depth-near > v) { root.depth-near = v; }
+                                root.view-changed();
+                            }
+                        }
+                        far-fade-slider := EditSlider {
+                            // Depth range: the fade on the far side
+                            label: @tr("Far fade");
+                            minimum: 0;
+                            maximum: 0.5;
+                            default: 0.1;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-far-feather;
+                            scale: 100;
+                            text: round(root.depth-far-feather * 100);
                             changed(v) => { root.view-changed(); }
                         }
                     }
@@ -1150,6 +1220,11 @@ export component AdjustmentsSection inherits Section {
                             text: @tr("Color");
                             icon: @image-url("../icons/palette.svg");
                             clicked => { root.add-shape("Color", root.shape-mode); }
+                        }
+                        if root.depth-offered: depth-button := PanelButton {
+                            text: @tr("Depth");
+                            icon: @image-url("../icons/layers.svg");
+                            clicked => { root.add-shape("Depth", root.shape-mode); }
                         }
                     }
                 }

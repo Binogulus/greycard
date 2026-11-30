@@ -1304,7 +1304,8 @@ pub fn stages(
         }
         Stage::Defringe(o)
     }));
-    if !learned_shapes(edit).is_empty() {
+    // The depth map is the masks' too: made on the same base.
+    if !learned_shapes(edit).is_empty() || crate::reduced::draws_depth(edit) {
         s.tap(Tap::Masks(match purpose {
             Purpose::Viewport | Purpose::Prefetch => Masks::OnAsk,
             Purpose::Export(_) => Masks::Make,

@@ -932,6 +932,7 @@ pub(crate) fn turn_frames(
     // before. They are cheap beside a mask in the wrong place.
     st.develop.rasters.clear();
     st.develop.learned.clear();
+    st.develop.depth = None;
     st.develop.asked.clear();
     st.develop.masks_failed.clear();
     crate::panel::mask::tries_afresh(st);
@@ -2780,6 +2781,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 guiding: _,
                 guide_kept: _,
                 learned: _,
+                depth: _,
+                depth_in_store: _,
                 asked: _,
                 mask_tries: _,
                 retries: _,

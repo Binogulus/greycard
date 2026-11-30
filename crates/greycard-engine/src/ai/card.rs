@@ -1200,6 +1200,10 @@ impl Ai {
     /// for the window's jobs; and whether a walk of it met a short. A
     /// new patience clears what the last walk met.
     pub fn set_patience(&mut self, patience: Option<Patience>) {
+        // The set ends: the depth model it kept goes.
+        if patience.is_none() && !self.depth_kept {
+            self.drop_depth_session();
+        }
         self.patience = patience;
         self.hit_short = false;
         self.short_failed = false;
@@ -1244,6 +1248,19 @@ impl Ai {
             store: _,
             file: _,
             providers: _,
+            depth: _,
+            depth_session,
+            depth_lenses: _,
+            depth_kept: _,
+            depth_given: _,
+            #[cfg(any(test, feature = "testing"))]
+            depth_test_loaded,
+            #[cfg(any(test, feature = "testing"))]
+                depth_loads: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_runs: _,
             subject,
             sam,
             sky,
@@ -1326,6 +1343,11 @@ impl Ai {
         *remove = None;
         *denoiser = None;
         *sam3 = None;
+        *depth_session = None;
+        #[cfg(any(test, feature = "testing"))]
+        {
+            *depth_test_loaded = false;
+        }
         // A test's card has what its sessions held back.
         #[cfg(any(test, feature = "testing"))]
         if let Some(free) = free_memory_by_test.as_mut() {
@@ -1340,6 +1362,19 @@ impl Ai {
             store: _,
             file: _,
             providers: _,
+            depth: _,
+            depth_session,
+            depth_lenses: _,
+            depth_kept: _,
+            depth_given: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_test_loaded: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_loads: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_runs: _,
             subject,
             sam,
             sky,
@@ -1420,7 +1455,8 @@ impl Ai {
             || fill.is_some()
             || remove.is_some()
             || denoiser.is_some()
-            || sam3.is_some();
+            || sam3.is_some()
+            || depth_session.is_some();
         // A test's sessions are what it says they hold back.
         #[cfg(any(test, feature = "testing"))]
         let held = held || *freed_by_test > 0;

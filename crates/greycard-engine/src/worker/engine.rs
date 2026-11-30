@@ -134,6 +134,9 @@ pub(super) fn run(
     let mut input: Option<Input> = None;
     // The open file's path, for the export's account of its source.
     let mut opened_path: Option<PathBuf> = None;
+    // The version of it open, none for the file's own line: the copy a
+    // depth map is made for (`DepthFor`).
+    let mut opened_version: Option<Arc<str>> = None;
     // The file open before it, whose base the open shelved: no prefetch
     // pushes it off the shelf.
     let mut left_path: Option<PathBuf> = None;
@@ -1498,6 +1501,7 @@ pub(super) fn run(
                         // UI, which has its Opened, on the same file.
                         input = Some(opened);
                         prefetch::opened(&mut opened_path, &mut left_path, path);
+                        opened_version = version;
                         opened_file = coming;
                         let opened = input.as_ref().expect("just set");
                         let mut round = Round::first().superseded();
@@ -2015,6 +2019,41 @@ pub(super) fn run(
                     status,
                 );
                 let outcome = match &base {
+                    // The frame's depth map, under its made fills.
+                    Some(b) if shape.is_depth() => {
+                        let frame = (b.image.width, b.image.height);
+                        let fills =
+                            masks::retouched_of(b, None).map(|retouched| crate::ai::Fills {
+                                retouched,
+                                base: &b.image,
+                                edit: &b.edit,
+                                kind: b.meta.source,
+                            });
+                        let under = fills
+                            .and_then(|f| crate::ai::fills_print(f.retouched))
+                            .map(|p| p.0);
+                        let made = match opened_path.as_deref() {
+                            Some(file) => ai
+                                .depth_map(file, frame, &b.edit, b.turn, fills)
+                                .inspect(|_| ai.gave_depth(file, &b.edit, b.turn, under)),
+                            None => Err("no file open".into()),
+                        };
+                        match made {
+                            Ok(made) => Outcome::Depth {
+                                key,
+                                file: opened_path.clone(),
+                                map: made.map,
+                                made_for: crate::ai::DepthFor::of(
+                                    opened_version.clone(),
+                                    &b.edit,
+                                    b.turn,
+                                ),
+                                provider: made.provider.map(|p| p.label()),
+                                seconds: made.seconds,
+                            },
+                            Err(message) => Outcome::MaskFailed { key, message },
+                        }
+                    }
                     Some(b) => {
                         match ai.raster_retouched(
                             b.base(),
@@ -2070,7 +2109,20 @@ pub(super) fn run(
                     let q = lock.lock().expect("worker queue");
                     q.develop.is_some() || !q.keeps.is_empty() || edited.any_open()
                 };
-                match masks_for(&frame, ai, lenses.as_deref(), &waiting) {
+                // The depth model is held from frame to frame while the
+                // queue drains (a paste onto many frames), let go once
+                // it is empty or gives way; a card the editor needs
+                // gives it back with the rest (§421, `drop_sessions`).
+                ai.keep_depth(true);
+                let made = masks_for(&frame, ai, lenses.as_deref(), &waiting);
+                // Given way to the editor: let go too, the user's work
+                // may want the card for longer than the queue waits.
+                if made == MasksMade::GaveWay
+                    || lock.lock().expect("worker queue").masks_for.is_empty()
+                {
+                    ai.keep_depth(false);
+                }
+                match made {
                     MasksMade::All => {
                         if let Some(b) = &background {
                             b.reducer.masks_done(&frame, true);

@@ -4,7 +4,7 @@
 use super::*;
 
 /// Learned masks' rasters by adjustment id and component.
-type Rasters = std::collections::HashMap<(u64, usize), Arc<Raster>>;
+type Rasters = greycard_render::finish::Learned;
 
 /// The learned masks `edit` draws, made now if they are not yet, for
 /// the picture `base` was made for; and what the edit names that could
@@ -152,6 +152,26 @@ pub(super) fn learned_rasters(edit: &Edit, ai: &mut Ai, on: &On<'_>) -> (Rasters
                     c.shape.name()
                 )),
             }
+        }
+    }
+    // The frame's depth map, one for every Depth shape drawn.
+    if crate::reduced::draws_depth(edit) {
+        let frame = (on.image.width, on.image.height);
+        let fills = on.retouched.map(|retouched| crate::ai::Fills {
+            retouched,
+            base: on.image,
+            edit: on.edit,
+            kind: on.source,
+        });
+        let made = match ai.open_file().map(std::path::Path::to_path_buf) {
+            Some(file) => ai.depth_map(&file, frame, edit, on.turn, fills),
+            None => Err("no file to read the frame's picture from".into()),
+        };
+        match made {
+            Ok(made) => rasters.depth = Some(made.map),
+            Err(why) => left_out.push(format!(
+                "the Depth shapes: {why}; their masks written without them"
+            )),
         }
     }
     (rasters, left_out)
@@ -320,10 +340,33 @@ pub(super) fn to_ask_again(edit: &Edit, base: Option<&FrameKept>, ai: &Ai) -> (V
             .and_then(|a| a.mask.components.get(key.1))
             .is_some_and(|c| c.enabled && c.shape == *shape)
     };
+    let mut rebased = ai.of_another_base(b.print, live);
+    rebased.extend(depth_again(edit, b, ai));
     (
         ai.to_ask_again(retouched_of(b, None), b.print, b.turn, live),
-        ai.of_another_base(b.print, live),
+        rebased,
     )
+}
+
+/// The frame's depth map asked again, by the first live Depth shape of
+/// `edit`, when the one the panel was given is not of this develop's
+/// lens, turns, or made fills: held with the new base's masks until the
+/// develops settle, never a run a drag step.
+fn depth_again(edit: &Edit, b: &FrameKept, ai: &Ai) -> Option<Ask> {
+    let key = edit.adjustments.iter().find_map(|a| {
+        a.mask
+            .components
+            .iter()
+            .position(|c| c.enabled && c.shape.is_depth())
+            .filter(|_| a.enabled)
+            .map(|i| (a.id, i))
+    })?;
+    let file = ai.open_file()?;
+    let under = retouched_of(b, None)
+        .and_then(crate::ai::fills_print)
+        .map(|p| p.0);
+    ai.depth_stale(file, &b.edit, b.turn, under)
+        .then_some((key, Shape::DEPTH, None))
 }
 
 /// How long the develops must have been quiet before the masks a new
@@ -489,6 +532,19 @@ pub(super) fn masks_for(
                 ),
             }
         }
+    }
+    if crate::reduced::draws_depth(&edit) && !(wanted > 0 && waiting()) {
+        wanted += 1;
+        let full = (developed.full.0 as usize, developed.full.1 as usize);
+        match ai.depth_map(path, full, &edit, turn, None) {
+            Ok(_) => made += 1,
+            Err(why) => tracing::info!("the masks of {name}: the depth map: {why}"),
+        }
+    } else if crate::reduced::draws_depth(&edit) {
+        tracing::info!(
+            "the masks of {name}: {made} made, giving way to the editor; the depth map after"
+        );
+        return MasksMade::GaveWay;
     }
     tracing::info!(
         "the masks of {name}: {made} of {wanted} made for the reduced develop in {:.1} s",

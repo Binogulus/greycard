@@ -126,6 +126,29 @@ pub fn bytes_spread(data: &[u8], width: usize, height: usize, nw: usize, nh: usi
     out
 }
 
+/// [`bytes_spread`] for a plane of 16-bit texels (the depth map's),
+/// spread whole before it is split into the two bytes the device holds,
+/// so the two put together are the spread map's.
+pub fn words_spread(data: &[u16], width: usize, height: usize, nw: usize, nh: usize) -> Vec<u16> {
+    let (nw, nh) = (nw.clamp(1, width), nh.clamp(1, height));
+    let mut out = vec![0u16; nw * nh];
+    out.par_chunks_mut(nw).enumerate().for_each(|(j, row)| {
+        let (y0, y1) = ((j * height).div_ceil(nh), ((j + 1) * height).div_ceil(nh));
+        let mut acc = vec![(0u64, 0u64); nw];
+        for y in y0..y1 {
+            for (x, &v) in data[y * width..(y + 1) * width].iter().enumerate() {
+                let a = &mut acc[x * nw / width];
+                a.0 += u64::from(v);
+                a.1 += 1;
+            }
+        }
+        for (o, (sum, n)) in row.iter_mut().zip(acc) {
+            *o = ((sum as f64 / n.max(1) as f64).round()) as u16;
+        }
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

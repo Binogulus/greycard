@@ -17,7 +17,7 @@ use greycard_edit::{
     BlackWhite, Color, CurveLut, Grain, Light, Mixer, OutputSharpen, Tint, Vignette,
 };
 use greycard_gpu::wgpu as gpu;
-use greycard_render::finish::{Local, MAX_LOCALS, RasterRef, Source};
+use greycard_render::finish::{DepthRef, Local, MAX_LOCALS, RasterRef, Source};
 
 mod draw;
 mod inputs;

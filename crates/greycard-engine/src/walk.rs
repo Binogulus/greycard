@@ -351,7 +351,7 @@ fn with_sharpen(
 }
 
 /// The rasters of the learned masks, by adjustment id and component.
-pub type Rasters = std::collections::HashMap<(u64, usize), Arc<greycard_edit::brush::Raster>>;
+pub type Rasters = greycard_render::finish::Learned;
 
 /// Why the learned denoiser did not run.
 #[derive(Debug, Clone)]

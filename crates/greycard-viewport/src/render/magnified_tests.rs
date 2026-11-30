@@ -161,6 +161,7 @@ fn masks_sharpen_grain_and_a_turn_are_blocks_too() {
         enabled: true,
         rasters: Vec::new(),
         refined: None,
+        depth: None,
         opacity: 1.0,
     }];
     masked.show_mask = Some(0);
@@ -294,6 +295,7 @@ fn whole_zooms_are_blocks_and_fractions_smooth() {
                     enabled: true,
                     rasters: Vec::new(),
                     refined: None,
+                    depth: None,
                     opacity: 1.0,
                 }];
                 v.show_mask = Some(0);

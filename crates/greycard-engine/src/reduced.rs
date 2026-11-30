@@ -72,7 +72,6 @@ use std::time::Instant;
 
 use greycard_core::image::WorkingImage;
 use greycard_edit::Edit;
-use greycard_edit::brush::Raster;
 
 use crate::ai::{Ai, FillReader};
 use crate::edited_pictures::{Edited, Picture, Shows};
@@ -223,7 +222,7 @@ pub struct Developed {
 }
 
 /// The learned masks' rasters by adjustment id and component.
-pub type Rasters = std::collections::HashMap<(u64, usize), Arc<Raster>>;
+pub type Rasters = greycard_render::finish::Learned;
 
 /// The frame at `path` opened for a walk: a raw decoded whole, or a
 /// picture file with its image taken out of its record.
@@ -525,6 +524,15 @@ pub fn masks_ready(ai: &mut Ai, path: &Path, edit: &Edit, turn: u8) -> Result<()
             }
         }
     }
+    if draws_depth(edit) {
+        match ai.depth_ready(path, edit, turn, None) {
+            crate::ai::Ready::Cached => {}
+            crate::ai::Ready::ToMake => to_make.push("the depth map".into()),
+            crate::ai::Ready::NoModel(model) => no_model.push(format!(
+                "the depth map: the {model} model is not downloaded"
+            )),
+        }
+    }
     if !no_model.is_empty() {
         return Err(Why::NoModel(no_model));
     }
@@ -566,21 +574,37 @@ pub fn rasters(
             }
         }
     }
+    if draws_depth(edit) {
+        let frame = (full.0 as usize, full.1 as usize);
+        match ai.depth_cached(path, frame, edit, turn, None) {
+            Some(map) => rasters.depth = Some(map),
+            None => missing.push("the depth map".into()),
+        }
+    }
     if !missing.is_empty() {
         return Err(Why::Masks(missing));
     }
     Ok(rasters)
 }
 
-/// Whether the edit draws a learned mask at all: what decides whether a
-/// frame's pictures can wait on the worker's masks.
+/// Whether the edit draws a learned mask at all, or a depth map: what
+/// decides whether a frame's pictures can wait on the worker's masks.
 pub fn draws_learned(edit: &Edit) -> bool {
-    edit.adjustments.iter().any(|a| {
-        a.enabled
-            && a.mask
-                .live()
-                .any(|(_, c)| c.shape.is_learned() && crate::ai::prompted(&c.shape))
-    })
+    draws_depth(edit)
+        || edit.adjustments.iter().any(|a| {
+            a.enabled
+                && a.mask
+                    .live()
+                    .any(|(_, c)| c.shape.is_learned() && crate::ai::prompted(&c.shape))
+        })
+}
+
+/// Whether the edit draws a Depth shape, which reads the frame's depth
+/// map: an adjustment switched on with one switched on.
+pub fn draws_depth(edit: &Edit) -> bool {
+    edit.adjustments
+        .iter()
+        .any(|a| a.enabled && a.mask.reads_depth())
 }
 
 /// What the pool's reduced develops share: the lens database, the
@@ -1690,6 +1714,46 @@ mod tests {
         a.look.light.exposure = -0.5;
         edit.adjustments.push(a);
         edit
+    }
+
+    /// A frame with a Depth shape and no depth model (unlisted, so not
+    /// to be fetched) is tried once, before anything is decoded, and
+    /// not wanted again: the camera's picture stands, no wait.
+    #[test]
+    fn a_depth_shape_without_its_model_is_tried_once_and_the_camera_s_stands() {
+        let dir = scratch("no-depth-model");
+        let mut edit = Edit::for_picture();
+        let mut a = greycard_edit::Adjustment {
+            id: 1,
+            ..Default::default()
+        };
+        a.mask.components.push(greycard_edit::mask::Component {
+            shape: greycard_edit::mask::Shape::DEPTH,
+            ..Default::default()
+        });
+        a.look.light.exposure = -0.5;
+        edit.adjustments.push(a);
+        let (frame, edited) = frame(&dir, "depth.png", &edit, None);
+        let store = greycard_ai::Store::at(dir.join("models"));
+        let reducer = Reducer::with_ai(Ai::for_test_on_disk(store));
+        let hash = greycard_library::hash_file(&frame.path).unwrap();
+        assert!(reducer.wanted(&edited, &frame).develop);
+        match reducer.make(&edited, &frame) {
+            Err(Why::NoModel(which)) => assert!(which[0].contains("depth"), "{which:?}"),
+            other => panic!("not kept for want of the model: {other:?}"),
+        }
+        assert_eq!(reducer.develops(), 0, "nothing decoded for it");
+        assert!(
+            !reducer.wanted(&edited, &frame).develop,
+            "tried, and not again"
+        );
+        assert_eq!(
+            reducer.wanted(&edited, &frame).picture,
+            Picture::Camera,
+            "a model not there is no failure: unmarked"
+        );
+        assert!(edited.lookup(&hash, 128, edited.shows(&frame)).is_none());
+        crate::testing::remove_dir_retry(&dir);
     }
 
     /// A frame whose edit draws a Sky with no Sky model in the store is

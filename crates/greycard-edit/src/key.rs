@@ -187,6 +187,11 @@ pub const LANDSCAPE_PIPELINE: &str = "landscape-2";
 pub const PART_PIPELINE: &str = "part-2";
 /// A whole person's edge, Subject's once a Subject model is in.
 pub const PERSON_EDGE: &str = "person-edge-1";
+/// The frame's depth map: greycard-ai's depth wrapper, its
+/// normalization, its edge, and the neutral picture it is made on.
+/// Raised for any change to those, so every map and every picture
+/// drawn from one is made again.
+pub const DEPTH_VERSION: &str = "depth-2";
 
 /// The learned stages `shape`'s raster is made by: Foliage is cut by
 /// the found sky, so takes the sky's too; every People mask takes the
@@ -200,6 +205,7 @@ pub fn mask_pipelines(shape: &Shape) -> &'static [&'static str] {
         } => &[LANDSCAPE_PIPELINE, SKY_PIPELINE],
         Shape::Landscape { .. } => &[LANDSCAPE_PIPELINE],
         Shape::Part { .. } => &[PART_PIPELINE, PERSON_EDGE],
+        Shape::Depth { .. } => &[DEPTH_VERSION],
         _ => &[],
     }
 }

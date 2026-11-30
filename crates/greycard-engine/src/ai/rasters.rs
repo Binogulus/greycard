@@ -1075,7 +1075,7 @@ fn display(
         &greycard_edit_io::Stores::user(),
         source,
         &settings,
-        &HashMap::new(),
+        &greycard_render::finish::Learned::new(),
         f32::INFINITY,
         None,
         kind,
@@ -1189,7 +1189,7 @@ pub(super) const BASES_A_SLOT: usize = 3;
 /// the slot's raster from before rasters were kept by their base
 /// (`<slot>.png`), which no print names: the folder keeps a few a slot
 /// however often a white balance or a lens moves the base.
-fn evict_other_bases(path: &Path) {
+pub(super) fn evict_other_bases(path: &Path) {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
         return;
     };

@@ -470,9 +470,109 @@ impl Raster {
     }
 }
 
+/// A raster of 16-bit texels, 0 to 65535, made elsewhere: the frame's
+/// depth map, which a Depth shape's window is read over. Sixteen bits
+/// because a window's fade of 0.02 over eight would be five levels and
+/// band. Covers u in 0 to 1 and v in 0 to `aspect`, read as a
+/// [`Raster`] is, so the two agree texel for texel. Kept apart from
+/// the brush's raster, which stays eight bits.
+#[derive(Clone)]
+pub struct Raster16 {
+    pub width: usize,
+    pub height: usize,
+    pub aspect: f32,
+    data: Vec<u16>,
+    /// Counts every change, for a copy elsewhere to notice.
+    pub version: u64,
+}
+
+impl std::fmt::Debug for Raster16 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Raster16({}x{}, v{})",
+            self.width, self.height, self.version
+        )
+    }
+}
+
+impl Raster16 {
+    /// `data` `width` texels wide over a picture `aspect` tall.
+    pub fn from_data(aspect: f32, width: usize, data: Vec<u16>) -> Self {
+        assert!(width > 0 && data.len().is_multiple_of(width), "whole rows");
+        Self {
+            width,
+            height: data.len() / width,
+            aspect,
+            data,
+            version: 1,
+        }
+    }
+
+    /// The texels, row by row.
+    pub fn data(&self) -> &[u16] {
+        &self.data
+    }
+
+    /// The texels' high bytes, row by row: with [`Raster16::low`], the
+    /// two eight-bit planes the GPU reads it as and puts together again.
+    pub fn high(&self) -> Vec<u8> {
+        self.data.iter().map(|v| (v >> 8) as u8).collect()
+    }
+
+    /// The texels' low bytes, row by row.
+    pub fn low(&self) -> Vec<u8> {
+        self.data.iter().map(|v| (v & 0xff) as u8).collect()
+    }
+
+    /// The value at (u, v) in the masks' units, 0 to 1, between texels
+    /// as [`Raster::at`] reads, in f32.
+    pub fn at(&self, u: f32, v: f32) -> f32 {
+        let x = (u * self.width as f32 - 0.5).clamp(0.0, (self.width - 1) as f32);
+        let y = (v / self.aspect * self.height as f32 - 0.5).clamp(0.0, (self.height - 1) as f32);
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let t = |x: usize, y: usize| self.data[y * self.width + x] as f32 / 65535.0;
+        let top = t(x0, y0) * (1.0 - fx) + t(x1, y0) * fx;
+        let bottom = t(x0, y1) * (1.0 - fx) + t(x1, y1) * fx;
+        top * (1.0 - fy) + bottom * fy
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 16-bit raster reads its ends exactly, between texels as the
+    /// eight-bit one does, and splits into bytes that make it again.
+    #[test]
+    fn a_sixteen_bit_raster_reads_as_the_eight_bit_one_does() {
+        let data: Vec<u16> = vec![0, 65535, 1000, 40000, 257, 65280];
+        let r = Raster16::from_data(1.0, 3, data.clone());
+        assert_eq!(r.height, 2);
+        assert_eq!(r.at(0.0, 0.0), 0.0);
+        let bytes: Vec<u8> = data.iter().map(|v| (v >> 8) as u8).collect();
+        let r8 = Raster::from_data(1.0, 3, bytes);
+        // Between texels, at the eight-bit raster's weights.
+        for (u, v) in [(0.3, 0.2), (0.5, 0.5), (0.9, 0.7), (0.01, 0.99)] {
+            let ours = r.at(u, v);
+            let theirs = r8.at(u, v);
+            assert!(
+                (ours - theirs).abs() < 1.0 / 255.0,
+                "{u} {v}: {ours} {theirs}"
+            );
+        }
+        // Its second texel is the top of the scale, exactly.
+        assert_eq!(r.at(0.5, 0.25), 1.0);
+        let again: Vec<u16> = r
+            .high()
+            .iter()
+            .zip(r.low())
+            .map(|(h, l)| (u16::from(*h) << 8) | u16::from(l))
+            .collect();
+        assert_eq!(again, data);
+    }
 
     fn dab(at: Pos, radius: f32, feather: f32, flow: f32, op: Op) -> Stroke {
         Stroke {

@@ -45,7 +45,6 @@ use std::time::Instant;
 
 use greycard_core::image::WorkingImage;
 use greycard_edit::Edit;
-use greycard_edit::brush::Raster;
 use greycard_edit::geometry::Geometry;
 use greycard_library::thumbs::{Tag, Thumb};
 
@@ -1201,7 +1200,7 @@ pub struct Finish {
     /// picture is made at the size an export at [`BIG`] of the full
     /// develop has ([`fitted_size`]).
     pub full: (u32, u32),
-    pub rasters: HashMap<(u64, usize), Arc<Raster>>,
+    pub rasters: greycard_render::finish::Learned,
     pub clip_level: f32,
     pub guide: Option<Arc<greycard_render::finish::Guide>>,
     pub kind: greycard_render::finish::Source,

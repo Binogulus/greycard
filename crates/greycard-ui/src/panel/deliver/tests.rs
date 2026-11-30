@@ -4449,3 +4449,89 @@ fn the_cards_states_are_drawn_in_their_views() {
     shoot("finished-with-failures");
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A frame's depth map that could not be made flags every Depth row,
+/// its window whatever it is, and is asked again from any of them as
+/// the user's own ask; once found, its find is said on the status line
+/// only when the user asked for it, not when the frame opened with it.
+#[test]
+fn a_depth_map_that_failed_flags_its_rows_and_its_find_is_said_only_when_asked() {
+    use crate::panel::mask::show_failed;
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    let far = Shape::Depth {
+        near: 0.6,
+        far: 1.0,
+        near_feather: 0.1,
+        far_feather: 0.0,
+    };
+    let id = {
+        let mut st = state.borrow_mut();
+        let a = &mut st.develop.edit.adjustments[0];
+        a.mask.components = [far.clone(), Shape::DEPTH]
+            .into_iter()
+            .map(|shape| greycard_edit::mask::Component {
+                shape,
+                ..Default::default()
+            })
+            .collect();
+        a.id
+    };
+    let key = (id, 0);
+    let rows = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        show_failed(&st, &app, &st.develop.edit);
+        app.get_shape_failed().iter().collect::<Vec<_>>()
+    };
+    // No model: failed for good at once, both rows flagged.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.store = None;
+        crate::panel::mask::ask_for(&mut st, &app, vec![(key, Shape::DEPTH)]);
+    }
+    assert_eq!(rows(&state), vec![true, true], "every Depth row");
+    // Asked again from the second row: the first's ask, the map's, goes.
+    app.invoke_retry_shape(1);
+    {
+        let st = state.borrow();
+        assert!(st.develop.masks_failed.is_empty());
+        assert!(!st.develop.asked.contains_key(&key), "to be asked");
+    }
+    assert_eq!(rows(&state), vec![false, false], "the warnings gone");
+    let made = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        Outcome::Depth {
+            key,
+            file: st.develop.learned_of.clone(),
+            map: Arc::new(greycard_edit::brush::Raster16::from_data(
+                1.5,
+                16,
+                vec![30000; 16 * 11],
+            )),
+            made_for: crate::panel::mask::depth_wanted(&st, &st.develop.edit),
+            provider: Some("CPU"),
+            seconds: 0.1,
+        }
+    };
+    let found = "depth found on CPU in 0.10 s";
+    // Asked from the row: said.
+    state.borrow_mut().develop.asked.insert(key, Shape::DEPTH);
+    app.set_status("developed".into());
+    deliver(&app, made(&state));
+    assert!(state.borrow().develop.depth.is_some(), "drawn");
+    assert_eq!(app.get_status().as_str(), found, "asked again");
+    // The frame sent to open with the shapes: made unasked, the log's.
+    let edit = state.borrow().develop.edit.clone();
+    crate::panel::mask::opened_with(&mut state.borrow_mut(), &edit);
+    state.borrow_mut().develop.asked.insert(key, Shape::DEPTH);
+    app.set_status("developed".into());
+    deliver(&app, made(&state));
+    assert_eq!(app.get_status().as_str(), "developed", "made on open");
+}

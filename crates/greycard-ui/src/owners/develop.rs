@@ -326,6 +326,14 @@ pub(crate) struct Develop {
     /// The learned masks' rasters as the worker made them, with the
     /// shape each was made for.
     pub(crate) learned: HashMap<Key, (Shape, Arc<Raster>)>,
+    /// The copy open's depth map as the worker last made it for what
+    /// the copy wants (`panel::mask::depth_held`), which every Depth
+    /// shape on it reads; let go with `learned`.
+    pub(crate) depth: Option<Arc<greycard_edit::brush::Raster16>>,
+    /// Whether the depth model was in the store when it was last looked
+    /// for: one there since lets the failed Depth shapes be asked again
+    /// (`panel::mask::depth_offered_now`).
+    pub(crate) depth_in_store: bool,
     /// The shapes asked of the worker and not yet answered.
     pub(crate) asked: HashMap<Key, Shape>,
     /// The shapes the worker answered by failing (no runtime here, a

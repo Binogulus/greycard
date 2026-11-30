@@ -152,7 +152,7 @@ impl Ai {
 /// surround; 7, the remove's sampler started from the window with the
 /// hole filled from round it, so a large colored object is no longer
 /// painted back ([`greycard_ai::remove::prefilled`]).
-const FILL_VERSION: u8 = 7;
+pub(super) const FILL_VERSION: u8 = 7;
 
 /// The version before the print was kept in the file, whose file holds
 /// none: what [`read_fill`] and [`write_fill`] tell the two layouts

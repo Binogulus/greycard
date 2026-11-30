@@ -1443,6 +1443,78 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.set_status(status.into());
             }
         }
+        Outcome::Depth {
+            key,
+            file,
+            map,
+            made_for,
+            provider,
+            seconds,
+        } => {
+            let mut st = state.borrow_mut();
+            if !masks_file(&st, file.as_deref()) {
+                tracing::debug!("mask: a depth map of another frame");
+                return;
+            }
+            // Another copy's (another version of the file, or another
+            // lens or turns), answered late: not this one's to draw. Its
+            // own ask is out, or the worker asks again once the develop
+            // of this copy settles.
+            let edit = st.develop.edit.clone();
+            if made_for != crate::panel::mask::depth_wanted(&st, &edit) {
+                tracing::debug!("mask: a depth map of another copy of the frame");
+                return;
+            }
+            let quiet = st.develop.quiet.remove(&key);
+            let asked = st.develop.asked.remove(&key).is_some() && !quiet;
+            // Said only when the user asked for it in this open, as a
+            // learned mask's find is.
+            let sought = asked && crate::panel::mask::sought(&st, key, &Shape::DEPTH);
+            st.develop.sought.remove(&key);
+            // Every Depth shape reads this map: none of them failed now.
+            let failed: Vec<crate::ai::Key> = st
+                .develop
+                .masks_failed
+                .iter()
+                .filter(|(k, (s, _))| **k == key || s.is_depth())
+                .map(|(k, _)| *k)
+                .collect();
+            for k in failed {
+                st.develop.masks_failed.remove(&k);
+                st.develop.mask_tries.remove(&k);
+            }
+            st.develop.mask_tries.remove(&key);
+            st.develop.retries.remove(&key);
+            st.develop.depth = Some(map);
+            if let Some(p) = provider {
+                let name = Shape::DEPTH.name().to_lowercase();
+                let of = file.as_deref().map(file_name).unwrap_or_default();
+                if sought {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p}, asked for by the user"
+                    );
+                    app.set_status(
+                        tr!(
+                            "{name} found on {provider} in {seconds} s",
+                            name = name,
+                            provider = p,
+                            seconds = format!("{seconds:.2}")
+                        )
+                        .into(),
+                    );
+                } else {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p} in {seconds:.2} s, {}",
+                        if asked {
+                            "made as the frame opened"
+                        } else {
+                            "made again by the worker"
+                        }
+                    );
+                }
+            }
+            app.window().request_redraw();
+        }
         Outcome::MaskFailed { key, message } => {
             let mut st = state.borrow_mut();
             st.develop.quiet.remove(&key);
@@ -1491,6 +1563,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::Fetched { model } => {
             let mut st = state.borrow_mut();
             st.sheets.fetching = false;
+            crate::panel::mask::depth_offered_now(&mut st, app);
             st.develop.asked.clear();
             st.develop.masks_failed.clear();
             crate::panel::mask::tries_afresh(&mut st);

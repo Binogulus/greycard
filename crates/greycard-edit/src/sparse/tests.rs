@@ -678,6 +678,7 @@ mask.rs: Brush { strokes: Vec<Stroke> },
 mask.rs: enum Shape: struct variant Background
 mask.rs: enum Shape: struct variant Brush
 mask.rs: enum Shape: struct variant Color
+mask.rs: enum Shape: struct variant Depth
 mask.rs: enum Shape: struct variant Landscape
 mask.rs: enum Shape: struct variant Linear
 mask.rs: enum Shape: struct variant Luminance

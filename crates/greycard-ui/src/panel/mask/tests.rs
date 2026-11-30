@@ -4273,3 +4273,223 @@ fn a_shift_drag_holds_a_linear_to_steps_and_a_radial_to_a_circle() {
     assert!(p[0] != p[1] && r[0] != r[1], "{p:?} {r:?}");
     assert_eq!(held_steps, plain_steps);
 }
+
+/// The Depth shape from the panel: its button only where the model is
+/// offered; pressed, a whole shape whose sliders are its window, Near
+/// never past Far; its map asked once, by the first live Depth shape,
+/// for the default window, so the sliders ask nothing again; the map
+/// delivered goes to every local that reads it; and without the model
+/// the answer is a failure said once, nothing offered to fetch.
+#[test]
+fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
+    use crate::testing::{click_id, count_id};
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    // Laid out once offered, then taken away.
+    app.set_depth_offered(true);
+    crate::testing::by_id(&app, "AdjustmentsSection::depth-button");
+    assert_eq!(count_id(&app, "AdjustmentsSection::depth-button"), 1);
+    app.set_depth_offered(false);
+    assert_eq!(
+        count_id(&app, "AdjustmentsSection::depth-button"),
+        0,
+        "not offered"
+    );
+    app.set_depth_offered(true);
+    click_id(&app, "AdjustmentsSection::depth-button");
+    let id = {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments[0];
+        assert_eq!(a.mask.components[0].shape, Shape::DEPTH);
+        a.id
+    };
+    assert_eq!(app.get_component_kind(), "Depth");
+    for slider in [
+        "near-slider",
+        "near-fade-slider",
+        "far-slider",
+        "far-fade-slider",
+    ] {
+        crate::testing::by_id(&app, &format!("AdjustmentsSection::{slider}"));
+    }
+    let read = |app: &App| {
+        let st = state.borrow();
+        read_edit(app, &st.develop.edit, st.develop.target)
+    };
+    app.set_depth_far(0.6);
+    app.set_depth_far_feather(0.2);
+    assert_eq!(
+        read(&app).adjustments[0].mask.components[0].shape,
+        Shape::Depth {
+            near: 0.0,
+            far: 0.6,
+            near_feather: 0.0,
+            far_feather: 0.2,
+        }
+    );
+    // Far under Near is read as Far at Near.
+    app.set_depth_near(0.8);
+    app.set_depth_far(0.2);
+    let Shape::Depth { near, far, .. } = read(&app).adjustments[0].mask.components[0].shape else {
+        panic!()
+    };
+    assert_eq!((near, far), (0.8, 0.8));
+    // No map yet: asked once, for the default window.
+    let edit = read(&app);
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        st.develop.edit = edit.clone();
+        let (mut locals, _) = bake_locals(
+            &edit,
+            &mut st.develop.rasters,
+            &mut st.develop.learned,
+            1.5,
+            None,
+        );
+        assert_eq!(
+            depth_locals(&edit, &mut locals, None),
+            Some(((id, 0), Shape::DEPTH))
+        );
+        assert!(locals[0].depth.is_none());
+        st.develop.asked.insert((id, 0), Shape::DEPTH);
+    }
+    // The map made: every Depth shape reads it; nothing asked again.
+    let map = |v: u16| {
+        Arc::new(greycard_edit::brush::Raster16::from_data(
+            1.5,
+            16,
+            vec![v; 16 * 11],
+        ))
+    };
+    let mine = map(30000);
+    let made_on = |copy: Option<&str>, map: &Arc<greycard_edit::brush::Raster16>, edit: &Edit| {
+        Outcome::Depth {
+            key: (id, 0),
+            file: None,
+            map: map.clone(),
+            made_for: crate::ai::DepthFor::of(copy.map(Arc::from), edit, 0),
+            provider: Some("CPU"),
+            seconds: 0.1,
+        }
+    };
+    let made = |map: &Arc<greycard_edit::brush::Raster16>, edit: &Edit| made_on(None, map, edit);
+    crate::panel::deliver::deliver(&app, made(&mine, &edit));
+    let held = |st: &State| crate::panel::mask::depth_held(st);
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        assert!(st.develop.asked.is_empty());
+        let depth = held(st);
+        assert!(Arc::ptr_eq(depth.as_ref().unwrap(), &mine));
+        let (mut locals, _) = bake_locals(
+            &edit,
+            &mut st.develop.rasters,
+            &mut st.develop.learned,
+            1.5,
+            None,
+        );
+        assert_eq!(depth_locals(&edit, &mut locals, depth.as_ref()), None);
+        assert!(
+            locals[0]
+                .depth
+                .as_ref()
+                .is_some_and(|d| Arc::ptr_eq(&d.0, &mine))
+        );
+        st.develop.asked.insert((id, 0), Shape::DEPTH);
+    }
+    // Another copy's map, its lens apart, answered late: not drawn on
+    // this one, and its ask still out.
+    let mut other = edit.clone();
+    other.lens.enabled = !other.lens.enabled;
+    crate::panel::deliver::deliver(&app, made(&map(9), &other));
+    {
+        let st = state.borrow();
+        assert!(Arc::ptr_eq(held(&st).as_ref().unwrap(), &mine));
+        assert!(st.develop.asked.contains_key(&(id, 0)));
+    }
+    // This copy's lens moved: its older map is drawn until the new one
+    // lands, which then takes its place.
+    state.borrow_mut().develop.edit = other.clone();
+    assert!(Arc::ptr_eq(held(&state.borrow()).as_ref().unwrap(), &mine));
+    let new = map(20000);
+    crate::panel::deliver::deliver(&app, made(&new, &other));
+    assert!(Arc::ptr_eq(held(&state.borrow()).as_ref().unwrap(), &new));
+    // Another copy opened (another version of the file, its lens as
+    // the first's): this copy's map goes, and this copy's late answer
+    // is not drawn on it.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit = edit.clone();
+        crate::panel::mask::learned_anew(&mut st, Some(Arc::from("b")));
+        assert!(held(&st).is_none());
+    }
+    crate::panel::deliver::deliver(&app, made(&map(7), &other));
+    assert!(held(&state.borrow()).is_none());
+    // Nor is the first copy's late answer under the same lens and
+    // turns: the copy tells them apart. This copy's own then lands.
+    crate::panel::deliver::deliver(&app, made(&map(8), &edit));
+    assert!(held(&state.borrow()).is_none(), "another copy's");
+    let b = map(9000);
+    crate::panel::deliver::deliver(&app, made_on(Some("b"), &b, &edit));
+    assert!(Arc::ptr_eq(held(&state.borrow()).as_ref().unwrap(), &b));
+    // A window written crossed shows in order on the sliders.
+    show_range(
+        &Shape::Depth {
+            near: 0.7,
+            far: 0.2,
+            near_feather: 0.05,
+            far_feather: 0.1,
+        },
+        &app,
+    );
+    assert_eq!(
+        (
+            app.get_depth_near(),
+            app.get_depth_far(),
+            app.get_depth_near_feather(),
+            app.get_depth_far_feather()
+        ),
+        (0.2, 0.7, 0.1, 0.05)
+    );
+    // Without the model: a failure, said once, no ask sent, no sheet
+    // to fetch it, and not asked again on the next develop.
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        st.develop.depth = None;
+        st.develop.asked.clear();
+        st.develop.store = None;
+        ask_for(st, &app, vec![((id, 0), Shape::DEPTH)]);
+        assert!(st.develop.masks_failed.contains_key(&(id, 0)));
+        assert!(st.sheets.fetch.is_none() && !st.sheets.fetching);
+        assert!(app.get_status().contains("not downloaded"));
+        failed_ask_again(st);
+        assert!(st.develop.asked.contains_key(&(id, 0)), "not again");
+    }
+    // The model placed in the store by hand since: the shape that
+    // failed for want of it asked again as the Masks tab is shown, though
+    // the button was offered already (a model listed for download is).
+    let dir = crate::testing::scratch_dir("depth-offer");
+    let store = greycard_ai::Store::at(dir.join("models"));
+    let file = &greycard_ai::DEPTH.files[0];
+    let path = store.path(&greycard_ai::DEPTH, file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(file.bytes)
+        .unwrap();
+    app.set_depth_offered(true);
+    state.borrow_mut().develop.store = Some(store);
+    app.invoke_tab_changed("Masks".into());
+    assert!(app.get_depth_offered());
+    {
+        let st = state.borrow();
+        assert!(!st.develop.masks_failed.contains_key(&(id, 0)));
+        assert!(!st.develop.asked.contains_key(&(id, 0)), "to be asked");
+        assert!(!st.develop.mask_tries.contains_key(&(id, 0)));
+    }
+    crate::testing::remove_dir_retry(&dir);
+}

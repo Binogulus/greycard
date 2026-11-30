@@ -332,7 +332,10 @@ struct Local {
 // window (a: hue in degrees, half its width, the hue's feather, the
 // chroma floor; b.x the floor's feather); kind 6 a brush that paints
 // on the mask and has cut, read as kind 2 is, its paint in its layer
-// and its cut in the next, joined in `mask_at`. The low two bits of the
+// and its cut in the next, joined in `mask_at`; kind 7 a depth window
+// (a: near, far, and their feathers; b as kind 2's) over the frame's
+// depth map, its high bytes in its layer and its low ones in the next.
+// The low two bits of the
 // flags are the mode (0 adds, 1 subtracts, 2 intersects); bit 2
 // inverts.
 struct Shape {
@@ -1306,17 +1309,16 @@ fn shape_at(sh: Shape, uv: vec2<f32>, sample: vec3<f32>) -> f32 {
         s = 0.0;
     } else if (sh.kind == 4u) {
         // High never under low; an edge at an end of the scale open.
-        let low = sh.a.x;
-        let high = max(sh.a.y, low);
-        var rise = 1.0;
-        if (low > 0.0) {
-            rise = step_up(low - sh.a.z, low, sample.x);
-        }
-        var fall = 1.0;
-        if (high < 1.0) {
-            fall = step_up(-high - sh.a.w, -high, -sample.x);
-        }
-        s = rise * fall;
+        s = open_window(sample.x, sh.a.x, max(sh.a.y, sh.a.x), sh.a.z, sh.a.w);
+    } else if (sh.kind == 7u) {
+        // The map's two bytes read as any raster is, by texel and in
+        // f32, then put together again: `Raster16::at` to f32's
+        // rounding, as each half's bilinear adds up to the whole's.
+        let v = uv.y / sh.b.x;
+        let high = raster_at(sh.wide, sh.layer, sh.b.yz, uv.x, v);
+        let low = raster_at(sh.wide, sh.layer + 1u, sh.b.yz, uv.x, v);
+        let depth = (high * 65280.0 + low * 255.0) / 65535.0;
+        s = open_window(depth, sh.a.x, sh.a.y, sh.a.z, sh.a.w);
     } else if (sh.kind == 5u) {
         // No chroma, no hue: a true grey is in no window.
         let chroma = length(sample.yz);
@@ -1352,6 +1354,22 @@ fn step_up(e0: f32, e1: f32, x: f32) -> f32 {
     }
     let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+// `range_window` on a scale from 0 to 1 whose ends are open: a `low`
+// at 0 or under takes everything below, a `high` at 1 or over
+// everything above, whatever the feathers, as `open_window` in
+// `mask.rs`. A luminance window's and a depth window's.
+fn open_window(x: f32, low: f32, high: f32, low_f: f32, high_f: f32) -> f32 {
+    var rise = 1.0;
+    if (low > 0.0) {
+        rise = step_up(low - max(low_f, 0.0), low, x);
+    }
+    var fall = 1.0;
+    if (high < 1.0) {
+        fall = step_up(-high - max(high_f, 0.0), -high, -x);
+    }
+    return rise * fall;
 }
 
 // One from `low` to `high`, rising from nothing `low_f` below and

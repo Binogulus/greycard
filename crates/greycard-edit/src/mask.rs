@@ -256,6 +256,25 @@ pub enum Shape {
         chroma: f32,
         chroma_feather: f32,
     },
+    /// A window on how far the picture is: one where the frame's depth
+    /// map lies from `near` to `far`, falling to nothing over
+    /// `near_feather` nearer than `near` and `far_feather` farther than
+    /// `far`, as a luminance window over its lightness. All four on
+    /// the map's scale, 0 the nearest to 1 the farthest (the sky and
+    /// whatever lies past the frame's own far end sit at 1), which is
+    /// relative to each frame, not a distance. The map is the frame's,
+    /// one for every Depth shape on it, made by a model
+    /// (greycard-ai's `depth`); without it the shape is nothing, as a
+    /// learned shape is without its raster. Near is never past far: a
+    /// pair written the other way round is read swapped, feathers with
+    /// it, wherever the window is read ([`Shape::of_depth`]), as a
+    /// luminance window's High under its Low is.
+    Depth {
+        near: f32,
+        far: f32,
+        near_feather: f32,
+        far_feather: f32,
+    },
     /// A shape this build does not know, from a sidecar written by a
     /// later one: loaded so the rest of the edit is not lost with it,
     /// counted as nothing (not even joined, as a shape switched off
@@ -340,6 +359,65 @@ impl Shape {
         }
     }
 
+    /// A depth window over the near part of the picture, which a
+    /// subject usually is in: what a new one starts at.
+    pub const DEPTH: Shape = Shape::Depth {
+        near: 0.0,
+        far: 0.3,
+        near_feather: 0.0,
+        far_feather: 0.1,
+    };
+
+    /// Whether the shape reads the frame's depth map.
+    pub fn is_depth(&self) -> bool {
+        matches!(self, Shape::Depth { .. })
+    }
+
+    /// The shape with a depth window's ends in order: near past far is
+    /// the two swapped, their feathers with them, so the edge each
+    /// feather fades from keeps it. Every other shape as it is.
+    pub fn normalized(self) -> Shape {
+        match self {
+            Shape::Depth {
+                near,
+                far,
+                near_feather,
+                far_feather,
+            } if near > far => Shape::Depth {
+                near: far,
+                far: near,
+                near_feather: far_feather,
+                far_feather: near_feather,
+            },
+            other => other,
+        }
+    }
+
+    /// A depth window's value at a point whose depth map reads
+    /// `depth`; nothing for any other shape. Through [`open_window`],
+    /// as a luminance window's lightness: an end at 0 or 1 is open, so
+    /// the nearest (0) is in a window from 0 and the sky (1) in one to
+    /// 1 fully, whatever the feathers.
+    pub fn of_depth(&self, depth: f32) -> f32 {
+        match *self {
+            Shape::Depth {
+                near,
+                far,
+                near_feather,
+                far_feather,
+            } => {
+                // In order as the load puts it, for a shape made in code.
+                let (near, far, near_feather, far_feather) = if near > far {
+                    (far, near, far_feather, near_feather)
+                } else {
+                    (near, far, near_feather, far_feather)
+                };
+                open_window(depth, near, far, near_feather, far_feather)
+            }
+            _ => 0.0,
+        }
+    }
+
     /// Whether the shape reads the picture rather than a place in it.
     pub fn is_range(&self) -> bool {
         matches!(self, Shape::Luminance { .. } | Shape::Color { .. })
@@ -363,21 +441,10 @@ impl Shape {
             } => {
                 // High under Low is High at Low: the sliders push one
                 // another, and a sidecar written by hand is read so.
-                let high = high.max(low);
                 // An edge at an end of the scale is open: a window up
                 // to 1 takes the highlights past the sensor's white,
                 // one down from 0 everything under it.
-                let rise = if low <= 0.0 {
-                    1.0
-                } else {
-                    smoothstep(low - low_feather.max(0.0), low, s.lightness)
-                };
-                let fall = if high >= 1.0 {
-                    1.0
-                } else {
-                    smoothstep(-high - high_feather.max(0.0), -high, -s.lightness)
-                };
-                rise * fall
+                open_window(s.lightness, low, high.max(low), low_feather, high_feather)
             }
             Shape::Color {
                 hue,
@@ -411,6 +478,27 @@ impl Shape {
 pub fn window(x: f32, low: f32, high: f32, low_feather: f32, high_feather: f32) -> f32 {
     smoothstep(low - low_feather.max(0.0), low, x)
         * smoothstep(-high - high_feather.max(0.0), -high, -x)
+}
+
+/// [`window`] on a scale from 0 to 1 whose ends are open: a `low` at 0
+/// or under takes everything below it, a `high` at 1 or over
+/// everything above, each whatever its feather, so the window is one
+/// sided there. The luminance window's (a highlight past the sensor's
+/// white is in a window up to 1) and the depth window's (the sky,
+/// which the map puts at exactly 1, is in one to 1, and the nearest,
+/// at 0, in one from 0, a texel read a hair past either end too).
+pub fn open_window(x: f32, low: f32, high: f32, low_feather: f32, high_feather: f32) -> f32 {
+    let rise = if low <= 0.0 {
+        1.0
+    } else {
+        smoothstep(low - low_feather.max(0.0), low, x)
+    };
+    let fall = if high >= 1.0 {
+        1.0
+    } else {
+        smoothstep(-high - high_feather.max(0.0), -high, -x)
+    };
+    rise * fall
 }
 
 impl Shape {
@@ -447,6 +535,7 @@ impl Shape {
             | Shape::Background {}
             | Shape::Luminance { .. }
             | Shape::Color { .. }
+            | Shape::Depth { .. }
             | Shape::Landscape { .. }
             | Shape::Unknown => {}
             Shape::Sky { picks } => {
@@ -797,6 +886,7 @@ impl Shape {
             "Background" => Shape::Background {},
             "Luminance" => Shape::LUMINANCE,
             "Color" => Shape::skin(),
+            "Depth" => Shape::DEPTH,
             "Sky" => Shape::Sky { picks: Vec::new() },
             "Water" | "Foliage" | "Mountain" | "Building" => Shape::Landscape {
                 group: LandscapeGroup::of_label(kind).expect("one of the four labels"),
@@ -833,6 +923,7 @@ impl Shape {
             | Shape::Part { .. }
             | Shape::Luminance { .. }
             | Shape::Color { .. }
+            | Shape::Depth { .. }
             | Shape::Unknown => Vec::new(),
             Shape::Linear { from, to } => vec![
                 ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
@@ -897,6 +988,7 @@ impl Shape {
             | Shape::Part { .. }
             | Shape::Luminance { .. }
             | Shape::Color { .. }
+            | Shape::Depth { .. }
             | Shape::Unknown => false,
         }
     }
@@ -913,6 +1005,7 @@ impl Shape {
             | Shape::Part { .. }
             | Shape::Luminance { .. }
             | Shape::Color { .. }
+            | Shape::Depth { .. }
             | Shape::Unknown => self.clone(),
             Shape::Linear { from, to } => match handle {
                 1 | 2 => {
@@ -1070,6 +1163,7 @@ impl Shape {
             Shape::Part { phrase, .. } => part_of(phrase).map_or("People", |p| p.label),
             Shape::Luminance { .. } => "Luminance",
             Shape::Color { .. } => "Color",
+            Shape::Depth { .. } => "Depth",
             Shape::Unknown => "Unknown shape",
         }
     }
@@ -1136,6 +1230,7 @@ impl Shape {
             | Shape::Part { .. }
             | Shape::Luminance { .. }
             | Shape::Color { .. }
+            | Shape::Depth { .. }
             | Shape::Unknown => 0.0,
             Shape::Linear { from, to } => {
                 let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
@@ -1198,11 +1293,13 @@ impl Mask {
         sample: Option<Sample>,
         raster: impl Fn(usize, f32, f32) -> f32,
     ) -> f32 {
-        self.at_cut(u, v, sample, raster, |_, _, _| 0.0)
+        self.at_cut(u, v, sample, None, raster, |_, _, _| 0.0)
     }
 
     /// `at_sampled`, a brush's cut given by `cut` as its paint is by
-    /// `raster`. A brush that paints on the mask
+    /// `raster`, and the depth shapes given the frame's depth map at
+    /// (u, v), `depth`: without it they are nothing, as a raster shape
+    /// is without its raster. A brush that paints on the mask
     /// ([`Component::paints_on_mask`]) takes `acc` to
     /// `acc + p(1 - acc) - c acc`, its paint `p` and its cut `c`: the
     /// Add join where nothing is cut.
@@ -1211,6 +1308,7 @@ impl Mask {
         u: f32,
         v: f32,
         sample: Option<Sample>,
+        depth: Option<f32>,
         raster: impl Fn(usize, f32, f32) -> f32,
         cut: impl Fn(usize, f32, f32) -> f32,
     ) -> f32 {
@@ -1223,6 +1321,8 @@ impl Mask {
                 raster(i, u, v)
             } else if c.shape.is_range() {
                 sample.map_or(0.0, |s| c.shape.of_sample(s))
+            } else if c.shape.is_depth() {
+                depth.map_or(0.0, |d| c.shape.of_depth(d))
             } else {
                 c.shape.at(u, v)
             };
@@ -1261,6 +1361,12 @@ impl Mask {
             .iter()
             .filter(|c| c.shape.is_unknown())
             .count()
+    }
+
+    /// Whether a live shape reads the frame's depth map, so the caller
+    /// has to have it.
+    pub fn reads_depth(&self) -> bool {
+        self.live().any(|(_, c)| c.shape.is_depth())
     }
 
     /// Whether a live shape reads the picture, so the caller has to
@@ -2542,7 +2648,7 @@ mod tests {
         let json = r#"{"components":[
             {"shape":{"kind":"radial","center":[0.5,0.5],"radius":[0.2,0.2],
                 "angle":0.0,"feather":0.0},"mode":"add","invert":false},
-            {"shape":{"kind":"depth","near":0.2,"far":[1,2]},"mode":"intersect",
+            {"shape":{"kind":"haze","near":0.2,"far":[1,2]},"mode":"intersect",
                 "invert":false,"enabled":true},
             {"shape":{"kind":"luminance","low":0.5,"high":1.0,"low_feather":0.1,
                 "high_feather":0.0},"mode":"subtract","invert":false}],
@@ -2561,7 +2667,7 @@ mod tests {
         assert_eq!(back.components[1], mask.components[2]);
         // A mask of nothing but one is empty, not everywhere.
         let only: Mask = serde_json::from_str(
-            r#"{"components":[{"shape":{"kind":"depth"},"mode":"add"}],"invert":true}"#,
+            r#"{"components":[{"shape":{"kind":"haze"},"mode":"add"}],"invert":true}"#,
         )
         .unwrap();
         assert!(only.is_empty());
@@ -2587,6 +2693,7 @@ mod tests {
             mask.at_cut(
                 u,
                 v,
+                None,
                 None,
                 read(crate::brush::Raster::at),
                 read(crate::brush::Raster::cut_at),
@@ -2807,5 +2914,191 @@ mod tests {
         done.migrate_with_frame(false);
         assert!(!done.needs_frame());
         assert!(!done.to_json().contains("frame_pending"));
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    fn depth(near: f32, far: f32, near_feather: f32, far_feather: f32) -> Shape {
+        Shape::Depth {
+            near,
+            far,
+            near_feather,
+            far_feather,
+        }
+    }
+
+    /// The tag and the four fields go round; a mask of one written by
+    /// hand reads as the panel makes it.
+    #[test]
+    fn a_depth_shape_round_trips_under_its_tag() {
+        let shape = depth(0.2, 0.6, 0.05, 0.1);
+        let json = serde_json::to_string(&shape).unwrap();
+        assert_eq!(
+            json,
+            r#"{"kind":"depth","near":0.2,"far":0.6,"near_feather":0.05,"far_feather":0.1}"#
+        );
+        assert_eq!(serde_json::from_str::<Shape>(&json).unwrap(), shape);
+        let mask: Mask =
+            serde_json::from_str(&format!(r#"{{"components":[{{"shape":{json}}}]}}"#)).unwrap();
+        assert_eq!(mask.components[0].shape, shape);
+        assert!(mask.reads_depth() && !mask.reads_picture());
+        assert_eq!(Shape::of_kind("Depth"), Shape::DEPTH);
+        assert_eq!(Shape::DEPTH.name(), "Depth");
+        assert!(!shape.is_raster() && !shape.is_range() && !shape.is_learned());
+        assert!(!shape.is_unknown());
+    }
+
+    /// What a build from before the Depth shape reads of a mask with
+    /// one: a kind it has not heard of, so `Unknown` (§158), and the
+    /// shapes either side load. Shown with a stand-in for that build's
+    /// enum, the same serde attributes without the variant.
+    #[test]
+    fn a_depth_shape_reads_as_unknown_where_the_kind_is_not_known() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum Before {
+            Luminance {
+                low: f32,
+                high: f32,
+                low_feather: f32,
+                high_feather: f32,
+            },
+            #[serde(other)]
+            Unknown,
+        }
+        let shapes = [Shape::LUMINANCE, Shape::DEPTH, Shape::LUMINANCE];
+        let json = serde_json::to_string(&shapes).unwrap();
+        let before: Vec<Before> = serde_json::from_str(&json).unwrap();
+        assert_eq!(before[1], Before::Unknown);
+        assert!(matches!(before[0], Before::Luminance { .. }));
+        assert!(matches!(before[2], Before::Luminance { .. }));
+    }
+
+    /// Near past far is read as the pair in order, the feathers with
+    /// their ends, where the window is read; the load keeps what was
+    /// written, as a luminance window's.
+    /// A Depth shape missing a field fails as a Luminance one does: the
+    /// known kinds carry no defaults, and `Unknown` is for a kind this
+    /// build has not heard of, not for a known one written wrong.
+    #[test]
+    fn a_depth_missing_a_field_fails_as_a_luminance_does() {
+        for json in [
+            r#"{"kind":"depth","near":0.1,"far":0.5,"near_feather":0.0}"#,
+            r#"{"kind":"luminance","low":0.1,"high":0.5,"low_feather":0.0}"#,
+        ] {
+            assert!(serde_json::from_str::<Shape>(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn near_past_far_is_read_in_order() {
+        let crossed = r#"{"components":[{"shape":{"kind":"depth","near":0.7,"far":0.2,"near_feather":0.05,"far_feather":0.1}}]}"#;
+        let mask: Mask = serde_json::from_str(crossed).unwrap();
+        assert_eq!(mask.components[0].shape, depth(0.7, 0.2, 0.05, 0.1));
+        let raw = depth(0.7, 0.2, 0.05, 0.1);
+        let ordered = raw.clone().normalized();
+        for d in [0.0, 0.1, 0.15, 0.2, 0.5, 0.7, 0.72, 0.8, 1.0] {
+            assert_eq!(raw.of_depth(d), ordered.of_depth(d), "{d}");
+        }
+        // Every other shape as it is.
+        assert_eq!(Shape::LUMINANCE.normalized(), Shape::LUMINANCE);
+    }
+
+    /// The window: in full from near to far, feathered outward by
+    /// Hermite's step, a feather of nothing a hard edge.
+    #[test]
+    fn a_depth_window_is_one_inside_and_feathers_outward() {
+        let w = depth(0.4, 0.6, 0.2, 0.1);
+        for d in [0.4, 0.5, 0.6] {
+            assert_eq!(w.of_depth(d), 1.0, "{d}");
+        }
+        assert!((w.of_depth(0.3) - 0.5).abs() < 1e-5);
+        assert!((w.of_depth(0.65) - 0.5).abs() < 1e-5);
+        assert!(w.of_depth(0.2) < 1e-6);
+        assert!(w.of_depth(0.7) < 1e-6);
+        assert_eq!(w.of_depth(0.1), 0.0);
+        assert_eq!(w.of_depth(0.9), 0.0);
+        let hard = depth(0.4, 0.6, 0.0, 0.0);
+        assert_eq!(hard.of_depth(0.399), 0.0);
+        assert_eq!(hard.of_depth(0.601), 0.0);
+        assert_eq!(hard.of_depth(0.4), 1.0);
+        assert_eq!(hard.of_depth(0.6), 1.0);
+        // A place and a sample mean nothing to it.
+        assert_eq!(w.at(0.5, 0.5), 0.0);
+        assert_eq!(w.of_sample(Sample::default()), 0.0);
+    }
+
+    /// At the clamps: the sky, which the map puts at exactly 1, is in a
+    /// window to 1 fully, and the nearest, at 0, in one from 0, whatever
+    /// the feathers and a hair past either end (a bilinear read, a
+    /// 16-bit level); a window short of the end leaves it out.
+    #[test]
+    fn a_window_to_an_end_of_the_map_takes_that_end_whole() {
+        for feather in [0.0, 0.05, 0.5, 2.0] {
+            let far = depth(0.5, 1.0, feather, feather);
+            for d in [1.0, 1.0 + 1e-6, 1.0 - 0.5 / 65535.0, 2.0] {
+                assert_eq!(far.of_depth(d), 1.0, "far {feather} {d}");
+            }
+            let near = depth(0.0, 0.5, feather, feather);
+            for d in [0.0, -1e-6, 0.5 / 65535.0, -1.0] {
+                assert_eq!(near.of_depth(d), 1.0, "near {feather} {d}");
+            }
+            // Both ends open: everything.
+            assert_eq!(depth(0.0, 1.0, feather, feather).of_depth(0.37), 1.0);
+        }
+        // Short of the end: the sky is out of a hard window to 0.99.
+        assert_eq!(depth(0.5, 0.99, 0.0, 0.0).of_depth(1.0), 0.0);
+        assert_eq!(depth(0.01, 0.5, 0.0, 0.0).of_depth(0.0), 0.0);
+    }
+
+    /// Luminance through the same open window reads as it did.
+    #[test]
+    fn the_luminance_window_reads_through_the_open_window() {
+        let at = |s: &Shape, l: f32| {
+            s.of_sample(Sample {
+                lightness: l,
+                ..Default::default()
+            })
+        };
+        let w = Shape::Luminance {
+            low: 0.0,
+            high: 1.0,
+            low_feather: 0.3,
+            high_feather: 0.3,
+        };
+        assert_eq!(at(&w, -0.2), 1.0);
+        assert_eq!(at(&w, 1.4), 1.0);
+        // High under low is high at low.
+        let crossed = Shape::Luminance {
+            low: 0.6,
+            high: 0.4,
+            low_feather: 0.0,
+            high_feather: 0.0,
+        };
+        assert_eq!(at(&crossed, 0.6), 1.0);
+        assert_eq!(at(&crossed, 0.5), 0.0);
+        assert_eq!(
+            open_window(0.5, 0.4, 0.6, 0.1, 0.1),
+            window(0.5, 0.4, 0.6, 0.1, 0.1)
+        );
+    }
+
+    /// In a mask the shape reads the depth it is given, nothing without.
+    #[test]
+    fn a_depth_shape_in_a_mask_reads_the_map_it_is_given() {
+        let mask = Mask {
+            components: vec![Component {
+                shape: depth(0.0, 0.3, 0.0, 0.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let none = |_: usize, _: f32, _: f32| 0.0;
+        assert_eq!(mask.at_cut(0.5, 0.5, None, Some(0.1), none, none), 1.0);
+        assert_eq!(mask.at_cut(0.5, 0.5, None, Some(0.9), none, none), 0.0);
+        assert_eq!(mask.at_cut(0.5, 0.5, None, None, none, none), 0.0);
     }
 }

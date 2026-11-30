@@ -111,6 +111,7 @@ fn local_of(shapes: Vec<(Shape, Mode)>) -> Local {
         enabled: true,
         rasters: Vec::new(),
         refined: None,
+        depth: None,
         opacity: 1.0,
     }
 }
@@ -1072,7 +1073,8 @@ fn a_brushs_cut_is_the_cpus() {
     let locals = vec![with(Mode::Add), with(Mode::Intersect)];
     let packed = super::locals::locals_gpu(&locals, 8192, None);
     assert_eq!(packed.rasters.len(), 3, "two layers and one");
-    assert!(packed.rasters[1].cut && !packed.rasters[2].cut);
+    let is_cut = |l: &super::locals::Layer| matches!(l.plane, super::locals::Plane::Cut(_));
+    assert!(is_cut(&packed.rasters[1]) && !is_cut(&packed.rasters[2]));
     // The cut takes the mask away where the gradient gave it.
     let cut = locals[0].weight_sampled(0.4, 0.3, None);
     assert!(cut < 0.05, "{cut}");
@@ -7590,6 +7592,7 @@ fn case_fields(case: &Case, seen: &mut Moved) {
                 Shape::Subject {} => "subject",
                 Shape::Luminance { .. } => "luminance",
                 Shape::Color { .. } => "color",
+                Shape::Depth { .. } => "depth",
                 // Rasters read as Subject's is, not drawn.
                 Shape::Background {}
                 | Shape::Sky { .. }
@@ -9431,4 +9434,95 @@ fn a_samples_not_finite_and_under_zero_render_as_the_cpus_and_stay_put() {
     }
     eprintln!("the odd samples, GPU against CPU: {worst:?}");
     assert!(worst.0 < 1.5 / 255.0, "{worst:?}");
+}
+
+/// A depth map over `image`'s shape at the rasters' width: the top
+/// sixth the sky at exactly 1, the bottom tenth the nearest at 0, and
+/// between a smooth field of every depth with fine detail in it, so a
+/// window's fades fall on texels between two levels.
+fn depth_map_for(image: &WorkingImage) -> Arc<greycard_edit::brush::Raster16> {
+    let aspect = image.height as f32 / image.width as f32;
+    let w = greycard_edit::brush::RASTER_WIDTH;
+    let h = greycard_edit::brush::raster_height(w, aspect);
+    let data = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+            let v = if y < 1.0 / 6.0 {
+                1.0
+            } else if y > 0.9 {
+                0.0
+            } else {
+                0.5 + 0.45 * (x * 9.0 + y * 4.0).sin() * (y * 7.0).cos()
+            };
+            (v * 65535.0).round() as u16
+        })
+        .collect();
+    Arc::new(greycard_edit::brush::Raster16::from_data(aspect, w, data))
+}
+
+fn depth(near: f32, far: f32, near_feather: f32, far_feather: f32) -> Shape {
+    Shape::Depth {
+        near,
+        far,
+        near_feather,
+        far_feather,
+    }
+}
+
+/// The depth masks the check runs, each holding `map`: a window from
+/// the nearest, one to the sky, a band intersected with a gradient, a
+/// band inverted and subtracted from a disc, and two windows joined in
+/// one mask, the second written far before near.
+fn depth_locals(map: &Arc<greycard_edit::brush::Raster16>) -> Vec<Local> {
+    let disc = Shape::Radial {
+        center: [0.5, 0.33],
+        radius: [0.3, 0.2],
+        angle: 0.0,
+        feather: 0.5,
+    };
+    let line = Shape::Linear {
+        from: [0.2, 0.0],
+        to: [0.8, 0.0],
+    };
+    let mut inverted = local_of(vec![
+        (disc, Mode::Add),
+        (depth(0.4, 0.6, 0.1, 0.1), Mode::Subtract),
+    ]);
+    inverted.mask.components[1].invert = true;
+    [
+        local_of(vec![(depth(0.0, 0.3, 0.0, 0.1), Mode::Add)]),
+        local_of(vec![(depth(0.9, 1.0, 0.05, 0.0), Mode::Add)]),
+        local_of(vec![
+            (line, Mode::Add),
+            (depth(0.35, 0.55, 0.08, 0.02), Mode::Intersect),
+        ]),
+        inverted,
+        local_of(vec![
+            (depth(0.1, 0.2, 0.05, 0.05), Mode::Add),
+            (depth(0.8, 0.7, 0.03, 0.0), Mode::Add),
+        ]),
+    ]
+    .into_iter()
+    .map(|l| l.with_depth(Some(map)))
+    .collect()
+}
+
+/// The depth window on the GPU is the CPU's (`Local::weight_sampled`
+/// over `Raster16::at`): the map split into two eight-bit layers and
+/// put together again in the shader, read at every pixel of the field
+/// for every mask above, each of which takes in part of the picture.
+#[test]
+fn the_shaders_depth_masks_are_the_cpus() {
+    let image = field();
+    let map = depth_map_for(&image);
+    let locals = depth_locals(&map);
+    let packed = super::locals::locals_gpu(&locals, 8192, None);
+    assert_eq!(packed.rasters.len(), 2, "one map, two layers, shared");
+    let Some((device, queue)) = device("the depth masks' GPU check") else {
+        return;
+    };
+    let (worst, mean) = gpu_against_cpu(&device, &queue, &image, &locals, 0.0, true);
+    eprintln!("depth masks, GPU against CPU: max {worst:.4}, mean {mean:.5}");
+    assert!(worst <= 1.5 / 255.0, "max {worst}");
+    assert!(mean <= 0.5 / 255.0, "mean {mean}");
 }

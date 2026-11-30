@@ -63,7 +63,9 @@ pub(super) struct LocalGpu {
 /// and holds no layer. A luminance window is kind 4, its low, high
 /// and their feathers in `a`; a color window kind 5, its hue, half
 /// its width, its hue feather and its chroma floor in `a` and the
-/// floor's feather in `b.x`.
+/// floor's feather in `b.x`. A depth window is kind 7, its near, far
+/// and their feathers in `a` and the map read as a raster is, from two
+/// layers, its high bytes and then its low ones (`ShapeGpu::depth`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct ShapeGpu {
@@ -78,6 +80,37 @@ pub(super) struct ShapeGpu {
 }
 
 impl ShapeGpu {
+    /// A depth window over the frame's map `d`, whose two layers start
+    /// at `layer` (its high bytes, then its low ones): the shader puts
+    /// the sixteen bits together again and reads the window as
+    /// `Shape::of_depth` does, its ends in order.
+    fn depth(
+        c: &greycard_edit::mask::Component,
+        d: &DepthRef,
+        layer: u32,
+        wide: bool,
+        most: u32,
+    ) -> Self {
+        let Shape::Depth {
+            near,
+            far,
+            near_feather,
+            far_feather,
+        } = c.shape.clone().normalized()
+        else {
+            return Self::of(c, None, 0, false, most);
+        };
+        let (w, h) = size_within(d.0.width, d.0.height, most);
+        Self {
+            kind: 7,
+            flags: c.mode as u32 | ((c.invert as u32) << 2),
+            layer,
+            wide: wide as u32,
+            a: [near, far, near_feather.max(0.0), far_feather.max(0.0)],
+            b: [d.0.aspect, w as f32, h as f32, 0.0],
+        }
+    }
+
     fn of(
         c: &greycard_edit::mask::Component,
         raster: Option<&RasterRef>,
@@ -147,12 +180,11 @@ impl ShapeGpu {
                 a: [*hue, (width * 0.5).max(0.0), hue_feather.max(0.0), *chroma],
                 b: [chroma_feather.max(0.0), 0.0, 0.0, 0.0],
             },
-            // Without its raster — a model still working, its weights
-            // not there, a brush not painted — it is nothing, as the
-            // CPU reads a missing raster, and it takes no layer.
             // Never uploaded (`Mask::live` leaves it out); nothing if
-            // it were.
-            Shape::Unknown => Self {
+            // it were. A depth window here has no map yet
+            // (`ShapeGpu::depth` has one): nothing, as on the CPU, and
+            // no layer.
+            Shape::Unknown | Shape::Depth { .. } => Self {
                 kind: 3,
                 flags,
                 layer: 0,
@@ -197,7 +229,13 @@ impl ShapeGpu {
 /// does ([`reduce::bytes_spread`](super::reduce::bytes_spread)), which
 /// is how the shader reads a raster (`raster_at`).
 pub(super) fn raster_size(raster: &greycard_edit::brush::Raster, most: u32) -> (u32, u32) {
-    let (w, h) = (raster.width as u32, raster.height as u32);
+    size_within(raster.width, raster.height, most)
+}
+
+/// A raster `width` by `height` as it goes on the device, as
+/// [`raster_size`] has it.
+fn size_within(width: usize, height: usize, most: u32) -> (u32, u32) {
+    let (w, h) = (width as u32, height as u32);
     super::reduce::reduced_size(w, h, super::reduce::factor(w, h, most))
 }
 
@@ -214,11 +252,29 @@ fn cuts(c: &greycard_edit::mask::Component, r: &RasterRef) -> bool {
     c.paints_on_mask() && r.0.cut().is_some()
 }
 
-/// A layer of a rasters' array: a raster's paint, or a brush's cut.
+/// What a layer of a rasters' array holds.
+#[derive(Clone)]
+pub(super) enum Plane {
+    /// A raster's paint.
+    Paint(RasterRef),
+    /// A brush's cut.
+    Cut(RasterRef),
+    /// The frame's depth map's high bytes (true) or its low ones. Two
+    /// eight-bit layers rather than one 16-bit texture: `R16Unorm` is
+    /// not on every device (a WebGPU feature, not core), and an
+    /// `R32Float` texture would want a binding and an array of its own
+    /// at twice the memory. In the arrays every raster is already in,
+    /// read by texel and interpolated in f32 (`raster_at`), the two
+    /// interpolate apart and add up to the 16-bit map's own bilinear,
+    /// on lavapipe and the software fallback as on any card.
+    Depth(DepthRef, bool),
+}
+
+/// A layer of a rasters' array: a raster's paint, a brush's cut, or a
+/// half of the depth map.
 #[derive(Clone)]
 pub(super) struct Layer {
-    pub(super) raster: RasterRef,
-    pub(super) cut: bool,
+    pub(super) plane: Plane,
     /// Its size on the device ([`raster_size`]).
     pub(super) size: (u32, u32),
 }
@@ -226,21 +282,64 @@ pub(super) struct Layer {
 impl Layer {
     fn paint(raster: &RasterRef, most: u32) -> Self {
         Self {
-            raster: raster.clone(),
-            cut: false,
+            plane: Plane::Paint(raster.clone()),
             size: raster_size(&raster.0, most),
         }
     }
 
+    fn depth(map: &DepthRef, high: bool, most: u32) -> Self {
+        Self {
+            plane: Plane::Depth(map.clone(), high),
+            size: size_within(map.0.width, map.0.height, most),
+        }
+    }
+
+    /// Which plane of its raster the layer is: 0 its paint, 1 its cut,
+    /// 2 and 3 a depth map's low bytes and high ones.
+    fn plane_index(&self) -> u8 {
+        match &self.plane {
+            Plane::Paint(_) => 0,
+            Plane::Cut(_) => 1,
+            Plane::Depth(_, high) => 2 + *high as u8,
+        }
+    }
+
+    /// Its raster's version.
+    fn version(&self) -> u64 {
+        match &self.plane {
+            Plane::Paint(r) | Plane::Cut(r) => r.0.version,
+            Plane::Depth(d, _) => d.0.version,
+        }
+    }
+
     /// Its texels, row by row, as they go on the device: the raster's
-    /// own, or spread to [`Self::size`] where that is less.
+    /// own, or spread to [`Self::size`] where that is less. A depth
+    /// map is spread at sixteen bits before it is split.
     fn data(&self) -> std::borrow::Cow<'_, [u8]> {
-        let r = &self.raster.0;
-        let data = match (self.cut, r.cut()) {
-            (true, Some(cut)) => cut,
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let r = match &self.plane {
+            Plane::Paint(r) | Plane::Cut(r) => &r.0,
+            Plane::Depth(d, high) => {
+                let d = &d.0;
+                let words: std::borrow::Cow<'_, [u16]> = if (w, h) == (d.width, d.height) {
+                    d.data().into()
+                } else {
+                    super::reduce::words_spread(d.data(), d.width, d.height, w, h).into()
+                };
+                let byte = |v: &u16| {
+                    if *high {
+                        (v >> 8) as u8
+                    } else {
+                        (v & 0xff) as u8
+                    }
+                };
+                return words.iter().map(byte).collect::<Vec<u8>>().into();
+            }
+        };
+        let data = match (&self.plane, r.cut()) {
+            (Plane::Cut(_), Some(cut)) => cut,
             _ => r.data(),
         };
-        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         if (w, h) == (r.width, r.height) {
             data.into()
         } else {
@@ -279,6 +378,10 @@ pub(super) fn locals_gpu(
     let mut shapes = Vec::new();
     let mut rasters: Vec<Layer> = Vec::new();
     let mut wide: Vec<Layer> = Vec::new();
+    // The depth map's two layers, once for every Depth shape that reads
+    // it: the map, the first of its layers, and whether in the wide
+    // array.
+    let mut depth_at: Option<(DepthRef, u32, bool)> = None;
     for local in locals.iter().take(MAX_LOCALS) {
         let b = &local.baked;
         // The shapes first, so a switched-off one is simply not
@@ -305,6 +408,22 @@ pub(super) fn locals_gpu(
             }
         }
         for (i, c) in local.mask.live().filter(|_| local.refined.is_none()) {
+            if let (true, Some(d)) = (c.shape.is_depth(), &local.depth) {
+                let (layer, in_wide) = match &depth_at {
+                    Some((had, layer, in_wide)) if had == d => (*layer, *in_wide),
+                    _ => {
+                        let in_wide = d.0.width > greycard_edit::brush::RASTER_WIDTH;
+                        let array = if in_wide { &mut wide } else { &mut rasters };
+                        let layer = array.len() as u32;
+                        array.push(Layer::depth(d, true, most));
+                        array.push(Layer::depth(d, false, most));
+                        depth_at = Some((d.clone(), layer, in_wide));
+                        (layer, in_wide)
+                    }
+                };
+                shapes.push(ShapeGpu::depth(c, d, layer, in_wide, most));
+                continue;
+            }
             let raster = local.rasters.get(i).and_then(|r| r.as_ref());
             let is_wide = raster.is_some_and(|r| is_wide(&r.0));
             let layer = if is_wide { wide.len() } else { rasters.len() };
@@ -316,8 +435,7 @@ pub(super) fn locals_gpu(
                 array.push(Layer::paint(r, most));
                 if cuts(c, r) {
                     array.push(Layer {
-                        raster: r.clone(),
-                        cut: true,
+                        plane: Plane::Cut(r.clone()),
                         size: raster_size(&r.0, most),
                     });
                 }
@@ -393,30 +511,55 @@ pub(super) fn is_wide(raster: &greycard_edit::brush::Raster) -> bool {
 /// What a layer of [`Brushes`] holds on the GPU: a weak handle to its
 /// raster (preventing the `Arc` address from being reused while cached,
 /// while still letting its pixel buffers drop), the version uploaded,
-/// and whether the layer holds its cut.
+/// and which plane of it the layer holds ([`Layer::plane_index`]).
 #[derive(Clone)]
 struct CachedLayer {
-    raster: std::sync::Weak<greycard_edit::brush::Raster>,
+    raster: CachedRaster,
     version: u64,
-    cut: bool,
+    plane: u8,
+}
+
+/// The weak handle of a [`CachedLayer`]: a raster's, or a depth map's.
+#[derive(Clone)]
+enum CachedRaster {
+    Bytes(std::sync::Weak<greycard_edit::brush::Raster>),
+    Words(std::sync::Weak<greycard_edit::brush::Raster16>),
+}
+
+impl CachedRaster {
+    #[cfg(test)]
+    fn strong_count(&self) -> usize {
+        match self {
+            Self::Bytes(w) => w.strong_count(),
+            Self::Words(w) => w.strong_count(),
+        }
+    }
 }
 
 impl CachedLayer {
     fn of(layer: &Layer) -> Self {
+        let raster = match &layer.plane {
+            Plane::Paint(r) | Plane::Cut(r) => CachedRaster::Bytes(Arc::downgrade(&r.0)),
+            Plane::Depth(d, _) => CachedRaster::Words(Arc::downgrade(&d.0)),
+        };
         Self {
-            raster: Arc::downgrade(&layer.raster.0),
-            version: layer.raster.0.version,
-            cut: layer.cut,
+            raster,
+            version: layer.version(),
+            plane: layer.plane_index(),
         }
     }
 
     fn matches(&self, layer: &Layer) -> bool {
-        self.version == layer.raster.0.version
-            && self.cut == layer.cut
-            && self
-                .raster
-                .upgrade()
-                .is_some_and(|h| Arc::ptr_eq(&h, &layer.raster.0))
+        let same = match (&self.raster, &layer.plane) {
+            (CachedRaster::Bytes(w), Plane::Paint(r) | Plane::Cut(r)) => {
+                w.upgrade().is_some_and(|h| Arc::ptr_eq(&h, &r.0))
+            }
+            (CachedRaster::Words(w), Plane::Depth(d, _)) => {
+                w.upgrade().is_some_and(|h| Arc::ptr_eq(&h, &d.0))
+            }
+            _ => false,
+        };
+        self.version == layer.version() && self.plane == layer.plane_index() && same
     }
 }
 
@@ -587,6 +730,7 @@ mod tests {
             mask,
             enabled: true,
             refined: None,
+            depth: None,
             opacity: 1.0,
         };
         let mut off = local(Mask {
@@ -649,6 +793,7 @@ mod tests {
                 mask,
                 enabled: true,
                 refined: None,
+                depth: None,
                 opacity: 1.0,
             })
             .collect();
@@ -693,6 +838,7 @@ mod tests {
             mask,
             enabled: true,
             refined: None,
+            depth: None,
             opacity: 1.0,
         };
         let gpu = locals_gpu(&[local], 8192, None);
@@ -721,8 +867,7 @@ mod tests {
         assert!(cached.matches(&layer1));
 
         let cut_layer = Layer {
-            raster: r1.clone(),
-            cut: true,
+            plane: Plane::Cut(r1.clone()),
             size: layer1.size,
         };
         assert!(!cached.matches(&cut_layer));
@@ -753,6 +898,34 @@ mod tests {
         Arc::make_mut(&mut brush).update(&[stroke]);
         let after = Layer::paint(&RasterRef(brush), 8192);
         assert!(!cached_brush.matches(&after));
+    }
+
+    /// A cached half of a depth map matches only that half of that live
+    /// map: never its other half, never a raster's layer, and never a
+    /// map of another frame made since, though its size and version are
+    /// the same; and it holds the map weakly.
+    #[test]
+    fn a_cached_depth_layer_matches_only_its_own_half_of_its_own_map() {
+        use greycard_edit::brush::{Raster, Raster16};
+        let words = |v: u16| Raster16::from_data(1.0, 8, vec![v; 64]);
+        let map = DepthRef(Arc::new(words(0x1234)));
+        let high = Layer::depth(&map, true, 8192);
+        let low = Layer::depth(&map, false, 8192);
+        let cached = CachedLayer::of(&high);
+        assert!(cached.matches(&high));
+        assert!(!cached.matches(&low));
+        assert!(!CachedLayer::of(&low).matches(&high));
+        let paint = RasterRef(Arc::new(Raster::from_data(1.0, 8, vec![0x12u8; 64])));
+        assert!(!cached.matches(&Layer::paint(&paint, 8192)));
+        assert!(!CachedLayer::of(&Layer::paint(&paint, 8192)).matches(&high));
+        let old_ptr = Arc::as_ptr(&map.0);
+        drop((high, low, map));
+        assert_eq!(cached.raster.strong_count(), 0);
+        for _ in 0..64 {
+            let other = DepthRef(Arc::new(words(0x5678)));
+            assert_ne!(Arc::as_ptr(&other.0), old_ptr);
+            assert!(!cached.matches(&Layer::depth(&other, true, 8192)));
+        }
     }
 
     /// Replacing a dropped raster with a fresh one of the same size and
@@ -791,6 +964,7 @@ mod tests {
                 enabled: true,
                 rasters: vec![Some(raster)],
                 refined: None,
+                depth: None,
                 opacity: 1.0,
             }];
             v.show_mask = Some(0);
@@ -814,5 +988,75 @@ mod tests {
             renderer.drawn = None;
             drop(view);
         }
+    }
+
+    /// The depth map goes up once for every Depth shape that reads it,
+    /// as two layers, its high bytes then its low ones, which put
+    /// together are the map; spread for a small device at sixteen bits
+    /// first; and a Depth shape with no map is nothing, holding no
+    /// layer, as a learned shape without its raster.
+    #[test]
+    fn a_depth_map_goes_up_as_two_layers_that_make_it_again() {
+        use greycard_edit::brush::Raster16;
+        let data: Vec<u16> = (0..64 * 32).map(|i| (i * 1031 % 65536) as u16).collect();
+        let map = Arc::new(Raster16::from_data(0.5, 64, data.clone()));
+        let window = |near: f32, far: f32| Component {
+            shape: Shape::Depth {
+                near,
+                far,
+                near_feather: 0.1,
+                far_feather: 0.1,
+            },
+            ..Default::default()
+        };
+        let local = |mask: Mask| Local {
+            baked: Baked::of(&Look::default()),
+            rasters: vec![None; mask.components.len()],
+            mask,
+            enabled: true,
+            refined: None,
+            depth: None,
+            opacity: 1.0,
+        };
+        let two = local(Mask {
+            components: vec![window(0.0, 0.3), window(0.8, 0.6)],
+            ..Default::default()
+        })
+        .with_depth(Some(&map));
+        let gpu = locals_gpu(&[two.clone(), two.clone()], 8192, None);
+        assert_eq!(gpu.rasters.len(), 2, "one map, two layers, shared");
+        assert_eq!(gpu.shapes.len(), 4);
+        for s in &gpu.shapes {
+            assert_eq!((s.kind, s.layer, s.wide), (7, 0, 0));
+        }
+        // Written far before near, it goes up in order.
+        assert_eq!(gpu.shapes[1].a[..2], [0.6, 0.8]);
+        let join = |hi: &[u8], lo: &[u8]| -> Vec<u16> {
+            hi.iter()
+                .zip(lo)
+                .map(|(h, l)| (u16::from(*h) << 8) | u16::from(*l))
+                .collect()
+        };
+        assert!(matches!(gpu.rasters[0].plane, Plane::Depth(_, true)));
+        assert_eq!(join(&gpu.rasters[0].data(), &gpu.rasters[1].data()), data);
+        assert!(!CachedLayer::of(&gpu.rasters[0]).matches(&gpu.rasters[1]));
+        // A device of 16 a side: the map spread whole, then split.
+        let small = locals_gpu(std::slice::from_ref(&two), 16, None);
+        let (w, h) = small.rasters[0].size;
+        assert!(w <= 16 && h <= 16, "{w}x{h}");
+        let spread = super::super::reduce::words_spread(&data, 64, 32, w as usize, h as usize);
+        assert_eq!(
+            join(&small.rasters[0].data(), &small.rasters[1].data()),
+            spread
+        );
+        assert_eq!(small.shapes[0].b[1..3], [w as f32, h as f32]);
+        // No map yet: nothing, and no layer.
+        let bare = local(Mask {
+            components: vec![window(0.0, 0.3)],
+            ..Default::default()
+        });
+        let none = locals_gpu(&[bare], 8192, None);
+        assert_eq!(none.shapes[0].kind, 3);
+        assert!(none.rasters.is_empty());
     }
 }

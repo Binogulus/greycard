@@ -175,7 +175,8 @@ fn radius(amount: f32) -> Option<(usize, usize)> {
 /// `mask` refined against `picture`: its shapes composed at every
 /// texel of the masks' grid as the finish composes them at a pixel
 /// (its brushes and learned shapes from `rasters`, its range shapes
-/// from the texel's own color at the global `exposure`), then the
+/// from the texel's own color at the global `exposure`, its depth
+/// shapes from the frame's map `depth`), then the
 /// guided filter at the mask's Refine edge, its regularizer brought to
 /// the picture shown `stops` over the one made (the baseline and the
 /// exposure: Oklab scales by the gain's cube root, its squares by the
@@ -184,6 +185,7 @@ fn radius(amount: f32) -> Option<(usize, usize)> {
 pub fn refined(
     mask: &Mask,
     rasters: &[Option<RasterRef>],
+    depth: Option<&greycard_edit::brush::Raster16>,
     picture: &MaskPicture,
     aspect: f32,
     exposure: f32,
@@ -215,6 +217,7 @@ pub fn refined(
                 u,
                 v,
                 s,
+                depth.map(|d| d.at(u, v)),
                 |i, u, v| raster(i).map_or(0.0, |r| r.0.at(u, v)),
                 |i, u, v| raster(i).map_or(0.0, |r| r.0.cut_at(u, v)),
             )
@@ -305,15 +308,23 @@ mod tests {
         let picture = mask_picture(&two_sides());
         let aspect = 400.0 / 600.0;
         let edge = |refine: f32| {
-            refined(&right_of(0.49, refine), &[None], &picture, aspect, 0.0, 0.0)
-                .map(|r| half_way(&r))
+            refined(
+                &right_of(0.49, refine),
+                &[None],
+                None,
+                &picture,
+                aspect,
+                0.0,
+                0.0,
+            )
+            .map(|r| half_way(&r))
         };
         assert_eq!(edge(0.0), None, "none at nothing");
         let at = [0.2, 0.6, 1.0].map(|a| edge(a).unwrap());
         assert!(at[0] >= 0.4895 && at[1] > at[0] && at[2] > at[1], "{at:?}");
         assert!(at[2] > 0.495 && at[2] < 0.5, "{at:?}");
         // Not this picture's mask: a frame of another shape.
-        assert!(refined(&right_of(0.49, 0.5), &[None], &picture, 1.5, 0.0, 0.0).is_none());
+        assert!(refined(&right_of(0.49, 0.5), &[None], None, &picture, 1.5, 0.0, 0.0).is_none());
     }
 
     /// The regularizer follows the picture as shown: refined against a
@@ -333,9 +344,9 @@ mod tests {
         };
         let aspect = 400.0 / 600.0;
         let mask = right_of(0.49, 0.6);
-        let shown = refined(&mask, &[None], &picture, aspect, 0.0, 3.0).unwrap();
-        let made = refined(&mask, &[None], &brighter, aspect, 0.0, 0.0).unwrap();
-        let unshown = refined(&mask, &[None], &picture, aspect, 0.0, 0.0).unwrap();
+        let shown = refined(&mask, &[None], None, &picture, aspect, 0.0, 3.0).unwrap();
+        let made = refined(&mask, &[None], None, &brighter, aspect, 0.0, 0.0).unwrap();
+        let unshown = refined(&mask, &[None], None, &picture, aspect, 0.0, 0.0).unwrap();
         let worst = |a: &RasterRef, b: &RasterRef| {
             a.0.data()
                 .iter()

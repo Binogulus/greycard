@@ -1491,6 +1491,11 @@ export component App inherits Window {
     in-out property <float> range-hue-feather: 25;
     in-out property <float> range-chroma: 0.02;
     in-out property <float> range-chroma-feather: 0.01;
+    in-out property <float> depth-near: 0;
+    in-out property <float> depth-far: 0.3;
+    in-out property <float> depth-near-feather: 0;
+    in-out property <float> depth-far-feather: 0.1;
+    in property <bool> depth-offered: false;
     in-out property <bool> show-mask: false;
     // Thrown by hand, as against set while a shape is placed.
     callback show-mask-toggled();
@@ -4736,6 +4741,11 @@ export component App inherits Window {
                                     range-hue-feather <=> root.range-hue-feather;
                                     range-chroma <=> root.range-chroma;
                                     range-chroma-feather <=> root.range-chroma-feather;
+                                    depth-near <=> root.depth-near;
+                                    depth-far <=> root.depth-far;
+                                    depth-near-feather <=> root.depth-near-feather;
+                                    depth-far-feather <=> root.depth-far-feather;
+                                    depth-offered: root.depth-offered;
                                     hue-circle: root.hue-circle;
                                     picking <=> root.picking;
                                     range-sample <=> root.range-sample;

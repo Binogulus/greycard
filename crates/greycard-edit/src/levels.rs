@@ -38,6 +38,18 @@ pub const LEVELS: &[Level] = &[
         name: "grain.roughness",
         holds: |e| e.grain.roughness != crate::grain::ROUGHNESS,
     },
+    // 2026-11-29: a Depth shape in a mask, switched off or not. A build
+    // at 11 reads it as its `Unknown` and would drop it from the mask.
+    Level {
+        level: 12,
+        name: "Shape::Depth",
+        holds: |e| {
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| c.shape.is_depth())
+        },
+    },
 ];
 
 /// The highest level this build reads and writes under: the table's
@@ -94,5 +106,26 @@ mod tests {
         rough.grain.roughness = 0.8;
         assert_eq!(write_floor([&Edit::default(), &rough]), 11);
         assert!((LEVELS[0].holds)(&rough));
+    }
+
+    /// An edit with a Depth shape, switched off or not, holds level 12,
+    /// and with a Roughness besides still 12; one without holds less.
+    #[test]
+    fn a_depth_shape_holds_level_12() {
+        use crate::mask::{Component, Shape};
+        let mut edit = Edit::default();
+        let mut a = crate::Adjustment::default();
+        a.mask.components.push(Component {
+            shape: Shape::DEPTH,
+            enabled: false,
+            ..Default::default()
+        });
+        edit.adjustments.push(a);
+        assert_eq!(write_floor([&edit]), 12);
+        assert!((LEVELS[1].holds)(&edit));
+        edit.grain.roughness = 0.8;
+        assert_eq!(write_floor([&edit]), 12);
+        edit.adjustments.clear();
+        assert_eq!(write_floor([&edit]), 11);
     }
 }

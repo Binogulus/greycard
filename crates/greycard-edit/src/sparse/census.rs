@@ -66,7 +66,35 @@ use crate::{
 /// variant's is `variant`). One line each; its level is the one
 /// `levels.rs` hands it, never another. A section added whole takes one
 /// line, and its own fields none.
-pub(crate) const LATER: &[(&str, u32, &str)] = &[("grain.roughness", 11, "0.5")];
+pub(crate) const LATER: &[(&str, u32, &str)] = &[
+    ("grain.roughness", 11, "0.5"),
+    (
+        "adjustments[].mask.components[].shape{depth}.far",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.far_feather",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.kind",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.near",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.near_feather",
+        12,
+        "(unread)",
+    ),
+    ("enum Shape::Depth {..}", 12, "variant"),
+];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
 /// the census of a state at 10.
@@ -376,6 +404,7 @@ fn shape_enum() -> Enum<Shape> {
         Shape::Part { .. } => "Part {..}",
         Shape::Luminance { .. } => "Luminance {..}",
         Shape::Color { .. } => "Color {..}",
+        Shape::Depth { .. } => "Depth {..}",
         Shape::Unknown => "Unknown",
     })
 }
@@ -822,6 +851,20 @@ fn shape_tree(s: &Shape) -> Value {
                 ("chroma_feather", leaf(chroma_feather)),
             ],
         ),
+        Shape::Depth {
+            near,
+            far,
+            near_feather,
+            far_feather,
+        } => tagged(
+            s,
+            [
+                ("near", leaf(near)),
+                ("far", leaf(far)),
+                ("near_feather", leaf(near_feather)),
+                ("far_feather", leaf(far_feather)),
+            ],
+        ),
         // Left out of the mask before it is written (`known_components`).
         Shape::Unknown => unreachable!("an unknown shape is never written"),
     }
@@ -951,6 +994,12 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     }));
     a.mask.components.push(shape(Shape::Landscape {
         group: LandscapeGroup::Other("a group".into()),
+    }));
+    a.mask.components.push(shape(Shape::Depth {
+        near: 0.1,
+        far: 0.4,
+        near_feather: 0.05,
+        far_feather: 0.2,
     }));
     let p = &mut e.retouch.patches[0];
     p.seed = 3;
@@ -1426,6 +1475,10 @@ fn every_field_is_schema_10_s_or_has_a_feature_level() {
             "{path}: a feature level runs from the schema's next"
         );
         assert!(levels.insert(path), "{path} is in LATER twice");
+        assert!(
+            *level <= crate::levels::KNOWN,
+            "{path}: level {level} past the levels this build knows (levels.rs)"
+        );
         assert!(!census.contains_key(*path), "{path} is schema 10's");
         assert_eq!(
             now.get(*path).map(|l| l.value.as_str()),

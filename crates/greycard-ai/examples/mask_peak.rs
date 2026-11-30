@@ -2,8 +2,12 @@
 //! editor's guard reads the card: `mask_peak [IMAGE] [MODEL...]` with
 //! `GREYCARD_MODELS` set to a store root.
 //!
-//! MODEL is `sky`, `subject`, `sam`, or `sam3` (the People model); with
-//! none named, each the store has. Each is loaded on WebGPU and run
+//! MODEL is `sky`, `subject`, `sam`, `sam3` (the People model), or
+//! `depth`; with none named, each the store has. With
+//! `GREYCARD_PEAK_ON=cpu` each runs on the CPU instead and the figure is
+//! the process's resident memory over what it held before the load
+//! (Linux's `VmRSS`, read as the card's figure is), for a model whose
+//! card is not to hand. Each is loaded on WebGPU and run
 //! twice on IMAGE (any picture the `image` crate reads; without one, a
 //! made-up 2048 × 1365 picture, the size of the editor's preview: the
 //! models squash it to their own square, so its content does not move
@@ -23,11 +27,31 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use greycard_ai::runtime::{self, webgpu_free_memory};
-use greycard_ai::{Provider, Rgb8, SAM, SAM3, SKY, Sam, Sam3, Sky, Store, Subject};
+use greycard_ai::{DEPTH, Depth, Provider, Rgb8, SAM, SAM3, SKY, Sam, Sam3, Sky, Store, Subject};
 
 const GIB: f64 = (1u64 << 30) as f64;
 
+/// Whether the models run on the CPU, the figure the process's own.
+fn on_cpu() -> bool {
+    std::env::var("GREYCARD_PEAK_ON").is_ok_and(|v| v == "cpu")
+}
+
+/// What is free as the figure reads it: the card's, or on the CPU a
+/// large number less the process's resident memory, so a peak is the
+/// same subtraction.
 fn free() -> Option<u64> {
+    if on_cpu() {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let kb: u64 = status
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()?;
+        return Some((1u64 << 50) - kb * 1024);
+    }
     webgpu_free_memory().map(|(b, _)| b)
 }
 
@@ -96,7 +120,11 @@ fn settle() {
 type Run = Box<dyn FnOnce(&Store, &Rgb8) -> Result<(Box<dyn std::any::Any>, String), String>>;
 
 fn model(name: &str) -> Option<Run> {
-    let on = [Provider::WebGpu];
+    let on = if on_cpu() {
+        [Provider::Cpu]
+    } else {
+        [Provider::WebGpu]
+    };
     Some(match name {
         "sky" => Box::new(move |store: &Store, rgb: &Rgb8| {
             let mut m = Sky::load(store, &on).map_err(|e| e.to_string())?;
@@ -130,6 +158,15 @@ fn model(name: &str) -> Option<Run> {
             let p = m.providers().0.label().to_string();
             Ok((Box::new(m) as Box<dyn std::any::Any>, p))
         }),
+        "depth" => Box::new(move |store: &Store, rgb: &Rgb8| {
+            let size = greycard_ai::depth::input_size(rgb.width, rgb.height);
+            let mut m = Depth::load(store, &on, size).map_err(|e| e.to_string())?;
+            for _ in 0..2 {
+                m.raw(rgb).map_err(|e| e.to_string())?;
+            }
+            let p = m.provider().label().to_string();
+            Ok((Box::new(m) as Box<dyn std::any::Any>, p))
+        }),
         _ => return None,
     })
 }
@@ -137,7 +174,7 @@ fn model(name: &str) -> Option<Run> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let store = Store::at(std::env::var_os("GREYCARD_MODELS").expect("GREYCARD_MODELS"));
-    let known = ["sky", "subject", "sam", "sam3"];
+    let known = ["sky", "subject", "sam", "sam3", "depth"];
     let (picture, mut names): (Option<&String>, Vec<&str>) = match a.first() {
         Some(first) if !known.contains(&first.as_str()) => {
             (Some(first), a[1..].iter().map(String::as_str).collect())
@@ -151,6 +188,7 @@ fn main() {
                 store.have(&greycard_ai::SUBJECT) || store.have(&greycard_ai::SUBJECT_WEBGPU)
             }
             "sam" => store.have(&SAM),
+            "depth" => store.have(&DEPTH),
             _ => store.have(&SAM3),
         };
         names = known.into_iter().filter(|n| have(n)).collect();
@@ -166,7 +204,11 @@ fn main() {
         eprintln!("ONNX Runtime is not to be had here: {why}");
         std::process::exit(1);
     }
-    let card = runtime::webgpu_name().unwrap_or_else(|| "the card".into());
+    let card = if on_cpu() {
+        "the CPU (resident memory)".into()
+    } else {
+        runtime::webgpu_name().unwrap_or_else(|| "the card".into())
+    };
     let Some(start) = free() else {
         eprintln!(
             "{card}: its free memory is not known (unified memory, a CPU adapter, or no budget)"

@@ -69,6 +69,7 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         | Shape::Part { .. }
         | Shape::Luminance { .. }
         | Shape::Color { .. }
+        | Shape::Depth { .. }
         | Shape::Unknown => {}
     }
     // A point off the plane reaching a path panics in the renderer:
@@ -268,6 +269,10 @@ pub(crate) fn heading_name(name: &str, index: usize) -> String {
     }
 }
 
+/// How far a depth window's fades reach on their sliders: half the
+/// map, as a luminance window's do.
+const FADE_MOST: f32 = 0.5;
+
 /// A range shape's window on the panel's sliders; nothing for any
 /// other shape.
 pub(crate) fn show_range(shape: &Shape, app: &App) {
@@ -282,6 +287,22 @@ pub(crate) fn show_range(shape: &Shape, app: &App) {
             app.set_lum_high(high);
             app.set_lum_low_feather(low_feather);
             app.set_lum_high_feather(high_feather);
+        }
+        Shape::Depth { .. } => {
+            // A window written crossed shows in order, as it is read.
+            let Shape::Depth {
+                near,
+                far,
+                near_feather,
+                far_feather,
+            } = shape.clone().normalized()
+            else {
+                return;
+            };
+            app.set_depth_near(near);
+            app.set_depth_far(far);
+            app.set_depth_near_feather(near_feather);
+            app.set_depth_far_feather(far_feather);
         }
         Shape::Color {
             hue,
@@ -313,6 +334,16 @@ pub(crate) fn read_range(shape: &mut Shape, app: &App) {
                 high_feather: app.get_lum_high_feather().clamp(0.0, 1.0),
             }
         }
+        Shape::Depth { .. } => {
+            let near = app.get_depth_near().clamp(0.0, 1.0);
+            *shape = Shape::Depth {
+                near,
+                far: app.get_depth_far().clamp(near, 1.0),
+                // As far as their sliders go, as Luminance's do.
+                near_feather: app.get_depth_near_feather().clamp(0.0, FADE_MOST),
+                far_feather: app.get_depth_far_feather().clamp(0.0, FADE_MOST),
+            }
+        }
         Shape::Color { .. } => {
             let chroma = app.get_range_chroma().max(0.0);
             *shape = Shape::Color {
@@ -332,7 +363,7 @@ pub(crate) fn read_range(shape: &mut Shape, app: &App) {
 fn made_at_once(kind: &str) -> bool {
     matches!(
         kind,
-        "Subject" | "Background" | "Sky" | "Luminance" | "Color"
+        "Subject" | "Background" | "Sky" | "Luminance" | "Color" | "Depth"
     )
 }
 
@@ -454,6 +485,79 @@ pub(crate) fn bake_locals(
     (locals, wants)
 }
 
+/// Whether the Depth shape is offered, read again (the Masks tab shown,
+/// a model fetched): a model in the store since it was last looked for,
+/// fetched or placed by hand, lets the Depth shapes that failed for
+/// want of it be asked for again. The offer alone cannot tell: a model
+/// listed for download is offered without the file.
+pub(crate) fn depth_offered_now(st: &mut State, app: &App) {
+    let store = st.develop.store.as_ref();
+    let have = store.is_some_and(|s| s.have(&greycard_ai::DEPTH));
+    app.set_depth_offered(crate::ai::depth_offered(store));
+    if have && !st.develop.depth_in_store {
+        let failed: Vec<Key> = st
+            .develop
+            .masks_failed
+            .iter()
+            .filter(|(_, (shape, _))| shape.is_depth())
+            .map(|(key, _)| *key)
+            .collect();
+        for key in failed {
+            st.develop.masks_failed.remove(&key);
+            st.develop.mask_tries.remove(&key);
+            st.develop.asked.remove(&key);
+        }
+    }
+    st.develop.depth_in_store = have;
+}
+
+/// What of `edit` a depth map for the copy open is to be made for.
+pub(crate) fn depth_wanted(st: &State, edit: &Edit) -> crate::ai::DepthFor {
+    let turn = st
+        .current
+        .and_then(|c| st.sidecar_at(c))
+        .map_or(0, |s| s.turn);
+    let copy = st.develop.learned_version.clone().flatten();
+    crate::ai::DepthFor::of(copy, edit, turn)
+}
+
+/// The depth map held for the copy open: drawn until the one its lens
+/// or turns now want lands, as the learned rasters are under a new
+/// base (§522). Only this copy's is ever held: another copy opened
+/// lets it go (`learned_anew`), and an answer made for what this copy
+/// does not want is not taken (`Outcome::Depth`).
+pub(crate) fn depth_held(st: &State) -> Option<Arc<greycard_edit::brush::Raster16>> {
+    st.develop.depth.clone()
+}
+
+/// The frame's depth map given to the baked `locals` of `edit` whose
+/// masks read it, as the export's and the thumbnails' are; and, with
+/// none, the first live Depth shape's key to ask the worker for it:
+/// one map a frame, so one ask, made for the shape's default window
+/// (`Shape::DEPTH`) so its sliders moving ask nothing again.
+pub(crate) fn depth_locals(
+    edit: &Edit,
+    locals: &mut [Local],
+    depth: Option<&Arc<greycard_edit::brush::Raster16>>,
+) -> Option<(Key, Shape)> {
+    for local in locals.iter_mut() {
+        local.depth = depth
+            .filter(|_| local.mask.reads_depth())
+            .map(|d| greycard_render::finish::DepthRef(d.clone()));
+    }
+    if depth.is_some() {
+        return None;
+    }
+    edit.adjustments.iter().take(MAX_LOCALS).find_map(|a| {
+        a.mask
+            .components
+            .iter()
+            .position(|c| c.enabled && c.shape.is_depth())
+            .filter(|_| a.enabled)
+            .map(|i| ((a.id, i), Shape::DEPTH))
+    })
+}
+
 /// A refined mask as the window keeps it, and what it was made from.
 pub(crate) struct Refined {
     key: RefinedKey,
@@ -470,6 +574,8 @@ struct RefinedKey {
     mask: greycard_edit::Mask,
     learned: Vec<Option<RasterRef>>,
     picture: Arc<MaskPicture>,
+    /// The frame's depth map its Depth shapes read.
+    depth: Option<greycard_render::finish::DepthRef>,
     aspect: u32,
     exposure: u32,
     stops: u32,
@@ -504,6 +610,7 @@ impl RefinedKey {
             && self.exposure == exposure.to_bits()
             && self.stops == stops.to_bits()
             && self.mask == local.mask
+            && self.depth == local.depth
             && self.learned.len() == local.mask.components.len()
             && self
                 .learned
@@ -553,6 +660,7 @@ pub(crate) fn refine_locals(
             mask: local.mask.clone(),
             learned: learned_of(local).map(|r| r.cloned()).collect(),
             picture: picture.clone(),
+            depth: local.depth.clone(),
             aspect: aspect.to_bits(),
             exposure: exposure.to_bits(),
             stops: stops.to_bits(),
@@ -588,6 +696,7 @@ pub(crate) fn picture_wanted(st: &State, edit: &Edit) -> bool {
 pub(crate) fn learned_for(st: &mut State, file: &Path) {
     if st.develop.learned_of.as_deref() != Some(file) {
         st.develop.learned.clear();
+        st.develop.depth = None;
         st.develop.asked.clear();
         st.develop.masks_failed.clear();
         tries_afresh(st);
@@ -611,11 +720,22 @@ pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
                 .components
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| c.shape.is_learned())
-                .map(move |(i, c)| ((a.id, i), c.shape.clone()))
+                .filter(|(_, c)| c.shape.is_learned() || c.shape.is_depth())
+                .map(move |(i, c)| ((a.id, i), asked_as(&c.shape)))
         })
         .collect();
     st.develop.sought.clear();
+}
+
+/// The shape a component's mask is asked of the worker as: its own, or
+/// for a Depth shape the frame's map, made for the default window
+/// (`Shape::DEPTH`) whatever its sliders say.
+pub(crate) fn asked_as(shape: &Shape) -> Shape {
+    if shape.is_depth() {
+        Shape::DEPTH
+    } else {
+        shape.clone()
+    }
 }
 
 /// Whether the user asked for the mask of `shape` at `key` in this
@@ -639,6 +759,7 @@ pub(crate) fn learned_anew(st: &mut State, version: Option<Arc<str>>) {
     let same = st.develop.learned_version.as_ref() == Some(&version);
     if !same {
         st.develop.learned.clear();
+        st.develop.depth = None;
     }
     st.develop.reasks = st.develop.learned.keys().copied().collect();
     st.develop.quiet.clear();
@@ -701,16 +822,30 @@ pub(crate) fn failed_ask_again(st: &mut State) {
 /// Whether the learned mask of `shape` at `key` failed for good in this
 /// open of its frame: every try spent, so it draws as nothing until it
 /// is asked for again ([`ask_again`]).
+///
+/// A Depth shape reads the frame's one map, asked by the first live
+/// Depth shape: every Depth shape's row says so when that ask failed.
 pub(crate) fn failed_for_good(st: &State, key: Key, shape: &Shape) -> bool {
+    let spent = |key: &Key, s: &Shape, of: &Option<std::path::PathBuf>| {
+        *of == st.develop.learned_of
+            && st
+                .develop
+                .mask_tries
+                .get(key)
+                .is_some_and(|(tries, _)| *tries >= MASK_TRIES)
+            && *s == asked_as(shape)
+    };
+    if shape.is_depth() {
+        return st
+            .develop
+            .masks_failed
+            .iter()
+            .any(|(k, (s, of))| spent(k, s, of));
+    }
     st.develop
         .masks_failed
         .get(&key)
-        .is_some_and(|(s, of)| s == shape && *of == st.develop.learned_of)
-        && st
-            .develop
-            .mask_tries
-            .get(&key)
-            .is_some_and(|(tries, _)| *tries >= MASK_TRIES)
+        .is_some_and(|(s, of)| spent(&key, s, of))
 }
 
 /// Which of the chosen mask's shapes in `edit` failed for good, one per
@@ -739,11 +874,34 @@ pub(crate) fn show_failed(st: &State, app: &App, edit: &Edit) {
 /// row: the next draw asks for it once, as the user's own ask, not a
 /// quiet try again, so it shows once made and a failure is said. Its
 /// tries stay spent, so that failure flags its row at once.
+///
+/// A Depth shape's asks again the frame's map, whichever Depth shape's
+/// ask it failed on.
 pub(crate) fn ask_again(st: &mut State, key: Key) {
-    st.develop.sought.insert(key);
-    st.develop.masks_failed.remove(&key);
-    st.develop.retries.remove(&key);
-    st.develop.asked.remove(&key);
+    let mut keys = vec![key];
+    let depth = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .find(|a| a.id == key.0)
+        .and_then(|a| a.mask.components.get(key.1))
+        .is_some_and(|c| c.shape.is_depth());
+    if depth {
+        keys.extend(
+            st.develop
+                .masks_failed
+                .iter()
+                .filter(|(k, (s, _))| **k != key && s.is_depth())
+                .map(|(k, _)| *k),
+        );
+    }
+    for key in keys {
+        st.develop.sought.insert(key);
+        st.develop.masks_failed.remove(&key);
+        st.develop.retries.remove(&key);
+        st.develop.asked.remove(&key);
+    }
 }
 
 /// Shape `removed` of the mask `id` went: what is kept by its row (a
@@ -889,6 +1047,37 @@ pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
                 .is_some_and(crate::ai::subject_original_failed_on_webgpu)
         };
         let sheet_free = st.sheets.fetch.is_none() && !st.sheets.fetching;
+        // The frame's depth map: asked as it is, the model in the store
+        // or not. It cannot be fetched while it is unlisted, so the
+        // worker's answer without it is a failure, said once as any
+        // learned mask's is, and the wait for it ends.
+        if shape.is_depth() {
+            // Not in the store: failed here, said once, and not asked
+            // again (nor the frame decoded for it) until a model is
+            // fetched (`Outcome::Fetched` clears the failures).
+            if !store.as_ref().is_some_and(|s| s.have(&greycard_ai::DEPTH)) {
+                let message = format!("the {} model is not downloaded", greycard_ai::DEPTH.name);
+                tracing::error!("mask: {message}");
+                app.set_status(tr!("mask: {message}", message = message).into());
+                let file = st.develop.learned_of.clone();
+                st.develop.masks_failed.insert(key, (shape.clone(), file));
+                st.develop.mask_tries.insert(key, (MASK_TRIES, message));
+                st.develop.asked.insert(key, shape);
+                continue;
+            }
+            WORKER.with(|w| {
+                if let Some(w) = &*w.borrow() {
+                    w.send(Job::Mask {
+                        key,
+                        shape: shape.clone(),
+                        model: None,
+                    });
+                }
+            });
+            mask_sent(st, key, &shape);
+            st.develop.asked.insert(key, shape);
+            continue;
+        }
         let Some(next) = step_now(st, &shape) else {
             continue;
         };
@@ -1161,6 +1350,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_panel_tab(tab.clone());
             } else if crate::panel::cull::leave_developed(&mut st, &app) {
                 app.set_panel_tab(tab.clone());
+            }
+            // The model placed in the store since start shows the button.
+            if tab == "Masks" {
+                depth_offered_now(&mut st, &app);
             }
             if tab != "Masks" {
                 if st.develop.placing.take().is_some() || st.develop.choosing.is_some() {
@@ -1796,6 +1989,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 | Shape::Part { .. }
                 | Shape::Luminance { .. }
                 | Shape::Color { .. }
+                | Shape::Depth { .. }
                 | Shape::Unknown) => s.clone(),
             };
             let component = Component {
@@ -1931,6 +2125,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 | Shape::Part { .. }
                 | Shape::Luminance { .. }
                 | Shape::Color { .. }
+                | Shape::Depth { .. }
                 | Shape::Unknown => {}
             }
             app.window().request_redraw();
@@ -2037,6 +2232,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     | Shape::Part { .. }
                     | Shape::Luminance { .. }
                     | Shape::Color { .. }
+                    | Shape::Depth { .. }
                     | Shape::Unknown => true,
                 });
             if drawn {
