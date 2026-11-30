@@ -1972,6 +1972,10 @@ clears or a tester asks for it.
 - [ ] A look named by its file, not the .cube's TITLE, and the looks
       folder read with its subfolders, shown as a tree (pixls,
       2026-11-18; issues 224 and 262)
+- [ ] The looks greycard fits from a camera kept in a subfolder of
+      their own, so tidying your own LUTs cannot remove them; only a
+      comment line in the file tells the two apart today. Those
+      already at the top level are still read (issue 262)
 - [ ] A relative sync: the change, not the value, applied across the
       selected frames (issue 106)
 - [ ] Canon headroom (§716) on more bodies and ISOs: the 850D at ISO
