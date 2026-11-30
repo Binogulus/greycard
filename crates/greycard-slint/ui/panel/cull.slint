@@ -185,7 +185,7 @@ export component CullSection inherits Section {
     // One press instead of two: the key and then the arrow. Off
     // until asked for, and the keys go back to the picture after
     // the press, as the filter's chips give them back.
-    Toggle {
+    move-on-toggle := Toggle {
         label: @tr("Move on after a rating, flag or label");
         checked <=> root.move-on;
         toggled => { root.move-on-changed(); root.focus-keys(); }

@@ -215,6 +215,7 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
             .is_some_and(|f| crate::panel::versions::compare_set(&st, f).0.len() > 1),
     );
     crate::panel::stacks::menu_asked(&st, app, file);
+    crate::panel::collections::menu_asked(&st);
     app.set_menu_can_meta(!frames.is_empty());
     app.set_menu_count(frames.len().max(1) as i32);
     app.set_menu_paste_count(

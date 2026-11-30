@@ -317,6 +317,41 @@ fn a_greyed_switch_says_its_tip_and_still_flips_nothing() {
     assert!(b.get_on());
 }
 
+/// A label the row cuts short comes up whole at the pointer after a
+/// rest, greyed or not; one that fits says nothing; and a tip the
+/// switch has already is what it says, cut or not.
+#[test]
+fn a_cut_label_comes_up_whole_unless_a_tip_speaks() {
+    const WHY: &str = "Not in the lens profile.";
+    let b = bench(LONG, false);
+    b.set_row_width(160.0);
+    let p = parts(&b);
+    rest_at(&b, left(p.label) + 4.0);
+    assert_eq!(b.get_tip_up(), LONG, "the whole label");
+    rest_at(&b, right(p.row) + 30.0);
+    assert_eq!(b.get_tip_up(), "", "gone on leaving");
+    rest_at(&b, left(p.switch) + 4.0);
+    assert_eq!(b.get_tip_up(), LONG, "on the switch too");
+    rest_at(&b, right(p.row) + 30.0);
+
+    b.set_enabled(false);
+    rest_at(&b, left(p.label) + 4.0);
+    assert_eq!(b.get_tip_up(), LONG, "greyed, still the whole label");
+    rest_at(&b, right(p.row) + 30.0);
+    b.set_tip(WHY.into());
+    rest_at(&b, left(p.label) + 4.0);
+    assert_eq!(b.get_tip_up(), WHY, "the tip, not the label");
+    rest_at(&b, right(p.row) + 30.0);
+
+    b.set_tip("".into());
+    b.set_enabled(true);
+    b.set_label("As shot".into());
+    b.set_row_width(300.0);
+    let p = parts(&b);
+    rest_at(&b, left(p.label) + 4.0);
+    assert_eq!(b.get_tip_up(), "", "a label that fits says nothing");
+}
+
 /// A screen reader's press on a section's header switch is a click:
 /// LENS's flips and asks for a develop, and says on or off as it
 /// comes to; the picture's COLOR MIXER, taken over by a black and

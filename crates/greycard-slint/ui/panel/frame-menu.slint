@@ -1,4 +1,4 @@
-import { CollectionChoice } from "../structs.slint";
+import { CollectionChoice, CollectionHeld } from "../structs.slint";
 import { MenuFit } from "../theme.slint";
 
 // The frame menu: what a right-click over a frame in the strip, the
@@ -50,8 +50,9 @@ export component FrameMenu inherits Rectangle {
     in property <int> back-count;
     in property <string> back-to;
     callback move-back();
-    /// The collection open in the browser, by name, for Remove from it.
-    in property <string> collection-open;
+    /// The collections holding some of the frames, the one open in the
+    /// browser first, for Remove from each: as many as the window holds.
+    in property <[CollectionHeld]> collection-held;
     /// Add to collection's few: those added to last, then the newest
     /// (`panel::collections`); and whether the library has more than
     /// them, which All collections... reaches.
@@ -62,7 +63,8 @@ export component FrameMenu inherits Rectangle {
     /// New collection...
     callback collection-new();
     callback collection-browse();
-    callback collection-remove();
+    /// Remove from: a collection by its id.
+    callback collection-remove(string);
     callback copy();
     callback paste();
     /// A rating, a flag or a label ("rating", "flag", "label") and its
@@ -334,11 +336,13 @@ export component FrameMenu inherits Rectangle {
                     activated => { root.collection-new(); }
                 }
             }
-            if root.collection-open != "": MenuItem {
+            // Each says how many of the frames it holds, which for a
+            // collection not open may be fewer than the menu acts on.
+            for i in min(root.collection-held.length, MenuFit.rows(3)): MenuItem {
                 title: root.count > 1
-                    ? @tr("Remove {n} frame from {}" | "Remove {n} frames from {}" % root.count, root.collection-open)
-                    : @tr("Remove from {}", root.collection-open);
-                activated => { root.collection-remove(); }
+                    ? @tr("Remove {n} frame from {}" | "Remove {n} frames from {}" % root.collection-held[i].count, root.collection-held[i].name)
+                    : @tr("Remove from {}", root.collection-held[i].name);
+                activated => { root.collection-remove(root.collection-held[i].id); }
             }
             if root.queue: MenuItem {
                 title: @tr("Remove from queue...");

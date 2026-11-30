@@ -419,3 +419,46 @@ fn the_folder_trees_names_cut_short_come_up_whole() {
         .expect("the short folder's row");
     says_the_whole(&app, at, Some(short), long, PointerEventButton::Left);
 }
+
+/// A slider's or a switch's label the panel cuts short, as French cuts
+/// Highlights and Cull's Move on at the default width, comes up whole
+/// after a rest on the label; a label that fits says nothing, and nor
+/// does the slider's track.
+#[test]
+fn a_cut_label_in_the_panel_comes_up_whole() {
+    let app = window(1);
+    let _fr = crate::testing::in_language("fr");
+    let label_of = |id: &str| {
+        let (at, size) = crate::testing::by_id(&app, id);
+        let label = ElementHandle::find_by_element_id(&app, id)
+            .next()
+            .and_then(|e| e.accessible_label())
+            .expect("the control names itself")
+            .to_string();
+        (
+            label,
+            (at.x + 6.0, at.y + size.height / 2.0),
+            at.x + size.width,
+        )
+    };
+    app.set_panel_tab("Develop".into());
+    settle(&app);
+    let (whole, at, end) = label_of("LightSection::highlights-slider");
+    assert_eq!(whole, "Hautes lumières", "the slider's label, in French");
+    says_the_whole(&app, at, None, &whole, PointerEventButton::Left);
+    rest(&app, (end - 90.0, at.1));
+    assert_eq!(app.get_tip_text(), "", "the track says nothing");
+    away(&app);
+    let (_, fits, _) = label_of("LightSection::shadows-slider");
+    rest(&app, fits);
+    assert_eq!(app.get_tip_text(), "", "a label that fits says nothing");
+    away(&app);
+
+    app.set_panel_tab("Cull".into());
+    settle(&app);
+    let (whole, at, _) = label_of("CullSection::move-on-toggle");
+    assert!(whole.starts_with("Passer"), "the switch's label: {whole}");
+    rest(&app, at);
+    assert_eq!(app.get_tip_text(), whole, "the switch's whole label");
+    away(&app);
+}

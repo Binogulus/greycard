@@ -18,6 +18,8 @@ component Chip inherits Rectangle {
     in property <bool> out: false;
     in property <bool> has-dot: false;
     in property <bool> outlined: false;
+    /// Disabled: drawn dimmed, and a press does nothing.
+    in property <bool> enabled: true;
     /// A chip that is a toggle rather than a question about the
     /// folder has nothing to count.
     in property <bool> shows-count: true;
@@ -34,7 +36,7 @@ component Chip inherits Rectangle {
     border-width: 1px;
     border-color: root.out ? Theme.warn-red : root.on ? Theme.accent : Theme.border;
     background: root.on ? Theme.selection : (ta.has-hover ? Theme.hover : Theme.base);
-    opacity: root.nowhere ? 0.45 : 1;
+    opacity: root.nowhere || !root.enabled ? 0.45 : 1;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: root.tight ? Theme.space-1 : Theme.space-2;
@@ -70,7 +72,8 @@ component Chip inherits Rectangle {
     }
     ta := TouchArea {
         property <bool> ctrl;
-        mouse-cursor: MouseCursor.pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {
                 self.ctrl = e.modifiers.control;
@@ -82,17 +85,21 @@ component Chip inherits Rectangle {
     /// (a color label's) what its color is called.
     in property <string> name: root.text;
     // To a screen reader a button, on or off, with the frames it would
-    // leave as its value; its press ticks it as a plain click does. One
+    // leave as its value; its press ticks it as a plain click does, and
+    // does nothing on a disabled chip, as a click does nothing. One
     // held out is neither: it says so instead of "not checked".
     accessible-role: button;
     accessible-label: root.name;
+    accessible-enabled: root.enabled;
     accessible-checkable: !root.out;
     accessible-checked: root.on;
     accessible-description: root.out
         // Spoken: a filter chip that hides its matches
         ? @tr("excluded") : "";
     accessible-value: root.shows-count ? root.count : "";
-    accessible-action-default => { root.clicked(false); }
+    accessible-action-default => {
+        if (root.enabled) { root.clicked(false); }
+    }
 }
 
 // A label chip, which says its color rather than its name.
@@ -178,7 +185,7 @@ component FacetChips inherits Rectangle {
                 spacing: root.tight ? 3px : Theme.space-1;
                 Text {
                     text: facet.name;
-                    color: Theme.text-secondary;
+                    color: facet.inert ? Theme.text-muted : Theme.text-secondary;
                     font-size: Theme.font-xs;
                     vertical-alignment: center;
                 }
@@ -187,6 +194,7 @@ component FacetChips inherits Rectangle {
                     count: chip.count;
                     on: chip.on;
                     out: chip.out;
+                    enabled: !facet.inert;
                     tight: root.tight;
                     clicked(ctrl) => { root.toggled(facet.code, chip.key, ctrl); }
                 }

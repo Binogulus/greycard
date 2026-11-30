@@ -2780,9 +2780,10 @@ pub(crate) fn chips_of(
 }
 
 /// The rows the bar shows: a facet with nothing to offer and nothing
-/// on is left out, and so is a kind with one chip and it off: every
-/// frame in an all-raw folder is a raw, and a row that says so asks
-/// nothing a press could narrow.
+/// on is left out, and a kind with one chip and it off is shown
+/// disabled: every frame in an all-raw folder is a raw, and a row that
+/// says so asks nothing a press could narrow, but says what the folder
+/// holds.
 pub(crate) fn facet_rows(st: &State) -> Vec<FacetRow> {
     let started = Instant::now();
     let counts = facet_counts(st);
@@ -2814,12 +2815,12 @@ pub(crate) fn facet_rows(st: &State) -> Vec<FacetRow> {
             } else {
                 chips_of(facet, &counts, on, out, &|v| v.to_string())
             };
-            let says_nothing = chips.is_empty()
-                || (facet == Facet::Kind && chips.len() == 1 && !chips[0].on && !chips[0].out);
-            (!says_nothing).then(|| FacetRow {
+            let inert = facet == Facet::Kind && chips.len() == 1 && !chips[0].on && !chips[0].out;
+            (!chips.is_empty()).then(|| FacetRow {
                 name: crate::i18n::text(filter::facet_caption(facet)).into(),
                 code: filter::facet_slot(facet) as i32,
                 chips: ModelRc::new(VecModel::from(chips)),
+                inert,
             })
         })
         .collect()

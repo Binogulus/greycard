@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
-import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, QueueRow, Panes, TabPanes } from "structs.slint";
+import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, QueueRow, Panes, TabPanes } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
@@ -925,10 +925,13 @@ export component App inherits Window {
     /// name it was offered under, to say it gone by), one
     /// of the few the menu names (`collection-quick`, and whether the
     /// library has more) or one from All collections...'s sheet; New
-    /// collection...; and Remove from the one open. B adds the
+    /// collection...; and Remove from each one holding them. B adds the
     /// selection to the collection open, or the last one added to, or
     /// takes it out when it is all in it already.
     in property <string> collection-open: "";
+    /// The collections the frame menu offers Remove from: each holding
+    /// some of the frames it acts on, the one open first.
+    in property <[CollectionHeld]> collection-held;
     in property <[CollectionChoice]> collection-quick;
     in property <bool> collection-has-more: false;
     callback collection-menu-add(CollectionChoice);
@@ -956,7 +959,9 @@ export component App inherits Window {
     /// A search field's text after a key typed while a button beside
     /// it has the keys (`keys::typed_into`).
     pure callback key-typed-into(string, string) -> string;
-    callback collection-menu-remove();
+    /// Remove from: the frames the menu acts on out of the collection
+    /// by this id.
+    callback collection-menu-remove(string);
     callback collection-key();
     /// The grid shows a collection in its own order: a drag moves a
     /// frame, from its row to before another's.
@@ -7355,7 +7360,7 @@ export component App inherits Window {
         back-count: root.back-count;
         back-to: root.back-to;
         move-back => { root.move-back-asked(); root.menu-done(); }
-        collection-open: root.collection-open;
+        collection-held: root.collection-held;
         collection-quick: root.collection-quick;
         collection-has-more: root.collection-has-more;
         collection-add(choice) => {
@@ -7373,7 +7378,7 @@ export component App inherits Window {
             collection-menu-delay.fresh = false;
             collection-menu-delay.running = true;
         }
-        collection-remove => { root.collection-menu-remove(); root.menu-done(); }
+        collection-remove(id) => { root.collection-menu-remove(id); root.menu-done(); }
         archive(i) => { root.archive-menu-picked(i); root.menu-done(); }
         // All archives...'s sheet is headed as the submenu is.
         // Frame menu: {} is Back up or Bring back, over a list of archives

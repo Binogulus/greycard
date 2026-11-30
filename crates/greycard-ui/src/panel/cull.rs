@@ -3227,9 +3227,10 @@ pub(crate) fn show_filter(st: &State, app: &App) {
     // The facets: the EXIF's counted by the index, none until it has
     // rows for the folder; the keyword's and the kind's counted from
     // the frames in hand. The note beside them says how the index is
-    // getting on, or why there are none.
+    // getting on, or why there are none; a row shown disabled (one
+    // kind) is none.
     let rows = crate::library::facet_rows(st);
-    let note = crate::library::facet_note(st, !rows.is_empty());
+    let note = crate::library::facet_note(st, rows.iter().any(|r| !r.inert));
     let (long, short) = crate::library::split_facet_rows(&rows);
     // ISO and the focal length are the CULLING section's ranges over
     // the folder's values, and chips nowhere.

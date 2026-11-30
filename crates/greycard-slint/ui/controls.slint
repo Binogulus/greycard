@@ -1624,6 +1624,20 @@ export component EditSlider inherits Rectangle {
         overflow: elide;
         height: 100%;
     }
+    // Cut short, the whole label at the pointer over it.
+    property <int> downs;
+    NameTip {
+        x: 0;
+        width: label-words.width;
+        height: 100%;
+        name: root.label;
+        cut: label-words.preferred-width > label-words.width;
+        row-hover: ta.has-hover;
+        hover: ta.has-hover && ta.mouse-x < label-words.width;
+        pointer-x: ta.mouse-x;
+        pointer-y: ta.mouse-y;
+        downs: root.downs;
+    }
     track := Rectangle {
         x: track-left;
         width: track-width;
@@ -1730,6 +1744,7 @@ export component EditSlider inherits Rectangle {
             // Shift as of this event, read by `moved` straight after a
             // move's.
             root.fine-held = e.modifiers.shift;
+            if (e.kind == PointerEventKind.down) { root.downs += 1; }
             if (e.button != PointerEventButton.left) { return; }
             if (e.kind == PointerEventKind.down) {
                 fs.focus();
@@ -2226,14 +2241,18 @@ export component Toggle inherits Rectangle {
             return ButtonKeys.pass(e) ? accept : reject;
         }
     }
+    // The words at the pointer: the tip, or else the whole label where
+    // the row cuts it short.
+    property <string> words: root.tip != "" ? root.tip
+        : lbl.preferred-width > lbl.width ? root.label : "";
     // The click's target, and the pointer's: the label, the gap, and
     // the switch, never the empty run of the row past them. A greyed
-    // switch with a tip still hears the pointer, for the tip alone.
+    // switch with words still hears the pointer, for them alone.
     ta := TipArea {
         x: min(lbl.x, knob-track.x);
         width: knob-track.x + knob-track.width - self.x;
-        words: root.tip;
-        enabled: root.enabled || root.tip != "";
+        words: root.words;
+        enabled: root.enabled || root.words != "";
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             if (!root.enabled) { return; }

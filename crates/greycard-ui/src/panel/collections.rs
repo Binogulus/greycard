@@ -41,7 +41,7 @@ use crate::filter::{Saved, SavedBar};
 use crate::panel::browser::chosen_frames;
 use crate::roots::View;
 use crate::worker::Worker;
-use crate::{App, CollectionChip, CollectionChoice, Shared, State, tr};
+use crate::{App, CollectionChip, CollectionChoice, CollectionHeld, Shared, State, tr};
 
 /// How many collections Add to collection names; All collections...
 /// reaches the rest.
@@ -59,6 +59,8 @@ pub(crate) struct Held {
     /// model made afresh rebuilds the menu's items under a menu that is
     /// up.
     quick: Rc<VecModel<CollectionChoice>>,
+    /// The collections the frame menu offers Remove from, the same way.
+    menu_held: Rc<VecModel<CollectionHeld>>,
     /// All collections...'s list, narrowed to what is typed in its
     /// field ([`search`]); one model, refilled at each key, whose rows
     /// the sheet makes only as they come into view.
@@ -130,6 +132,32 @@ pub(crate) fn menu_places(list: &[Collection], recent: &[String]) -> (Vec<usize>
     let room = MENU_NAMED.saturating_sub(places.len());
     places.extend(rest.into_iter().take(room));
     (places, list.len() > MENU_NAMED)
+}
+
+/// The frame menu's Remove from, over the frames it acts on: each
+/// collection holding some of them, with how many, the one open first
+/// and then in the sidebar's order, at most [`MENU_NAMED`].
+pub(crate) fn menu_asked(st: &State) {
+    let frames = frames_of(st, &chosen_frames(st));
+    let pairs = pairs_of(&frames);
+    let open = st.views.view.collection();
+    let mut held: Vec<CollectionHeld> = st
+        .views
+        .collections
+        .list
+        .iter()
+        .filter_map(|c| {
+            let n = pairs.iter().filter(|&&p| c.has(p)).count();
+            (n > 0).then(|| CollectionHeld {
+                name: full_name(&c.set, &c.name).into(),
+                id: c.id.as_str().into(),
+                count: n as i32,
+            })
+        })
+        .collect();
+    held.sort_by_key(|h| open != Some(h.id.as_str()));
+    held.truncate(MENU_NAMED);
+    crate::panel::startup::sync_rows(&st.views.collections_held.menu_held, held);
 }
 
 fn choice_of(c: &Collection) -> CollectionChoice {
@@ -1010,6 +1038,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     app.set_collection_found(ModelRc::from(
         state.borrow().views.collections_held.found.clone(),
     ));
+    app.set_collection_held(ModelRc::from(
+        state.borrow().views.collections_held.menu_held.clone(),
+    ));
     {
         let state = state.clone();
         app.on_collection_search(move |typed| search(&state.borrow(), &typed));
@@ -1132,16 +1163,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-        app.on_collection_menu_remove(move || {
+        app.on_collection_menu_remove(move |id| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let (id, frames) = {
+            let frames = {
                 let st = state.borrow();
-                let Some(id) = st.views.view.collection().map(str::to_string) else {
-                    return;
-                };
-                (id, frames_of(&st, &chosen_frames(&st)))
+                frames_of(&st, &chosen_frames(&st))
             };
             remove_from(&state, &app, &worker, &id, &pairs_of(&frames));
         });

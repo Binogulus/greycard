@@ -1484,3 +1484,37 @@ fn a_waiting_frame_is_measured_by_its_header_not_its_thumbnail() {
     drop(st);
     testing::remove_scratch(state, &dir);
 }
+
+/// The Crop tab's sections, with every section open by default: under
+/// One section open at a time the tab comes up with one of them open,
+/// and a header opened folds the other two, as on Develop.
+#[test]
+fn crops_sections_fold_under_one_section_open() {
+    const CROP: [&str; 3] = ["crop", "rotate", "perspective"];
+    let crop_open = |app: &App| -> Vec<&str> {
+        open_folds(app)
+            .into_iter()
+            .filter(|f| CROP.contains(f))
+            .collect()
+    };
+    let (app, _state, _worker) = one_open_window(false, Vec::new());
+    for (_, _, set) in FOLDS {
+        set(&app, false);
+    }
+    app.set_one_section(true);
+    crate::testing::settle(&app);
+    show_tab(&app, "Crop");
+    assert_eq!(crop_open(&app).len(), 1, "{:?}", crop_open(&app));
+    for (header, open) in [
+        ("CropSection", "crop"),
+        ("RotateSection", "rotate"),
+        ("PerspectiveSection", "perspective"),
+    ] {
+        if crop_open(&app) == [open] {
+            click_header(&app, header);
+            assert!(crop_open(&app).is_empty(), "{header} folded alone");
+        }
+        click_header(&app, header);
+        assert_eq!(crop_open(&app), [open], "{header} opened alone");
+    }
+}

@@ -409,8 +409,8 @@ fn slot(facet: Facet) -> i32 {
     crate::filter::facet_slot(facet) as i32
 }
 
-/// The kind's row: counted from the paths, left out of a folder of
-/// one kind until its chip is on, first in the short row of a
+/// The kind's row: counted from the paths, shown disabled in a folder
+/// of one kind until its chip is on, first in the short row of a
 /// folder of more. Its chip, or `--filter kind:raw`, holds every
 /// frame to it from the start: one the index has no row for, and
 /// every one with no index at all.
@@ -425,16 +425,22 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
             })
             .collect()
     };
-    // All TIFFs: a row of one chip says nothing, and is left out;
-    // with that chip on it stays, to be pressed off.
+    // All TIFFs: a row of one chip asks nothing, and is shown
+    // disabled; with that chip on it is live, to be pressed off.
     let dir = scratch("onekind");
     let app = crate::testing::window(5);
     let mut st = state(&app, &dir);
     let rows = facet_rows(&st);
-    assert!(rows.iter().any(|r| r.code == slot(Facet::Camera)));
-    assert!(kind_row(&rows).is_none());
+    assert!(
+        rows.iter()
+            .any(|r| r.code == slot(Facet::Camera) && !r.inert)
+    );
+    let row = kind_row(&rows).expect("the kind shown");
+    assert!(row.inert, "one kind: disabled");
+    assert_eq!(chips(&row), [("TIFF".to_string(), 5, false)]);
     st.views.filter.toggle_facet(Facet::Kind, "tiff");
     let row = kind_row(&facet_rows(&st)).expect("a kind on");
+    assert!(!row.inert, "on, it can be pressed off");
     // The fifth, which the index has not reached, among them.
     assert_eq!(chips(&row), [("TIFF".to_string(), 5, true)]);
     drop(st);
@@ -470,6 +476,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
     let (long, short) = split_facet_rows(&rows);
     assert!(kind_row(&long).is_none());
     assert_eq!(short[0].name, "Kind", "first in the short row");
+    assert!(!short[0].inert, "more than one kind: live");
     assert_eq!(short[0].code, filter::facet_slot(Facet::Kind) as i32);
     assert_eq!(
         chips(&short[0]),
@@ -517,6 +524,28 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
     let row = kind_row(&facet_rows(&st)).expect("a kind row with no index");
     assert_eq!(row.chips.row_count(), 3);
     assert_eq!(shown(&st), [3]);
+    drop(st);
+    crate::testing::remove_dir_retry(&dir);
+
+    // One kind and an index with no rows: the disabled kind does not
+    // hide the note that says why there is nothing else.
+    let dir = scratch("onekind-norows");
+    let files = vec![dir.join("a.tif"), dir.join("b.tif")];
+    write_frame(&files[0], &R6, 1);
+    write_frame(&files[1], &R5, 2);
+    let db = dir.join("index").join("library.sqlite");
+    drop(Library::open(&db).unwrap());
+    let app = crate::testing::window(2);
+    let mut st = State::empty(files, &app);
+    st.sidecars = vec![Sidecar::default(); 2];
+    st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
+    refresh_ids(&mut st);
+    crate::panel::cull::show_filter(&st, &app);
+    assert_eq!(
+        app.get_filter_facet_note(),
+        "No camera, lens or date in these files' EXIF"
+    );
+    assert!(app.get_filter_facets().iter().any(|r| r.inert));
     drop(st);
     crate::testing::remove_dir_retry(&dir);
 }
@@ -1347,6 +1376,7 @@ fn a_plain_wheel_scrolls_a_long_facet_row_sideways() {
         name: "ISO".into(),
         code: 2,
         chips: ModelRc::new(VecModel::from(chips)),
+        inert: false,
     }])));
     let pressed = Rc::new(RefCell::new(Vec::new()));
     let seen = pressed.clone();
@@ -1374,6 +1404,58 @@ fn a_plain_wheel_scrolls_a_long_facet_row_sideways() {
         at(&pressed[1]) > at(&pressed[0]),
         "down the wheel is along the row"
     );
+}
+
+/// A row shown disabled (the kind of a folder of one kind) is there,
+/// its chip dimmed, and a press on it asks nothing; a live row's chip
+/// beside it still does.
+#[test]
+fn a_disabled_facet_row_is_shown_and_takes_no_press() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = crate::testing::window(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1200.0, 700.0));
+    app.set_grid_open(true);
+    let row = |name: &str, code: Facet, key: &str, inert: bool| FacetRow {
+        name: name.into(),
+        code: slot(code),
+        chips: ModelRc::new(VecModel::from(vec![FacetChip {
+            text: key.to_uppercase().into(),
+            key: key.into(),
+            count: 5,
+            on: false,
+            out: false,
+        }])),
+        inert,
+    };
+    app.set_filter_facets_short(ModelRc::new(VecModel::from(vec![
+        row("Kind", Facet::Kind, "tiff", true),
+        row("Style", Facet::Style, "std", false),
+    ])));
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let seen = pressed.clone();
+    app.on_filter_facet_toggled(move |_, key, _| seen.borrow_mut().push(key.to_string()));
+    crate::testing::settle(&app);
+    let chip = |label: &str| {
+        let e = ElementHandle::find_by_accessible_label(&app, label)
+            .find(|e| e.size().width > 0.0)
+            .unwrap_or_else(|| panic!("the {label} chip is shown"));
+        let (at, size) = (e.absolute_position(), e.size());
+        (at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let (x, y) = chip("TIFF");
+    crate::testing::click(&app, x, y);
+    assert!(pressed.borrow().is_empty(), "{:?}", pressed.borrow());
+    // Said disabled to a screen reader, and its press does nothing too.
+    let tiff = ElementHandle::find_by_accessible_label(&app, "TIFF")
+        .find(|e| e.size().width > 0.0)
+        .unwrap();
+    assert_eq!(tiff.accessible_enabled(), Some(false));
+    tiff.invoke_accessible_default_action();
+    assert!(pressed.borrow().is_empty(), "{:?}", pressed.borrow());
+    let (x, y) = chip("STD");
+    crate::testing::click(&app, x, y);
+    assert_eq!(*pressed.borrow(), ["std"]);
 }
 
 /// The indexer's thread: it makes the library, indexes the folders

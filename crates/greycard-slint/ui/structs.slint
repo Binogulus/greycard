@@ -399,6 +399,15 @@ export struct CollectionChoice {
     id: string,
 }
 
+/// A collection holding some of the frames the frame menu acts on, for
+/// its Remove from: its name, sets and all, its id, and how many of
+/// those frames it holds.
+export struct CollectionHeld {
+    name: string,
+    id: string,
+    count: int,
+}
+
 /// One of the library's roots, as the grid's left pane lists it: the
 /// folder's name, its path (what a press hands back), how many files
 /// the index holds under it, and whether the browser shows it.
@@ -449,11 +458,14 @@ export struct FolderTile {
 }
 
 /// A facet's row of chips: its caption, which facet it is (its place
-/// in `greycard_library::Facet::ALL`), and the chips.
+/// in `greycard_library::Facet::ALL`), the chips, and whether the row
+/// is shown disabled, there to be read but with nothing a press could
+/// narrow (a kind with one chip, off).
 export struct FacetRow {
     name: string,
     code: int,
     chips: [FacetChip],
+    inert: bool,
 }
 
 /// A number facet as the CULLING section's range (ISO, the focal
