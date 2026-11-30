@@ -1460,6 +1460,14 @@ clears or a tester asks for it.
       TIFF's watch kept while the file is listed rather than an hour.
       Try the Mac and Windows launches on the machines first.
       Asked for again with DxO PureRAW as the case (issue 208)
+- [ ] A DNG from a raw pre-processor that has corrected the lens,
+      corrected again by our profile: PureRAW 6 warps for distortion
+      (0.5% at the corners of six M11 frames) and says so nowhere in
+      the file, only who wrote it (Software) and that it is linear.
+      Start such a frame with the Lens section off, the choice still
+      the user's; waits on a frame converted with the tool's optical
+      corrections off beside one with them on, to see whether anything
+      tells the two apart
 - [ ] A plugin protocol, after 1.0 and only on demand: an executable
       given a rendered file or a mask over JSON on stdin and stdout, a
       process boundary rather than in-process code, so a plugin's
