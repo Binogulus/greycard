@@ -4282,11 +4282,40 @@ mod tests {
             // never.
             assert!(maps_under(&dir) > maps, "{name}");
             maps = maps_under(&dir);
-            assert_eq!(probe_and_stance_counted(&path).unwrap(), apart, "{name}");
-            // Ends that cut the directory off: the whole file's answer,
-            // the ends counted with it.
-            let short = probe_and_stance_with(&path, |_, _, _| Ok(Some((8, 0)))).unwrap();
-            assert_eq!(short, (apart.0.clone(), apart.1, len + 8), "{name}");
+            let (probe, stance, read) = probe_and_stance_counted(&path).unwrap();
+            assert_eq!((probe, stance), (apart.0.clone(), apart.1), "{name}");
+            assert!(read <= len, "{name}: {read} of {len}");
+            // No pieces known, and ends that cut the directory off: the
+            // whole file's answer, the ends counted with it, and its
+            // head.
+            let short =
+                probe_and_stance_with(&path, |_, _, _| Ok(Some((8, 0))), |_| Ok(false)).unwrap();
+            assert_eq!(
+                short,
+                (
+                    apart.0.clone(),
+                    apart.1,
+                    len + 8,
+                    Some((
+                        dng[..dng.len().min(super::super::sparse::HEAD as usize)].to_vec(),
+                        len
+                    ))
+                ),
+                "{name}"
+            );
+            // Pieces that leave the directory out: on to the ends and the
+            // whole file, the pieces counted too.
+            let cut = probe_and_stance_with(
+                &path,
+                |_, _, _| Ok(None),
+                |s| {
+                    s.fetch(0, 8)?;
+                    Ok(true)
+                },
+            )
+            .unwrap();
+            assert_eq!((cut.0, cut.1), (apart.0.clone(), apart.1), "{name}");
+            assert!(cut.2 > len, "{name}: the pieces' block and the whole");
             assert_eq!(probe_ends_counted(&path).unwrap(), (apart.0.clone(), len));
             assert_eq!(maps_under(&dir), maps, "{name} mapped");
         }
@@ -5861,11 +5890,46 @@ fn read_ends(path: &Path, ends: Ends) -> std::io::Result<Option<(Vec<u8>, u64)>>
 /// answer. Any error, panic, or stance without a size from the ends
 /// falls back to the whole file.
 pub fn probe_and_stance_counted(path: &Path) -> Result<(Probe, RawStance, u64)> {
-    probe_and_stance_with(path, cr3_ends)
+    probe_and_stance_with(path, cr3_ends, super::sparse::fetch_metadata)
+        .map(|(probe, stance, read, _)| (probe, stance, read))
 }
 
-/// [`probe_and_stance_counted`] with the ends of the file to read given.
-fn probe_and_stance_with(path: &Path, ends: Ends) -> Result<(Probe, RawStance, u64)> {
+/// [`probe_and_stance_counted`], and the file's first bytes, as many as
+/// the content hash reads ([`super::sparse::HEAD`]) or the whole of a
+/// shorter file, when the read had them in hand: none when they would
+/// cost a read of their own.
+pub fn probe_and_stance_head(path: &Path) -> Result<(Probe, RawStance, u64, Option<Head>)> {
+    probe_and_stance_with(path, cr3_ends, super::sparse::fetch_metadata)
+}
+
+/// A file's first bytes, as many as the content hash reads, and the
+/// file's length.
+pub type Head = (Vec<u8>, u64);
+
+/// [`probe_and_stance_counted`] as it read before the pieces: from the
+/// pieces kept, else a CR3's ends, else the whole file. For a test that
+/// an answer read from the pieces is the one read so.
+#[cfg(any(test, feature = "testing"))]
+pub fn probe_and_stance_without_pieces(path: &Path) -> Result<(Probe, RawStance, u64)> {
+    probe_and_stance_with(path, cr3_ends, |_| Ok(false))
+        .map(|(probe, stance, read, _)| (probe, stance, read))
+}
+
+/// [`probe_and_stance_head`] with the ends of the file to read given,
+/// and how its pieces are read.
+///
+/// The pieces first, as the index reads them ([`index_read_path`]): the
+/// metadata and the image's description are in them, a few hundred KB
+/// of any format where the ends were a CR3's alone and every other
+/// format was read whole (tens of MB a frame, which over a share is
+/// seconds). A stance with no size from them, an error, or a panic
+/// falls to the ends and then the whole file, so a file the pieces do
+/// not suit costs a little more and never gives another answer.
+fn probe_and_stance_with(
+    path: &Path,
+    ends: Ends,
+    pieces: Pieces,
+) -> Result<(Probe, RawStance, u64, Option<Head>)> {
     not_raw(path)?;
     // The pieces the index's read brought in, kept for this look at the
     // file ([`crate::kept`]): the metadata and the image's description
@@ -5873,7 +5937,7 @@ fn probe_and_stance_with(path: &Path, ends: Ends) -> Result<(Probe, RawStance, u
     if let Some(pieces) = crate::kept::kept_raw(path) {
         let source = RawSource::new_from_shared_vec(pieces).with_path(path);
         match guarded(|| None, || probe_and_stance_source(&source, path)) {
-            Ok((probe, stance)) if stance.1.is_some() => return Ok((probe, stance, 0)),
+            Ok((probe, stance)) if stance.1.is_some() => return Ok((probe, stance, 0, None)),
             Ok(_) => log::debug!(
                 "{}: no size from its pieces kept; read again",
                 path.display()
@@ -5882,16 +5946,47 @@ fn probe_and_stance_with(path: &Path, ends: Ends) -> Result<(Probe, RawStance, u
         }
     }
     crate::kept::note_read(path);
+    let head_of = |buf: &[u8]| {
+        let n = buf.len().min(super::sparse::HEAD as usize);
+        (buf[..n].to_vec(), buf.len() as u64)
+    };
     let mut tried = 0;
+    match read_pieces(path, pieces) {
+        Ok(Some((buf, read))) => {
+            let head = head_of(&buf);
+            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            match guarded(|| None, || probe_and_stance_said(&source, path)) {
+                Ok((probe, stance, _)) if stance.1.is_some() => {
+                    return Ok((probe, stance, read, Some(head)));
+                }
+                // Told by the compression tag, or by a make and model the
+                // decoder's table lacks, which the pieces hold: the whole
+                // file would describe itself no better, as the index
+                // takes it ([`index_read_path`]).
+                Ok((probe, stance, Some(why)))
+                    if why.contains(NIKON_HE) || why.ends_with(UNKNOWN_CAMERA) =>
+                {
+                    return Ok((probe, stance, read, Some(head)));
+                }
+                Ok(_) => log::debug!("{}: no size from its pieces; read on", path.display()),
+                Err(e) => log::debug!("{}: from its pieces: {e}; read on", path.display()),
+            }
+            tried = read;
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("{}: its pieces: {e}; read on", path.display()),
+    }
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {
             let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
             match guarded(|| None, || probe_and_stance_source(&source, path)) {
-                Ok((probe, stance)) if stance.1.is_some() => return Ok((probe, stance, read)),
+                Ok((probe, stance)) if stance.1.is_some() => {
+                    return Ok((probe, stance, tried + read, None));
+                }
                 Ok(_) => log::debug!("{}: no size from its ends; read whole", path.display()),
                 Err(e) => log::debug!("{}: from its ends: {e}; read whole", path.display()),
             }
-            tried = read;
+            tried += read;
         }
         Ok(None) => {}
         Err(e) => log::debug!("{}: its ends: {e}; read whole", path.display()),
@@ -5899,11 +5994,31 @@ fn probe_and_stance_with(path: &Path, ends: Ends) -> Result<(Probe, RawStance, u
     guarded(
         || half_copy_at(path),
         || {
-            let (source, whole) = read_whole(path)?;
+            let buf = super::read_file(path)?;
+            let (whole, head) = (buf.len() as u64, head_of(&buf));
+            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
             probe_and_stance_source(&source, path)
-                .map(|(probe, stance)| (probe, stance, tried + whole))
+                .map(|(probe, stance)| (probe, stance, tried + whole, Some(head)))
         },
     )
+}
+
+/// The file at `path` in a buffer of its length, zeros but for the
+/// pieces `pieces` reads into place, and the bytes read; none for a
+/// format with no pieces known.
+fn read_pieces(path: &Path, pieces: Pieces) -> std::io::Result<Option<(Vec<u8>, u64)>> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
+        return Ok(None);
+    };
+    // rawler's box parser, which the CR3's walk runs, panics on some
+    // damaged heads; that is a file read on, as an error is.
+    let known = match guarded(|| None, || Ok(pieces(&mut sparse)?)) {
+        Ok(known) => known,
+        Err(e) => return Err(std::io::Error::other(e.to_string())),
+    };
+    Ok(known.then(|| sparse.into_parts()))
 }
 
 /// A CR3's ends as [`probe_ends_path`] reads them; every other format
@@ -5928,6 +6043,15 @@ fn cr3_ends(
 /// read, then the image's description without a sample. A description
 /// that fails or panics costs the stance's size and mosaic alone.
 fn probe_and_stance_source(source: &RawSource, path: &Path) -> Result<(Probe, RawStance)> {
+    probe_and_stance_said(source, path).map(|(probe, stance, _)| (probe, stance))
+}
+
+/// [`probe_and_stance_source`], and why the image would not describe
+/// itself when it would not.
+fn probe_and_stance_said(
+    source: &RawSource,
+    path: &Path,
+) -> Result<(Probe, RawStance, Option<String>)> {
     let decoder = ::rawler::get_decoder(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
@@ -5935,21 +6059,22 @@ fn probe_and_stance_source(source: &RawSource, path: &Path) -> Result<(Probe, Ra
     let described = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         decoder.raw_image(source, &params, true)
     }));
-    let image = match described {
-        Ok(Ok(image)) => Some(image),
+    let (image, why) = match described {
+        Ok(Ok(image)) => (Some(image), None),
         Ok(Err(e)) => {
+            let e = decoder_error(e).to_string();
             log::debug!("{}: its stance: {e}", path.display());
-            None
+            (None, Some(e))
         }
         Err(_) => {
             log::debug!("{}: its stance: the decoder panicked", path.display());
-            None
+            (None, Some("the decoder panicked".into()))
         }
     };
     let size = image.as_ref().and_then(size_of);
     let mosaic = image.as_ref().and_then(mosaic_of);
     let orientation = probe.orientation;
-    Ok((probe, (orientation, size, mosaic)))
+    Ok((probe, (orientation, size, mosaic), why))
 }
 
 /// The size a develop of `image` comes out at before its tag turns it:

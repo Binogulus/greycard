@@ -58,7 +58,7 @@ pub mod thumbs;
 
 pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE, nothing_mounted, reads_out};
 pub use filter::{Facet, Filter, ParseError};
-pub use hash::hash_file;
+pub use hash::{hash_bytes, hash_file};
 pub use index::{GIVE_UP_AFTER, Progress, Rehash, Report, TreeWalk, is_indexed_path, read_meta};
 pub use order::{Order, SortBy, SortKey};
 pub use roots::{BackupDefault, Change, Pairing, Roots, Watcher};
@@ -1175,6 +1175,35 @@ pub struct StyleFrame {
 /// holds.
 pub fn key_path(path: &Path) -> PathBuf {
     canonical_file(path)
+}
+
+/// [`key_path`] for many files, each folder made canonical once: a
+/// folder's canonical path is a look at each of its components, which
+/// over a share is a round trip each, and a pass over an archive keys
+/// thousands of files in a few hundred folders.
+#[derive(Debug, Default)]
+pub struct KeyPaths {
+    folders: HashMap<PathBuf, PathBuf>,
+}
+
+impl KeyPaths {
+    /// [`key_path`] of `path`.
+    pub fn of(&mut self, path: &Path) -> PathBuf {
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => self
+                .folders
+                .entry(parent.to_path_buf())
+                .or_insert_with(|| {
+                    nearest_canonical(if parent.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        parent
+                    })
+                })
+                .join(name),
+            _ => canonical_file(path),
+        }
+    }
 }
 
 /// A folder's path as the index keys it (canonical, or as near as the

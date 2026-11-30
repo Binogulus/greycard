@@ -650,8 +650,9 @@ pub fn stance_path(path: impl AsRef<Path>) -> Result<Stance> {
 }
 
 /// A raw's [`probe_path`] and its [`stance_path`] in one read of the
-/// file, from its ends where its format allows (a CR3's), and how many
-/// bytes that read; never through a memory map, so a volume that goes
+/// file, from the pieces its metadata is in where its format's are
+/// known (as the index reads them), else from its ends (a CR3's) or
+/// whole, and how many bytes that read; never through a memory map, so a volume that goes
 /// away under it is an error and not a SIGBUS. An error when the
 /// metadata will not read; a size
 /// or mosaic the image will not give is `None` in the stance. A raw's
@@ -660,6 +661,46 @@ pub fn stance_path(path: impl AsRef<Path>) -> Result<Stance> {
 pub fn probe_and_stance_counted(path: impl AsRef<Path>) -> Result<(Probe, Stance, u64)> {
     let (probe, (orientation, size, mosaic), read) =
         rawler_backend::probe_and_stance_counted(path.as_ref())?;
+    Ok((
+        probe,
+        Stance {
+            orientation,
+            size,
+            mosaic,
+        },
+        read,
+    ))
+}
+
+/// [`probe_and_stance_counted`], and the file's first bytes as the
+/// content hash reads them (64 KB, or all of a shorter file) with the
+/// file's length, when the read had them in hand; none when they would
+/// cost a read of their own. For a pass that reads each file's stance
+/// and then hashes it, as the catalog import does.
+pub fn probe_and_stance_head(
+    path: impl AsRef<Path>,
+) -> Result<(Probe, Stance, u64, Option<rawler_backend::Head>)> {
+    let (probe, (orientation, size, mosaic), read, head) =
+        rawler_backend::probe_and_stance_head(path.as_ref())?;
+    Ok((
+        probe,
+        Stance {
+            orientation,
+            size,
+            mosaic,
+        },
+        read,
+        head,
+    ))
+}
+
+/// [`probe_and_stance_counted`] as it read before it read the pieces
+/// the metadata is in: a CR3's ends, else the whole file. For a test
+/// that the answers are the same.
+#[cfg(any(test, feature = "testing"))]
+pub fn probe_and_stance_without_pieces(path: impl AsRef<Path>) -> Result<(Probe, Stance, u64)> {
+    let (probe, (orientation, size, mosaic), read) =
+        rawler_backend::probe_and_stance_without_pieces(path.as_ref())?;
     Ok((
         probe,
         Stance {

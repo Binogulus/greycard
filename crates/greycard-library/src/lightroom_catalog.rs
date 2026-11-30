@@ -71,6 +71,9 @@ use crate::filter::{Filter, Saved};
 use crate::roots::{self, Roots};
 use crate::stacks::{self, Stack};
 
+#[cfg(test)]
+mod bench;
+mod listing;
 mod sheet;
 pub use sheet::Sheet;
 
@@ -681,6 +684,8 @@ fn import_on(
     // there.
     let mut at: HashMap<i64, PathBuf> = HashMap::new();
     let mut files: HashMap<i64, bool> = HashMap::new();
+    // Each folder listed once, for both looks.
+    let mut listings = listing::Listings::default();
     for image in &catalog.images {
         stopped()?;
         looked += 1;
@@ -698,7 +703,9 @@ fn import_on(
             files.entry(image.file).or_insert(false);
             continue;
         };
-        let there = *files.entry(image.file).or_insert_with(|| path.is_file());
+        let there = *files
+            .entry(image.file)
+            .or_insert_with(|| listings.is_file(&path));
         if there {
             at.insert(image.id, path);
         }
@@ -826,6 +833,9 @@ fn import_on(
         let Some(raw) = at.get(&image.id) else {
             continue;
         };
+        if !listings.may_have_sidecar(raw) {
+            continue;
+        }
         match Sidecar::load_as_file(raw) {
             Ok(Some(s)) if has_content(&s) => {
                 report.already += 1;
@@ -961,14 +971,20 @@ fn import_on(
     let done = write_frames(&frames, options, threads, progress);
     // In the catalog's order, as one frame after another would have.
     let mut versions: HashMap<i64, Option<String>> = HashMap::new();
+    // Each file's content hash, for the collections and the stacks: from
+    // the frame's read where it had the bytes, else read when asked.
+    let mut hashes: HashMap<PathBuf, Option<String>> = HashMap::new();
     for (frame, done) in frames.iter().zip(done) {
         match done {
             Wrote::LeftAlone(found) => {
                 written.left_alone += 1;
                 versions.extend(found);
             }
-            Wrote::Frame(Ok((wrote, made)), counted) => {
+            Wrote::Frame(Ok((wrote, made, hash)), counted) => {
                 written.absorb(*counted);
+                if let Some(hash) = hash {
+                    hashes.insert(frame.raw.clone(), Some(hash));
+                }
                 if let Some(placement) = wrote {
                     written.sidecars += 1;
                     if frame.held {
@@ -1006,7 +1022,7 @@ fn import_on(
     // The collections, joined to one of the same name already there.
     let dir = collections::dir_beside(&options.library);
     let mut there = collections::read_folder(&dir, collections::VERSION);
-    let mut hashes: HashMap<PathBuf, Option<String>> = HashMap::new();
+    let mut keys = crate::KeyPaths::default();
     for (node, name) in plain {
         let mut frames: Vec<collections::Frame> = Vec::new();
         for member in &node.members {
@@ -1033,7 +1049,7 @@ fn import_on(
             } else {
                 None
             };
-            frames.push((hash, crate::key_path(raw), version));
+            frames.push((hash, keys.of(raw), version));
         }
         // One of the same name there already, or made earlier in this
         // run (two of one name in the catalog), is joined.
@@ -1074,7 +1090,14 @@ fn import_on(
         written.smart += 1;
     }
 
-    write_stacks(&catalog, &at, &versions, &mut hashes, &dir, &mut written)?;
+    write_stacks(
+        &catalog,
+        &at,
+        &versions,
+        (&mut hashes, &mut keys),
+        &dir,
+        &mut written,
+    )?;
 
     // The roots, through the library's list.
     let confirmed: Vec<PathBuf> = report
@@ -1202,6 +1225,10 @@ struct FrameRead {
     stance: Option<greycard_core::decode::Stance>,
     /// Bytes of a raw read for it; none counted for a picture.
     bytes: u64,
+    /// The file's content hash ([`crate::hash_file`]) from the bytes the
+    /// read had in hand, so the collections and the stacks after the
+    /// write need not open the file again; none when it had not them.
+    hash: Option<String>,
 }
 
 impl FrameRead {
@@ -1216,19 +1243,31 @@ impl FrameRead {
                     .and_then(|p| p.taken),
                 stance: greycard_core::decode::stance_path(raw).ok(),
                 bytes: 0,
+                hash: None,
             };
         }
         // A clip or a layered file in the catalog is no raw: nothing of
         // it read, as the probes' errors left it before.
-        let read = greycard_core::decode::is_raw_path(raw)
-            .then(|| greycard_core::decode::probe_and_stance_counted(raw));
-        let (probe, stance, bytes) = match read {
-            Some(Ok((probe, stance, bytes))) => (Some(probe), Some(stance), bytes),
+        let read = greycard_core::decode::is_raw_path(raw).then(|| {
+            #[cfg(test)]
+            if bench::the_old_way(raw) {
+                return greycard_core::decode::probe_and_stance_without_pieces(raw)
+                    .map(|(probe, stance, read)| (probe, stance, read, None));
+            }
+            greycard_core::decode::probe_and_stance_head(raw)
+        });
+        let (probe, stance, bytes, hash) = match read {
+            Some(Ok((probe, stance, bytes, head))) => (
+                Some(probe),
+                Some(stance),
+                bytes,
+                head.map(|(head, len)| crate::hash_bytes(&head, len)),
+            ),
             Some(Err(e)) => {
                 log::debug!("{}: {e}", raw.display());
-                (None, None, 0)
+                (None, None, 0, None)
             }
-            None => (None, None, 0),
+            None => (None, None, 0, None),
         };
         let (starting, camera) = starting_of(probe.as_ref());
         FrameRead {
@@ -1237,6 +1276,7 @@ impl FrameRead {
             taken: probe.and_then(|p| p.taken),
             stance,
             bytes,
+            hash,
         }
     }
 }
@@ -1419,9 +1459,14 @@ pub fn imported_edit_with(
 /// whose sidecars live there keeps them together; else as the editor's
 /// setting says.
 pub(crate) fn placement_for(raw: &Path, in_folder: bool) -> Placement {
-    if Sidecar::find(raw).is_some() {
-        return Placement::of(raw);
+    match Sidecar::find(raw) {
+        Some(at) => Placement::at(&at),
+        None => placement_for_new(raw, in_folder),
     }
+}
+
+/// [`placement_for`] a frame with no sidecar.
+fn placement_for_new(raw: &Path, in_folder: bool) -> Placement {
     if in_folder || raw.with_file_name(greycard_edit::SIDECAR_FOLDER).is_dir() {
         Placement::Folder
     } else {
@@ -1429,9 +1474,10 @@ pub(crate) fn placement_for(raw: &Path, in_folder: bool) -> Placement {
     }
 }
 
-/// Where a frame's sidecar was written, none when nothing was, and each
-/// virtual copy's version id by the copy's image.
-type FrameWritten = (Option<Placement>, Vec<(i64, String)>);
+/// Where a frame's sidecar was written, none when nothing was, each
+/// virtual copy's version id by the copy's image, and the file's content
+/// hash when its read had the bytes for it ([`FrameRead::hash`]).
+type FrameWritten = (Option<Placement>, Vec<(i64, String)>, Option<String>);
 
 /// How many frames a write works on at once: [`WRITE_THREADS`], or
 /// `GREYCARD_IMPORT_THREADS` when that is set, for measuring.
@@ -1590,6 +1636,7 @@ fn write_frame(
         taken,
         stance,
         bytes,
+        hash,
     } = {
         // One frame's raw read at a time: on a share that waits on its
         // disk's seeks, readers side by side are slower than one; the
@@ -1599,8 +1646,14 @@ fn write_frame(
     };
     written.read += bytes;
     // Started where a frame with no sidecar starts (§724), so a line
-    // nobody developed builds on the same start either way.
-    let found = Sidecar::load(raw, &starting).map_err(|e| e.to_string())?;
+    // nobody developed builds on the same start either way. Found once,
+    // for the load and for where the save goes ([`placement_for`]).
+    let found_at = Sidecar::find(raw);
+    let found = found_at
+        .as_deref()
+        .map(|at| Sidecar::read(at, &starting))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     // Lightroom's alone as looked at, and not saved since by an image
     // before this one on the same file.
     let lightroom = found
@@ -1731,15 +1784,18 @@ fn write_frame(
     if !changed {
         // Nothing to say about the frame: no sidecar made for it, and
         // one there left as it was.
-        return Ok((None, made));
+        return Ok((None, made, hash));
     }
-    let placement = placement_for(raw, in_folder);
+    let placement = match &found_at {
+        Some(at) => Placement::at(at),
+        None => placement_for_new(raw, in_folder),
+    };
     // Checked (§233): read just before, so a save another writer made
     // since is joined or kept, never written over.
     sidecar
         .save_checked(raw, placement, &greycard_edit::sync::Stamp::now())
         .map_err(|e| e.to_string())?;
-    Ok((Some(placement), made))
+    Ok((Some(placement), made, hash))
 }
 
 /// The catalog's stacks written as ours, each a file in the stacks'
@@ -1753,7 +1809,7 @@ fn write_stacks(
     catalog: &Catalog,
     at: &HashMap<i64, PathBuf>,
     versions: &HashMap<i64, Option<String>>,
-    hashes: &mut HashMap<PathBuf, Option<String>>,
+    (hashes, keys): (&mut HashMap<PathBuf, Option<String>>, &mut crate::KeyPaths),
     collections_dir: &Path,
     written: &mut Written,
 ) -> Result<(), ImportError> {
@@ -1793,7 +1849,7 @@ fn write_stacks(
             let Some(hash) = hash else {
                 continue;
             };
-            let key_path = crate::key_path(raw);
+            let key_path = keys.of(raw);
             if let Some(folder) = key_path.parent() {
                 folders.push(folder.to_path_buf());
             }

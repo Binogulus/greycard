@@ -445,9 +445,11 @@ pub(crate) fn keys_of(report: &std::result::Result<Report, String>) -> Vec<PathB
     let Some(w) = report.as_ref().ok().and_then(|r| r.written.as_ref()) else {
         return Vec::new();
     };
+    // Each folder made canonical once, not once a frame.
+    let mut keys = greycard_library::KeyPaths::default();
     w.frames
         .iter()
-        .flat_map(|p| [p.clone(), greycard_library::key_path(p)])
+        .flat_map(|p| [p.clone(), keys.of(p)])
         .collect()
 }
 

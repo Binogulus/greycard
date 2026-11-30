@@ -19,6 +19,8 @@ pub const HEAD: usize = 64 * 1024;
 
 /// The content hash of a file on disk, as lowercase hex.
 pub fn hash_file(path: &Path) -> std::io::Result<String> {
+    #[cfg(test)]
+    tests::count(path);
     let mut file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
     let mut head = vec![0u8; HEAD];
@@ -41,8 +43,41 @@ pub fn hash_bytes(head: &[u8], size: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    /// The folders whose files' hashes are counted, and the counts: on
+    /// every thread, and apart from the files of a test running beside.
+    static WATCHED: std::sync::Mutex<Vec<(PathBuf, usize)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) fn count(path: &Path) {
+        let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        for (dir, n) in watched.iter_mut() {
+            if path.starts_with(dir) {
+                *n += 1;
+            }
+        }
+    }
+
+    /// Count from now the files under `dir` hashed by [`hash_file`].
+    pub(crate) fn watch_hashes_under(dir: &Path) {
+        WATCHED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((dir.to_path_buf(), 0));
+    }
+
+    /// How many files under `dir` were hashed since
+    /// [`watch_hashes_under`].
+    pub(crate) fn hashes_under(dir: &Path) -> usize {
+        WATCHED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(d, _)| d == dir)
+            .map_or(0, |(_, n)| *n)
+    }
 
     #[test]
     fn the_hash_is_the_head_and_the_size() {
