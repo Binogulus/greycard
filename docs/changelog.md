@@ -64,6 +64,8 @@ design note behind it.
 
 ### The window
 
+- Ctrl+Q quits on Linux and Windows, for a window manager that draws no close button (issue 300).
+- The frame menu gains Delete..., which opens the delete sheet as the Delete key does.
 - The frame menu's **Remove from** lists every collection a frame is
   in, in any view; filter chips that match nothing show disabled, and
   a label cut short shows whole at the pointer (discussion 59).
@@ -112,6 +114,7 @@ design note behind it.
 
 ### Fixes
 
+- Report a bug opens the log's folder first and the form last, so the form is not left behind it (issue 301).
 - Learned denoise no longer draws colored blobs on the bright stars of
   a night sky (issue 299,
   [§779](https://github.com/jessolmstead/greycard/blob/master/docs/notes/779-a-channel-too-dark-to-show-its-shot-noise.md)).

@@ -4094,6 +4094,11 @@ msgstr "마지막 설정으로 내보내기"
 msgid "The keys sheet"
 msgstr "단축키 목록"
 
+#. Not on a Mac (`NOT_MAC`).
+#: crates/greycard-ui/src/keys.rs
+msgid "Quit"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid ""
 "Close a sheet, put a tool down, leave the crop, let go of a set, or go back "

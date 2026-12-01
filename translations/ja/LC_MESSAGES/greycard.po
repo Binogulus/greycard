@@ -4101,6 +4101,11 @@ msgstr "前回の設定で書き出し"
 msgid "The keys sheet"
 msgstr "キー操作一覧"
 
+#. Not on a Mac (`NOT_MAC`).
+#: crates/greycard-ui/src/keys.rs
+msgid "Quit"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid ""
 "Close a sheet, put a tool down, leave the crop, let go of a set, or go back "

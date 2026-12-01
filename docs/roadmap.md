@@ -1248,13 +1248,9 @@ clears or a tester asks for it.
       to move the shape off the frame's middle, as darktable has and
       Lightroom has not; the center kept as fractions of the frame so
       it sits on the crop
-- [ ] Ctrl+Q to quit on Linux and Windows: under a tiling window
-      manager the window has no close button, and a tester on Sway
-      found no way out but the terminal (issue 300)
-- [ ] Report a bug leaves the browser on top: on a Mac the form
-      opens first and the log's folder after it, so the form ends up
-      behind greycard; open the folder first, the form last (issue
-      301)
+- [ ] Report a bug's order on a Mac, unverified: the log's folder now
+      opens first and the form last (issue 301), but Finder may still
+      come forward after the browser; one click on a Mac tells
 - [ ] The white balance's Auto button showing the preset last chosen
       from its menu: a tester took the menu for a drop-down and saw
       it "restore to Auto" (pixls)
