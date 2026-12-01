@@ -1084,6 +1084,11 @@ clears or a tester asks for it.
       beyond it: a section hidden outright, named layouts of sections
       for a kind of work, and the header's metadata and histogram
       folded as a section is
+- [ ] Sections switched off in Settings: a list of the Develop
+      panel's sections, each shown or hidden, so the panel stays short
+      as more are added (a tone equalizer, a color harmonizer). A
+      hidden section's values still apply to a frame that has them,
+      and the panel says so
 - [ ] Compare on the developed picture and on chosen frames: today
       it is the camera JPEG's alone and takes the frames that follow
       the open one; a tester wants the selected frames side by side
@@ -1907,6 +1912,10 @@ clears or a tester asks for it.
       the fresh answer through the same rounding, or floats in the
       cache. Changes one path's pixels: the owner's call (§761's
       timing, 2026-11-28)
+- [ ] Every cache cleared from Settings, as the thumbnails' is: the
+      denoiser's kept results (linear DNGs, up to 8 GB), saved masks,
+      and fills, each with what it holds and a Clear; a tester asked
+      for the denoiser's to go after an export (pixls)
 - [ ] The denoiser's disk cache sized for a shoot: 8 GB holds about
       70 frames at 45 MP, so an export of 300 runs the network again;
       and its write off the export's path
