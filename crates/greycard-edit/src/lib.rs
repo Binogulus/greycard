@@ -125,7 +125,11 @@ pub const VERSION: u32 = 10;
 /// 4: a monochrome DNG's `FixBadPixelsConstant` and `FixBadPixelsList`
 /// repaired, as a mosaic's are, 2026-11-24. Any other file renders as
 /// at 3.
-pub const PROCESS: u32 = 4;
+///
+/// 5: the capture sharpen measures its radius on an X-Trans mosaic, as
+/// on a Bayer one, where it took 0.75, 2026-11-30. A Bayer or
+/// monochrome file renders as at 4.
+pub const PROCESS: u32 = 5;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

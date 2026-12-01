@@ -56,10 +56,7 @@ use crate::mask::{LandscapeGroup, Shape};
 /// read by default, 2026-11-15.
 /// 7: a channel whose noise line shows no slope, or under half the
 /// others', is raised to half the sensor's, which the hot-pixel
-/// repair, the dual threshold, and both denoisers read; and the
-/// capture sharpen's radius measured on an X-Trans mosaic, where it
-/// was the fixed default, both unreleased and on one number,
-/// 2026-11-30.
+/// repair, the dual threshold, and both denoisers read, 2026-11-30.
 pub const DEVELOP_RECIPE: u32 = 7;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
@@ -76,8 +73,9 @@ pub const DEVELOP_RECIPE: u32 = 7;
 /// 3: the capture sharpen at a merge's exposed scale, by the engine's
 /// recipes (0x8007 and 0x8008): the sharpen is past the masks' tap, so
 /// no raster moves. 4: a monochrome DNG's bad-pixel lists, by
-/// `dng-decode-2`.
-pub const PROCESS_KEYED: u32 = 4;
+/// `dng-decode-2`. 5: the capture sharpen's radius on an X-Trans
+/// mosaic, by the engine's recipes (0x8009 and 0x800a), as at 3.
+pub const PROCESS_KEYED: u32 = 5;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
