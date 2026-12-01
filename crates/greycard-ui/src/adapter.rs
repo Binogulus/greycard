@@ -213,23 +213,30 @@ pub(crate) fn probe() -> Drawing {
         tracing::info!(
             "no GPU greycard can draw on through {API}: letting Slint take a software one"
         );
-        // SAFETY: on the window's thread, before the event loop, the
-        // worker, or any pool of ours starts, so no thread of ours reads
-        // the environment meanwhile. The drivers' own threads end with
-        // the instances that made them, Slint's failed probe's and ours,
-        // both dropped by now: a breakpoint on setenv found the main
-        // thread alone under lavapipe, and alone again with NVIDIA's,
-        // RADV, and lavapipe all loaded. Slint's check reads it next,
-        // on this thread. Slint's `Manual` configuration would need it
-        // all the same: its check refuses an instance with only a CPU
-        // adapter however the adapter is handed over.
-        unsafe {
-            std::env::set_var(SLINT_WGPU_CPU, "1");
-            std::env::set_var(OURS, "1");
-        }
-        WE_SET.store(true, Ordering::Relaxed);
+        // The drivers' own threads end with the instances that made
+        // them, Slint's failed probe's and ours, both dropped by now: a
+        // breakpoint on setenv found the main thread alone under
+        // lavapipe, and alone again with NVIDIA's, RADV, and lavapipe
+        // all loaded.
+        allow_cpu();
     }
     drawing
+}
+
+/// The variable Slint's check reads to take a CPU adapter set, with
+/// our marker beside it. On the window's thread, before the event
+/// loop, the worker, any pool of ours, or any instance of ours alive.
+/// Slint's `Manual` configuration needs it as its `Automatic` does: its
+/// check refuses an instance with only a CPU adapter however the
+/// adapter is handed over.
+pub(crate) fn allow_cpu() {
+    // SAFETY: as above: no thread of ours reads the environment
+    // meanwhile, and Slint's check reads it next, on this thread.
+    unsafe {
+        std::env::set_var(SLINT_WGPU_CPU, "1");
+        std::env::set_var(OURS, "1");
+    }
+    WE_SET.store(true, Ordering::Relaxed);
 }
 
 /// Whether the engine's ops are handed the window's device: not in
@@ -247,7 +254,9 @@ pub(crate) fn scrub(command: &mut std::process::Command) -> &mut std::process::C
     if WE_SET.load(Ordering::Relaxed) {
         command.env_remove(SLINT_WGPU_CPU).env_remove(OURS);
     }
-    crate::gpu_marker::scrub(crate::window_fit::scale::scrub(command))
+    crate::software_start::scrub(crate::gpu_marker::scrub(crate::window_fit::scale::scrub(
+        command,
+    )))
 }
 
 /// Once the window's device is made: the lines where it draws in

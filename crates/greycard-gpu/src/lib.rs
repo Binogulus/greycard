@@ -190,6 +190,13 @@ pub fn instance() -> wgpu::Instance {
     make_instance(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
 }
 
+/// [`instance`] on `backends` alone, so no other driver stack loads.
+pub fn instance_on(backends: wgpu::Backends) -> wgpu::Instance {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor.backends = backends;
+    make_instance(descriptor)
+}
+
 fn make_instance(descriptor: wgpu::InstanceDescriptor) -> wgpu::Instance {
     static MAKING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = MAKING
@@ -202,10 +209,7 @@ fn make_instance(descriptor: wgpu::InstanceDescriptor) -> wgpu::Instance {
 /// made for them alone, so the probe loads no other driver stack:
 /// what the window could draw on, asked when Slint took none of it.
 pub fn adapters(backends: wgpu::Backends) -> Vec<wgpu::AdapterInfo> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-    descriptor.backends = backends;
-    let instance = make_instance(descriptor);
-    pollster::block_on(instance.enumerate_adapters(backends))
+    pollster::block_on(instance_on(backends).enumerate_adapters(backends))
         .iter()
         .map(wgpu::Adapter::get_info)
         .collect()

@@ -117,6 +117,9 @@ design note behind it.
 
 ### Fixes
 
+- A graphics driver that refuses greycard's window no longer leaves it unable to start: it starts again on DX12 or in software
+  (issue 288,
+  [§781](https://github.com/jessolmstead/greycard/blob/master/docs/notes/781-a-window-whose-device-is-refused.md)).
 - The CPU-only ONNX Runtime, for processors without AVX2 and Windows on ARM, downloads again: it comes from
   Microsoft's NuGet package, the same files, since its GitHub releases went away.
 - Report a bug opens the log's folder first and the form last, so the form is not left behind it (issue 301).

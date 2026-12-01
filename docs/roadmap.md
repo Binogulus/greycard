@@ -269,11 +269,12 @@ the reasoning lives in `docs/notes.md`.
       picture toward the click, on Windows at 1:1 (issue 179); the
       right press's release may never reach the viewport. Unverified
       here
-- [ ] A start whose GPU device cannot be made falls to the software
-      adapter: today only a failed select does, and a device that
-      fails inside the event loop ends the start with a line in the
-      log, the same at every start after (issue 288, an Intel HD 520
-      on Windows)
+- [ ] The start again on a refused device (§781, issue 288) seen on
+      the tester's Intel HD 520: real WARP and DX12 were never run.
+      And its cost there: a refused start or two at every launch,
+      since nothing is remembered; a memory that cannot strand a
+      healthy machine is the open design. A rung that kills the
+      process outright still shows no window
 - [ ] `WGPU_BACKEND` said in the log at start, and a value naming GL
       alone warned of or set aside on Linux: the select passes on
       it and the window's surface then fails (issue 289, perhaps)

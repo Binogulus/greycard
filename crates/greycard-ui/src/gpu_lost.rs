@@ -216,7 +216,7 @@ fn arguments(
 
 /// The program to start again: the AppImage itself rather than the
 /// binary in its mount, which goes with this process.
-fn program() -> Option<std::path::PathBuf> {
+pub(crate) fn program() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(program_of(
         exe,
@@ -389,7 +389,7 @@ pub(crate) fn start_again(given: Option<&Path>, current: Option<&Path>, scripted
 
 /// The variable a start again carries, so it waits for the run that
 /// started it to end ([`wait_for_the_last_run`]).
-const STARTED_AGAIN: &str = "GREYCARD_STARTED_AGAIN";
+pub(crate) const STARTED_AGAIN: &str = "GREYCARD_STARTED_AGAIN";
 
 /// The longest a start again waits for the run that started it.
 const LAST_RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);

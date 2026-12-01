@@ -52,6 +52,8 @@ bytemuck.workspace = true
 half = { workspace = true, features = ["bytemuck"] }
 lcms2.workspace = true
 rayon.workspace = true
+# The software start's device, made before Slint's select.
+pollster.workspace = true
 image.workspace = true
 clap.workspace = true
 anyhow.workspace = true

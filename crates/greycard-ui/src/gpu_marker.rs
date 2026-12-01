@@ -812,6 +812,14 @@ pub fn run_ended(failed: bool) {
     });
 }
 
+/// A panic in the window's setup that the start caught to start again
+/// on another rung (`software_start`): settled as the same panic
+/// unwinding through the [`Guard`] settles it, so the marker hears
+/// what it would have heard uncaught.
+pub fn setup_panicked() {
+    end(End::Panicked);
+}
+
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 
 fn take_pending() -> Option<Pending> {
@@ -1864,5 +1872,58 @@ mod tests {
         assert!(!path.exists());
         // Removing what is not there is no error.
         apply(&path, &File::Remove);
+    }
+
+    /// A panic caught in the setup and settled by [`setup_panicked`]
+    /// leaves the file byte for byte as the same panic unwinding through
+    /// the guard does: on a DX12 pin, and on the default where the
+    /// fallback is DX12 (the next start's pin) or none.
+    #[test]
+    fn a_caught_panic_leaves_what_an_uncaught_one_does() {
+        let _globals = globals();
+        struct Theirs(Option<std::ffi::OsString>);
+        impl Drop for Theirs {
+            fn drop(&mut self) {
+                reset();
+                if let Some(theirs) = self.0.take() {
+                    // SAFETY: as in `reset`, still under `GLOBALS`.
+                    unsafe { std::env::set_var(WGPU_BACKEND, theirs) };
+                }
+            }
+        }
+        let _theirs = Theirs(std::env::var_os(WGPU_BACKEND));
+        let dir = scratch("gpu-marker-caught");
+        let path = path_under(&dir);
+        let left = |seed: Option<&Marker>, fallback, caught: bool| {
+            reset();
+            match seed {
+                Some(marker) => apply(&path, &File::Write(marker.clone())),
+                None => apply(&path, &File::Remove),
+            }
+            let guard = start_at(Some(path.clone()), fallback);
+            if caught {
+                setup_panicked();
+                drop(guard);
+            } else {
+                let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    let _guard = guard;
+                    panic!("wgpu error: in the setup, on purpose");
+                }));
+                assert!(unwound.is_err());
+            }
+            let bytes = std::fs::read(&path).ok();
+            reset();
+            bytes
+        };
+        for (seed, fallback) in [
+            (Some(pin()), WINDOWS),
+            (None, WINDOWS),
+            (None, LINUX),
+            (Some(m(None, &[Default], &[])), WINDOWS),
+        ] {
+            let uncaught = left(seed.as_ref(), fallback, false);
+            assert!(uncaught.is_some(), "{seed:?}");
+            assert_eq!(left(seed.as_ref(), fallback, true), uncaught, "{seed:?}");
+        }
     }
 }

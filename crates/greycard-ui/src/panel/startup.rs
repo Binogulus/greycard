@@ -44,7 +44,15 @@ pub(crate) use greycard_engine::headless::Overrides;
 pub(crate) fn main() -> Result<std::process::ExitCode> {
     // A start again after a lost device waits for the run before it to
     // end, first of all: before any thread, the claim, or the log.
+    // So does one after a refused device, whose depth is read before
+    // that thread.
+    crate::software_start::take();
     let waited = crate::gpu_lost::wait_for_the_last_run();
+    let again = if crate::software_start::is_restart() {
+        "after the window's device was refused"
+    } else {
+        "after a lost device"
+    };
     let cli = Cli::parse();
     // A launch with a path alone, or with nothing, hands it to the
     // editor this user has running, and ends. Before the log starts,
@@ -76,12 +84,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     }
     match waited {
         Some((took, true)) => tracing::info!(
-            "started again after a lost device; the last run ended {:.1} s into its wait",
+            "started again {again}; the last run ended {:.1} s into its wait",
             took.as_secs_f64()
         ),
         Some((took, false)) => tracing::warn!(
-            "started again after a lost device; the last run had not ended after {:.0} s, \
-             going on",
+            "started again {again}; the last run had not ended after {:.0} s, going on",
             took.as_secs_f64()
         ),
         None => {}
@@ -268,8 +275,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // next goes round the backend it died on where there is another:
     // set now, before `WGPUSettings` reads the environment. Once the
     // window's renderer is set up it is taken off, or on DX12 made the
-    // pin (`gpu_marker`).
-    let _gpu_marker = crate::gpu_marker::start();
+    // pin (`gpu_marker`). Not on a start again after a refused device,
+    // whose rung its chain chose and which leaves the marker as the
+    // launch left it (`software_start`).
+    let _gpu_marker = (!crate::software_start::is_restart()).then(crate::gpu_marker::start);
+    let software_start = crate::software_start::software();
 
     // The power preference `WGPU_POWER_PREF` names, as Slint's default
     // reads it, and high performance where it names nothing: Slint's
@@ -301,6 +311,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             max_texture_dimension_2d: 16384,
             ..wgpu::Limits::default()
         };
+        // The software rung makes its device itself, the switch with it.
+        if !software_start {
+            settings.device_required_limits =
+                crate::software_start::limits_for_test(settings.device_required_limits);
+        }
         settings
     };
     let mut settings = wgpu_settings();
@@ -308,10 +323,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // fitted before the window is created: a handler a selector, its
     // slot filled once the window is made. The same handler holds the
     // window's scale to the system's times the setting.
-    let select_backend = |settings: WGPUSettings| {
+    let select_backend = |config: WGPUConfiguration| {
         let (fit, fit_slot) = crate::window_fit::handler(ui_scale, memory.clone());
         slint::BackendSelector::new()
-            .require_wgpu_30(WGPUConfiguration::Automatic(settings))
+            .require_wgpu_30(config)
             .with_winit_custom_application_handler(fit)
             .with_winit_window_attributes_hook(opaque_window)
             .select()
@@ -324,51 +339,73 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // by.
     use crate::adapter::Drawing;
     let asked = crate::adapter::asked();
-    let mut selected = select_backend(settings.clone());
-    // A select on the backend a marker sent this start to that comes
-    // back an error is no death: the default backends next, before any
-    // software adapter is looked for, so a pinned machine is not shut
-    // out of its GPU or sent to WARP by it.
-    if let Err(first) = &selected
-        && crate::gpu_marker::fallback_failed(first)
-    {
-        settings = wgpu_settings();
-        selected = select_backend(settings.clone());
-    }
-    // The default backends' select an error on their try from a DX12
-    // pin: the pin is kept, whatever draws next.
-    if selected.is_err() {
-        crate::gpu_marker::default_select_failed();
-    }
-    let (fit_slot, drawing) = match selected {
-        Ok(slot) => (
-            slot,
-            if asked {
+    // Read now, while this thread is the environment's only reader: a
+    // start chosen by hand never starts again (`software_start`).
+    let by_hand = crate::software_start::by_hand(asked);
+    // The software rung hands Slint the software adapter's device,
+    // made here: drawn in software, as `Drawing::Gpu` on a CPU device
+    // has it, the ops on the CPU. One that cannot be made ends the
+    // start, said.
+    let (fit_slot, drawing) = if software_start {
+        let config = match crate::software_start::software_config(&settings) {
+            Ok(config) => config,
+            Err(why) => {
+                tracing::error!("the software rung failed: {why}; greycard ends");
+                anyhow::bail!(why);
+            }
+        };
+        (
+            select_backend(config)
+                .context("selecting Slint's wgpu backend on the software adapter")?,
+            Drawing::Gpu,
+        )
+    } else {
+        let mut selected = select_backend(WGPUConfiguration::Automatic(settings.clone()));
+        // A select on the backend a marker sent this start to that
+        // comes back an error is no death: the default backends next,
+        // before any software adapter is looked for, so a pinned
+        // machine is not shut out of its GPU or sent to WARP by it.
+        if let Err(first) = &selected
+            && crate::gpu_marker::fallback_failed(first)
+        {
+            settings = wgpu_settings();
+            selected = select_backend(WGPUConfiguration::Automatic(settings.clone()));
+        }
+        // The default backends' select an error on their try from a
+        // DX12 pin: the pin is kept, whatever draws next.
+        if selected.is_err() {
+            crate::gpu_marker::default_select_failed();
+        }
+        match selected {
+            Ok(slot) => (
+                slot,
+                if asked {
+                    Drawing::AsAsked
+                } else {
+                    Drawing::Gpu
+                },
+            ),
+            Err(first) => match if asked {
                 Drawing::AsAsked
             } else {
-                Drawing::Gpu
+                crate::adapter::probe()
+            } {
+                Drawing::Software => (
+                    select_backend(WGPUConfiguration::Automatic(settings))
+                        .context("selecting Slint's wgpu backend on a software adapter")?,
+                    Drawing::Software,
+                ),
+                Drawing::Nothing => {
+                    // Slint's own cause names a variable that would do
+                    // nothing here; it goes to the log.
+                    tracing::info!("Slint's select failed: {first}");
+                    anyhow::bail!(crate::adapter::nothing_error());
+                }
+                Drawing::Gpu | Drawing::AsAsked => {
+                    return Err(first).context("selecting Slint's wgpu backend");
+                }
             },
-        ),
-        Err(first) => match if asked {
-            Drawing::AsAsked
-        } else {
-            crate::adapter::probe()
-        } {
-            Drawing::Software => (
-                select_backend(settings)
-                    .context("selecting Slint's wgpu backend on a software adapter")?,
-                Drawing::Software,
-            ),
-            Drawing::Nothing => {
-                // Slint's own cause names a variable that would do
-                // nothing here; it goes to the log.
-                tracing::info!("Slint's select failed: {first}");
-                anyhow::bail!(crate::adapter::nothing_error());
-            }
-            Drawing::Gpu | Drawing::AsAsked => {
-                return Err(first).context("selecting Slint's wgpu backend");
-            }
-        },
+        }
     };
     // The select came back; the GPU marker stays until the window's
     // renderer is set up: one driver died after the select.
@@ -1089,6 +1126,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         app.window()
             .set_rendering_notifier(move |phase, api| match phase {
                 slint::RenderingState::RenderingSetup => {
+                    // Slint's device and surface are made: from here our
+                    // own handler and GPU code run, and nothing that
+                    // fails is a driver refusing the device
+                    // (`software_start`).
+                    crate::software_start::setup_begun();
                     if let slint::GraphicsAPI::WGPU30 { device, queue, .. } = api {
                         // Once per renderer, on its first frame drawn
                         // (a surface texture acquired): the line a "black
@@ -1897,7 +1939,17 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // error is the run's at the end.
     // A panic of Slint's drawing on a lost device ends the loop as a
     // quit would, so the saves below and the start again still come.
-    let ran = match crate::gpu_lost::survive(|| app.run(), Ok(())) {
+    // wgpu's own panic, or femtovg's on the surface, before the window's
+    // rendering setup began is the loop's error (`software_start`).
+    // Never in a run the command line owns, which fails as it did, nor
+    // in one chosen by hand.
+    let owned = crate::open_note::scripted(&cli);
+    crate::software_start::watch_surface();
+    let ran = match crate::software_start::survive_setup(
+        || crate::gpu_lost::survive(|| app.run(), Ok(())),
+        owned,
+        by_hand,
+    ) {
         // The surface's error on the lost device is the loss's, said.
         Err(e) if crate::gpu_lost::lost() => {
             tracing::warn!("the window's event loop ended on the lost device: {e}");
@@ -1908,6 +1960,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     crate::gpu_lost::leaving();
     // If the loop's exit did not already.
     crate::panel::handed::leave();
+    // The window's device refused before the rendering setup began: the
+    // next rung of this launch's chain, for the start again below
+    // (`software_start`). The marker hears it as any event loop's
+    // error, next.
+    let refused = crate::software_start::refused(&ran, owned, by_hand);
     // An event loop that failed before the renderer's setup, on DX12
     // we chose, is DX12 refused; one that ended cleanly (a window
     // closed before it was drawn, a lost device survived) says nothing
@@ -1979,6 +2036,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     let scripted = cli.snapshot.is_some() || cli.screenshot.is_some() || cli.keys.is_some();
     let lost_scripted =
         crate::gpu_lost::start_again(cli.path.as_deref(), open_now.as_deref(), scripted);
+    // A window whose device was refused starts again on its chain's
+    // next rung; the start again carries on, so this run ends without a
+    // failure, its error in the log. A run the command line owns never
+    // starts again, and fails as it did.
+    let ran = if crate::software_start::start_again(refused) {
+        Ok(())
+    } else {
+        ran
+    };
     // A batch run whose picture never developed is a failure a script
     // can see, as is a window lost under the run.
     let failed = state.borrow().launch.failed || ran.is_err() || lost_scripted;

@@ -792,3 +792,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§778. A download that finishes](notes/778-a-download-that-finishes.md) (2026-11-30)
 - [§779. A channel too dark to show its shot noise](notes/779-a-channel-too-dark-to-show-its-shot-noise.md) (2026-11-30)
 - [§780. The sharpen's radius on X-Trans](notes/780-the-sharpens-radius-on-x-trans.md) (2026-11-30)
+- [§781. A window whose device is refused](notes/781-a-window-whose-device-is-refused.md) (2026-11-30)

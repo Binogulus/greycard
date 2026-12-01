@@ -49,6 +49,7 @@ mod scope;
 mod settings;
 mod shared;
 mod sidecars;
+mod software_start;
 #[cfg(test)]
 mod spoken_names;
 mod stacks;
