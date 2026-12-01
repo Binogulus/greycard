@@ -81,7 +81,12 @@ const SPIKE_RATIO: f32 = 4.0;
 /// in pixels of standard deviation; RawTherapee's range.
 pub const MIN_RADIUS: f32 = 0.4;
 pub const MAX_RADIUS: f32 = 2.0;
-/// The width assumed when the mosaic cannot say.
+/// The width assumed when the mosaic cannot say: a frame with no edge
+/// above the dark limit and clear of the clip, or a mosaic neither
+/// Bayer nor X-Trans. RawTherapee's default, and about what the
+/// measurement reads on sharp Bayer frames (0.73 to 0.74 on two ISO
+/// 125 and 200 frames), so a frame that cannot be measured is
+/// sharpened as a typical one is.
 pub const DEFAULT_RADIUS: f32 = 0.75;
 pub const DEFAULT_ITERATIONS: usize = 20;
 
@@ -269,9 +274,10 @@ pub struct SharpenStats {
 /// gives its standard deviation as `sqrt(1 / ln(ratio))`. Samples below
 /// `lower` are too dark to trust; a pair with a neighbor at or above
 /// `upper` is clipped and skipped. None on a mosaic with no edge at all,
-/// or that is not Bayer. A heuristic, RawTherapee's: it reads the
-/// sharpest edge in the picture, and an isolated wide star would fool
-/// it; the caller clamps the answer.
+/// or that is neither Bayer nor X-Trans. A heuristic, RawTherapee's: it
+/// reads the sharpest edge in the picture, and an isolated wide star
+/// would fool it; the caller clamps the answer. An X-Trans mosaic is
+/// read the same way ([`measure_radius_xtrans`]).
 pub fn measure_radius(
     samples: &[f32],
     width: usize,
@@ -280,6 +286,9 @@ pub fn measure_radius(
     lower: f32,
     upper: f32,
 ) -> Option<f32> {
+    if pattern.is_xtrans() {
+        return measure_radius_xtrans(samples, width, height, pattern, lower, upper);
+    }
     if pattern.width != 2 || pattern.height != 2 || width < 10 || height < 10 {
         return None;
     }
@@ -345,6 +354,97 @@ pub fn measure_radius(
                         .iter()
                         .all(|&(r, c)| at(r, c) * SPIKE_RATIO < hi);
                     if !clipped && !spike {
+                        best = hi / lo;
+                    }
+                }
+            }
+            best
+        })
+        .reduce(|| 1.0f32, f32::max);
+    if max_ratio <= 1.0 {
+        return None;
+    }
+    let radius = (1.0 / max_ratio.ln()).sqrt();
+    radius.is_finite().then_some(radius)
+}
+
+/// [`measure_radius`] on an X-Trans mosaic, ours. The pairs are the
+/// same, diagonal greens one row and one column apart: those within a
+/// 2x2 block of greens and those from a solitary green to a corner of
+/// a block, which between them span every column step at every phase,
+/// as Bayer's do. The guards are Bayer's, read where X-Trans has its
+/// sites: a pair with any green of the 4x4 around it at or above
+/// `upper` (green's clip, as on Bayer, whose neighbors read are all
+/// green) is clipped, and a bright site [`SPIKE_RATIO`] times every
+/// green two sites out (its 5x5's ring) is a spike. On one scene
+/// mosaicked both ways the two read the same blur to a few percent.
+/// On nine real X-Trans frames it reads 0.57 to 0.78. RawTherapee
+/// measures X-Trans too, by other pairs, and reads 0.57 to 0.64 on
+/// four of them where this reads 0.65 to 0.70, while both read 0.73
+/// to 0.75 on Bayer; we kept the reading that agrees with our Bayer
+/// one.
+fn measure_radius_xtrans(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    lower: f32,
+    upper: f32,
+) -> Option<f32> {
+    if width < 12 || height < 12 {
+        return None;
+    }
+    let green: [[bool; 6]; 6] =
+        std::array::from_fn(|r| std::array::from_fn(|c| pattern.color_at(r, c) == CfaColor::Green));
+    let is_green = |row: usize, col: usize| green[row % 6][col % 6];
+    let at = |row: usize, col: usize| samples[row * width + col];
+    let max_ratio = (4..height - 4)
+        .into_par_iter()
+        .map(|row| {
+            let mut best = 1.0f32;
+            for col in 5..width - 5 {
+                if !is_green(row, col) {
+                    continue;
+                }
+                let center = at(row, col);
+                if center <= 0.0 {
+                    continue;
+                }
+                for other_col in [col - 1, col + 1] {
+                    if !is_green(row + 1, other_col) {
+                        continue;
+                    }
+                    let other = at(row + 1, other_col);
+                    if other <= 0.0 {
+                        continue;
+                    }
+                    let (hi, lo, hr, hc) = if center > other {
+                        (center, other, row, col)
+                    } else {
+                        (other, center, row + 1, other_col)
+                    };
+                    if hi <= lower || hi <= best * lo {
+                        continue;
+                    }
+                    let left = col.min(other_col) - 1;
+                    // Greens only, as Bayer's guard reads: red and blue
+                    // carry their own gains, and `upper` is green's clip.
+                    let clipped = (row - 1..=row + 2)
+                        .any(|r| (left..left + 4).any(|c| is_green(r, c) && at(r, c) >= upper));
+                    if clipped {
+                        continue;
+                    }
+                    let mut spike = true;
+                    'ring: for r in hr - 2..=hr + 2 {
+                        for c in hc - 2..=hc + 2 {
+                            let ring = r.abs_diff(hr) == 2 || c.abs_diff(hc) == 2;
+                            if ring && is_green(r, c) && at(r, c) * SPIKE_RATIO >= hi {
+                                spike = false;
+                                break 'ring;
+                            }
+                        }
+                    }
+                    if !spike {
                         best = hi / lo;
                     }
                 }
@@ -1656,6 +1756,197 @@ mod tests {
         assert!(radius(&clipped).unwrap() > r[1] * 1.5);
         // Flat: nothing to measure at all.
         assert_eq!(radius(&vec![0.2; w * h]), None);
+    }
+
+    /// A scene of a blurred edge at an angle, a blurred disc, and
+    /// grain, as a function of the site: what the mosaic tests read.
+    fn scene(w: usize, h: usize, sigma: f32, seed: u32) -> Vec<f32> {
+        let mut s = seed;
+        let mut out = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                let grain = (s as f32 / u32::MAX as f32 - 0.5) * 0.004;
+                let (fx, fy) = (x as f32, y as f32);
+                let k = 1.0 / (sigma * std::f32::consts::SQRT_2);
+                let edge = (1.0 + erf((fx - 0.3 * fy - w as f32 / 3.0) * k)) / 2.0;
+                let r = ((fx - 0.7 * w as f32).powi(2) + (fy - h as f32 / 2.0).powi(2)).sqrt();
+                let disc = (1.0 + erf((h as f32 / 4.0 - r) * k)) / 2.0;
+                out[y * w + x] = 0.04 + 0.3 * edge + 0.4 * disc + grain;
+            }
+        }
+        out
+    }
+
+    /// A vertical edge blurred by `sigma`, sampled at the sites.
+    fn edge_mosaic(w: usize, h: usize, sigma: f32) -> Vec<f32> {
+        let mut out = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let d = (x as f32 - 23.5) / (sigma * std::f32::consts::SQRT_2);
+                out[y * w + x] = 0.05 + 0.45 * (1.0 + erf(d)) / 2.0;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_bayer_radius_is_as_it_was() {
+        // Pinned to the bit on master before the X-Trans measurement
+        // came in: a Bayer frame's radius, and so its sharpen, is
+        // unchanged.
+        let (w, h) = (96, 64);
+        let got: Vec<u32> = [
+            (CfaPattern::rggb(), 0.6f32, 1u32),
+            (CfaPattern::rggb(), 1.1, 2),
+            (CfaPattern::rggb().shifted(1, 1), 0.8, 3),
+        ]
+        .iter()
+        .map(|(p, sigma, seed)| {
+            measure_radius(&scene(w, h, *sigma, *seed), w, h, p, 0.015, 0.99)
+                .unwrap()
+                .to_bits()
+        })
+        .collect();
+        assert_eq!(got, [1_062_073_877, 1_065_451_770, 1_063_529_675]);
+    }
+
+    #[test]
+    fn the_xtrans_radius_reads_an_edge_at_every_phase() {
+        // A vertical edge: every column step has a diagonal green pair
+        // across it at every phase of the 6x6, as on Bayer, so the
+        // sharpest pair is the edge's own sharpest step and the radius
+        // is the estimator's answer for that step, whatever the phase.
+        let (w, h) = (48, 36);
+        let base = CfaPattern::xtrans();
+        let mut previous = 0.0;
+        for sigma in [0.5f32, 0.8, 1.2] {
+            let m = edge_mosaic(w, h, sigma);
+            // The answer from the profile itself, every step taken.
+            let best = (5..w - 5)
+                .map(|x| {
+                    let (a, b) = (m[x], m[x + 1]);
+                    a.max(b) / a.min(b)
+                })
+                .fold(1.0f32, f32::max);
+            let expected = (1.0 / best.ln()).sqrt();
+            let bayer = measure_radius(&m, w, h, &CfaPattern::rggb(), 0.015, 0.99).unwrap();
+            assert!((bayer - expected).abs() < 1e-6, "{bayer} {expected}");
+            for dy in 0..6 {
+                for dx in 0..6 {
+                    let p = base.shifted(dy, dx);
+                    let r = measure_radius(&m, w, h, &p, 0.015, 0.99).unwrap();
+                    assert!(
+                        (r - expected).abs() < 1e-6,
+                        "sigma {sigma} phase ({dy}, {dx}): {r} against {expected}"
+                    );
+                }
+            }
+            assert!(expected > previous, "the radius rises with the blur");
+            previous = expected;
+        }
+    }
+
+    #[test]
+    fn the_xtrans_radius_agrees_with_bayer_on_one_scene() {
+        // One scene mosaicked both ways: the two read the same blur,
+        // within the few percent that which pairs each samples allows.
+        let (w, h) = (120, 96);
+        for (sigma, seed) in [(0.55f32, 7u32), (0.8, 8), (1.2, 9)] {
+            let s = scene(w, h, sigma, seed);
+            let bayer = measure_radius(&s, w, h, &CfaPattern::rggb(), 0.015, 0.99).unwrap();
+            for (dy, dx) in [(0, 0), (2, 2), (3, 5)] {
+                let p = CfaPattern::xtrans().shifted(dy, dx);
+                let xt = measure_radius(&s, w, h, &p, 0.015, 0.99).unwrap();
+                assert!(
+                    (xt / bayer - 1.0).abs() < 0.05,
+                    "sigma {sigma}: X-Trans {xt} against Bayer {bayer}"
+                );
+                // Deterministic: the same answer a second time.
+                assert_eq!(
+                    measure_radius(&s, w, h, &p, 0.015, 0.99).map(f32::to_bits),
+                    Some(xt.to_bits())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_red_or_blue_over_greens_clip_does_not_stop_the_measurement() {
+        // White-balanced samples: red at gain 2 and blue at 1.5 sit
+        // above green's clip where they are not clipped. An edge in
+        // the greens, the red and blue saturated in color but under
+        // their own clip: both mosaics read the edge as if grey.
+        let (w, h) = (48, 36);
+        let grey = edge_mosaic(w, h, 0.8);
+        let upper = 0.98; // green's gain 1 times the clip fraction
+        for p in [
+            CfaPattern::rggb(),
+            CfaPattern::xtrans(),
+            CfaPattern::xtrans().shifted(2, 3),
+        ] {
+            let colored: Vec<f32> = (0..w * h)
+                .map(|i| match p.color_at(i / w, i % w) {
+                    CfaColor::Red => 1.2,
+                    CfaColor::Blue => 1.1,
+                    _ => grey[i],
+                })
+                .collect();
+            assert_eq!(
+                measure_radius(&colored, w, h, &p, 0.015, upper),
+                measure_radius(&grey, w, h, &p, 0.015, upper),
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_xtrans_radius_falls_back_on_flat_clipped_or_spiked_frames() {
+        let (w, h) = (48, 36);
+        let p = CfaPattern::xtrans();
+        // Flat: nothing to measure; the caller takes DEFAULT_RADIUS.
+        assert_eq!(
+            measure_radius(&vec![0.2; w * h], w, h, &p, 0.015, 0.99),
+            None
+        );
+        // Too dark to trust.
+        assert_eq!(
+            measure_radius(
+                &edge_mosaic(w, h, 0.8)
+                    .iter()
+                    .map(|v| v * 0.02)
+                    .collect::<Vec<_>>(),
+                w,
+                h,
+                &p,
+                0.015,
+                0.99
+            ),
+            None
+        );
+        // Clipped wherever it is bright: the sharp step is skipped and
+        // only the soft foot is read, which says wider.
+        let sharp = measure_radius(&edge_mosaic(w, h, 0.8), w, h, &p, 0.015, 0.99).unwrap();
+        let clipped: Vec<f32> = edge_mosaic(w, h, 0.8)
+            .iter()
+            .map(|&v| if v > 0.3 { 1.0 } else { v })
+            .collect();
+        assert!(measure_radius(&clipped, w, h, &p, 0.015, 0.99).unwrap() > sharp * 1.5);
+        // All clipped: none.
+        assert_eq!(
+            measure_radius(&vec![1.0; w * h], w, h, &p, 0.015, 0.99),
+            None
+        );
+        // A hot green site on the flat side: ignored.
+        let mut spiked = edge_mosaic(w, h, 0.8);
+        let y = 10;
+        let x = (6..12)
+            .find(|&x| p.color_at(y, x) == CfaColor::Green)
+            .unwrap();
+        spiked[y * w + x] = 0.9;
+        assert_eq!(measure_radius(&spiked, w, h, &p, 0.015, 0.99), Some(sharp));
     }
 
     /// A picture with detail and grain in every tile, flat enough in

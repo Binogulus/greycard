@@ -614,18 +614,10 @@ fn prepare_inner(
     // At the door, before the levels are normalized and the frame is
     // copied: preparing a 101 MP mosaic this build cannot demosaic
     // costs a gigabyte and several seconds to reach the same refusal.
-    if let SensorLayout::Cfa(pattern) = &frame.layout {
-        if !demosaics(pattern) {
-            return Err(unsupported_mosaic(pattern));
-        }
-        if pattern.is_xtrans() {
-            // The one stage before the demosaic with no X-Trans version
-            // yet, said in the log rather than passed by quietly; an
-            // automatic sharpen takes its default radius.
-            log::info!(
-                "X-Trans mosaic: the capture sharpen's radius measurement has no X-Trans version yet and is left out"
-            );
-        }
+    if let SensorLayout::Cfa(pattern) = &frame.layout
+        && !demosaics(pattern)
+    {
+        return Err(unsupported_mosaic(pattern));
     }
     let white_balance = white_balance_for(frame, settings)?;
     let gains = white_balance.coefficients_f32();

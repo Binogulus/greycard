@@ -56,7 +56,10 @@ use crate::mask::{LandscapeGroup, Shape};
 /// read by default, 2026-11-15.
 /// 7: a channel whose noise line shows no slope, or under half the
 /// others', is raised to half the sensor's, which the hot-pixel
-/// repair, the dual threshold, and both denoisers read, 2026-11-30.
+/// repair, the dual threshold, and both denoisers read; and the
+/// capture sharpen's radius measured on an X-Trans mosaic, where it
+/// was the fixed default, both unreleased and on one number,
+/// 2026-11-30.
 pub const DEVELOP_RECIPE: u32 = 7;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's

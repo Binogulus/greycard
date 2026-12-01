@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- Sharpening measures its radius on Fujifilm X-Trans frames as on other cameras, in place of a fixed one
+  (discussion 264,
+  [§780](https://github.com/jessolmstead/greycard/blob/master/docs/notes/780-the-sharpens-radius-on-x-trans.md)).
 - A Fujifilm frame shot at DR200 or DR400 opens at the brightness the
   camera meant, one or two stops up; edits already made stay as they
   were (issue 272,
