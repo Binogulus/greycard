@@ -533,6 +533,14 @@ ask for first.
       and the other makers' modes wait on a file that says by how
       much. Waits on real DR200 and DR400 raws with their JPEGs
       (issue 272)
+- [ ] The DR lift measured on real frames (2026-11-30): 18 DR400
+      frames of a GFX 100S II sit 0.06 stops under their camera JPEGs
+      (sd 0.07), flat from shadow to highlight, and the camera's own
+      lift reads 2.0 stops, so the lift stands. Left: DR400 highlights
+      keep their detail but at about 0.8 of the JPEG's local contrast,
+      a steeper top shoulder to try; and that body at ISO 80 to 100
+      (where it writes black 64, not 1024) opens 0.4 stops over its
+      JPEG, cause unknown. No DR200 frame seen yet
 - [ ] The rest of a phone's DNG (§474, §513; issue 284): the file's
       `BaselineExposure` applied as our neutral plus its value, once
       the neutral is measured from one Adobe-converted DNG of a
