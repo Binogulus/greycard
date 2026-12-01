@@ -3212,9 +3212,10 @@ msgid "Sync settings"
 msgstr "同步設定"
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
+#, fuzzy
 msgid ""
-"Crop and retouch never copy; camera profiles only to the same camera. A part "
-"copied alone leaves the rest of its section as each frame has it."
+"Retouch never copies; camera profiles only to the same camera. A part copied "
+"alone leaves the rest of its section as each frame has it."
 msgstr ""
 "裁切和修飾從不拷貝；相機描述檔只拷貝到同款相機。單獨拷貝某一項時，其所在區段"
 "的其餘內容維持各相片原樣。"

@@ -144,7 +144,7 @@ fn open(sheet: Sheet, height: f32) -> Opened {
                 crate::panel::sync::show_sync_checks(&mut st, &app);
             }
             Sheet::Preset => {
-                st.sheets.preset_checks = checks;
+                st.sheets.preset_checks = checks.for_presets();
                 crate::panel::assets::show_preset_checks(&mut st, &app);
             }
             Sheet::Match => {}

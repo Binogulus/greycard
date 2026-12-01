@@ -370,7 +370,8 @@ Sync copies the open frame's edit onto the other selected frames.
 
 A **middle click** on the Sync button at the top of the develop panel
 syncs straight away, without the sheet, on the sections your last sync
-or paste took (every section but Masks before there was one). It
+or paste took (every section but Masks and Crop before there was
+one). It
 always sets, never shifts (see [Set or shift](#set-or-shift)), so a
 second click changes nothing.
 
@@ -381,7 +382,8 @@ goes onto the whole selection. The same frame stays open and the same
 frames stay selected.
 
 Every section starts checked except **Masks**, because masks are drawn
-around one picture's subject. The sheet lists what a preset's does: a
+around one picture's subject, and **Crop**, because a crop is usually
+one frame's own. The sheet lists what a preset's does, and Crop: a
 heading a section, its parts under it, the open frame's masks by
 name, **Check all** and **Uncheck all**, and the same keys. Uncheck a
 slider and only the rest of its section goes; check a single mask and
@@ -391,7 +393,14 @@ copied ones after. A Subject, Background, Sky or People mask carries
 what it asks for and is made again for each frame, from that frame's
 own picture.
 
-- The crop, the straighten and the retouch are never copied.
+- **Crop** brings the crop, its aspect and the straighten, as the same
+  share of each frame. On a frame that stands the other way (portrait
+  against landscape) the crop turns with it, and a fixed aspect stays
+  that aspect on a frame of another shape. A frame with a perspective
+  correction keeps its own straighten and takes the crop alone.
+  **Crop** starts unchecked every time the sheet opens.
+- The turns, the flips, the perspective and the retouch are never
+  copied.
 - A camera profile goes only to frames from the same camera. The status
   line names any frame it skipped.
 - **Noise** brings the learned denoiser and its blends along, unlike a
@@ -439,11 +448,12 @@ a middle click have no shift: they set.
   copied frame, over the selected frames. Check what to paste and
   press **Paste**.
 
-The checks start as your last sync or paste left them, and masks
+The checks start as your last sync or paste left them, but for
+**Crop**, which starts unchecked, and masks
 checked by name check the copied frame's masks of the same name. A
 paste
-follows the sync's rules: crop, straighten and retouch stay each
-frame's own, and each frame gets one step, "Paste from" the frame you
+follows the sync's rules: the crop goes only when **Crop** is checked,
+the retouch stays each frame's own, and each frame gets one step, "Paste from" the frame you
 copied. The frame you copied from is left as it is.
 
 The copy stays inside greycard until you quit. It does not use the

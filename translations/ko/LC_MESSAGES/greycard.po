@@ -3224,9 +3224,10 @@ msgid "Sync settings"
 msgstr "설정 동기화"
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
+#, fuzzy
 msgid ""
-"Crop and retouch never copy; camera profiles only to the same camera. A part "
-"copied alone leaves the rest of its section as each frame has it."
+"Retouch never copies; camera profiles only to the same camera. A part copied "
+"alone leaves the rest of its section as each frame has it."
 msgstr ""
 "자르기와 리터치는 복사되지 않으며, 카메라 프로필은 같은 카메라에만 복사됩니"
 "다. 일부 항목만 복사하면 해당 섹션의 나머지는 각 사진의 설정 그대로 남습니다."

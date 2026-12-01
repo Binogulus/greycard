@@ -3,7 +3,9 @@
 The **Crop** tab frames the picture: crop, straighten, turn and
 correct perspective. The **Retouch** tab removes dust, blemishes and
 small distractions. Both work on one frame at a time. Sync and paste
-never copy the crop, the straighten or the retouch to other frames.
+copy the crop and the straighten to other frames only when **Crop** is
+checked on their sheet, and never the turns, the perspective, or the
+retouch.
 
 ## The Crop tab
 

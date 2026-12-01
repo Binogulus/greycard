@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- Paste and Sync can copy a crop: check **Crop** on the sheet, and it is fitted to each frame's own shape and orientation
+  (issue 282,
+  [§782](https://github.com/jessolmstead/greycard/blob/master/docs/notes/782-a-crop-on-the-paste-and-sync-sheets.md)).
 - Sharpening measures its radius on Fujifilm X-Trans frames as on other cameras, in place of a fixed one
   (discussion 264,
   [§780](https://github.com/jessolmstead/greycard/blob/master/docs/notes/780-the-sharpens-radius-on-x-trans.md)).

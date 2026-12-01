@@ -667,6 +667,7 @@ geometry.rs: #[serde(tag = \"kind\", rename_all = \"snake_case\")] pub enum Aspe
 geometry.rs: enum Aspect: struct variant Ratio
 geometry.rs: pub axis: Option<Guide>,
 geometry.rs: pub crop: Option<Crop>,
+geometry.rs: pub facing: Option<Facing>,
 geometry.rs: pub first: Option<GuideStroke>,
 look.rs: enum Row: struct variant Heading
 look.rs: enum Row: struct variant Look

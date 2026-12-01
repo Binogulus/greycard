@@ -15,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use crate::migration::refused;
 use crate::{Edit, Error, Result, VERSION, migrate};
 
-/// The parts of an edit a preset can carry. Not the geometry nor the
-/// retouch, which are one picture's own.
+/// The parts of an edit a preset, a sync or a paste can carry. Not the
+/// retouch, which is one picture's own, nor the geometry but for its
+/// crop ([`Section::Crop`]), which goes from frame to frame and never
+/// into a preset's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Section {
@@ -48,6 +50,12 @@ pub enum Section {
     Demosaic,
     /// The camera profile the develop starts from.
     Camera,
+    /// The crop: its rectangle, the aspect it keeps and which way up,
+    /// and the straighten angle it was drawn level by. Not the quarter
+    /// turns, the mirror, or the keystone, which say how one frame
+    /// stands and was shot. A sync or a paste carries it, fitted to
+    /// each frame (`Geometry::crop_laid`); a preset never does.
+    Crop,
     Adjustments,
 }
 
@@ -73,6 +81,7 @@ impl Section {
         Section::Grain,
         Section::Demosaic,
         Section::Camera,
+        Section::Crop,
         Section::Adjustments,
     ];
 
@@ -98,6 +107,7 @@ impl Section {
             Section::Grain => "grain",
             Section::Demosaic => "demosaic",
             Section::Camera => "camera",
+            Section::Crop => "crop",
             Section::Adjustments => "adjustments",
         }
     }
@@ -124,6 +134,7 @@ impl Section {
             Section::Grain => "Grain",
             Section::Demosaic => "Demosaic",
             Section::Camera => "Camera profile",
+            Section::Crop => "Crop",
             Section::Adjustments => "Masks",
         }
     }
@@ -134,7 +145,7 @@ impl Section {
 
     /// Whether a preset saved without a say carries it: the look and
     /// the finish, not what is one picture's own (its white, its lens,
-    /// its demosaic) nor its masks.
+    /// its demosaic, its crop) nor its masks.
     pub fn by_default(self) -> bool {
         !matches!(
             self,
@@ -142,20 +153,29 @@ impl Section {
                 | Section::Lens
                 | Section::Demosaic
                 | Section::Camera
+                | Section::Crop
                 | Section::Adjustments
         )
     }
 
+    /// Whether a preset's file may carry it at all: all but the crop,
+    /// which is laid frame to frame, fitted to each frame's shape, and
+    /// which a build before it would refuse the whole file over.
+    pub fn in_presets(self) -> bool {
+        self != Section::Crop
+    }
+
     /// Whether a sync across a selection carries it unless told not
-    /// to: all but the masks. A sync is between frames of one shoot,
-    /// so the white, the lens, the demosaic and the camera profile
-    /// that a preset leaves alone are what a sync is for; the masks
-    /// are drawn on one picture's subject and land on nothing in the
-    /// next. The geometry and the retouch are not sections at all.
-    /// A named camera profile is ticked but the editor lays it only
-    /// on frames of the body it was made for (`panel::sync`).
+    /// to: all but the masks and the crop. A sync is between frames of
+    /// one shoot, so the white, the lens, the demosaic and the camera
+    /// profile that a preset leaves alone are what a sync is for; the
+    /// masks are drawn on one picture's subject and land on nothing in
+    /// the next, and a crop is one frame's far more often than a look
+    /// is. The rest of the geometry and the retouch are not sections
+    /// at all. A named camera profile is ticked but the editor lays it
+    /// only on frames of the body it was made for (`panel::sync`).
     pub fn syncs_by_default(self) -> bool {
-        self != Section::Adjustments
+        !matches!(self, Section::Adjustments | Section::Crop)
     }
 
     /// Lay this section of `from` over `onto`.
@@ -198,6 +218,14 @@ impl Section {
             }
             // A DCP lands with its look table (`Camera::take`).
             Section::Camera => onto.camera.take(&from.camera),
+            // As it stands: a sync or a paste fits it to each frame
+            // first (`Preset::crop_onto`).
+            Section::Crop => {
+                onto.geometry.crop = from.geometry.crop;
+                onto.geometry.aspect = from.geometry.aspect;
+                onto.geometry.portrait = from.geometry.portrait;
+                onto.geometry.angle = from.geometry.angle;
+            }
             Section::Adjustments => {
                 // The preset's masks in place of the picture's, with
                 // ids of their own.
@@ -249,6 +277,7 @@ impl Section {
             Section::Demosaic => a.demosaic == b.demosaic && a.highlight_fill == b.highlight_fill,
             // As `copy` would lay it (`Camera::take`).
             Section::Camera => b.camera.has(&a.camera),
+            Section::Crop => a.geometry.same_crop(&b.geometry),
             Section::Adjustments => a.adjustments == b.adjustments,
         }
     }
@@ -689,6 +718,14 @@ fn known_parts<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Ve
     Ok(parts)
 }
 
+/// A preset's sections as its file has them: those a file may carry.
+fn sections_in_presets<S: serde::Serializer>(
+    sections: &[Section],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    s.collect_seq(sections.iter().filter(|x| x.in_presets()))
+}
+
 /// How a preset's masks land on a picture's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -798,6 +835,9 @@ pub struct Preset {
     pub version: u32,
     pub name: String,
     /// What it carries whole, in [`Section::ALL`]'s order, each once.
+    /// Written without the crop, which no preset's file carries
+    /// ([`Section::in_presets`]).
+    #[serde(serialize_with = "sections_in_presets")]
     pub sections: Vec<Section>,
     /// What it carries of a section it does not carry whole, in
     /// [`Part::ALL`]'s order, each once. Left out of the file when
@@ -817,6 +857,12 @@ pub struct Preset {
     /// The carried sections' and parts' settings; the rest at their
     /// defaults. Its masks are the ones carried.
     pub edit: Edit,
+    /// The frame the carried crop was drawn on: its whole geometry and
+    /// where it stood, what fits the crop to each frame it is laid on
+    /// ([`Preset::crop_onto`]). A sync's or a paste's alone, never
+    /// written.
+    #[serde(skip)]
+    pub crop_from: Option<(crate::geometry::Geometry, crate::geometry::Stood)>,
 }
 
 impl Default for Preset {
@@ -828,6 +874,7 @@ impl Default for Preset {
             parts: Vec::new(),
             masks: Masks::Replace,
             edit: Edit::default(),
+            crop_from: None,
         }
     }
 }
@@ -884,6 +931,7 @@ impl Preset {
             parts,
             masks,
             edit: kept,
+            crop_from: None,
         }
     }
 
@@ -917,6 +965,39 @@ impl Preset {
                 masks_land: Masks::Join,
             },
         )
+    }
+
+    /// This preset as it reaches a frame whose geometry is `onto`,
+    /// standing as `onto_at` says: where it carries the crop, the crop
+    /// fitted there ([`crate::geometry::Geometry::crop_laid`]), so
+    /// laying it is what that frame should get; without the crop where
+    /// either frame's shape is not known, or the frame it came from is
+    /// not said ([`Preset::crop_from`]), the rest as it is. Itself where
+    /// it carries no crop.
+    pub fn crop_onto(
+        &self,
+        onto: &crate::geometry::Geometry,
+        onto_at: crate::geometry::Stood,
+    ) -> Preset {
+        let mut out = self.clone();
+        if !self.sections.contains(&Section::Crop) {
+            return out;
+        }
+        let laid = self
+            .crop_from
+            .as_ref()
+            .and_then(|(from, at)| from.crop_laid(*at, onto, onto_at));
+        match laid {
+            Some(g) => {
+                out.edit.geometry.crop = g.crop;
+                out.edit.geometry.aspect = g.aspect;
+                out.edit.geometry.portrait = g.portrait;
+                out.edit.geometry.angle = g.angle;
+            }
+            None => out.sections.retain(|s| *s != Section::Crop),
+        }
+        out.crop_from = None;
+        out
     }
 
     /// Whether it carries nothing.
@@ -1025,10 +1106,12 @@ impl Preset {
         obj.insert("version".into(), VERSION.into());
         let mut preset: Preset = serde_json::from_value(value)?;
         preset.name = shown_name(&preset.name);
+        // A crop is no preset's: a file that names one (by hand) is
+        // read without it.
         preset.sections = Section::ALL
             .iter()
             .copied()
-            .filter(|s| preset.sections.contains(s))
+            .filter(|s| s.in_presets() && preset.sections.contains(s))
             .collect();
         preset.parts = parts_in_order(&preset.parts, &preset.sections);
         if !preset.sections.contains(&Section::Adjustments) {
@@ -2618,6 +2701,7 @@ mod tests {
                 Section::OutputSharpen,
                 Section::Demosaic,
                 Section::Camera,
+                Section::Crop,
                 Section::Adjustments,
             ]
         );
@@ -3148,5 +3232,133 @@ mod tests {
         assert_eq!(group_folder("a/b\\c").as_deref(), Some("a-b-c"));
         assert_eq!(group_folder(" .. "), None);
         assert_eq!(group_folder(""), None);
+    }
+
+    /// A frame's geometry with a crop and everything else of its own.
+    fn cropped(crop: [f32; 4], aspect: crate::geometry::Aspect) -> Edit {
+        let mut e = Edit {
+            geometry: crate::geometry::Geometry {
+                crop: Some(crate::geometry::Crop::of(crop)),
+                aspect,
+                angle: 3.0,
+                turns: 2,
+                flip: true,
+                vertical: 5.0,
+                ..Default::default()
+            },
+            ..Edit::default()
+        };
+        e.light.exposure = 0.4;
+        e
+    }
+
+    #[test]
+    fn the_crop_goes_frame_to_frame_alone_and_never_into_a_preset() {
+        use crate::geometry::{Aspect, Crop, Geometry, Stood};
+        let from = cropped([0.1, 0.2, 0.6, 0.5], Aspect::Free);
+        let mut onto = Edit::default();
+        onto.geometry.turns = 1;
+        onto.geometry.horizontal = -4.0;
+        onto.light.exposure = -1.0;
+        // A paste's or a sync's: off unless ticked, and never a
+        // preset's.
+        assert!(!Section::Crop.syncs_by_default());
+        assert!(!Section::Crop.by_default());
+        assert!(!Section::Crop.in_presets());
+        assert!(
+            Section::ALL
+                .iter()
+                .all(|s| *s == Section::Crop || s.in_presets())
+        );
+        // The crop, its aspect and the straighten go; the turns, the
+        // mirror and the keystone, and every other section, stay.
+        let p = Preset::between_frames(&from, &Choice::whole(&[Section::Crop]));
+        let out = p.applied(&onto);
+        assert_eq!(out.geometry.crop, from.geometry.crop);
+        assert_eq!(out.geometry.angle, 3.0);
+        assert_eq!(
+            (out.geometry.turns, out.geometry.flip),
+            (1, false),
+            "the frame's own"
+        );
+        assert_eq!(
+            (out.geometry.vertical, out.geometry.horizontal),
+            (0.0, -4.0)
+        );
+        assert_eq!(out.light.exposure, -1.0);
+        assert!(p.is_applied(&out));
+        assert!(!p.is_applied(&onto));
+        assert!(Section::Crop.same(&from, &out));
+        // Fitted to a frame standing the other way, the facings not
+        // known: a quarter turn.
+        let wide = Stood {
+            shape: Some(1.5),
+            facing: None,
+        };
+        let tall_at = Stood {
+            shape: Some(2.0 / 3.0),
+            facing: None,
+        };
+        let mut level = from.geometry.clone();
+        (level.angle, level.turns, level.flip) = (0.0, 0, false);
+        let mut tall =
+            Preset::between_frames(&from, &Choice::whole(&[Section::Crop, Section::Light]));
+        tall.crop_from = Some((level, wide));
+        let fitted = tall.crop_onto(&Geometry::default(), tall_at);
+        assert!(fitted.crop_from.is_none());
+        let laid = fitted.applied(&Edit::default());
+        let c = laid.geometry.crop.unwrap();
+        let want = Crop::of([0.2, 0.3, 0.5, 0.6]);
+        assert!(
+            [(c.x, want.x), (c.y, want.y), (c.w, want.w), (c.h, want.h)]
+                .iter()
+                .all(|(a, b)| (a - b).abs() < 1e-5),
+            "{c:?}"
+        );
+        // A frame of no known shape, or a source not said, takes the
+        // rest and not the crop.
+        for (from_at, at) in [(wide, Stood::default()), (Stood::default(), wide)] {
+            let mut p = tall.clone();
+            p.crop_from = Some((from.geometry.clone(), from_at));
+            let fitted = p.crop_onto(&onto.geometry, at);
+            assert_eq!(fitted.sections, vec![Section::Light]);
+            let out = fitted.applied(&onto);
+            assert_eq!(out.geometry, onto.geometry);
+            assert_eq!(out.light.exposure, 0.4);
+        }
+        let mut unsaid = tall.clone();
+        unsaid.crop_from = None;
+        assert_eq!(
+            unsaid.crop_onto(&onto.geometry, wide).sections,
+            vec![Section::Light]
+        );
+        // Without the crop chosen, nothing of the geometry moves.
+        let light = Preset::between_frames(&from, &Choice::whole(&[Section::Light]));
+        assert_eq!(light.crop_onto(&onto.geometry, wide), light);
+        assert_eq!(light.applied(&onto).geometry, onto.geometry);
+        // A preset's file never carries it: a file naming it by hand
+        // reads without it, the rest of the file as it was.
+        let mut json: serde_json::Value = serde_json::from_str(
+            &Preset::from_choice("Framed", &from, &Choice::whole(&[Section::Light])).to_json(),
+        )
+        .unwrap();
+        json["sections"] = serde_json::json!(["light", "crop"]);
+        let read = Preset::from_json(&json.to_string()).unwrap();
+        assert_eq!(read.sections, vec![Section::Light]);
+        assert_eq!(read.applied(&onto).geometry, onto.geometry);
+        // Nor is the shape it was drawn on written, nor the crop by a
+        // preset that carries it in hand.
+        assert!(!tall.to_json().contains("crop_from"));
+        let all = Preset::from_edit("All", &from, Section::ALL);
+        assert!(all.sections.contains(&Section::Crop));
+        let read = Preset::from_json(&all.to_json()).unwrap();
+        assert_eq!(read.sections.len(), Section::ALL.len() - 1);
+        let written: serde_json::Value = serde_json::from_str(&all.to_json()).unwrap();
+        assert!(
+            !written["sections"]
+                .as_array()
+                .unwrap()
+                .contains(&"crop".into())
+        );
     }
 }

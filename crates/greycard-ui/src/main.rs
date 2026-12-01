@@ -847,7 +847,7 @@ impl State {
                 lenses_declined: false,
                 lenses_asked: false,
                 models: Default::default(),
-                preset_checks: carry::Checks::new(Vec::new(), |_| false),
+                preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),
                 sync_checks: carry::Checks::new(Vec::new(), |_| false),
                 sync_rows: carry::Shown::default(),

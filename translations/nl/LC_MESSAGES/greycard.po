@@ -3257,9 +3257,10 @@ msgid "Sync settings"
 msgstr "Instellingen synchroniseren"
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
+#, fuzzy
 msgid ""
-"Crop and retouch never copy; camera profiles only to the same camera. A part "
-"copied alone leaves the rest of its section as each frame has it."
+"Retouch never copies; camera profiles only to the same camera. A part copied "
+"alone leaves the rest of its section as each frame has it."
 msgstr ""
 "Uitsnede en retouche worden nooit gekopieerd; cameraprofielen alleen naar "
 "dezelfde camera. Een onderdeel dat alleen wordt gekopieerd, laat de rest van "

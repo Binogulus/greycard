@@ -915,13 +915,32 @@ pub(crate) fn request_in(
     }
 }
 
-/// `action` on `frames` once `paths`' mosaics are known, for a request
-/// whose action is running and finds it needs them (a sync carrying a
-/// demosaic onto frames the library has not indexed yet). Run now when
-/// there are none to read; else queued at the front, ahead of every
-/// request behind the one running, the mosaics read on a thread of
-/// their own and kept for the session (`browser::learn_mosaic`), and
-/// the action run on the window's thread once they are in.
+/// What a request reads of a frame's file off the window's thread
+/// before its action runs: its mosaic, or how it stands
+/// (`decode::stance_path`: its orientation and its size).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    Mosaic(PathBuf),
+    Stance(PathBuf),
+}
+
+/// What a [`Wanted`] read found.
+#[derive(Debug, Clone)]
+pub(crate) enum Found {
+    Mosaic(PathBuf, crate::panel::browser::OpenMosaic),
+    /// None where the file would not say, said in the log.
+    Stance(PathBuf, Option<greycard_core::decode::Stance>),
+}
+
+/// `action` on `frames` once `paths` are read, for a request whose
+/// action is running and finds it needs them (a sync carrying a
+/// demosaic onto frames the library has not indexed yet, a paste or a
+/// sync carrying a crop onto frames whose stance is not known). Run now
+/// when there are none to read; else queued at the front, ahead of
+/// every request behind the one running, read on a thread of their own
+/// and kept for the session (`browser::learn_mosaic`, the stances
+/// beside the panel's), and the action run on the window's thread once
+/// they are in.
 // A request's frames, scope, words, and action, passed apart in every
 // call of this module, and the paths to read.
 #[allow(clippy::too_many_arguments)]
@@ -929,7 +948,7 @@ pub(crate) fn after_mosaics(
     state: &Rc<Shared>,
     app: &App,
     worker: &Rc<Worker>,
-    paths: Vec<PathBuf>,
+    paths: Vec<Wanted>,
     frames: Vec<Key>,
     scope: Scope,
     what: Request,
@@ -942,9 +961,7 @@ pub(crate) fn after_mosaics(
     } else {
         let read = read_mosaics(paths);
         let mut st = state.borrow_mut();
-        for (path, m) in read {
-            crate::panel::browser::learn_mosaic(&mut st, app, &path, m);
-        }
+        learn(&mut st, app, read);
         Vec::new()
     };
     if paths.is_empty() {
@@ -965,7 +982,18 @@ pub(crate) fn after_mosaics(
         landed: false,
         at: greycard_edit::Order::act(),
     });
-    let line = tr!("reading {n} frame..." | "reading {n} frames..." % paths.len());
+    let files = {
+        let mut files: Vec<&Path> = paths
+            .iter()
+            .map(|w| match w {
+                Wanted::Mosaic(p) | Wanted::Stance(p) => p.as_path(),
+            })
+            .collect();
+        files.sort();
+        files.dedup();
+        files.len()
+    };
+    let line = tr!("reading {n} frame..." | "reading {n} frames..." % files);
     app.set_status(line.as_str().into());
     st.views.reading_line = Some(line);
     #[cfg(test)]
@@ -1016,25 +1044,50 @@ pub(crate) fn after_mosaics(
     }
 }
 
-/// Each of `paths`' mosaics, read from its image description
-/// (`decode::mosaic_path`, a millisecond or two locally); a file that
-/// will not say is unreadable, said in the log.
-fn read_mosaics(paths: Vec<PathBuf>) -> Vec<(PathBuf, crate::panel::browser::OpenMosaic)> {
+/// Each of `paths` read: a mosaic from its image description
+/// (`decode::mosaic_path`, a millisecond or two locally), a file that
+/// will not say unreadable; a stance from the file's header
+/// (`decode::stance_path`), none where it will not say. Each said in
+/// the log when it fails.
+fn read_mosaics(paths: Vec<Wanted>) -> Vec<Found> {
     use crate::panel::browser::OpenMosaic;
     paths
         .into_iter()
-        .map(|path| {
-            let m = match greycard_core::decode::mosaic_path(&path) {
-                Ok(Some(m)) => OpenMosaic::Known(m),
-                Ok(None) => OpenMosaic::NotMosaic,
-                Err(e) => {
-                    tracing::warn!("{}: its mosaic: {e}", file_name(&path));
-                    OpenMosaic::Unreadable
-                }
-            };
-            (path, m)
+        .map(|wanted| match wanted {
+            Wanted::Mosaic(path) => {
+                let m = match greycard_core::decode::mosaic_path(&path) {
+                    Ok(Some(m)) => OpenMosaic::Known(m),
+                    Ok(None) => OpenMosaic::NotMosaic,
+                    Err(e) => {
+                        tracing::warn!("{}: its mosaic: {e}", file_name(&path));
+                        OpenMosaic::Unreadable
+                    }
+                };
+                Found::Mosaic(path, m)
+            }
+            Wanted::Stance(path) => {
+                let s = greycard_core::decode::stance_path(&path)
+                    .inspect_err(|e| {
+                        tracing::warn!("{}: how the frame stands: {e}", file_name(&path))
+                    })
+                    .ok();
+                Found::Stance(path, s)
+            }
         })
         .collect()
+}
+
+/// What `read` found, kept for the session.
+fn learn(st: &mut State, app: &App, read: Vec<Found>) {
+    for found in read {
+        match found {
+            Found::Mosaic(path, m) => crate::panel::browser::learn_mosaic(st, app, &path, m),
+            Found::Stance(path, Some(s)) => {
+                st.develop.stances.insert(path, s);
+            }
+            Found::Stance(_, None) => {}
+        }
+    }
 }
 
 /// The mosaics read for request `id`, on the window's thread: kept,
@@ -1044,13 +1097,11 @@ fn mosaics_landed(
     app: &App,
     worker: &Rc<Worker>,
     id: u64,
-    results: Vec<(PathBuf, crate::panel::browser::OpenMosaic)>,
+    results: Vec<Found>,
 ) {
     {
         let mut st = state.borrow_mut();
-        for (path, m) in results {
-            crate::panel::browser::learn_mosaic(&mut st, app, &path, m);
-        }
+        learn(&mut st, app, results);
         match st.views.loads.queue.iter_mut().find(|p| p.id == id) {
             Some(p) => p.landed = true,
             None => tracing::debug!("a mosaics read came in for a request since dropped"),
@@ -1066,13 +1117,12 @@ fn mosaics_landed(
 
 /// A held test's mosaic reads, each read in place, not yet landed.
 #[cfg(test)]
-pub(crate) type HeldMosaics = Vec<(u64, Vec<(PathBuf, crate::panel::browser::OpenMosaic)>)>;
+pub(crate) type HeldMosaics = Vec<(u64, Vec<Found>)>;
 
 /// The mosaic reads a held test asked for, read here.
 #[cfg(test)]
 pub(crate) fn read_held_mosaics() -> HeldMosaics {
-    let held: Vec<(u64, Vec<PathBuf>)> =
-        MOSAICS_QUEUED.with(|q| q.borrow_mut().drain(..).collect());
+    let held: Vec<(u64, Vec<Wanted>)> = MOSAICS_QUEUED.with(|q| q.borrow_mut().drain(..).collect());
     held.into_iter()
         .map(|(id, paths)| (id, read_mosaics(paths)))
         .collect()
@@ -1092,7 +1142,7 @@ thread_local! {
     /// the window's thread they would; else they are read in place.
     pub(crate) static HOLD_MOSAICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The mosaic reads a held test's requests asked for, by id.
-    static MOSAICS_QUEUED: std::cell::RefCell<Vec<(u64, Vec<PathBuf>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static MOSAICS_QUEUED: std::cell::RefCell<Vec<(u64, Vec<Wanted>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A read a test's request asked for: the request's id, the list's

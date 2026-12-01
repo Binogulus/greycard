@@ -1636,9 +1636,9 @@ clears or a tester asks for it.
       fp32, minutes a fill, and on a 6 GB card at full speed inside
       both parity floors; 4-bit fails them. A CPU branch in `Remove`
       with a RAM check, and the file in the registry (issue 153)
-- [ ] A crop copied to other frames, and the crop's numbers shown so
-      one can be typed (discussion 59, 2026-11-12; issues 221 and
-      282)
+- [ ] The crop's numbers shown so one can be typed (discussion 59,
+      2026-11-12; issue 221). And what §782 left: a frame whose crop
+      was not laid named in the status line, which waits on its words
 - [ ] A Lightroom Classic 16 catalog read: its schema is not one of
       the two we take, so the import's button stays off (issue 268);
       wants the schema number from a log and a small catalog made by

@@ -57,6 +57,10 @@ pub(crate) struct Checks {
     masks: Vec<(u64, String)>,
     /// The masks join the frames' rather than replace them.
     pub(crate) join: bool,
+    /// A preset's sheet: only the sections a preset's file carries
+    /// (`Section::in_presets`) are listed, checked or chosen, so the
+    /// crop, which a sync or a paste carries, is not.
+    presets: bool,
 }
 
 /// Where Masks sits in `Section::ALL`.
@@ -98,7 +102,25 @@ impl Checks {
             on,
             masks,
             join: false,
+            presets: false,
         }
+    }
+
+    /// These checks for a preset's sheet: the sections no preset's
+    /// file carries are off and not listed.
+    pub(crate) fn for_presets(mut self) -> Self {
+        self.presets = true;
+        for (i, &s) in Section::ALL.iter().enumerate() {
+            if !s.in_presets() {
+                self.on[i].fill(false);
+            }
+        }
+        self
+    }
+
+    /// Whether section `s` is on this sheet.
+    fn offered(&self, s: Section) -> bool {
+        !self.presets || s.in_presets()
     }
 
     /// Each section whole, on or off as `pick` says.
@@ -134,6 +156,7 @@ impl Checks {
             on,
             masks,
             join: self.join,
+            presets: self.presets,
         }
     }
 
@@ -151,16 +174,21 @@ impl Checks {
 
     /// Check or uncheck section `s` whole.
     pub(crate) fn set_section(&mut self, s: Section, on: bool) {
+        if !self.offered(s) {
+            return;
+        }
         if let Some(i) = Section::ALL.iter().position(|x| *x == s) {
             self.on[i].fill(on);
         }
     }
 
-    /// Check or uncheck everything: every section, every part, every
-    /// mask.
+    /// Check or uncheck everything on the sheet: every section, every
+    /// part, every mask.
     pub(crate) fn set_all(&mut self, on: bool) {
-        for checks in &mut self.on {
-            checks.fill(on);
+        for (i, &s) in Section::ALL.iter().enumerate() {
+            if self.offered(s) {
+                self.on[i].fill(on);
+            }
         }
     }
 
@@ -224,12 +252,21 @@ impl Checks {
     pub(crate) fn rows(&self) -> (Vec<(Target, CarryRow)>, i32) {
         let heights: Vec<usize> = Section::ALL
             .iter()
-            .map(|&s| block_lines(s, self.masks.len()))
+            .map(|&s| {
+                if self.offered(s) {
+                    block_lines(s, self.masks.len())
+                } else {
+                    0
+                }
+            })
             .collect();
         let split = split_at(&heights);
         let mut rows = Vec::new();
         let mut line = [0usize; 2];
         for (i, &s) in Section::ALL.iter().enumerate() {
+            if !self.offered(s) {
+                continue;
+            }
             let col = usize::from(i >= split);
             let state = self.state(i);
             let at = |line: usize, sub: usize, kind: i32| CarryRow {
@@ -396,7 +433,7 @@ fn split_at(heights: &[usize]) -> usize {
 
 /// greycard-edit's section and part titles, which the sheet shows
 /// through `text`, marked here for the catalog.
-const _MARK_SECTIONS: [&str; 20] = [
+const _MARK_SECTIONS: [&str; 21] = [
     // Sync sheet: a section of the edit
     crate::marked::tr!("Light"),
     crate::marked::tr!("Display curve"),
@@ -417,6 +454,7 @@ const _MARK_SECTIONS: [&str; 20] = [
     crate::marked::tr!("Grain"),
     crate::marked::tr!("Demosaic"),
     crate::marked::tr!("Camera profile"),
+    crate::marked::tr!("Crop"),
     crate::marked::tr!("Masks"),
 ];
 
@@ -654,6 +692,39 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(masks_heading.label, "Masks");
+    }
+
+    #[test]
+    fn the_crop_is_on_the_sync_sheet_off_and_not_on_a_presets() {
+        let c = at(Section::Crop);
+        let crop_rows = |checks: &Checks| {
+            checks
+                .rows()
+                .0
+                .iter()
+                .filter(|(t, r)| *t == Target::Section(c) && r.key == "crop")
+                .count()
+        };
+        // A sync's or a paste's: listed, off, and Check all reaches it.
+        let mut sync = Checks::new(masks(), Section::syncs_by_default);
+        assert_eq!(crop_rows(&sync), 1);
+        assert_eq!(sync.state(c), State::Off);
+        assert!(!sync.choice().sections.contains(&Section::Crop));
+        sync.set_all(true);
+        assert!(sync.choice().sections.contains(&Section::Crop));
+        // A preset's: not listed, and nothing turns it on.
+        let mut preset = Checks::new(masks(), |_| true).for_presets();
+        assert_eq!(crop_rows(&preset), 0);
+        assert!(!preset.choice().sections.contains(&Section::Crop));
+        preset.set_all(false);
+        preset.set_all(true);
+        preset.set_section(Section::Crop, true);
+        let choice = preset.choice();
+        assert!(!choice.sections.contains(&Section::Crop));
+        assert_eq!(choice.sections.len(), Section::ALL.len() - 1);
+        // Its masks moved, still a preset's sheet.
+        let moved = preset.with_masks(Vec::new());
+        assert_eq!(crop_rows(&moved), 0);
     }
 
     #[test]

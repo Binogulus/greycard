@@ -1717,6 +1717,7 @@ pub(crate) fn preset_checks(edit: &Edit) -> crate::carry::Checks {
             true
         }
     })
+    .for_presets()
 }
 
 /// Put the save sheet's checks on the sheet.

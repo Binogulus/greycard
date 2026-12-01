@@ -288,7 +288,8 @@ fn ctrl_click_grows_the_set_and_the_sync_sheet_opens_on_it() {
     let chosen: Vec<bool> = (0..6).map(|r| rows.row_data(r).unwrap().chosen).collect();
     assert_eq!(chosen, [false, true, false, true, true, false]);
 
-    // Ctrl+Shift+S opens the sheet, everything on but the masks.
+    // Ctrl+Shift+S opens the sheet, everything on but the masks and
+    // the crop.
     with_modifier(&app, Key::Control, || {
         with_modifier(&app, Key::Shift, || press(&app, "S"));
     });
@@ -307,7 +308,8 @@ fn ctrl_click_grows_the_set_and_the_sync_sheet_opens_on_it() {
     assert_eq!(heading_words(&app), titles);
     for ((name, on), s) in heads.iter().zip(Section::ALL) {
         assert_eq!(name, s.name());
-        assert_eq!(*on, if *s == Section::Adjustments { 0 } else { 2 }, "{s:?}");
+        let off = matches!(s, Section::Adjustments | Section::Crop);
+        assert_eq!(*on, if off { 0 } else { 2 }, "{s:?}");
     }
     // Escape leaves the sheet, then a second one the set.
     press(&app, Key::Escape);
@@ -4623,4 +4625,290 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         assert_eq!(st.sidecars[0].current().lift, Some(2.0));
     }
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// Frames 0 and 1 shot wide at 3:2, frame 2 on end: how each stands,
+/// as its file's header would say.
+fn shapes(state: &Rc<Shared>) {
+    use greycard_core::raw::Orientation;
+    let mut st = state.borrow_mut();
+    for (f, orientation) in [
+        (0, Orientation::Normal),
+        (1, Orientation::Normal),
+        (2, Orientation::Rotate90),
+    ] {
+        let path = st.path_at(f).unwrap().clone();
+        st.develop.stances.insert(
+            path,
+            greycard_core::decode::Stance {
+                orientation,
+                size: Some((3000, 2000)),
+                mosaic: None,
+            },
+        );
+    }
+}
+
+/// A wide 16:9 crop of a 3:2 frame, in its top left corner.
+const WIDE: [f32; 4] = [0.0, 0.0, 0.8, 0.675];
+
+/// Issue 282: Crop on the paste sheet, off each time it opens, and the
+/// crop it carries fitted to each frame: the same fractions on a frame
+/// standing as the copied one does, and on the frame the camera held on
+/// end the same part of the scene, turned with it. Undone as any step
+/// is, and never remembered.
+#[test]
+fn a_pasted_crop_is_fitted_to_each_frame_and_undoes() {
+    use greycard_edit::geometry::{Aspect, Crop};
+    let (app, state, _worker) = two_frames();
+    shapes(&state);
+    app.invoke_select(0);
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(WIDE[0]);
+    app.set_geo_crop_y(WIDE[1]);
+    app.set_geo_crop_w(WIDE[2]);
+    app.set_geo_crop_h(WIDE[3]);
+    app.set_aspect_name("16:9".into());
+    app.set_portrait(false);
+    app.invoke_copy_asked();
+    {
+        let st = state.borrow();
+        let clip = st.sheets.clipboard.as_ref().unwrap();
+        assert_eq!(clip.turn, 0);
+        assert_eq!(clip.edit.geometry.crop, Some(Crop::of(WIDE)));
+    }
+    // Onto the frame on end, open, and frame 1 beside it.
+    app.invoke_select(2);
+    state.borrow_mut().views.picked = vec![1, 2];
+    app.invoke_paste_asked();
+    assert!(app.get_sync_paste());
+    // Off as the sheet opens: a crop is one frame's more often than not.
+    assert_eq!(heading(&app, "crop"), 0);
+    assert_eq!(headings(&app), defaults());
+    // Check all reaches it; the crop alone, ticked, goes.
+    press_id(&app, "CarryList::check-all");
+    assert_eq!(heading(&app, "crop"), 2);
+    press_id(&app, "CarryList::uncheck-all");
+    tick(&app, "crop");
+    assert_eq!(heading(&app, "crop"), 2);
+    app.invoke_sync_applied();
+    assert_eq!(
+        app.get_status(),
+        "pasted 1 section from IMG_0000.CR3 onto 2 frames"
+    );
+    // The frame the camera held on end (a quarter clockwise), through
+    // the panel: the scene's top left is its top right, and the crop
+    // is there, the ratio standing up.
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+    let shown = [
+        app.get_geo_crop_x(),
+        app.get_geo_crop_y(),
+        app.get_geo_crop_w(),
+        app.get_geo_crop_h(),
+    ];
+    assert!(app.get_geo_has_crop());
+    let want = [1.0 - WIDE[1] - WIDE[3], WIDE[0], WIDE[3], WIDE[2]];
+    assert!(near(shown, want), "{shown:?}");
+    assert!(app.get_portrait());
+    assert_eq!(app.get_aspect_name(), "16:9");
+    assert_eq!(history_rows(&app)[0], "Paste from IMG_0000.CR3");
+    {
+        let st = state.borrow();
+        // Frame 1, standing as the source does, through its sidecar:
+        // the same fractions.
+        let one = st.sidecars[1].current();
+        assert_eq!(one.geometry.crop, Some(Crop::of(WIDE)));
+        assert_eq!(one.geometry.aspect, Aspect::Ratio { w: 16.0, h: 9.0 });
+        assert!(!one.geometry.portrait);
+        assert_eq!(
+            st.sidecars[1].current_label(),
+            Some("Paste from IMG_0000.CR3")
+        );
+        // Nothing else of the frame on end moved: its own light and
+        // mask stay.
+        let two = st.sidecars[2].current();
+        assert_eq!(two.light.tone.shadows, -0.5);
+        assert_eq!(mask_names(two), ["Mine 1"]);
+        // Not remembered.
+        let last = st.sheets.sync_last.as_ref().map(|c| c.choice()).unwrap();
+        assert!(!last.sections.contains(&Section::Crop), "{last:?}");
+    }
+    // Undone as any step is: the frame back as it was.
+    app.invoke_undo();
+    assert!(!app.get_geo_has_crop());
+    assert_eq!(state.borrow().sidecars[2].current().geometry.crop, None);
+    // The next paste's sheet opens with the crop off again.
+    app.invoke_paste_asked();
+    assert_eq!(heading(&app, "crop"), 0);
+    press(&app, Key::Escape);
+}
+
+/// A sync leaves the crop where it is unless ticked: its sheet opens
+/// with Crop off, a sync of everything else moves no frame's crop, a
+/// crop ticked goes that once and the sheet opens without it after,
+/// and a middle click's sync, on the last choice, never takes it.
+#[test]
+fn a_sync_takes_the_crop_only_when_ticked_that_once() {
+    use greycard_edit::geometry::Crop;
+    let (app, state, worker) = two_frames();
+    shapes(&state);
+    app.invoke_select(0);
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.2);
+    app.set_geo_crop_y(0.2);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    app.set_geo_angle(2.0);
+    state.borrow_mut().views.picked = vec![0, 1];
+    app.invoke_sync_open_asked();
+    assert_eq!(heading(&app, "crop"), 0);
+    app.invoke_sync_applied();
+    let crop_of = |f: usize| state.borrow().sidecars[f].current().geometry.crop;
+    assert_eq!(crop_of(1), None);
+    assert_eq!(state.borrow().sidecars[1].current().light.exposure, 0.7);
+    // Ticked, it goes: the same fractions and the angle onto a frame
+    // standing alike.
+    app.invoke_sync_open_asked();
+    tick(&app, "crop");
+    app.invoke_sync_applied();
+    assert_eq!(crop_of(1), Some(Crop::of([0.2, 0.2, 0.5, 0.5])));
+    assert_eq!(state.borrow().sidecars[1].current().geometry.angle, 2.0);
+    // The sheet opens without it after.
+    app.invoke_sync_open_asked();
+    assert_eq!(heading(&app, "crop"), 0);
+    press(&app, Key::Escape);
+    // A middle click on the source, frame 2 chosen too: the last
+    // choice, no crop.
+    state.borrow_mut().views.picked = vec![0, 2];
+    app.set_geo_crop_x(0.1);
+    app.invoke_view_changed();
+    app.invoke_frame_sync_asked(0);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert_eq!(crop_of(2), None);
+    assert_eq!(state.borrow().sidecars[2].current().light.exposure, 0.7);
+}
+
+/// A frame whose stance cannot be read (no file here) takes the rest
+/// of a paste and not the crop: a crop is never laid as fractions
+/// that may not fit its aspect.
+#[test]
+fn a_frame_of_no_known_shape_takes_the_paste_without_the_crop() {
+    let (app, state, _worker) = two_frames();
+    shapes(&state);
+    {
+        let mut st = state.borrow_mut();
+        let path = st.path_at(1).unwrap().clone();
+        st.develop.stances.remove(&path);
+    }
+    app.invoke_select(0);
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.2);
+    app.set_geo_crop_y(0.2);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    app.invoke_copy_asked();
+    app.invoke_select(2);
+    state.borrow_mut().views.picked = vec![1, 2];
+    app.invoke_paste_asked();
+    press_id(&app, "CarryList::uncheck-all");
+    tick(&app, "crop");
+    tick(&app, "light.exposure");
+    app.invoke_sync_applied();
+    let st = state.borrow();
+    let one = st.sidecars[1].current();
+    assert_eq!(one.geometry.crop, None);
+    assert_eq!(one.light.exposure, 0.7);
+    assert!(st.sidecars[2].current().geometry.crop.is_some());
+}
+
+/// A paste pastes what was copied when Paste was pressed: a copy made
+/// while the frames' stances are read off the window does not change
+/// it.
+#[test]
+fn a_copy_made_while_a_paste_reads_does_not_change_the_paste() {
+    let (app, state, worker) = two_frames();
+    shapes(&state);
+    {
+        let mut st = state.borrow_mut();
+        let path = st.path_at(1).unwrap().clone();
+        st.develop.stances.remove(&path);
+    }
+    app.invoke_select(0);
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.2);
+    app.set_geo_crop_y(0.2);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    app.invoke_copy_asked();
+    app.invoke_select(2);
+    state.borrow_mut().views.picked = vec![1, 2];
+    app.invoke_paste_asked();
+    press_id(&app, "CarryList::uncheck-all");
+    tick(&app, "crop");
+    tick(&app, "light.exposure");
+    crate::rows::HOLD_MOSAICS.with(|h| h.set(true));
+    app.invoke_sync_applied();
+    // Frame 1's stance is being read; frame 2, open, is copied now
+    // with an exposure of its own.
+    app.set_exposure(-1.5);
+    app.invoke_copy_asked();
+    assert_eq!(
+        state
+            .borrow()
+            .sheets
+            .clipboard
+            .as_ref()
+            .unwrap()
+            .edit
+            .light
+            .exposure,
+        -1.5
+    );
+    crate::rows::land_pending(&state, &app, &worker);
+    crate::rows::HOLD_MOSAICS.with(|h| h.set(false));
+    let st = state.borrow();
+    assert_eq!(st.sidecars[1].current().light.exposure, 0.7);
+    assert_eq!(
+        st.sidecars[1].current_label(),
+        Some("Paste from IMG_0000.CR3")
+    );
+}
+
+/// A crop pasted onto the open frame with the crop tool up: the tool
+/// stays up over the pasted crop, which is one step undone as any is.
+#[test]
+fn a_crop_pasted_with_the_crop_tool_up_lands_and_undoes() {
+    use greycard_edit::geometry::Crop;
+    let (app, state, _worker) = two_frames();
+    shapes(&state);
+    app.invoke_select(0);
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.2);
+    app.set_geo_crop_y(0.2);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    app.invoke_copy_asked();
+    app.invoke_select(1);
+    app.set_crop_mode(true);
+    app.invoke_paste_asked();
+    assert!(app.get_sync_open());
+    press_id(&app, "CarryList::uncheck-all");
+    tick(&app, "crop");
+    app.invoke_sync_applied();
+    assert!(app.get_crop_mode());
+    let shown = Crop {
+        x: app.get_geo_crop_x(),
+        y: app.get_geo_crop_y(),
+        w: app.get_geo_crop_w(),
+        h: app.get_geo_crop_h(),
+    };
+    assert!(app.get_geo_has_crop());
+    assert_eq!(shown, Crop::of([0.2, 0.2, 0.5, 0.5]));
+    assert_eq!(
+        state.borrow().sidecars[1].current().geometry.crop,
+        Some(shown)
+    );
+    app.invoke_undo();
+    assert!(!app.get_geo_has_crop());
+    assert!(app.get_crop_mode());
 }

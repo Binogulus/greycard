@@ -3252,9 +3252,10 @@ msgid "Sync settings"
 msgstr "Sincronizar configurações"
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
+#, fuzzy
 msgid ""
-"Crop and retouch never copy; camera profiles only to the same camera. A part "
-"copied alone leaves the rest of its section as each frame has it."
+"Retouch never copies; camera profiles only to the same camera. A part copied "
+"alone leaves the rest of its section as each frame has it."
 msgstr ""
 "Corte e retoque nunca são copiados; perfis de câmera só para a mesma câmera. "
 "Uma parte copiada sozinha deixa o resto da seção como cada foto já tem."
