@@ -800,7 +800,8 @@ mod tests {
     /// (`GREYCARD_REQUIRE_GPU`); no variable is read.
     #[test]
     fn wgpus_own_panic_is_the_one_we_take() {
-        if std::env::var_os("GREYCARD_REQUIRE_GPU").is_none() {
+        // CI sets it empty where there is no software adapter.
+        if std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()) {
             eprintln!("skipped: no GREYCARD_REQUIRE_GPU");
             return;
         }
@@ -841,7 +842,8 @@ mod tests {
     /// `all` as the failure it stands in for is. Under lavapipe.
     #[test]
     fn the_software_device_is_made_and_the_switch_refuses_it() {
-        if std::env::var_os("GREYCARD_REQUIRE_GPU").is_none() {
+        // CI sets it empty where there is no software adapter.
+        if std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()) {
             eprintln!("skipped: no GREYCARD_REQUIRE_GPU");
             return;
         }

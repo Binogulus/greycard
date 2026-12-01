@@ -11600,8 +11600,11 @@ pub(crate) mod tests {
         match v {
             serde_json::Value::Object(m) => {
                 // `head_at` is the second the head was set: two takes may
-                // straddle one.
-                m.retain(|k, _| !matches!(k.as_str(), "stamp" | "head_at"));
+                // straddle one. `meta_at` and `revisions` carry the
+                // second too, and a revision's id made from it.
+                m.retain(|k, _| {
+                    !matches!(k.as_str(), "stamp" | "head_at" | "meta_at" | "revisions")
+                });
                 m.values_mut().for_each(unstamped);
             }
             serde_json::Value::Array(a) => a.iter_mut().for_each(unstamped),
