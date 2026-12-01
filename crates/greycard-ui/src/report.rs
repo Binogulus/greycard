@@ -284,9 +284,17 @@ fn cpuinfo_name(cpuinfo: &str) -> Option<String> {
 /// `/select`, Finder's `open -R`, and on Linux the file manager's
 /// `ShowItems` over D-Bus, which Nautilus, Dolphin, Nemo and Thunar
 /// all answer, or the folder through `xdg-open` when none does.
-/// Blocks until the file manager has been asked.
-#[cfg(windows)]
+/// Blocks until the file manager has been asked. Never from a test,
+/// whatever its caller does.
 fn reveal(file: &Path) -> Result<()> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    reveal_here(file)
+}
+
+#[cfg(windows)]
+fn reveal_here(file: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
     // Explorer reads its own command line and wants the path quoted
     // after the comma, which the standard library's quoting of the
@@ -299,7 +307,7 @@ fn reveal(file: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn reveal(file: &Path) -> Result<()> {
+fn reveal_here(file: &Path) -> Result<()> {
     let status = crate::adapter::scrub(&mut std::process::Command::new("open"))
         .arg("-R")
         .arg(file)
@@ -310,7 +318,7 @@ fn reveal(file: &Path) -> Result<()> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn reveal(file: &Path) -> Result<()> {
+fn reveal_here(file: &Path) -> Result<()> {
     use zbus::blocking::{Connection, Proxy};
     const SERVICE: &str = "org.freedesktop.FileManager1";
     let uri = format!(
@@ -338,7 +346,7 @@ fn reveal(file: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The button: the form in the browser, the log's folder beside it,
+/// The button: the log's folder, the form in the browser over it,
 /// and the status line saying what to do with the two. The GPU is
 /// what the rendering setup found, or nothing for the tester to fill
 /// in when it has not run.
@@ -378,6 +386,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
         }
         let app_weak = app.as_weak();
         std::thread::spawn(move || {
+            // The log's folder first and the form last (issue 301):
+            // each comes forward as it opens, and the form is what is
+            // read next, so it must not sit under Finder or the editor.
+            // A folder that would not open still lets the form open.
+            if let Some(log) = log
+                && let Err(e) = reveal(&log)
+            {
+                tracing::warn!("report: the log's folder would not open: {e:#}");
+            }
             if let Err(e) = crate::web::open_url(&url) {
                 tracing::warn!("report: no browser would open the form: {e}");
                 let _ = app_weak.upgrade_in_event_loop(|app| {
@@ -389,11 +406,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
                         .into(),
                     );
                 });
-            }
-            if let Some(log) = log
-                && let Err(e) = reveal(&log)
-            {
-                tracing::warn!("report: the log's folder would not open: {e:#}");
             }
         });
     });

@@ -11,6 +11,10 @@
 /// event loop and out of tests. An opener that fails within its
 /// answer time hands the page to `webbrowser`, as a missing one does.
 pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
+    // Never a browser from a test, whatever its caller does.
+    if cfg!(test) {
+        return Ok(());
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Some((program, args)) = opener(std::env::var_os("PATH").as_deref()) {
         return desktop::open(&program, args, url).or_else(|e| {
