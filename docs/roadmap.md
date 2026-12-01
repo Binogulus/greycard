@@ -2243,6 +2243,13 @@ release when the wait clears.
 
 #### Upstream
 
+- [ ] Slint's plugin for coding assistants tried once it ships in a
+      release (slint-ui/ai-plugins, announced 2026-11-30, its docs
+      still unreleased): a skill for `.slint`, and a server inside
+      the running window that reports the accessibility tree and
+      takes input, which our snapshot and key runs cannot. Waits on
+      the Slint version it needs; the server behind a cargo feature,
+      off in a release, and only ever on a private session bus
 - [ ] A merged DNG's embedded preview past 1024 px: rawler's
       `DngWriter::preview` shrinks anything wider to fit 1024x768, by
       nearest neighbor; wants a size in dnglab's writer, then a pin
