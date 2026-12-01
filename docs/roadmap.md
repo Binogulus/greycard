@@ -1084,6 +1084,12 @@ clears or a tester asks for it.
       beyond it: a section hidden outright, named layouts of sections
       for a kind of work, and the header's metadata and histogram
       folded as a section is
+- [ ] Compare on the developed picture and on chosen frames: today
+      it is the camera JPEG's alone and takes the frames that follow
+      the open one; a tester wants the selected frames side by side
+      as edited (email)
+- [ ] A slideshow of the grid's frames with a plain cross-fade (a
+      tester, email)
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
       does in Develop (asked by a tester); in compare a click chooses
       the frame today, so the zoom needs a gesture of its own there
@@ -1701,6 +1707,8 @@ clears or a tester asks for it.
       moves from UNLISTED to MODELS. Waits on where the weights
       live. Still to build: a phone's embedded depth where the file
       carries one (issue 217). The map is what a depth blur needs too
+- [ ] A plain blur: a Gaussian blur slider in a mask and in Develop,
+      for softening a background by hand (a tester, email)
 - [ ] Lens blur: a blur by depth with a chosen focus distance and
       aperture, highlights opening into the lens's discs, over the
       Depth mask's map; asked for by a tester for portraits, in
