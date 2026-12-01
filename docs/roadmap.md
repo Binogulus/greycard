@@ -1445,6 +1445,16 @@ clears or a tester asks for it.
       any mosaic (§331)
 - [ ] The capture sharpen's radius measured from an X-Trans mosaic
       (§322)
+- [ ] The X-Trans demosaic blended with a plain one where the picture
+      is flat, as the Bayer dual does: flat noise reads axis-aligned
+      on X-Trans (0.72 to 1.09 against Bayer's 1.5 to 1.8), a faint
+      maze. Measured in an experiment: the anisotropy gone, 0.2 to
+      0.85 s a develop, edges 1 to 4% softer. Deferred: it is not what
+      testers see in texture, which is the sharpen (discussion 264)
+- [ ] The capture sharpen's default strength on X-Trans: at the
+      default it reads crunchy on fine texture where a Bayer frame at
+      the same gain does not; a sweep of iterations at the measured
+      radius, and why the two differ (discussion 264)
 - [ ] The X-Trans denoiser, what is left (§731): fp16 copies for Core
       ML, and a tier's fetch taking only the network a library needs
 - [ ] A merge of X-Trans frames under the learned denoiser tried on a
