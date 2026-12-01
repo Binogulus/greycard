@@ -1025,6 +1025,63 @@ pub(crate) mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// Delete... in the frame menu, over the picture in the loupe: the
+    /// menu's last entry, and the sheet the Delete key opens, over the
+    /// same frames; not in the export queue's view, whose Remove from
+    /// queue... is what the key does there.
+    #[test]
+    fn the_frame_menus_delete_opens_the_sheet_the_key_opens() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let dir = scratch("menu");
+        let files = shoot(&dir);
+        let app = window(files.len());
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = opened(&app, files.clone());
+        app.invoke_select(1);
+        // The middle of the picture, clear of the panels and the strip.
+        let right_click = || {
+            let position = slint::LogicalPosition::new(700.0, 400.0);
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed {
+                    position,
+                    button: PointerEventButton::Right,
+                },
+                WindowEvent::PointerReleased {
+                    position,
+                    button: PointerEventButton::Right,
+                },
+            ] {
+                app.window().dispatch_event(event);
+            }
+        };
+        right_click();
+        assert!(app.get_menu_up());
+        let title = crate::i18n::text("Delete...");
+        let entries = crate::testing::menu_entries(&app);
+        let last = entries.last().expect("the menu's entries");
+        assert_eq!(last.accessible_label().as_deref(), Some(title.as_str()));
+        last.mock_single_click(PointerEventButton::Left);
+        assert!(app.get_delete_open());
+        assert_eq!(app.get_delete_title(), "Delete b.tif?");
+        app.invoke_delete_answered(0);
+        // The same, by the key.
+        press(&app, Key::Delete);
+        assert!(app.get_delete_open());
+        assert_eq!(app.get_delete_title(), "Delete b.tif?");
+        app.invoke_delete_answered(0);
+        assert!(files.iter().all(|f| f.exists()));
+
+        // In the queue's view: not offered.
+        app.set_frozen(true);
+        right_click();
+        assert!(app.get_menu_up());
+        assert_eq!(crate::testing::count_menu_entries(&app, "Delete..."), 0);
+        press(&app, Key::Escape);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A capture, an export or a timing run never deletes, even
     /// answered.
     #[test]

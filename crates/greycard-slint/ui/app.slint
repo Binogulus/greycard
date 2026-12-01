@@ -7515,6 +7515,12 @@ export component App inherits Window {
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }
+        // The Delete key's own path; the sheet takes the focus itself,
+        // as the export's does.
+        delete => {
+            if (!root.sheet-open()) { root.delete-asked("selection"); }
+            if (!root.delete-open) { root.menu-done(); }
+        }
     }
 
     // Recently opened: one list for the window, opened below the

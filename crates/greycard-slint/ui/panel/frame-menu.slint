@@ -148,6 +148,10 @@ export component FrameMenu inherits Rectangle {
     callback merge-pano();
     /// Merge to Focus stack, the same.
     callback merge-focus();
+    /// Delete...: the delete sheet over the selection, as the Delete
+    /// key opens it. Not in the export queue's view, where the key
+    /// takes frames out of the queue, which Remove from queue... is.
+    callback delete();
 
     // Nothing of its own to draw or to take a click: the menu is a
     // popup, placed from this corner, and a zero-sized area at the
@@ -411,6 +415,12 @@ export component FrameMenu inherits Rectangle {
                     title: @tr("All archives...");
                     activated => { root.archive-all(); }
                 }
+            }
+            // Last, after a separator, as a destructive entry goes.
+            if !root.queue: MenuSeparator { }
+            if !root.queue: MenuItem {
+                title: @tr("Delete...");
+                activated => { root.delete(); }
             }
         }
     }
