@@ -294,7 +294,29 @@ fn f11_is_bound_everywhere_but_a_mac() {
     };
     assert!(full(false));
     assert!(!full(true));
-    assert_eq!(rows("", true).len() + 1, rows("", false).len());
+    // F11's line and Ctrl+Q's (`ctrl_q_is_bound_everywhere_but_a_mac`).
+    assert_eq!(rows("", true).len() + 2, rows("", false).len());
+}
+
+/// Ctrl+Q quits (issue 300) but on a Mac, where Slint reads Cmd+Q as
+/// it and the system's quit has it.
+#[test]
+fn ctrl_q_is_bound_everywhere_but_a_mac() {
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    let q = SharedString::from("q");
+    assert_eq!(
+        chord_on(&q, true, false, false, false, false, LOUPE),
+        "Ctrl+Q"
+    );
+    assert_eq!(chord_on(&q, true, false, false, false, true, LOUPE), "");
+    let quit = |mac| {
+        let does = crate::i18n::text("Quit");
+        rows("", mac)
+            .iter()
+            .any(|r| !r.heading && r.does == does && r.keys == "Ctrl+Q")
+    };
+    assert!(quit(false));
+    assert!(!quit(true));
 }
 
 #[test]

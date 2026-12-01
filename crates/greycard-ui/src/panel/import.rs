@@ -1609,6 +1609,48 @@ mod tests {
         assert!(sheet.thread.is_none());
     }
 
+    /// Ctrl+Q (issue 300) is the close button's request: with an
+    /// import running the window stays up and waits for the frame in
+    /// hand, as it does for the button; with none, it closes. Not on a
+    /// Mac, where Cmd+Q is the system's.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn ctrl_q_asks_the_close_the_button_asks_and_an_import_waits() {
+        use slint::platform::{Key, WindowEvent};
+        let ctrl_q = |app: &App| {
+            app.window().dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Control.into(),
+            });
+            crate::testing::press(app, "q");
+            app.window().dispatch_event(WindowEvent::KeyReleased {
+                text: Key::Control.into(),
+            });
+        };
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let job = Arc::new(Job::default());
+        {
+            let mut st = state.borrow_mut();
+            st.import.job = Some(job.clone());
+            st.import.in_hand = "IMG_0042.CR3".into();
+        }
+        ctrl_q(&app);
+        assert!(app.window().is_visible(), "the window waits");
+        assert!(job.is_canceled());
+        assert!(state.borrow().import.closing);
+        assert!(
+            app.get_status().contains("finishing IMG_0042.CR3"),
+            "{}",
+            app.get_status()
+        );
+
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        assert!(app.window().is_visible());
+        ctrl_q(&app);
+        assert!(!app.window().is_visible(), "nothing running: closed");
+    }
+
     /// The sheet's notes wrap, and the sheet is sized from the
     /// body's own height: every row at its height, the last line on
     /// screen, and in a window too short for them the rows scroll

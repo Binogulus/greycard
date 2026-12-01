@@ -37,6 +37,29 @@ pub(crate) const WORK_MARGIN_WIDTH: f32 = 16.0;
 /// Windows, more under some Linux window managers).
 pub(crate) const WORK_MARGIN_HEIGHT: f32 = 48.0;
 
+/// Ctrl+Q (issue 300): a close asked as the window's close button asks
+/// it, for a window manager that draws no button. The same request,
+/// not an exit: what the window's close runs (an import running asks
+/// first and the window stays, the panel's choices written, the
+/// instance's socket let go) runs for it, and `kept` stops reading as
+/// the button's event has it stop.
+pub(crate) fn install_quit(app: &App) {
+    let weak = app.as_weak();
+    app.on_quit_asked(move || {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        tracing::info!("window: close asked by the keys");
+        kept::close_requested();
+        if let Err(e) = app
+            .window()
+            .dispatch_event_with_result(slint::platform::WindowEvent::CloseRequested)
+        {
+            tracing::warn!("window: the close asked by the keys failed: {e}");
+        }
+    });
+}
+
 /// The size to open at, in logical pixels: the size asked for, no
 /// larger than the room (a work area, or a whole monitor) less the
 /// margin, and no smaller than the layout's least. A monitor too small

@@ -119,6 +119,9 @@ export component App inherits Window {
     in-out property <bool> zoom-menu-shown: false;
     /// Full screen, or back to the window as it was (`window_fit`).
     callback full-screen-toggled();
+    /// Ctrl+Q: a close asked, as the window's close button asks it
+    /// (`window_fit`).
+    callback quit-asked();
 
     // The filmstrip.
     in property <[Thumb]> thumbs;
@@ -3563,6 +3566,15 @@ export component App inherits Window {
             let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
                 e.modifiers.alt, e.modifiers.meta);
             if (chord == "") { return reject; }
+            // Ctrl+Q (issue 300): the close button's request, for a
+            // window manager that draws none; an import running asks
+            // first, as it does for the button. Over a sheet too, as
+            // the button is. Unbound on a Mac (`keys.rs`), where Cmd+Q
+            // is the system's.
+            if (chord == "Ctrl+Q") {
+                if (!e.repeat) { root.quit-asked(); }
+                return accept;
+            }
             // A section's header in hand put back where it was.
             if (chord == "Esc" && SectionDrag.active) {
                 SectionDrag.active = false;

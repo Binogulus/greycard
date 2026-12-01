@@ -1159,6 +1159,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     keys::install(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);
+    window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);
     panel::delete::install(app, &state, &worker);
     panel::look_remove::install(app, &state);

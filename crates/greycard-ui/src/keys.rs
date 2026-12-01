@@ -501,6 +501,8 @@ pub(crate) const TABLE: &[Group] = &[
             ),
             act("settings", &["Ctrl+,"], marked::tr!("Settings")),
             act("keys", &["?"], marked::tr!("The keys sheet")),
+            // Not on a Mac (`NOT_MAC`).
+            line(&["Ctrl+Q"], marked::tr!("Quit")),
             line(
                 &["Esc"],
                 marked::tr!(
@@ -516,9 +518,10 @@ pub(crate) const TABLE: &[Group] = &[
 const MAC_ONLY: &[&str] = &["Backspace"];
 
 /// The chords bound everywhere but a Mac: F11, where its green button
-/// takes the window full screen and F11 shows the desktop. A line of
+/// takes the window full screen and F11 shows the desktop, and Ctrl+Q,
+/// which Slint reads from Cmd+Q, the system's quit there. A line of
 /// these alone is not on a Mac's sheet.
-const NOT_MAC: &[&str] = &["F11"];
+const NOT_MAC: &[&str] = &["F11", "Ctrl+Q"];
 
 /// Whether a chord is bound on this platform.
 fn here(chord: &str, mac: bool) -> bool {
