@@ -54,7 +54,10 @@ use crate::mask::{LandscapeGroup, Shape};
 /// 6: the mosaic's noise line drawn past its bins of texture, which
 /// the automatic dual demosaic threshold and the hot-pixel repair
 /// read by default, 2026-11-15.
-pub const DEVELOP_RECIPE: u32 = 6;
+/// 7: a channel whose noise line shows no slope, or under half the
+/// others', is raised to half the sensor's, which the hot-pixel
+/// repair, the dual threshold, and both denoisers read, 2026-11-30.
+pub const DEVELOP_RECIPE: u32 = 7;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
 /// process is not in the key while one exists; a new one renders

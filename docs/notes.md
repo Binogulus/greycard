@@ -790,3 +790,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§776. The camera's stars](notes/776-the-cameras-stars.md) (2026-11-30)
 - [§777. rawler at upstream's head](notes/777-rawler-at-upstreams-head.md) (2026-11-30)
 - [§778. A download that finishes](notes/778-a-download-that-finishes.md) (2026-11-30)
+- [§779. A channel too dark to show its shot noise](notes/779-a-channel-too-dark-to-show-its-shot-noise.md) (2026-11-30)

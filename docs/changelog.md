@@ -112,6 +112,9 @@ design note behind it.
 
 ### Fixes
 
+- Learned denoise no longer draws colored blobs on the bright stars of
+  a night sky (issue 299,
+  [§779](https://github.com/jessolmstead/greycard/blob/master/docs/notes/779-a-channel-too-dark-to-show-its-shot-noise.md)).
 - A model's download picks up where it stopped and tries again by
   itself when the connection drops, so a slow line finishes (issue 295,
   [§778](https://github.com/jessolmstead/greycard/blob/master/docs/notes/778-a-download-that-finishes.md)).

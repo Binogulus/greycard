@@ -132,24 +132,100 @@ pub fn measures(pattern: &CfaPattern) -> bool {
 
 /// Estimate the noise model of a Bayer or an X-Trans mosaic. `samples`
 /// are levels normalized to 0..1, before white balance. A frame with no
-/// unclipped blocks gives a silent model, not an error.
+/// unclipped blocks gives a silent model, not an error. A channel whose
+/// levels show no shot noise takes the others' ([`share_shot_noise`]).
 pub fn estimate_noise(
     samples: &[f32],
     width: usize,
     height: usize,
     pattern: &CfaPattern,
 ) -> Result<NoiseEstimate> {
+    fit_mosaic(samples, width, height, pattern).map(|(fit, levels)| share_shot_noise(fit, levels))
+}
+
+/// The least fraction of the sensor's slope a channel's may read
+/// ([`share_shot_noise`]): a slope of half another's is still a star
+/// stabilized within sqrt(2) of it, since the transform runs as
+/// `2 sqrt(x / a)`.
+const SHOT_FLOOR: f32 = 0.5;
+
+/// A channel whose fit found no shot noise, or under [`SHOT_FLOOR`] of
+/// the other two's (their mean, weighted by blocks: its levels sat too
+/// close together, or too near black, to show a slope, as a night
+/// sky's blue does), is raised to that floor of the block-weighted
+/// mean slope of the channels above it. Before white balance every
+/// photosite has the one conversion gain, so the slope is the
+/// sensor's, not the color's. The raise is continuous: a channel just
+/// under the floor is raised by a sliver, and one at or above it keeps
+/// its line to the bit. Two channels under it leave the third alone to
+/// say the slope; a model with no slope anywhere (a clean frame) is
+/// left as it is. A channel with no bins at all takes the whole mean
+/// slope and the read noise of those above.
+///
+/// Its read noise gives back what the raise adds at its own mean level,
+/// `levels[c]`, so its variance there stays what its blocks measured,
+/// but never below zero: where the blocks measured less than the raised
+/// slope alone gives there, the channel reads noisier than it was
+/// measured, which near black costs a little more smoothing and
+/// nothing else. (The level is every bin's, weighted by blocks, not
+/// only those the line kept: the line's kept bins are not handed out.)
+///
+/// Left near zero, the variance-stabilizing transform is linear for
+/// that channel and a bright point in it stabilizes ten times past any
+/// other: a star, to the learned denoiser, is then far outside anything
+/// it was trained on.
+fn share_shot_noise(mut estimate: NoiseEstimate, levels: [f32; 3]) -> NoiseEstimate {
+    let weight = |c: usize| estimate.blocks[c].max(1) as f64;
+    let a = estimate.model.a;
+    let others = |c: usize| {
+        let (o1, o2) = ((c + 1) % 3, (c + 2) % 3);
+        ((a[o1] as f64 * weight(o1) + a[o2] as f64 * weight(o2)) / (weight(o1) + weight(o2))) as f32
+    };
+    let weak: Vec<bool> = (0..3).map(|c| a[c] < SHOT_FLOOR * others(c)).collect();
+    if !weak.contains(&true) || !weak.contains(&false) {
+        return estimate;
+    }
+    // The mean of the channels above the floor: with both others above
+    // it, that is `others(c)`, so a channel crossing the floor moves
+    // its slope by nothing.
+    let sound: Vec<usize> = (0..3).filter(|&c| !weak[c]).collect();
+    let total: f64 = sound.iter().map(|&c| weight(c)).sum();
+    let mean =
+        |v: [f32; 3]| (sound.iter().map(|&c| v[c] as f64 * weight(c)).sum::<f64>() / total) as f32;
+    let (shared_a, shared_b) = (mean(a), mean(estimate.model.b));
+    for c in (0..3).filter(|&c| weak[c]) {
+        if estimate.bins[c] == 0 {
+            estimate.model.a[c] = shared_a;
+            estimate.model.b[c] = shared_b;
+            continue;
+        }
+        let raised = a[c].max(SHOT_FLOOR * shared_a);
+        estimate.model.b[c] = (estimate.model.b[c] - (raised - a[c]) * levels[c]).max(0.0);
+        estimate.model.a[c] = raised;
+    }
+    estimate
+}
+
+/// [`estimate_noise`]'s fit, each channel's line as its bins drew it,
+/// and each channel's mean level there ([`fit_bins_at`]).
+fn fit_mosaic(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+) -> Result<(NoiseEstimate, [f32; 3])> {
     if !measures(pattern) {
         return Err(Error::Unsupported(format!(
             "noise estimation needs a 2x2 Bayer or an X-Trans pattern, got {pattern}"
         )));
     }
     if width < BLOCK + 4 || height < BLOCK + 4 {
-        return Ok(NoiseEstimate {
+        let silent = NoiseEstimate {
             model: NoiseModel::default(),
             blocks: [0; 3],
             bins: [0; 3],
-        });
+        };
+        return Ok((silent, [0.0; 3]));
     }
     let at = |i: usize| samples[i];
     let rows = if is_bayer(pattern) {
@@ -183,7 +259,7 @@ pub fn estimate_noise(
             r * r * scale
         })
     };
-    Ok(fit_bins(rows, Line::Mosaic))
+    Ok(fit_bins_at(rows, Line::Mosaic))
 }
 
 /// The noise of a developed picture, on the denoiser's luma and two
@@ -825,6 +901,13 @@ const START_FLOOR: f64 = 16.0;
 /// channel the quietest quarter of each bin and a line through the
 /// bins, drawn as `line` says.
 fn fit_bins(rows: BlockRows, line: Line) -> NoiseEstimate {
+    fit_bins_at(rows, line).0
+}
+
+/// [`fit_bins`], with each channel's mean level: its bins', weighted
+/// by their blocks, where the line was read.
+fn fit_bins_at(rows: BlockRows, line: Line) -> (NoiseEstimate, [f32; 3]) {
+    let mut levels = [0f32; 3];
     let mut model = NoiseModel::default();
     let mut blocks = [0usize; 3];
     let mut bins_used = [0usize; 3];
@@ -862,6 +945,8 @@ fn fit_bins(rows: BlockRows, line: Line) -> NoiseEstimate {
         if points.is_empty() {
             continue;
         }
+        let weight: f64 = points.iter().map(|p| p.2).sum();
+        levels[c] = (points.iter().map(|p| p.0 * p.2).sum::<f64>() / weight) as f32;
         let (a, b) = match line {
             Line::Counts => weighted_line(&points),
             Line::Relative => relative_line(&points),
@@ -871,11 +956,14 @@ fn fit_bins(rows: BlockRows, line: Line) -> NoiseEstimate {
         model.b[c] = b as f32;
     }
 
-    NoiseEstimate {
-        model,
-        blocks,
-        bins: bins_used,
-    }
+    (
+        NoiseEstimate {
+            model,
+            blocks,
+            bins: bins_used,
+        },
+        levels,
+    )
 }
 
 /// Least squares of variance on level through `points`, each (level,
@@ -1086,6 +1174,205 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    /// The sensor's noise in the night frames: one slope, blue's read
+    /// noise twice red's and green's, as a channel's own may be.
+    const NIGHT: NoiseModel = NoiseModel {
+        a: [7e-5; 3],
+        b: [4e-8, 4e-8, 8e-8],
+    };
+
+    /// A night frame: red and green on a dim ramp with [`NIGHT`]'s
+    /// noise, blue at `blue(x)` of the frame's width, near black, with
+    /// `noise`'s.
+    fn night(
+        w: usize,
+        h: usize,
+        pattern: &CfaPattern,
+        blue: impl Fn(f32) -> f32,
+        noise: &NoiseModel,
+    ) -> Vec<f32> {
+        let truth: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (y, x) = (i / w, i % w);
+                let at = x as f32 / w as f32;
+                match pattern.color_at(y, x).rgb_index().unwrap() {
+                    2 => blue(at),
+                    _ => 0.005 + 0.3 * at,
+                }
+            })
+            .collect();
+        let sensor = noisy(&truth, pattern, w, &NIGHT, 5);
+        let own = noisy(&truth, pattern, w, noise, 6);
+        (0..w * h)
+            .map(|i| match pattern.color_at(i / w, i % w).rgb_index() {
+                Some(2) => own[i],
+                _ => sensor[i],
+            })
+            .collect()
+    }
+
+    /// The fallback's model: red's and green's lines as they were,
+    /// blue's variance at its own level within a fifth of `truth`'s,
+    /// and a clipped star stabilizing in blue where it does in red.
+    fn shares_the_slope(
+        pattern: &CfaPattern,
+        samples: &[f32],
+        (w, h): (usize, usize),
+        truth: &NoiseModel,
+    ) {
+        use super::super::denoise::Vst;
+        let (fit, levels) = fit_mosaic(samples, w, h, pattern).unwrap();
+        let est = estimate_noise(samples, w, h, pattern).unwrap();
+        assert_eq!(est.model.a[..2], fit.model.a[..2]);
+        assert_eq!(est.model.b[..2], fit.model.b[..2]);
+        assert!(
+            est.model.a[2] >= 0.45 * est.model.a[0],
+            "{pattern}: {est:?}"
+        );
+        let level = levels[2];
+        let ratio = est.model.variance(2, level) / truth.variance(2, level);
+        assert!(
+            (ratio - 1.0).abs() < 0.2,
+            "{pattern}: blue's variance at {level} is {ratio} of the truth; {est:?}"
+        );
+        let gains = [1.9, 1.0, 1.85];
+        let model = est.model.after_gains(gains);
+        let star = |c: usize| Vst::of(&model, c).forward(gains[c]);
+        let (red, blue) = (star(0), star(2));
+        assert!(
+            blue < 1.5 * red && blue > red / 1.5,
+            "{pattern}: a clipped star stabilizes at {blue} in blue, {red} in red"
+        );
+    }
+
+    #[test]
+    fn a_channel_with_no_slope_takes_the_sensors() {
+        let (w, h) = (768, 576);
+        for pattern in [CfaPattern::rggb(), CfaPattern::xtrans()] {
+            let samples = night(w, h, &pattern, |_| 0.003, &NIGHT);
+            let (fit, _) = fit_mosaic(&samples, w, h, &pattern).unwrap();
+            assert_eq!(fit.model.a[2], 0.0, "blue shows a slope: {fit:?}");
+            shares_the_slope(&pattern, &samples, (w, h), &NIGHT);
+        }
+    }
+
+    #[test]
+    fn a_channel_with_a_sliver_of_a_slope_takes_the_sensors() {
+        // Blue over a few bins near black whose noise reads all but
+        // flat: the sensor's variance at its middle, a hundredth of
+        // the slope.
+        let flat = NoiseModel {
+            a: [7e-7; 3],
+            b: [8e-8 + 7e-5 * 0.003; 3],
+        };
+        let (w, h) = (768, 576);
+        for pattern in [CfaPattern::rggb(), CfaPattern::xtrans()] {
+            let samples = night(w, h, &pattern, |at| 0.0005 + 0.006 * at, &flat);
+            let (fit, _) = fit_mosaic(&samples, w, h, &pattern).unwrap();
+            assert!(
+                fit.model.a[2] > 0.0 && fit.model.a[2] < SHOT_FLOOR * fit.model.a[0],
+                "{pattern}: blue's slope is not a sliver: {fit:?}"
+            );
+            shares_the_slope(&pattern, &samples, (w, h), &flat);
+        }
+    }
+
+    /// A fit of slopes `a` and read noises `b`, each channel resting
+    /// on the same blocks over `bins` bins.
+    fn fitted(a: [f32; 3], b: [f32; 3], bins: [usize; 3]) -> NoiseEstimate {
+        NoiseEstimate {
+            model: NoiseModel { a, b },
+            blocks: bins.map(|n| n * 100),
+            bins,
+        }
+    }
+
+    const LEVELS: [f32; 3] = [0.02, 0.02, 0.003];
+
+    #[test]
+    fn a_channel_with_no_bins_takes_the_whole_slope_and_read_noise() {
+        let fit = fitted([7e-5, 6e-5, 0.0], [4e-8, 6e-8, 0.0], [10, 10, 0]);
+        let est = share_shot_noise(fit, [0.02, 0.02, 0.0]);
+        assert_eq!(est.model.a[2], (7e-5 + 6e-5) / 2.0);
+        assert!((est.model.b[2] - 5e-8).abs() < 1e-14, "{est:?}");
+        assert_eq!(est.model.a[..2], fit.model.a[..2]);
+    }
+
+    #[test]
+    fn read_noise_gives_back_no_more_than_it_has() {
+        // Blue measured 2e-7 at 0.01; half the sensor's slope alone
+        // gives 3.5e-7 there.
+        let fit = fitted([7e-5, 7e-5, 0.0], [4e-8, 4e-8, 2e-7], [10, 10, 1]);
+        let est = share_shot_noise(fit, [0.02, 0.02, 0.01]);
+        assert_eq!(est.model.a[2], 3.5e-5);
+        assert_eq!(est.model.b[2], 0.0);
+    }
+
+    #[test]
+    fn two_channels_under_the_floor_leave_the_third_to_say_the_slope() {
+        let fit = fitted([1e-4, 1e-5, 1e-5], [2e-7; 3], [10; 3]);
+        let est = share_shot_noise(fit, [0.02, 0.003, 0.003]);
+        assert_eq!(est.model.a, [1e-4, 5e-5, 5e-5]);
+        // Each gives back its raise at its level.
+        let given = 2e-7 - (5e-5 - 1e-5) * 0.003;
+        assert!((est.model.b[1] - given).abs() < 1e-12, "{est:?}");
+    }
+
+    #[test]
+    fn the_raise_is_continuous_across_the_floor() {
+        let slope = |ratio: f32| {
+            let fit = fitted([7e-5, 7e-5, ratio * 7e-5], [4e-8, 4e-8, 1e-7], [10; 3]);
+            (share_shot_noise(fit, LEVELS), fit)
+        };
+        let ((under, _), (over, over_fit)) = (slope(0.49), slope(0.51));
+        assert_eq!(
+            over, over_fit,
+            "a channel over the floor is kept to the bit"
+        );
+        let step = under.model.a[2] / over.model.a[2];
+        assert!((step - 1.0).abs() < 0.03, "{under:?} against {over:?}");
+    }
+
+    #[test]
+    fn a_star_stabilizes_within_the_floors_bound() {
+        use super::super::denoise::Vst;
+        let gains = [1.9, 1.0, 1.85];
+        for ratio in [0.0, 0.1, 0.3, 0.49] {
+            let fit = fitted([7e-5, 7e-5, ratio * 7e-5], [4e-8, 4e-8, 1e-7], [10; 3]);
+            let model = share_shot_noise(fit, LEVELS).model.after_gains(gains);
+            let star = |c: usize| Vst::of(&model, c).forward(gains[c]);
+            let (red, blue) = (star(0), star(2));
+            assert!(
+                blue / red <= SHOT_FLOOR.recip().sqrt() * 1.03 && blue >= red,
+                "at {ratio}: a clipped star stabilizes at {blue} in blue, {red} in red"
+            );
+        }
+    }
+
+    #[test]
+    fn channels_with_slopes_of_their_own_are_kept_to_the_bit() {
+        let (w, h) = (512, 384);
+        // Each slope above the floor of the others', green the closest:
+        // 4.8e-4 against red's and blue's 7.6e-4, a ratio of 0.63.
+        let truth = NoiseModel {
+            a: [7e-4, 4.8e-4, 8.2e-4],
+            b: [4e-6, 2e-6, 8e-6],
+        };
+        for pattern in [CfaPattern::rggb(), CfaPattern::xtrans()] {
+            let cfa = noisy(&ramp(w, h), &pattern, w, &truth, 7);
+            let (fit, _) = fit_mosaic(&cfa, w, h, &pattern).unwrap();
+            assert!(fit.model.a.iter().all(|&a| a > 0.0), "{fit:?}");
+            assert_eq!(estimate_noise(&cfa, w, h, &pattern).unwrap(), fit);
+        }
+        // Nor does a frame with no slope anywhere take one.
+        let pattern = CfaPattern::rggb();
+        let clean = ramp(w, h);
+        assert_eq!(
+            estimate_noise(&clean, w, h, &pattern).unwrap(),
+            fit_mosaic(&clean, w, h, &pattern).unwrap().0
+        );
     }
 
     #[test]
