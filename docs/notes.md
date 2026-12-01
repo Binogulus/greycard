@@ -794,3 +794,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§780. The sharpen's radius on X-Trans](notes/780-the-sharpens-radius-on-x-trans.md) (2026-11-30)
 - [§781. A window whose device is refused](notes/781-a-window-whose-device-is-refused.md) (2026-11-30)
 - [§782. A crop on the paste and sync sheets](notes/782-a-crop-on-the-paste-and-sync-sheets.md) (2026-11-30)
+- [§783. A camera match pair under the camera's grain](notes/783-a-camera-match-pair-under-the-cameras-grain.md) (2026-12-01)

@@ -5,8 +5,23 @@
 //! on top of the fit-to-size factor and a shift, searched on
 //! luminance at 512 wide and refined at 1024, scored by normalized
 //! cross-correlation with the border left out.
+//!
+//! The camera match then scores the placement again
+//! ([`register_through_grain`]) on luminance encoded as sRGB encodes a
+//! channel, both sides blurred at the render's scale
+//! ([`softened_ncc`]): grain and noise the two do not share lower a
+//! correct placement's sharp correlation over the whole frame without
+//! moving its peak. Measured on 45 frames from eight makers
+//! (2026-12-01), the lowest true pair went from 0.84 to 0.94, two
+//! under a camera's grain effect from 0.91 and 0.92 to 0.98; the
+//! highest JPEG of another scene from 0.910 to 0.894, and the highest
+//! mirrored one from 0.928 to 0.901, a near-symmetric frame with
+//! little texture. The same blurred score on linear light left the
+//! wrong pictures at 0.915 and 0.931, over the bar. Searching on the
+//! encoded luminance too moved 15 placements of the 45 and made none
+//! clearly better, so the search stays linear.
 
-use crate::color::{decode3, luminance};
+use crate::color::{decode3, luminance, srgb_encode};
 
 /// An RGB picture in encoded sRGB, rows top down.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +53,15 @@ pub struct Registration {
 
 /// A registration under this correlation is not the same picture.
 pub const NCC_MIN: f32 = 0.9;
+
+/// The radius of the three box means both planes take at the render's
+/// scale before [`softened_ncc`] correlates them: σ = √6, about 2.4
+/// render pixels.
+const GRAIN_RADIUS: usize = 2;
+
+/// The widest the planes are blurred at for the score: a render wider
+/// than this is scored at this width, with the same radius.
+const SCORE_WIDTH: usize = 2048;
 
 impl Picture {
     pub fn new(width: usize, height: usize, data: Vec<[f32; 3]>) -> Self {
@@ -214,6 +238,115 @@ impl Plane {
         }
     }
 
+    /// The plane at `width` across: averaged down over the source
+    /// pixels each sample's step covers, centered where
+    /// [`Plane::resized_to_width`] samples, or resized up as it does.
+    fn to_width(&self, width: usize) -> Plane {
+        if width >= self.width {
+            return self.resized_to_width(width);
+        }
+        let f = self.width as f64 / width as f64;
+        let height = ((self.height as f64 / f).round() as usize).max(1);
+        let fy = self.height as f64 / height as f64;
+        // The source pixels about `i * step`, about a step of them.
+        let span = |i: usize, step: f64, n: usize| {
+            let a = ((i as f64 - 0.5) * step + 0.5).round().max(0.0) as usize;
+            let b = (((i as f64 + 0.5) * step + 0.5).round() as usize).min(n);
+            (a.min(n - 1), b.max(a.min(n - 1) + 1))
+        };
+        let spans: Vec<(usize, usize)> = (0..width).map(|x| span(x, f, self.width)).collect();
+        let mut across = vec![0.0f32; self.height * width];
+        for (row, out) in self
+            .data
+            .chunks_exact(self.width)
+            .zip(across.chunks_exact_mut(width))
+        {
+            for (o, &(a, b)) in out.iter_mut().zip(&spans) {
+                *o = row[a..b].iter().sum::<f32>() / (b - a) as f32;
+            }
+        }
+        let mut data = vec![0.0f32; width * height];
+        for y in 0..height {
+            let (a, b) = span(y, fy, self.height);
+            let out = &mut data[y * width..(y + 1) * width];
+            for yy in a..b {
+                for (o, &v) in out.iter_mut().zip(&across[yy * width..(yy + 1) * width]) {
+                    *o += v;
+                }
+            }
+            let n = (b - a) as f32;
+            out.iter_mut().for_each(|o| *o /= n);
+        }
+        Plane {
+            width,
+            height,
+            data,
+        }
+    }
+
+    /// A centered box mean of radius `r` across and then down, the
+    /// edge cut short.
+    fn boxed(&self, r: usize) -> Plane {
+        if r == 0 {
+            return self.clone();
+        }
+        let (w, h) = (self.width, self.height);
+        let mut across = vec![0.0f32; w * h];
+        let mut sums = vec![0.0f64; w + 1];
+        for y in 0..h {
+            let row = &self.data[y * w..(y + 1) * w];
+            for x in 0..w {
+                sums[x + 1] = sums[x] + row[x] as f64;
+            }
+            for x in 0..w {
+                let (x0, x1) = (x.saturating_sub(r), (x + r).min(w - 1));
+                across[y * w + x] = ((sums[x1 + 1] - sums[x0]) / (x1 - x0 + 1) as f64) as f32;
+            }
+        }
+        // Down the columns a row at a time: a running sum of the rows
+        // in the window, so every pass reads memory in order.
+        let mut data = vec![0.0f32; w * h];
+        let mut acc = vec![0.0f64; w];
+        let (mut lo, mut hi) = (0usize, 0usize);
+        for y in 0..h {
+            let (y0, y1) = (y.saturating_sub(r), (y + r).min(h - 1));
+            if y == 0 {
+                for yy in y0..=y1 {
+                    for (a, &v) in acc.iter_mut().zip(&across[yy * w..(yy + 1) * w]) {
+                        *a += v as f64;
+                    }
+                }
+            } else {
+                for yy in hi + 1..=y1 {
+                    for (a, &v) in acc.iter_mut().zip(&across[yy * w..(yy + 1) * w]) {
+                        *a += v as f64;
+                    }
+                }
+                for yy in lo..y0 {
+                    for (a, &v) in acc.iter_mut().zip(&across[yy * w..(yy + 1) * w]) {
+                        *a -= v as f64;
+                    }
+                }
+            }
+            (lo, hi) = (y0, y1);
+            let n = (y1 - y0 + 1) as f64;
+            for (d, &a) in data[y * w..(y + 1) * w].iter_mut().zip(&acc) {
+                *d = (a / n) as f32;
+            }
+        }
+        Plane {
+            width: w,
+            height: h,
+            data,
+        }
+    }
+
+    /// Three box means of radius `r` in a row: about a Gaussian of
+    /// σ = √(r(r + 1)).
+    fn blurred(&self, r: usize) -> Plane {
+        self.boxed(r).boxed(r).boxed(r)
+    }
+
     /// The plane laid onto a grid by a similarity, as [`Picture::warp_to`].
     pub fn warp_to(&self, width: usize, height: usize, scale: f32, dy: f32, dx: f32) -> Plane {
         let map = Mapping::new(self.width, self.height, width, height, scale, dy, dx);
@@ -347,6 +480,79 @@ pub fn register(render: &Picture, jpeg: &Picture) -> Registration {
     best.expect("two passes ran")
 }
 
+/// The farthest shift [`register`] reaches, in pixels at 1024 wide:
+/// six at 512, doubled, and three more about it.
+const REACH: i32 = 15;
+
+/// [`register`], its correlation taken again by [`softened_ncc`] on
+/// both sides' luminance encoded: the camera match's test of whether
+/// the JPEG is the same picture, which a camera's grain effect, noise,
+/// or another tone curve must not fail.
+///
+/// A placement whose shift sits at the search's reach on either axis
+/// scores zero: the JPEG lies at or past it, so the placement is that
+/// many pixels off, and the blurred score is too forgiving of that to
+/// refuse it. On 45 frames no true pair lay past 6 of the 15; copies
+/// moved 2% of the frame all stopped at the reach, and 39 of 45 passed
+/// the blurred score there.
+pub fn register_through_grain(render: &Picture, jpeg: &Picture) -> Registration {
+    let placed = register(render, jpeg);
+    let f = render.width as f32 / 1024.0;
+    let at_reach = [placed.dy, placed.dx]
+        .iter()
+        .any(|d| (d / f).round().abs() as i32 >= REACH);
+    let ncc = if at_reach {
+        0.0
+    } else {
+        softened_ncc(&encoded(render), &encoded(jpeg), placed)
+    };
+    Registration { ncc, ..placed }
+}
+
+/// A picture's linear luminance encoded again by sRGB's curve: a
+/// lightness whose steps are about even through the tones.
+fn encoded(p: &Picture) -> Plane {
+    Plane {
+        width: p.width,
+        height: p.height,
+        data: p
+            .data
+            .iter()
+            .map(|c| srgb_encode(luminance(decode3(*c)).max(0.0)))
+            .collect(),
+    }
+}
+
+/// The correlation of `jpeg` laid over `render` at `at`, scored on
+/// both planes blurred at the render's scale: each first averaged to
+/// the render's pixels (at most [`SCORE_WIDTH`] across), then three box
+/// means of [`GRAIN_RADIUS`], then sampled at the refinement's 1024
+/// wide. What the two share once film grain and noise, which neither
+/// shares with the other, are averaged away; the reduction first keeps
+/// the blur's cost and memory those of a 2048-wide plane, whatever the
+/// JPEG's size, and gives both sides the same blur in render pixels.
+pub fn softened_ncc(render: &Plane, jpeg: &Plane, at: Registration) -> f32 {
+    let r_width = render.width.min(SCORE_WIDTH);
+    // The JPEG at the render's scale, as the warp fits it into the frame.
+    let fit = (render.height as f32 / jpeg.height as f32)
+        .min(render.width as f32 / jpeg.width as f32)
+        * r_width as f32
+        / render.width as f32;
+    let j_width = ((jpeg.width as f32 * fit).round() as usize).max(1);
+    let r_soft = render.to_width(r_width).blurred(GRAIN_RADIUS);
+    let j_soft = jpeg.to_width(j_width).blurred(GRAIN_RADIUS);
+    let width = 1024usize;
+    let f = render.width as f32 / width as f32;
+    let r_small = r_soft.resized_to_width(width);
+    let j_small = j_soft.resized_to_width(
+        ((j_width as f32 * width as f32 / r_width as f32).round() as usize).max(1),
+    );
+    let (dy, dx) = ((at.dy / f).round() as i32, (at.dx / f).round() as i32);
+    let margin = (dy.abs().max(dx.abs()) as usize + 3).max(8);
+    let warped = j_small.warp_to(r_small.width, r_small.height, at.scale, 0.0, 0.0);
+    ncc_shifted(&warped, &r_small, dy, dx, margin, 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,6 +638,177 @@ mod tests {
         assert!(r.dy < -7.0 && r.dx > 6.0, "{r:?}");
         let r = recover(1.03, 16.0, 0.0);
         assert!(r.dy < -13.0, "{r:?}");
+    }
+
+    /// The "JPEG" of [`recover`]: the scene cut at `crop` and shifted
+    /// by `(dy, dx)` render pixels.
+    fn jpeg_of(crop: f32, dy: f32, dx: f32) -> Picture {
+        let big = scene(1365 * 3, 2048 * 3);
+        let (jw, jh) = (
+            (1365.0 * 3.0 / crop) as usize,
+            (2048.0 * 3.0 / crop) as usize,
+        );
+        let (oy, ox) = (
+            ((2048.0 * 3.0 - jh as f32) / 2.0 - dy * 3.0) as usize,
+            ((1365.0 * 3.0 - jw as f32) / 2.0 - dx * 3.0) as usize,
+        );
+        let mut data = Vec::with_capacity(jw * jh);
+        for y in 0..jh {
+            for x in 0..jw {
+                data.push(big.at(oy + y, ox + x));
+            }
+        }
+        Picture::new(jw, jh, data)
+    }
+
+    /// Every pixel of `p` through `curve` on linear light.
+    fn toned(p: &Picture, curve: impl Fn(f32) -> f32) -> Picture {
+        use crate::color::encode3;
+        let data = p
+            .data
+            .iter()
+            .map(|&c| encode3(decode3(c).map(&curve)))
+            .collect();
+        Picture::new(p.width, p.height, data)
+    }
+
+    /// A camera that underexposed the raw by a stop and a half to keep
+    /// its highlights, and rolled them off in its JPEG: the develop is
+    /// dark and the JPEG's brights are compressed. Linear light still
+    /// finds the placement, though its own score drops to 0.93; the
+    /// encoded score passes it over 0.95.
+    #[test]
+    fn a_jpeg_under_another_tone_curve_registers() {
+        let render = toned(&scene(1365, 2048), |l| l * 0.35);
+        let jpeg = toned(&jpeg_of(1.02, 4.0, -3.0), |l| 1.15 * l / (l + 0.15));
+        let r = register_through_grain(&render, &jpeg);
+        assert!(r.ncc > 0.95, "{r:?}");
+        assert!((r.scale - 1.0 / 1.02).abs() <= 0.006, "{r:?}");
+        assert!(
+            (r.dy + 4.0).abs() <= 2.5 && (r.dx - 3.0).abs() <= 2.5,
+            "{r:?}"
+        );
+    }
+
+    /// A JPEG cut well off the frame's center, past the shifts the
+    /// search tries, or of another picture, is still refused.
+    #[test]
+    fn a_misplaced_or_wrong_jpeg_is_refused() {
+        let render = scene(1365, 2048);
+        let jpeg = jpeg_of(1.02, 0.0, 0.0);
+        let w = jpeg.width;
+        // Moved three percent of its width, about forty render pixels,
+        // the edge repeated.
+        let data = (0..jpeg.data.len())
+            .map(|i| jpeg.data[i - i % w + (i % w).saturating_sub(w * 3 / 100)])
+            .collect();
+        let off = register_through_grain(&render, &Picture::new(w, jpeg.height, data));
+        assert!(off.ncc < NCC_MIN, "{off:?}");
+        // The frame mirrored: the same tones, another picture.
+        let data = (0..jpeg.data.len())
+            .map(|i| jpeg.data[i - i % w + (w - 1 - i % w)])
+            .collect();
+        let wrong = register_through_grain(&render, &Picture::new(w, jpeg.height, data));
+        assert!(wrong.ncc < NCC_MIN, "{wrong:?}");
+    }
+
+    /// The grain's amplitude on the encoded value.
+    const GRAIN: f32 = 0.25;
+
+    /// Film grain laid on a picture, as a camera's grain effect lays
+    /// it on its JPEG: a deterministic noise of amplitude `a` on the
+    /// encoded value, half of it per pixel and half in clumps of two
+    /// pixels, the same in every channel.
+    fn grained(p: &Picture, a: f32) -> Picture {
+        let noise = |y: usize, x: usize, seed: u64| {
+            let mut h = (y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ (x as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                ^ seed;
+            h ^= h >> 31;
+            h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            h ^= h >> 29;
+            (h >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+        };
+        let data = (0..p.data.len())
+            .map(|i| {
+                let (y, x) = (i / p.width, i % p.width);
+                let g = a * (0.5 * noise(y, x, 1) + 0.5 * noise(y / 2, x / 2, 2));
+                p.data[i].map(|c| (c + g).clamp(0.0, 1.0))
+            })
+            .collect();
+        Picture::new(p.width, p.height, data)
+    }
+
+    /// A JPEG under heavy grain registers, at the placement it has
+    /// without the grain.
+    #[test]
+    fn a_grainy_jpeg_registers_where_it_lies() {
+        let render = scene(1365, 2048);
+        let jpeg = grained(&jpeg_of(1.02, 4.0, -3.0), GRAIN);
+        let r = register_through_grain(&render, &jpeg);
+        assert!(r.ncc > NCC_MIN + 0.03, "{r:?}");
+        assert!((r.scale - 1.0 / 1.02).abs() <= 0.003, "{r:?}");
+        assert!(
+            (r.dy + 4.0).abs() <= 2.0 && (r.dx - 3.0).abs() <= 2.0,
+            "{r:?}"
+        );
+    }
+
+    /// Grain lifts no wrong JPEG over the bar: another picture or the
+    /// same one mirrored, well under it, and the same one moved past
+    /// the search, under it. A guard on the softened score, which
+    /// passes without it too: it fails if the score ever lifts a wrong
+    /// JPEG too far. The softening lifts the moved one a little even
+    /// without grain: a frame moved that far is still much the same
+    /// picture, and only its distance from the bar is kept here.
+    #[test]
+    fn grain_lifts_no_wrong_jpeg_over_the_bar() {
+        let render = scene(1365, 2048);
+        let jpeg = jpeg_of(1.02, 0.0, 0.0);
+        let w = jpeg.width;
+        let off = Picture::new(
+            w,
+            jpeg.height,
+            (0..jpeg.data.len())
+                .map(|i| jpeg.data[i - i % w + (i % w).saturating_sub(w * 3 / 100)])
+                .collect(),
+        );
+        let mirrored = Picture::new(
+            w,
+            jpeg.height,
+            (0..jpeg.data.len())
+                .map(|i| jpeg.data[i - i % w + (w - 1 - i % w)])
+                .collect(),
+        );
+        // Another scene: the same kind of texture at other frequencies.
+        let other = scene(2048, 1365).warp_to(w, jpeg.height, 1.0, 0.0, 0.0);
+        for (name, wrong, under) in [
+            ("moved", off, NCC_MIN),
+            ("mirrored", mirrored, NCC_MIN - 0.3),
+            ("other", other, NCC_MIN - 0.3),
+        ] {
+            let r = register_through_grain(&render, &grained(&wrong, GRAIN));
+            assert!(r.ncc < under, "{name}: {r:?}");
+        }
+    }
+
+    /// A grainy copy moved past the search's reach is refused: its
+    /// placement stops at the reach, a few pixels off, where the blurred
+    /// score alone would pass it.
+    #[test]
+    fn a_grainy_jpeg_past_the_reach_is_refused() {
+        let render = scene(1365, 2048);
+        let jpeg = jpeg_of(1.02, 0.0, 0.0);
+        let w = jpeg.width;
+        let moved = Picture::new(
+            w,
+            jpeg.height,
+            (0..jpeg.data.len())
+                .map(|i| jpeg.data[i - i % w + (i % w).saturating_sub(w * 2 / 100)])
+                .collect(),
+        );
+        let r = register_through_grain(&render, &grained(&moved, GRAIN));
+        assert!(r.ncc < NCC_MIN, "{r:?}");
     }
 
     #[test]

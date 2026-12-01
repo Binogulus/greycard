@@ -39,6 +39,9 @@ design note behind it.
 
 ### Camera match
 
+- **Fit this camera's look** no longer fails on JPEGs with in-camera grain or a strong film simulation: such pairs were scored as mismatches
+  (discussion 247,
+  [§783](https://github.com/jessolmstead/greycard/blob/master/docs/notes/783-a-camera-match-pair-under-the-cameras-grain.md)).
 - A Leica M11's five film styles are read, so **Fit this camera's
   look** fits one for each from an M11's own DNGs
   ([§774](https://github.com/jessolmstead/greycard/blob/master/docs/notes/774-a-leica-m11s-film-style.md)).

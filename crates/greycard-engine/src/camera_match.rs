@@ -33,7 +33,7 @@ use greycard_core::image::WorkingImage;
 use greycard_edit::look::{Entry, MadeFor, variant_stem};
 use greycard_edit::{DisplayCurve, Edit};
 use greycard_match::fit::{LutParams, leave_one_out};
-use greycard_match::register::{NCC_MIN, register};
+use greycard_match::register::{NCC_MIN, register_through_grain};
 use greycard_match::{FIT_VERSION, Model, Pairs, Picture};
 use greycard_render::export;
 
@@ -1154,7 +1154,7 @@ pub(crate) fn lay(
         .finish(&fit_edit(curve), &settings())
         .map_err(|e| e.to_string())?;
     let render = picture_of(&render);
-    let reg = register(&render, jpeg);
+    let reg = register_through_grain(&render, jpeg);
     if reg.ncc < NCC_MIN {
         return Err(format!(
             "the camera's JPEG does not lay over the develop (correlation {:.2})",

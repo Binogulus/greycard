@@ -2188,16 +2188,11 @@ clears or a tester asks for it.
       0.011 stops under its white (the format's maximum, rawler has no
       entry): the clip flag still catches them, by 0.27% at the
       closest; a measured white upstream would make the margin honest
-- [ ] A camera match's registration, what a review of discussion 247
-      left: the bar is cleared by wrong placements on smooth frames (a
-      3% shift, a 5% crop, or half a degree scored 0.96 to 0.99); a
-      develop a stop or two under a JPEG with rolled-off highlights
-      (Fujifilm's DR200 and DR400) scores correct pairs under it, and
-      correlating encoded luminance lifts them (branch
-      camera-match-topup) but lets one wrong pair through and changes
-      the Lightroom and crop measurements that share the function; the
-      point-sampled resize aliases a 40 MP JPEG. Waits on X-T5 frames
-      that failed and their DR setting
+- [ ] A camera match's registration, what §783 left: a scale outside
+      the search (a copy cropped 12% passes on a third of frames; a
+      panorama's frames register 1% off), which a wider scale range
+      would cure; no pair rejected by the fit itself; the
+      point-sampled resize in the search aliases a 40 MP JPEG
 - [ ] Leica in camera match, the rest: other bodies than the M11
       (an M11-P, M11-D, SL3, or Q3 frame in two styles would say
       whether their notes read the same), and a film style's Contrast
