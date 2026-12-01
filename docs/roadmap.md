@@ -1251,6 +1251,13 @@ clears or a tester asks for it.
 - [ ] Report a bug's order on a Mac, unverified: the log's folder now
       opens first and the form last (issue 301), but Finder may still
       come forward after the browser; one click on a Mac tells
+- [ ] The CPU-only ONNX Runtime's download cut from 139 MB to the
+      one library: the NuGet package's entries fetched by range, which
+      wants a second path through the store's resume and budget (§778)
+- [ ] `onnxruntime-intel-mac.yml` clones microsoft/onnxruntime, gone
+      from GitHub since 2026-11: the Intel Mac library attached to our
+      release still serves, but it cannot be made again until the
+      source has a home
 - [ ] The white balance's Auto button showing the preset last chosen
       from its menu: a tester took the menu for a drop-down and saw
       it "restore to Auto" (pixls)

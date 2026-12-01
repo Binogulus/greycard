@@ -60,11 +60,9 @@ memmap2.workspace = true
 ureq.workspace = true
 sha2.workspace = true
 # Microsoft's CPU-only ONNX Runtime, fetched where the processor cannot
-# run greycard's own, comes as a tgz on Linux and a zip on Windows; the
-# zip is read by hand (`unpack`) with flate2's deflate. Both already in
-# the tree.
+# run greycard's own, comes in Microsoft's NuGet package, a zip read by
+# hand (`unpack`) with flate2's deflate, already in the tree.
 flate2.workspace = true
-tar.workspace = true
 thiserror.workspace = true
 dirs.workspace = true
 serde.workspace = true

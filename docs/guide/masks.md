@@ -459,8 +459,9 @@ needs a processor with AVX2 (most Intel Core processors from 2013 on, and
 AMD's from 2015 on). On an older one, on Linux or Windows, greycard
 still starts and edits as usual, but the first time you ask for a
 learned mask, the eraser or the learned denoiser, the same sheet
-offers Microsoft's own ONNX Runtime instead: about 9 MB on Linux and
-79 MB on Windows, under the MIT license, kept beside the models. It
+offers Microsoft's own ONNX Runtime instead: a 139 MB download from
+nuget.org, of which about 24 MB on Linux and 16 MB on Windows is kept
+beside the models, under the MIT license. It
 runs the models on the CPU alone, so they are slower than on a GPU,
 and the status line says so ("on CPU (slower)"). **Not now** leaves
 the AI features off for the session, and the status line says why.
@@ -473,7 +474,7 @@ picture without the learned masks and exits 2, naming it.
 No copy of ONNX Runtime comes with greycard on Windows on ARM, so
 there it is the same on every processor: the first time you ask for
 a learned mask, the eraser, or the learned denoiser, the sheet offers
-Microsoft's ARM64 build, 80 MB from github.com and 16 MB kept, under
+Microsoft's ARM64 build, 139 MB from nuget.org and 16 MB kept, under
 the MIT license. The models run on the CPU alone, and the status line
 says so. **Not now** and `greycard models --fetch onnxruntime` work
 as above.

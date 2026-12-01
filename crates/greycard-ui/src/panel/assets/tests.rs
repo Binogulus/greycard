@@ -127,8 +127,8 @@ fn the_cpu_runtime_is_offered_with_its_license_and_not_now_keeps_the_line() {
         "This processor (Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz) has no AVX2, BMI2 or FMA",
         "the AI features are off",
         "ONNX Runtime 1.28.0 by Microsoft runs them on the CPU only, slower",
-        "9 MB from github.com, 25 MB kept",
-        "License: MIT (https://github.com/microsoft/onnxruntime/blob/v1.28.0/LICENSE)",
+        "139 MB from api.nuget.org, 25 MB kept",
+        "License: MIT (https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.28.0/License)",
         "Kept in ",
     ] {
         assert!(text.contains(said), "{said:?} not in {text:?}");
@@ -208,7 +208,7 @@ fn a_platform_with_no_runtime_of_ours_is_offered_microsofts() {
         "No ONNX Runtime of greycard's own is made for this platform, so the AI features \
          are off.",
         "ONNX Runtime 1.28.0 by Microsoft runs them on the CPU only, slower",
-        "80 MB from github.com, 16 MB kept",
+        "139 MB from api.nuget.org, 16 MB kept",
         "License: MIT",
     ] {
         assert!(text.contains(said), "{said:?} not in {text:?}");

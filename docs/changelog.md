@@ -114,6 +114,8 @@ design note behind it.
 
 ### Fixes
 
+- The CPU-only ONNX Runtime, for processors without AVX2 and Windows on ARM, downloads again: it comes from
+  Microsoft's NuGet package, the same files, since its GitHub releases went away.
 - Report a bug opens the log's folder first and the form last, so the form is not left behind it (issue 301).
 - Learned denoise no longer draws colored blobs on the bright stars of
   a night sky (issue 299,

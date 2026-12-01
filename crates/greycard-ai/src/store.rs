@@ -395,13 +395,8 @@ impl Store {
             {
                 fetch_to(&runtime.archive, &archive, &mut progress)?;
                 hold.verify(&archive, &runtime.archive)?;
-                let unpacked = crate::unpack::unpack(
-                    &archive,
-                    runtime.archive.name,
-                    runtime.packing,
-                    runtime.members(),
-                    &dir,
-                );
+                let unpacked =
+                    crate::unpack::unpack(&archive, runtime.archive.name, runtime.members(), &dir);
                 let _ = std::fs::remove_file(&archive);
                 unpacked?;
             }
@@ -1344,7 +1339,7 @@ mod tests {
     /// its hash is checked again, not only its size.
     #[test]
     fn a_runtime_in_the_store_is_had_by_its_hash_and_not_fetched_again() {
-        use crate::registry::{Member, Packing};
+        use crate::registry::Member;
         let root = std::env::temp_dir().join(format!(
             "greycard-store-runtime-{}-{:?}",
             std::process::id(),
@@ -1359,12 +1354,11 @@ mod tests {
             id: "test-runtime",
             notice: "MIT License",
             archive: File {
-                name: "rt.tgz",
+                name: "rt.nupkg",
                 url: closed_url(),
                 bytes: 1,
                 sha256: "0000000000000000000000000000000000000000000000000000000000000000",
             },
-            packing: Packing::Tgz,
             library: Member {
                 path: "rt/lib/libx.so",
                 name: crate::runtime::LIBRARY,
