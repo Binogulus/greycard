@@ -1074,6 +1074,19 @@ clears or a tester asks for it.
       one at a time and never lost under the next status. A sidecar
       that could not be written gets its own recovery sheet (an
       outside review against CalibRaw, 2026-11-02)
+- [ ] The AppImage offering to install its desktop file and icon, as
+      the tarball's `install.sh` does: without one GNOME has nothing
+      to match the window to, shows no icon, and may group it under
+      another program (issue 294)
+- [ ] The learned tools on a glibc older than 2.38: the bundled GPU
+      runtime's `libwebgpu_dawn.so` needs 2.38 where the CPU-only
+      runtime needs 2.27, so Ubuntu 22.04 (2.35) may have no learned
+      tools at all. Fall back to the CPU-only runtime where the
+      bundled one will not load. Reported on 20.04 (issue 294); not
+      tried on 22.04
+- [ ] The hardware greycard needs, said plainly on the install page:
+      the GPU it wants, and what a machine without one gets (issue
+      288)
 - [ ] A Flatpak on Flathub: the AppImage's contents under the
       freedesktop runtime, the GPU, the roots and the model cache as
       portals or holes, the ort dylib and the models fetched into the
