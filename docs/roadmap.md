@@ -1242,6 +1242,13 @@ clears or a tester asks for it.
       to move the shape off the frame's middle, as darktable has and
       Lightroom has not; the center kept as fractions of the frame so
       it sits on the crop
+- [ ] The white balance's Auto button showing the preset last chosen
+      from its menu: a tester took the menu for a drop-down and saw
+      it "restore to Auto" (pixls)
+- [ ] A Fast fill losing the device on an integrated Radeon (RADV
+      Renoir, 27 GiB unified): lost 4.5 s into the UNet's run, the
+      fill left unmade; whether a tiled decoder or a UNet not kept
+      open avoids it is not known (pixls, a tester's log)
 - [ ] Report a problem fills in the CPU on Windows on ARM and on ARM
       Linux, where it is left empty (the registry; no model name in
       `/proc/cpuinfo`)
