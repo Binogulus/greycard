@@ -2954,8 +2954,8 @@ fn a_change_behind_a_pass_set_aside_is_passed_over_after_it() {
 }
 
 /// A share that did not answer its look is looked at again after a while,
-/// and passed over once it answers; a local root that did not is not
-/// looked at again.
+/// and passed over once it answers; a local root that did not is looked
+/// at again too, and walked (issue 329).
 #[test]
 fn a_share_that_did_not_answer_its_look_is_looked_at_again() {
     let dir = scratch("look-again");
@@ -2979,19 +2979,30 @@ fn a_share_that_did_not_answer_its_look_is_looked_at_again() {
     };
     let (indexer, rx) = indexer_in(&dir, guard);
     indexer.roots(vec![root.clone(), local.clone()]);
-    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
-        Told::Background { path, report, .. } => {
-            assert_eq!(path, root);
-            assert_eq!(report.added, 3, "{report:?}");
+    let mut landed = Vec::new();
+    for _ in 0..2 {
+        match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+            Told::Background {
+                path,
+                report,
+                error,
+                ..
+            } => {
+                assert_eq!(error, None);
+                landed.push((path, report.added));
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
     }
-    std::thread::sleep(Duration::from_millis(900));
+    landed.sort();
+    let mut want = vec![(root.clone(), 3), (local.clone(), 0)];
+    want.sort();
+    assert_eq!(landed, want);
     let looks = looks.lock().unwrap().clone();
     assert_eq!(looks.iter().filter(|r| **r == root).count(), 2, "{looks:?}");
     assert_eq!(
         looks.iter().filter(|r| **r == local).count(),
-        1,
+        2,
         "{looks:?}"
     );
     indexer.stop(Duration::from_secs(20));
@@ -3438,5 +3449,425 @@ fn a_walk_finished_by_a_change_leaves_no_second_walk_behind() {
     }
     indexer.stop(Duration::from_secs(20));
     drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The guard for a local root's tests: the look `answers`, and a short
+/// wait before a root or a walk is tried again.
+fn local_guard(answers: Box<dyn Fn(&Path) -> bool + Send>, each_file: Option<EachFile>) -> Guard {
+    Guard {
+        answers,
+        wait: SET_ASIDE_WAIT,
+        local_wait: Duration::from_secs(60),
+        look_again: Duration::from_millis(300),
+        each_file,
+    }
+}
+
+/// A local root that stops answering in the session (a disk gone across
+/// a sleep) is looked at again, walked once it answers, and said back so
+/// its watches are asked for again. The first cut dropped its pass, and
+/// nothing but a restart walked it again (issue 329).
+#[test]
+fn a_local_root_that_did_not_answer_is_looked_at_again_and_walked() {
+    let dir = scratch("local-look-again");
+    let usb = dir.join("usb");
+    std::fs::create_dir_all(usb.join("day")).unwrap();
+    write_frame(&usb.join("day").join("x.tif"), &R5, 1);
+    write_frame(&usb.join("day").join("y.tif"), &R6, 2);
+    let looks = Arc::new(AtomicUsize::new(0));
+    let counted = looks.clone();
+    let guard = local_guard(
+        // Away for its first two looks.
+        Box::new(move |_| counted.fetch_add(1, Ordering::SeqCst) >= 2),
+        None,
+    );
+    let (indexer, rx) = indexer_in(&dir, guard);
+    indexer.roots(vec![usb.clone()]);
+    match wait_for(&rx, &|t| matches!(t, Told::Skipped { .. })) {
+        Told::Skipped { first, launch, .. } => assert!(first && launch),
+        other => panic!("{other:?}"),
+    }
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background {
+            path,
+            report,
+            error,
+            launch,
+            ..
+        } => {
+            assert_eq!((path, error, launch), (usb.clone(), None, false));
+            assert_eq!(report.added, 2, "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    match wait_for(&rx, &|t| matches!(t, Told::Back(_))) {
+        Told::Back(root) => assert_eq!(root, usb),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(looks.load(Ordering::SeqCst), 3, "a look a wait");
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A walk over a local root that drops mid-walk (its folders listed, then
+/// gone with the root) is walked again once the root answers, indexes
+/// what it missed, and is said back. The look answers only while the
+/// root is there, so the walk again waits for the disk however its timer
+/// falls.
+#[test]
+fn a_walk_that_ended_on_errors_that_may_pass_is_walked_again() {
+    let dir = scratch("walk-again");
+    let usb = dir.join("usb");
+    let (a, b) = (usb.join("a"), usb.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    write_frame(&a.join("x.tif"), &R5, 1);
+    write_frame(&b.join("y.tif"), &R6, 2);
+    write_frame(&b.join("z.tif"), &A7, 3);
+    let away = dir.join("usb-away");
+    // What the hook's rename said: a refusal fails the test, not the lane.
+    let renamed: Arc<Mutex<Option<std::io::Result<()>>>> = Arc::new(Mutex::new(None));
+    let (said, a_files, from, to) = (renamed.clone(), a.clone(), usb.clone(), away.clone());
+    let each: EachFile = Arc::new(move |p: &Path| {
+        let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+        if p.starts_with(&a_files) && said.is_none() {
+            // rename allowed: on the lane's thread, where a retry's panic would hang the test; the refusal is kept and fails it below
+            *said = Some(std::fs::rename(&from, &to));
+        }
+    });
+    let there = usb.clone();
+    let (indexer, rx) = indexer_in(
+        &dir,
+        local_guard(Box::new(move |_| there.exists()), Some(each)),
+    );
+    indexer.roots(vec![usb.clone()]);
+    let first = wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    match &*renamed.lock().unwrap() {
+        Some(Ok(())) => {}
+        other => panic!("the root was not taken away: {other:?}"),
+    }
+    match first {
+        Told::Background { report, error, .. } => {
+            assert_eq!(error, None);
+            assert!(report.may_pass.contains(&b), "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The disk is back.
+    greycard_core::testing::rename_retry(&away, &usb);
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut back = false;
+    while !(back && indexed_under(&dir, &usb) == 3) {
+        assert!(Instant::now() < until, "walked again");
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(50)) {
+            back |= matches!(&t, Told::Back(root) if *root == usb);
+        }
+    }
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A folder locked (permission denied) is not a disk waking: the walk
+/// that could not read it is not walked again for it.
+#[cfg(unix)]
+#[test]
+fn a_locked_folder_is_not_walked_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("locked-not-again");
+    let usb = dir.join("usb");
+    let (locked, open) = (usb.join("a-locked"), usb.join("b-open"));
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::create_dir_all(&open).unwrap();
+    write_frame(&open.join("y.tif"), &R6, 2);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&locked).is_ok() {
+        // Run as root, which reads the folder anyway.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::remove_dir_retry(&dir);
+        return;
+    }
+    let (indexer, rx) = indexer_in(&dir, local_guard(Box::new(|_| true), None));
+    indexer.roots(vec![usb.clone()]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { report, .. } => {
+            assert_eq!(
+                report.unreadable,
+                std::slice::from_ref(&locked),
+                "{report:?}"
+            );
+            assert!(report.may_pass.is_empty(), "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let quiet_until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(!matches!(t, Told::Background { .. }), "walked again: {t:?}");
+        }
+    }
+    indexer.stop(Duration::from_secs(20));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A change's pass over a folder below a root that answers, gone before
+/// its pass (made and removed at once), is not tried again: the usual
+/// failure of a change, not a disk away.
+#[test]
+fn a_change_below_a_root_that_failed_is_not_tried_again() {
+    let dir = scratch("change-gone");
+    let usb = dir.join("usb");
+    std::fs::create_dir_all(usb.join("day")).unwrap();
+    write_frame(&usb.join("day").join("x.tif"), &R5, 1);
+    let (indexer, rx) = indexer_in(&dir, local_guard(Box::new(|_| true), None));
+    indexer.roots(vec![usb.clone()]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    let gone = usb.join("made-and-removed");
+    indexer.asker().changes(vec![Change::Tree(gone.clone())]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { path, error, .. } => {
+            assert_eq!(path, gone);
+            assert!(error.is_some(), "not there");
+        }
+        other => panic!("{other:?}"),
+    }
+    let quiet_until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(
+                !matches!(t, Told::Background { .. } | Told::Back(_)),
+                "tried again: {t:?}"
+            );
+        }
+    }
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A local root's disk unmounted reads as something else in the mount
+/// list (the volume below it, or none it can name). What it was on when
+/// it last answered decides: its skipped pass is looked at again as a
+/// local root's, walked, and said back.
+#[test]
+fn a_root_is_taken_for_what_it_was_on_when_it_last_answered() {
+    let dir = scratch("remembered-local");
+    let usb = dir.join("usb");
+    std::fs::create_dir_all(usb.join("day")).unwrap();
+    write_frame(&usb.join("day").join("x.tif"), &R5, 1);
+    let up = Arc::new(AtomicBool::new(true));
+    let looks = up.clone();
+    let (indexer, rx) = indexer_in(
+        &dir,
+        local_guard(Box::new(move |_| looks.load(Ordering::SeqCst)), None),
+    );
+    indexer.roots(vec![usb.clone()]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    // Unmounted: the mount list no longer calls it local.
+    up.store(false, Ordering::SeqCst);
+    NETWORK.lock().unwrap().push(usb.clone());
+    let _unmounted = Share { root: usb.clone() };
+    indexer.asker().changes(vec![Change::Tree(usb.clone())]);
+    wait_for(&rx, &|t| matches!(t, Told::Skipped { .. }));
+    up.store(true, Ordering::SeqCst);
+    match wait_for(&rx, &|t| matches!(t, Told::Back(_))) {
+        Told::Back(root) => assert_eq!(root, usb),
+        other => panic!("{other:?}"),
+    }
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A local root's walks tried again are bounded per root, wherever each
+/// fails, each wait twice the last up to ten minutes; only a walk of the
+/// root read whole counts again from none.
+#[test]
+fn walks_tried_again_are_bounded_and_back_off() {
+    let mut walks = HashMap::new();
+    let mut background = VecDeque::new();
+    let mut parked = Vec::new();
+    let mut stalls = Stalls::default();
+    let mut hung = Hung::default();
+    let mut retries = Retries::default();
+    let root = PathBuf::from("/usb");
+    let mut put = Put {
+        walks: &mut walks,
+        background: &mut background,
+        parked: &mut parked,
+        stalls: &mut stalls,
+        hung: &mut hung,
+        removed: &[],
+        retries: &mut retries,
+        look_again: LOOK_AGAIN,
+    };
+    let mut waits = Vec::new();
+    for _ in 0..WALK_TRIES + 3 {
+        walk_again(&mut put, root.clone(), true, false);
+        waits.extend(
+            put.parked
+                .drain(..)
+                .filter_map(|p| p.not_before)
+                .map(|t| t.saturating_duration_since(Instant::now()).as_secs() + 1),
+        );
+    }
+    assert_eq!(waits, [60, 120, 240, 480, 600], "bounded");
+    // Given up until the root reads whole; then counted from none.
+    walk_again(&mut put, root.clone(), false, true);
+    walk_again(&mut put, root.clone(), true, false);
+    walk_again(&mut put, root.clone(), true, false);
+    assert_eq!(put.parked.len(), 1, "counted again");
+    put.parked.clear();
+    // A walk below the root read whole is not the root read whole.
+    walk_again(&mut put, root.clone(), false, false);
+    walk_again(&mut put, root.clone(), true, false);
+    let wait = put.parked[0].not_before.unwrap();
+    assert!(wait.saturating_duration_since(Instant::now()) > LOOK_AGAIN * 3);
+}
+
+/// What `pass_back` tells for a walk of local root `root` that landed
+/// with `report`, the root away before it when `away`; and what it put
+/// by.
+fn landed(root: &Path, away: bool, report: Report) -> (Vec<Told>, Vec<Parked>) {
+    let mut walks = HashMap::new();
+    let mut background = VecDeque::new();
+    let mut parked = Vec::new();
+    let mut stalls = Stalls::default();
+    let mut hung = Hung::default();
+    let mut retries = Retries::default();
+    retries.local.insert(root.to_path_buf(), true);
+    if away {
+        retries.away.insert(root.to_path_buf());
+    }
+    let said = RefCell::new(Vec::new());
+    let mut put = Put {
+        walks: &mut walks,
+        background: &mut background,
+        parked: &mut parked,
+        stalls: &mut stalls,
+        hung: &mut hung,
+        removed: &[],
+        retries: &mut retries,
+        look_again: LOOK_AGAIN,
+    };
+    pass_back(
+        Handed {
+            job: Background::Poll(root.to_path_buf()),
+            tree: Some(root.to_path_buf()),
+            key: root.to_path_buf(),
+            started: Instant::now(),
+        },
+        (Ok(report), None),
+        &mut put,
+        &|t| said.borrow_mut().push(t),
+    );
+    (said.into_inner(), parked)
+}
+
+/// A root back whose own walk ran to its end is said back, its watches
+/// asked for again, though a folder in it still cannot be read: the
+/// first cut waited for a walk read whole, which such a root never had.
+#[test]
+fn a_root_back_with_a_folder_still_failing_is_said_back() {
+    let root = PathBuf::from("/usb");
+    let failing = Report {
+        unreadable: vec![root.join("bad")],
+        may_pass: vec![root.join("bad")],
+        ..Report::default()
+    };
+    let (said, parked) = landed(&root, true, failing.clone());
+    assert!(
+        said.iter()
+            .any(|t| matches!(t, Told::Back(r) if *r == root)),
+        "{said:?}"
+    );
+    assert_eq!(parked.len(), 1, "the folder tried again");
+    let (said, _) = landed(&root, false, failing);
+    assert!(
+        !said.iter().any(|t| matches!(t, Told::Back(_))),
+        "never away"
+    );
+}
+
+/// A disk that dropped and came back before the walk ended (its folders
+/// indexed before went missing mid-walk, the root reading at the end) has
+/// its root walked once more, and is said back then, not now.
+#[test]
+fn a_disk_back_before_its_walk_ended_is_walked_once_more() {
+    let root = PathBuf::from("/usb");
+    let dropped = Report {
+        unreadable: vec![root.join("day")],
+        disk_dropped: true,
+        ..Report::default()
+    };
+    let (said, parked) = landed(&root, false, dropped);
+    assert!(!said.iter().any(|t| matches!(t, Told::Back(_))), "{said:?}");
+    assert_eq!(parked.len(), 1, "walked once more");
+    assert_eq!(parked[0].job, Background::Poll(root.clone()));
+    let wait = parked[0].not_before.unwrap();
+    assert!(wait.saturating_duration_since(Instant::now()) <= LOOK_AGAIN);
+    // That walk, whole: said back.
+    let (said, parked) = landed(&root, true, Report::default());
+    assert!(said.iter().any(|t| matches!(t, Told::Back(_))), "{said:?}");
+    assert!(parked.is_empty());
+}
+
+/// A local root said back has its watches asked for again; a root no
+/// longer in the library does not.
+#[test]
+fn a_root_back_has_its_watches_asked_for_again() {
+    use crate::testing::{state_for, window};
+    let dir = scratch("back-watched");
+    let root = dir.join("usb");
+    std::fs::create_dir_all(&root).unwrap();
+    let app = window(0);
+    let (state, _worker) = state_for(&app, Vec::new());
+    let root = {
+        let mut st = state.borrow_mut();
+        st.views.library.roots.add(&root).unwrap();
+        st.views.library.roots.list()[0].clone()
+    };
+    let token = state.borrow().views.library.watch_token;
+    told(&app, Told::Back(root.clone()));
+    assert_eq!(state.borrow().views.library.watch_token, token + 1);
+    told(&app, Told::Back(dir.join("gone")));
+    assert_eq!(state.borrow().views.library.watch_token, token + 1);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A root taken out of the library is not tried again: a change under it
+/// that comes after is looked at once, skipped, and dropped. The root's
+/// first look is held until both asks are sent, so the taking out comes
+/// before any look again could be due.
+#[test]
+fn nothing_retries_a_root_taken_out() {
+    let dir = scratch("local-taken-out");
+    let usb = dir.join("usb");
+    std::fs::create_dir_all(usb.join("day")).unwrap();
+    let looks = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicBool::new(false));
+    let (counted, sent) = (looks.clone(), asked.clone());
+    let guard = local_guard(
+        Box::new(move |_| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !sent.load(Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            counted.fetch_add(1, Ordering::SeqCst);
+            false
+        }),
+        None,
+    );
+    let (indexer, rx) = indexer_in(&dir, guard);
+    indexer.roots(vec![usb.clone()]);
+    indexer.forget_pending_under(usb.clone());
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(usb.join("day"))]);
+    asked.store(true, Ordering::SeqCst);
+    wait_for(&rx, &|t| matches!(t, Told::Skipped { .. }));
+    wait_for(&rx, &|t| matches!(t, Told::Skipped { .. }));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(looks.load(Ordering::SeqCst), 2, "looked at once a pass");
+    indexer.stop(Duration::from_secs(20));
     crate::testing::remove_dir_retry(&dir);
 }

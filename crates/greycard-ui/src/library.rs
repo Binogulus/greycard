@@ -225,6 +225,11 @@ pub(crate) enum Told {
         generation: Option<u64>,
         first: bool,
     },
+    /// A local root that stopped answering in the session, or whose walk
+    /// could not read folders for errors that may pass, has been read
+    /// whole again: its watches went with its disk, and are asked for
+    /// again.
+    Back(PathBuf),
 }
 
 impl Told {
@@ -1159,29 +1164,107 @@ struct Parked {
 /// How long a pass whose root on a network mount did not answer its look
 /// waits before the root is looked at again: one look, 3 s at most on a
 /// thread of its own, a minute, for a share that may stay away for the
-/// session. A local root that does not answer (a disk unplugged) is not
-/// looked at again: plugged back in, the watcher's build passes over it.
+/// session. A local root's first wait too, doubled at each look it does
+/// not answer up to [`LOCAL_LOOK_MOST`] of these ([`Retries`]).
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+
+/// A local root's longest wait between looks, in [`LOOK_AGAIN`]s: ten
+/// minutes, the network roots' timer. A disk that dropped across a sleep
+/// is back within one or two; one unplugged for good costs one look in
+/// ten minutes.
+const LOCAL_LOOK_MOST: u32 = 10;
+
+/// How many walks running of one local root may end on folders it could
+/// not read for errors that may pass before it is left for the session:
+/// a disk that comes and goes is walked again over about 25 minutes of
+/// waits, wherever each walk fails; one that fails five times running is
+/// not a disk waking. Only a walk of the root read whole counts again
+/// from none.
+const WALK_TRIES: u32 = 5;
+
+/// The wait before the `n`th look again (from 0) at a local root, or
+/// walk again of a local tree: [`LOOK_AGAIN`] doubled `n` times, at
+/// most [`LOCAL_LOOK_MOST`] of it.
+fn backoff(look_again: Duration, n: u32) -> Duration {
+    look_again
+        .saturating_mul(1 << n.min(LOCAL_LOOK_MOST.ilog2() + 1))
+        .min(look_again.saturating_mul(LOCAL_LOOK_MOST))
+}
+
+/// What brings a local root back that stopped answering in the session
+/// (issue 329). A local root has no timer, and its watches go with its
+/// disk: a pass skipped for it, or a walk that ended on folders a dropped
+/// disk could not read, was the last pass over it until the next launch.
+/// Now the skipped pass is put by as a walk of the root and looked at
+/// again, each wait twice the last; a walk that ended on errors that may
+/// pass (`Report::may_pass`) has a walk of its root put by, up to
+/// [`WALK_TRIES`] times running. Its unchanged files cost a stat each.
+/// Back whole, the window asks for its watches again ([`Told::Back`]).
+#[derive(Default)]
+struct Retries {
+    /// By local root: looks running it did not answer.
+    looks: HashMap<PathBuf, u32>,
+    /// By local root: walks running that ended on folders it could not
+    /// read for errors that may pass.
+    walks: HashMap<PathBuf, u32>,
+    /// The local roots away: a look they did not answer, or a walk that
+    /// found their disk gone. Said back ([`Told::Back`]) once a walk of the
+    /// root itself runs to its end on a disk that stayed.
+    away: HashSet<PathBuf>,
+    /// The local roots whose walks reached [`WALK_TRIES`]: not walked
+    /// again for it until a walk of the root reads whole.
+    given_up: HashSet<PathBuf>,
+    /// By root: whether it was on a local disk when it last answered. A
+    /// disk unmounted leaves its path to the volume below it, or to none
+    /// the mount list can name, so what it is on is not asked then.
+    local: HashMap<PathBuf, bool>,
+}
+
+impl Retries {
+    /// A root taken out: nothing of it is tried again.
+    fn forget(&mut self, root: &Path) {
+        self.looks.retain(|r, _| !r.starts_with(root));
+        self.walks.retain(|r, _| !r.starts_with(root));
+        self.given_up.retain(|r| !r.starts_with(root));
+        self.away.retain(|r| !r.starts_with(root));
+        self.local.retain(|r, _| !r.starts_with(root));
+    }
+
+    /// `root` answers: what it is on, from the mount list as it is now.
+    fn answered(&mut self, root: &Path) {
+        self.local.insert(root.to_path_buf(), local_disk(root));
+    }
+
+    /// Whether `root` is on a local disk, as it was when it last
+    /// answered; the mount list now for a root never heard.
+    fn local(&self, root: &Path) -> bool {
+        self.local
+            .get(root)
+            .copied()
+            .unwrap_or_else(|| local_disk(root))
+    }
+
+    /// The wait before the next look at local `root`, which did not
+    /// answer this one.
+    fn not_answered(&mut self, root: &Path, look_again: Duration) -> Duration {
+        let n = self.looks.entry(root.to_path_buf()).or_insert(0);
+        let wait = backoff(look_again, *n);
+        *n = n.saturating_add(1);
+        wait
+    }
+}
 
 /// Whether `path` is known to be on a local disk, from the kernel's list
 /// of mounts alone (`mounts::not_to_peek`): asked on the indexer's
 /// thread before every pass, where `statfs` on a share gone away (macOS)
-/// would hold it. A mount the list cannot name takes a share's wait.
+/// would hold it. A mount the list cannot name takes a share's wait, and
+/// a share's flat look again when it does not answer.
 fn local_disk(path: &Path) -> bool {
     #[cfg(test)]
     if tests::on_network(path) {
         return false;
     }
     greycard_ui::mounts::not_to_peek(path).is_none()
-}
-
-/// Whether `path` is on a network mount, as the lane reads it.
-fn network_root(path: &Path) -> bool {
-    #[cfg(test)]
-    if tests::on_network(path) {
-        return true;
-    }
-    greycard_ui::mounts::remote(path).is_some()
 }
 
 /// The stops of the folder passes that are not walks (a watcher's
@@ -1392,6 +1475,8 @@ fn serve(
     // Roots taken out of the library: a pass of theirs still out on a
     // lane is dropped when it comes back, not put by or taken up.
     let mut removed: Vec<PathBuf> = Vec::new();
+    // The local roots and trees being tried again ([`Retries`]).
+    let mut retries = Retries::default();
     // Passes put by that were taken up: the root is looked at before
     // their walk goes on, as a new pass's is. Hours may have passed, and
     // the share's mount point gone with it.
@@ -1442,6 +1527,8 @@ fn serve(
                                 stalls: &mut stalls,
                                 hung: &mut hung,
                                 removed: &removed,
+                                retries: &mut retries,
+                                look_again: guard.look_again,
                             },
                             told,
                         );
@@ -1620,6 +1707,7 @@ fn serve(
                     parked.retain(|p| !p.job.path().starts_with(&root));
                     walks.retain(|d, _| !d.starts_with(&root));
                     stalls.clear(&root);
+                    retries.forget(&root);
                     look_first.retain(|b| !b.path().starts_with(&root));
                     if !removed.contains(&root) {
                         removed.push(root.clone());
@@ -1664,6 +1752,9 @@ fn serve(
                         if !known.contains(&root) {
                             known.push(root.clone());
                         }
+                        // Asked for at launch or when added, it answered
+                        // the window's look a moment ago.
+                        retries.answered(&root);
                         // Added again, or a root above or below one taken out.
                         removed.retain(|r| !r.starts_with(&root) && !root.starts_with(r));
                         queue(&mut background, Background::Root(root));
@@ -1822,9 +1913,18 @@ fn serve(
                 walks.remove(dir);
             }
             // Put by, not dropped: until the pass in its way is back, or a
-            // while for a share that did not answer its look.
+            // while for a share that did not answer its look. A local root
+            // that did not answer has a walk of the whole root put by, which
+            // covers whatever was skipped under it in one look, and waits
+            // longer at each look it does not answer. Nothing for a root
+            // taken out.
             let in_way = hung.out(job.path(), tree.is_some(), &left_out);
-            if in_way || network_root(&key) {
+            if removed.iter().any(|r| job.path().starts_with(r)) {
+                tracing::debug!(
+                    "index: the pass over {} skipped after its root went; dropped",
+                    job.path().display()
+                );
+            } else if in_way || !retries.local(&key) {
                 park(
                     &mut parked,
                     Parked {
@@ -1834,6 +1934,26 @@ fn serve(
                         not_before: (!in_way).then(|| Instant::now() + guard.look_again),
                     },
                 );
+            } else {
+                let walk = Background::Poll(key.clone());
+                if !parked.iter().any(|p| p.job == walk) {
+                    let wait = retries.not_answered(&key, guard.look_again);
+                    retries.away.insert(key.clone());
+                    tracing::debug!(
+                        "index: {} looked at again in {:.0} s",
+                        key.display(),
+                        wait.as_secs_f64()
+                    );
+                    park(
+                        &mut parked,
+                        Parked {
+                            job: walk,
+                            tree: Some(key.clone()),
+                            key: key.clone(),
+                            not_before: Some(Instant::now() + wait),
+                        },
+                    );
+                }
             }
             let first = hung.first(&key);
             if first {
@@ -2036,6 +2156,8 @@ fn serve(
                 stalls: &mut stalls,
                 hung: &mut hung,
                 removed: &removed,
+                retries: &mut retries,
+                look_again: guard.look_again,
             },
             told,
         );
@@ -2068,6 +2190,9 @@ struct Put<'a> {
     stalls: &'a mut Stalls,
     hung: &'a mut Hung,
     removed: &'a [PathBuf],
+    retries: &'a mut Retries,
+    /// [`Guard::look_again`].
+    look_again: Duration,
 }
 
 /// A pass in the background back, on the lane or after being set aside:
@@ -2113,7 +2238,48 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
         }
         put.parked.retain(|p| p.job != job);
     }
+    // A pass over a local root that ran: its look answered. What it could
+    // not read for errors that may pass has its root walked again
+    // ([`Retries`]). An error from a pass below the root (a folder made
+    // and removed before its pass) is not tried again.
+    let local = put.retries.local(&key);
+    let own = tree.as_deref() == Some(key.as_path());
+    let dropped = match &passed.0 {
+        Ok(r) => r.disk_dropped,
+        Err(e) => own && e.may_pass(),
+    };
+    let failed = dropped || passed.0.as_ref().is_ok_and(|r| !r.may_pass.is_empty());
+    let whole = finished && !failed;
+    if whole {
+        put.retries.answered(&key);
+    }
+    // Back once a walk of the root itself has run to its end on a disk
+    // that stayed, whatever folders it could not read: its watches went
+    // with the disk.
+    let back = local && own && finished && !dropped && put.retries.away.remove(&key);
+    if local {
+        put.retries.looks.remove(&key);
+        if dropped {
+            put.retries.away.insert(key.clone());
+        }
+    }
+    // A root's own walk that failed is said here, unless it is a local
+    // root's that may pass, said by `walk_again` once a run.
+    if own
+        && let Err(e) = &passed.0
+        && !(local && e.may_pass())
+    {
+        tracing::warn!("index: the walk of {} failed: {e}", key.display());
+    }
+    let walked = local && tree.is_some() && (finished || passed.0.is_err());
     let Some(job) = background_done(job, tree.clone(), started, passed, put.walks, told) else {
+        if walked {
+            walk_again(put, key.clone(), failed, whole && own);
+        }
+        if back {
+            tracing::info!("index: {} answers again", key.display());
+            told(Told::Back(key));
+        }
         return;
     };
     let Some(at) = at else {
@@ -2151,6 +2317,65 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
             tree,
             key,
             not_before: None,
+        },
+    );
+}
+
+/// A walk under local root `key` landed, whole or on an error; `failed`
+/// when it could not read folders for errors that may pass: a walk of
+/// the root put by after a wait, twice the last each time, up to
+/// [`WALK_TRIES`] walks running. `clean` for a walk of the root itself
+/// read whole, which counts again from none.
+fn walk_again(put: &mut Put<'_>, key: PathBuf, failed: bool, clean: bool) {
+    if !failed {
+        if clean {
+            put.retries.given_up.remove(&key);
+            put.retries.walks.remove(&key);
+        }
+        return;
+    }
+    if put.retries.given_up.contains(&key) {
+        tracing::debug!(
+            "index: the walk of {} could not read folders again; left for the session",
+            key.display()
+        );
+        return;
+    }
+    let tries = put.retries.walks.entry(key.clone()).or_insert(0);
+    *tries += 1;
+    let tries = *tries;
+    if tries > WALK_TRIES {
+        tracing::warn!(
+            "index: the walk of {} still could not read folders after {WALK_TRIES} walks; left \
+             as they are for the session",
+            key.display()
+        );
+        put.retries.walks.remove(&key);
+        put.retries.given_up.insert(key);
+        return;
+    }
+    let wait = backoff(put.look_again, tries - 1);
+    if tries == 1 {
+        tracing::warn!(
+            "index: the walk of {} could not read folders, for errors that may pass; walked \
+             again in {:.0} s",
+            key.display(),
+            wait.as_secs_f64()
+        );
+    } else {
+        tracing::debug!(
+            "index: the walk of {} walked again in {:.0} s, try {tries}",
+            key.display(),
+            wait.as_secs_f64()
+        );
+    }
+    park(
+        put.parked,
+        Parked {
+            job: Background::Poll(key.clone()),
+            tree: Some(key.clone()),
+            key,
+            not_before: Some(Instant::now() + wait),
         },
     );
 }
@@ -3132,6 +3357,8 @@ pub(crate) fn told(app: &App, told: Told) {
             error,
         } => {
             let what = if launch { "root" } else { "change" };
+            // A root's own walk failing is said by the indexer; a folder gone
+            // before its change's pass is the usual case.
             match &error {
                 Some(e) => tracing::debug!("index: {what} {}: {e}", path.display()),
                 None => tracing::info!(
@@ -3268,6 +3495,12 @@ pub(crate) fn told(app: &App, told: Told) {
                         false,
                     );
                 }
+            }
+        }
+        Told::Back(root) => {
+            let mut st = state.borrow_mut();
+            if !st.window.batch && st.views.library.roots.list().contains(&root) {
+                crate::roots::watch_again(&mut st, app);
             }
         }
         Told::Failed { message, notice } => {

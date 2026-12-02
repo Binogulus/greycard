@@ -157,6 +157,15 @@ pub struct Report {
     /// Folders under the pass's own that it could not read (no
     /// permission, a mount gone bad), left as they were.
     pub unreadable: Vec<PathBuf>,
+    /// Of `unreadable`, those whose error can pass ([`may_pass`]): a disk
+    /// that dropped and comes back, across a sleep. Worth a later walk;
+    /// one locked is not.
+    pub may_pass: Vec<PathBuf>,
+    /// The walk met folders gone that may have gone with its root's disk:
+    /// the root did not read, or read empty, when the walk ended, or it
+    /// read again but a folder gone had been indexed before (a disk that
+    /// dropped and came back mid-walk). Worth one walk of the root again.
+    pub disk_dropped: bool,
     /// Folders a tree pass did not go into: symbolic links, which
     /// could lead back up the tree.
     pub skipped: Vec<PathBuf>,
@@ -220,6 +229,8 @@ impl Report {
         self.unavailable.extend(other.unavailable);
         self.errors.extend(other.errors);
         self.unreadable.extend(other.unreadable);
+        self.may_pass.extend(other.may_pass);
+        self.disk_dropped |= other.disk_dropped;
         self.skipped.extend(other.skipped);
         self.sets.extend(other.sets);
         self.sets_stale.extend(other.sets_stale);
@@ -271,6 +282,10 @@ pub struct TreeWalk {
     /// [`GIVE_UP_AFTER`] times running, and is an error in the report,
     /// left as it was, for the walk to go on past it.
     given_up: Vec<PathBuf>,
+    /// Folders that could not be read because they were not there (or
+    /// their mount was): may pass only if the root does not read either
+    /// when the walk ends, else they were deleted.
+    gone_maybe: Vec<PathBuf>,
 }
 
 /// How many times running a walk stops at one file or folder whose read
@@ -584,6 +599,70 @@ fn bare_mount_point(root: &Path) -> Error {
          mounted; the walk is not taken up",
         root.display()
     )))
+}
+
+impl TreeWalk {
+    /// Folder `dir` could not be read for `e`: kept among those whose
+    /// error may pass, or, for a folder not there, among those that may
+    /// pass if the root goes too ([`TreeWalk::gone_maybe`]).
+    fn may_pass(&mut self, dir: &Path, e: &std::io::Error) {
+        if gone_like(e) {
+            self.gone_maybe.push(dir.to_path_buf());
+        } else if may_pass(e) {
+            self.report.may_pass.push(dir.to_path_buf());
+        }
+    }
+}
+
+/// Whether `e` says a path is not there, or its mount is gone: a folder
+/// deleted, or a disk that went with it.
+fn gone_like(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind as K;
+    matches!(
+        e.kind(),
+        K::NotFound | K::NotConnected | K::StaleNetworkFileHandle
+    )
+}
+
+/// Whether a read that failed with `e` may succeed later on its own: the
+/// errors of a disk that dropped and is coming back (across a sleep, a
+/// loose cable), a mount gone stale, or a read timed out. A folder locked
+/// (permission denied) or not a folder is not, and is not walked again
+/// for it.
+pub fn may_pass(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind as K;
+    if matches!(
+        e.kind(),
+        K::NotFound
+            | K::NotConnected
+            | K::TimedOut
+            | K::StaleNetworkFileHandle
+            | K::ResourceBusy
+            | K::NetworkDown
+            | K::HostUnreachable
+            | K::ConnectionReset
+            | K::ConnectionAborted
+            | K::Interrupted
+    ) {
+        return true;
+    }
+    // EIO, ENXIO, and ENODEV: the same numbers on Linux and macOS.
+    #[cfg(unix)]
+    let passing: &[i32] = &[5, 6, 19];
+    // ERROR_NOT_READY, ERROR_BAD_NETPATH, ERROR_DEV_NOT_EXIST,
+    // ERROR_NETNAME_DELETED, ERROR_UNEXP_NET_ERR, and ERROR_IO_DEVICE.
+    #[cfg(windows)]
+    let passing: &[i32] = &[21, 53, 55, 59, 64, 1117];
+    #[cfg(not(any(unix, windows)))]
+    let passing: &[i32] = &[];
+    e.raw_os_error().is_some_and(|n| passing.contains(&n))
+}
+
+impl crate::Error {
+    /// [`may_pass`] for an error a pass ended on: only a read's.
+    pub fn may_pass(&self) -> bool {
+        matches!(self, crate::Error::Io(e) if may_pass(e))
+    }
 }
 
 /// A folder that does not exist and that the index has nothing under
@@ -1139,6 +1218,7 @@ impl Library {
             begun: unresolved,
             stalls: None,
             given_up: Vec::new(),
+            gone_maybe: Vec::new(),
         })
     }
 
@@ -1253,6 +1333,7 @@ impl Library {
                 }
                 Err(Error::Io(e)) if dir != root => {
                     log::warn!("{}: {e}; left as it was", dir.display());
+                    walk.may_pass(&dir, &e);
                     walk.report.errors.push((dir.clone(), e.to_string()));
                     walk.report.unreadable.push(dir.clone());
                     walk.visited.insert(path_bytes(&dir));
@@ -1313,6 +1394,7 @@ impl Library {
             let listing = match listing {
                 Ok(l) => l,
                 Err(e) if dir != root => {
+                    walk.may_pass(&dir, &e);
                     walk.report.errors.push((dir.clone(), e.to_string()));
                     walk.report.unreadable.push(dir.clone());
                     walk.shielded.push(under_prefix(&path_bytes(&dir)));
@@ -1331,6 +1413,23 @@ impl Library {
             under.sort();
             under.reverse();
             walk.dirs.extend(under);
+        }
+        // A folder gone between its listing and its read is an ordinary
+        // delete under a root that still reads and is not empty; under one
+        // that does not, or reads empty (a mount point left by an unmount),
+        // it went with the disk, and may be back. One there again when the
+        // walk ends went with a disk that dropped and came back meanwhile;
+        // one renamed or deleted stays gone.
+        let gone_maybe = std::mem::take(&mut walk.gone_maybe);
+        if !gone_maybe.is_empty() {
+            if matches!(read_far(walk.far.as_ref(), &root, is_empty_dir), Ok(false)) {
+                walk.report.disk_dropped = gone_maybe
+                    .iter()
+                    .any(|dir| read_far(walk.far.as_ref(), dir, is_empty_dir).is_ok());
+            } else {
+                walk.report.may_pass.extend(gone_maybe);
+                walk.report.disk_dropped = true;
+            }
         }
         // Folders the index holds under the root that the walk did
         // not reach and that are not there: gone, with their files.
@@ -9490,8 +9589,106 @@ pub(crate) mod tests {
             std::slice::from_ref(&locked),
             "said as a folder"
         );
+        assert!(report.may_pass.is_empty(), "a lock does not pass");
         assert_eq!(lib.len().unwrap(), 3);
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder that goes between the walk's listing and its read is a
+    /// delete when the root still reads, not empty, at the walk's end, and
+    /// the index had nothing under it: unreadable, and nothing to try
+    /// again. When the root has gone too, or reads empty (a mount point
+    /// left by an unmount), it may pass, for the editor to walk the root
+    /// again. When the whole disk drops and is back before the walk ends,
+    /// the folders it had indexed say the disk dropped, though none may
+    /// pass now.
+    #[test]
+    fn a_folder_gone_mid_walk_may_pass_only_with_its_root() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Case {
+            Deleted,
+            DeletedHadRows,
+            RootGone,
+            RootEmptied,
+            BackBeforeTheEnd,
+        }
+        for case in [
+            Case::Deleted,
+            Case::DeletedHadRows,
+            Case::RootGone,
+            Case::RootEmptied,
+            Case::BackBeforeTheEnd,
+        ] {
+            let dir = scratch(&format!("gone-mid-walk-{case:?}"));
+            let disk = dir.join("disk");
+            let (a, b, c) = (disk.join("a"), disk.join("b"), disk.join("c"));
+            for (d, seed) in [(&a, 1), (&b, 2), (&c, 3)] {
+                std::fs::create_dir_all(d).unwrap();
+                write_frame(&d.join("x.tif"), &R5, seed);
+            }
+            let away = dir.join("away");
+            let deleted = matches!(case, Case::Deleted | Case::DeletedHadRows);
+            let (from, to) = if deleted {
+                (b.clone(), away.clone())
+            } else {
+                (disk.clone(), away.clone())
+            };
+            let in_a = canonical(&a).unwrap();
+            // A folder with rows deleted: in it, so its listing fails.
+            let at = if case == Case::DeletedHadRows {
+                canonical(&b).unwrap()
+            } else {
+                in_a.clone()
+            };
+            let (a, b, c) = (in_a.clone(), canonical(&b).unwrap(), canonical(&c).unwrap());
+            let mut lib = Library::open_in_memory().unwrap();
+            if matches!(case, Case::BackBeforeTheEnd | Case::DeletedHadRows) {
+                lib.index_tree(&disk, &mut quiet()).unwrap();
+            }
+            let mut walk = lib.tree_walk(&disk).unwrap();
+            let mut moved = None;
+            let gone = std::cell::Cell::new(false);
+            // Asked before b and before c once the disk is gone: back
+            // before c, after b failed.
+            let stops = std::cell::Cell::new(0);
+            let report = lib.walk_until(
+                &mut walk,
+                &mut |p: Progress<'_>| {
+                    if moved.is_none() && p.path.starts_with(&at) {
+                        moved = Some(std::fs::rename(&from, &to));
+                        gone.set(true);
+                        if case == Case::RootEmptied {
+                            std::fs::create_dir(&from).unwrap();
+                        }
+                    }
+                },
+                &|| {
+                    if gone.get() {
+                        stops.set(stops.get() + 1);
+                    }
+                    if case == Case::BackBeforeTheEnd && stops.get() == 2 {
+                        std::fs::rename(&to, &from).unwrap();
+                    }
+                    false
+                },
+            );
+            assert!(matches!(moved, Some(Ok(()))), "{case:?}: {moved:?}");
+            let report = report.unwrap();
+            let (may_pass, dropped) = match case {
+                Case::Deleted | Case::DeletedHadRows => (Vec::new(), false),
+                // `a`'s own listing of its subfolders fails after its files.
+                Case::RootGone | Case::RootEmptied => (vec![a.clone(), b.clone(), c.clone()], true),
+                Case::BackBeforeTheEnd => (Vec::new(), true),
+            };
+            assert_eq!(report.may_pass, may_pass, "{case:?}: {report:?}");
+            assert_eq!(report.disk_dropped, dropped, "{case:?}: {report:?}");
+            assert!(report.unreadable.contains(&b), "{case:?}: {report:?}");
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+        assert!(may_pass(&std::io::Error::from_raw_os_error(5)) == cfg!(unix));
+        assert!(!may_pass(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
     }
 
     /// A tree pass asked to stop ends between folders, marks nothing

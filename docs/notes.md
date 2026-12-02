@@ -798,3 +798,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§784. The sharpen starts at ten](notes/784-the-sharpen-starts-at-ten.md) (2026-12-01)
 - [§785. cargo-deny in CI](notes/785-cargo-deny-in-ci.md) (2026-12-01)
 - [§786. The window lends its pictures to a removal](notes/786-the-window-lends-its-pictures-to-a-removal.md) (2026-12-01)
+- [§787. A local root looked at again](notes/787-a-local-root-looked-at-again.md) (2026-12-02)

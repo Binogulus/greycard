@@ -54,6 +54,7 @@ pub(crate) fn start(st: &mut State, app: &App) {
                 .map(Path::to_path_buf),
         ),
         asker: (!st.window.batch).then(|| indexer.asker()),
+        keep_poll: false,
     };
     if st.window.batch {
         build_in_place(st, plan);
@@ -69,6 +70,17 @@ pub(crate) fn start(st: &mut State, app: &App) {
 /// just taken out among them: a pass over that one costs a folder's
 /// walk at most, and its rows are left out of the view either way.
 pub(crate) fn watch(st: &mut State, app: &App) {
+    watch_keeping(st, app, false);
+}
+
+/// [`watch`] for a root back after its disk went (`Told::Back`): the
+/// timer over the network roots is kept as it is, not started over, when
+/// the build finds the same roots on it.
+pub(crate) fn watch_again(st: &mut State, app: &App) {
+    watch_keeping(st, app, true);
+}
+
+fn watch_keeping(st: &mut State, app: &App, keep_poll: bool) {
     st.views.library.watch_token += 1;
     let Some(indexer) = &st.views.index else {
         return;
@@ -78,6 +90,7 @@ pub(crate) fn watch(st: &mut State, app: &App) {
         roots: st.views.library.roots.clone(),
         launch: None,
         asker: Some(indexer.asker()),
+        keep_poll,
     };
     send_build(app, plan);
 }
@@ -92,6 +105,8 @@ pub(crate) struct Plan {
     launch: Option<Option<PathBuf>>,
     /// The watcher's way to the indexer; none for no watcher.
     asker: Option<crate::library::Asker>,
+    /// The timer kept when it would pass over the same roots ([`watch_again`]).
+    keep_poll: bool,
 }
 
 /// The launch's look at the roots, handed over as soon as it is done
@@ -121,6 +136,7 @@ pub(crate) struct Built {
     /// and of the local roots' walks.
     left_out: Vec<PathBuf>,
     watcher: Option<greycard_library::Watcher>,
+    keep_poll: bool,
 }
 
 impl Plan {
@@ -135,6 +151,7 @@ impl Plan {
             roots,
             launch,
             asker,
+            keep_poll,
         } = self;
         let list = roots.list().to_vec();
         let offline = offline_of(&list, ROOT_WAIT);
@@ -241,6 +258,7 @@ impl Plan {
             remote,
             left_out: except,
             watcher,
+            keep_poll,
         }
     }
 }
@@ -394,6 +412,7 @@ pub(crate) fn take_built(st: &mut State, built: Built) -> bool {
         remote,
         left_out,
         watcher,
+        keep_poll,
     } = built;
     if token != st.views.library.watch_token {
         tracing::debug!("library: a watcher built for roots that have changed since, dropped");
@@ -448,7 +467,26 @@ pub(crate) fn take_built(st: &mut State, built: Built) -> bool {
                 .collect(),
         );
     }
-    restart_poll(st);
+    // A root back after its disk went leaves the network roots' timer
+    // running: started over, a disk that comes and goes would put off
+    // every pass over the shares.
+    let far: Vec<PathBuf> = st
+        .views
+        .library
+        .remote
+        .iter()
+        .map(|(r, _)| r.clone())
+        .collect();
+    let kept = keep_poll
+        && st
+            .views
+            .library
+            .poll
+            .as_ref()
+            .is_some_and(|p| p.roots == far);
+    if !kept {
+        restart_poll(st);
+    }
     true
 }
 
@@ -543,6 +581,9 @@ pub(crate) struct Poll {
     _stop: std::sync::mpsc::Sender<()>,
     /// The roots it passes over, for the log and the tests.
     pub(crate) roots: Vec<PathBuf>,
+    /// When it was started, for the tests.
+    #[cfg(test)]
+    pub(crate) started: Instant,
 }
 
 impl Poll {
@@ -568,6 +609,8 @@ impl Poll {
             Ok(_) => Some(Poll {
                 _stop: stop,
                 roots: kept,
+                #[cfg(test)]
+                started: Instant::now(),
             }),
             Err(e) => {
                 tracing::warn!("library: no thread to pass over the network roots on: {e}");

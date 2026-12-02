@@ -687,3 +687,43 @@ fn the_timer_asks_and_stops_when_dropped() {
     }
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A watcher asked for again for a root back after its disk went keeps
+/// the network roots' timer running, rather than starting it over; a
+/// watcher asked for as the roots change starts it over.
+#[test]
+fn a_root_back_keeps_the_network_roots_timer() {
+    if WATCH_REMOTE {
+        return;
+    }
+    let dir = scratch("back-keeps-poll");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let (app, state, _worker) = watched_window(&dir, &[a.clone(), b.clone()]);
+    on(&b, Some("nfs4"));
+    state.borrow_mut().views.library.poll_every = Some(Duration::from_secs(600));
+    watch(&mut state.borrow_mut(), &app);
+    let plan = builds().into_iter().next().unwrap();
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    let started = |state: &Rc<Shared>| {
+        state
+            .borrow()
+            .views
+            .library
+            .poll
+            .as_ref()
+            .map(|p| p.started)
+            .expect("the share is polled")
+    };
+    let first = started(&state);
+    crate::roots::watch_again(&mut state.borrow_mut(), &app);
+    let plan = builds().into_iter().next().unwrap();
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    assert_eq!(started(&state), first, "kept");
+    watch(&mut state.borrow_mut(), &app);
+    let plan = builds().into_iter().next().unwrap();
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    assert_ne!(started(&state), first, "started over");
+    leave(&state, &dir);
+}

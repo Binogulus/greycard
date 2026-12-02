@@ -2018,6 +2018,10 @@ clears or a tester asks for it.
 - [ ] The frame count a run's first two minutes log every ten
       seconds taken out again, or kept to the first span. Waits on
       issue 328
+- [ ] A root looked at again (§787), what is left: a read that
+      never returns, a root offline at launch, files failing one by
+      one, and a disk that drops while nothing reads it. Waits on
+      the log from issue 329
 - [ ] **Read again**, in a root's menu, asks for a pass over it; a
       slow share said in softer words than "isn't reachable"; a
       second look before a root's tiles are dimmed (issue 231; the

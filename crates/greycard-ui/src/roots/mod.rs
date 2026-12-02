@@ -91,7 +91,7 @@ pub(crate) use self::{
         On, loading_words, open_listing, open_nothing, open_view, open_view_on, read_view_now,
         refresh_view,
     },
-    watcher::{poll_every, restart_poll, start},
+    watcher::{poll_every, restart_poll, start, watch_again},
 };
 use crate::worker::Worker;
 use crate::{App, RootChip, Shared, chooser, tr};

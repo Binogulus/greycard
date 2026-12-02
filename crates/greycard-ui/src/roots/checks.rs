@@ -84,8 +84,9 @@ const LOOKS_AT_ONCE: usize = 16;
 /// and at once no while a look older than that is still out. The
 /// indexer asks it before each pass over a root, on its own thread. A
 /// root slow to answer on a loaded machine is not a share gone away,
-/// and a pass skipped waits for the next launch or change; a share that
-/// is gone costs the second wait once, since its look is out after.
+/// and a pass skipped is put by and its root looked at again after a
+/// while (`library::Retries` for a local root); a share that is gone
+/// costs the second wait once, since its look is out after.
 pub(crate) fn answers(root: &Path) -> bool {
     answer_of(root, ROOT_WAIT)
         .or_else(|| answer_of(root, PASS_PATIENCE))
