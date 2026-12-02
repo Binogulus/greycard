@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::testing::{folder, state_for, window};
-use greycard_edit::Sidecar;
+use greycard_edit::{Edit, Sidecar};
 
 /// A version named `name` of file `file`, made in its sidecar as the
 /// edit crate makes one, and the cells put in step: its id.

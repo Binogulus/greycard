@@ -166,6 +166,9 @@ pub struct Neighbor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadFirst {
     pub version: Option<Arc<str>>,
+    /// What a raw's line nobody developed starts with, as the window's
+    /// settings say: the edit its open would send.
+    pub fresh: greycard_edit_io::on_disk::Fresh,
 }
 
 impl Neighbor {
@@ -510,8 +513,11 @@ pub(super) fn read_first(n: &Neighbor, peeks: &mut Peeks, asked: &dyn Fn() -> bo
     }
     let started = Instant::now();
     touched();
-    let (sidecar, trouble) =
-        greycard_edit_io::on_disk::peek_sidecar(&n.path, greycard_edit_io::on_disk::Lift::Read);
+    let (sidecar, trouble) = greycard_edit_io::on_disk::peek_sidecar(
+        &n.path,
+        first.fresh,
+        greycard_edit_io::on_disk::Lift::Read,
+    );
     let why = match trouble {
         Some(greycard_edit_io::on_disk::Trouble::Missing) => {
             Some("its sidecar is not there".to_string())

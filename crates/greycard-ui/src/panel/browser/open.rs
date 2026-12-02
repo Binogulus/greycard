@@ -145,6 +145,9 @@ pub(crate) fn open_loaded(
     crate::sidecars::put_back(&mut st, carried);
     crate::sidecars::listed(&mut st);
     crate::panel::merge::held(&mut st);
+    // A read out when the lens setting for new edits flipped, and an
+    // edit not saved put back, start as it says now.
+    crate::rows::follow_fresh(&mut st);
     crate::versions::list(&mut st);
     // The frame a Go to folder asked for, its stack opened when a closed
     // one hides it: before anything is sized to the cells.

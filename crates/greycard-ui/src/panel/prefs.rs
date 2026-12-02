@@ -419,15 +419,47 @@ pub(crate) fn actual_pixels_changed(st: &State, app: &App) {
     );
 }
 
-/// A raw's new edit with the lens section on or off: kept as flipped.
+/// A raw's new edit with the lens section on or off: kept as flipped,
+/// and taken at once by every frame held that nobody has developed
+/// (issue 327), the one on screen included, which the panel then shows
+/// and develops; a frame with a recorded edit keeps its own.
 pub(crate) fn lens_on_new_changed(st: &mut State, app: &App) {
     let on = app.get_lens_on_new();
     st.window.lens_on_new = on;
     keep(st, |s| s.shared.lens_on_new = on);
+    // A change on the panel not yet at rest is the frame's develop: kept
+    // first, as leaving the frame keeps it, so the frame keeps its own;
+    // its save, waiting on the panel to rest, is done with, or it would
+    // read the panel before the panel shows the frame's new start.
+    if st.current.is_some() && st.culling.cull.is_none() {
+        st.develop.save_timer.stop();
+        let edit = crate::panel::edit::read_edit(app, &st.develop.edit, st.develop.target);
+        // As the waiting save would have: a move over a stand-in is not
+        // kept, and the status line says why; the history shows the step.
+        if crate::panel::edit::save_edit(st, edit)
+            && let Some(c) = st.current
+            && let Some(why) = crate::rows::not_kept(st, c)
+        {
+            app.set_status(why.into());
+        }
+        crate::panel::history::show_history(st, app);
+    }
+    let followed = crate::rows::follow_fresh(st);
+    // A neighbor read first, or made, under the switch as it was is
+    // sent again as its open would now send it.
+    crate::panel::browser::neighbors_moved(st);
     tracing::info!(
-        "lens corrections on new edits: {}",
-        if on { "on" } else { "off" }
+        "lens corrections on new edits: {}; {} frame(s) held follow",
+        if on { "on" } else { "off" },
+        followed.len()
     );
+    if let Some(c) = st.current
+        && st.file_at(c).is_some_and(|f| followed.contains(&f))
+        && crate::rows::panel_is_frames(st, c)
+        && st.line(c).is_some_and(|l| !l.recorded())
+    {
+        crate::panel::history::show_settled_later(app);
+    }
 }
 
 /// The settings' cap in megabytes as bytes, a number too large for
@@ -1077,8 +1109,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
     }
     // A raw's new edit with the lens section on or off: kept as
-    // flipped, for the next raw with no sidecar; one written keeps its
-    // own.
+    // flipped, for every raw nobody has developed, those listed already
+    // included; one with an edit recorded keeps its own.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_lens_on_new_changed(move || {

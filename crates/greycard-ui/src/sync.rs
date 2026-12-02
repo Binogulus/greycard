@@ -1613,7 +1613,7 @@ fn settle_held(
                     tracing::warn!("{}: sidecar not taken here: {e}", file_name(frame));
                 }
             }
-            crate::rows::lifted(&st, c, &mut theirs);
+            crate::rows::held_start(&st, c, &mut theirs);
             st.sidecars[c] = theirs;
             if moved_here {
                 crate::sidecars::save_file(&mut st, c);
@@ -1664,7 +1664,7 @@ fn settle_held(
             // file since.
             let mut joined = join(&st.sidecars[c], &theirs);
             joined.on_disk = st.sidecars[c].on_disk.clone();
-            crate::rows::lifted(&st, c, &mut joined);
+            crate::rows::held_start(&st, c, &mut joined);
             st.sidecars[c] = joined;
             // A version the join took out (deleted on the other copy
             // after it had seen every save of this one) or brought in

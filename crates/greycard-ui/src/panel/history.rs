@@ -112,6 +112,30 @@ fn state_name(sidecar: &greycard_edit::Line, i: usize) -> String {
     }
 }
 
+/// The open frame's lens section switched under the panel by an
+/// export's seed ([`record_export`]): that switch alone put on the
+/// panel and into its edit, and the picture developed again; nothing
+/// else of the panel moves, so a slider moved and not yet saved stays.
+fn lens_seeded(st: &mut State, app: &App, on: bool) {
+    st.develop.edit.lens.enabled = on;
+    app.set_lens_enabled(on);
+    let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
+        return;
+    };
+    if !crate::panel::edit::develops_here(st) {
+        return;
+    }
+    st.develop.generation += 1;
+    app.set_status(tr!("developing...").into());
+    app.set_busy(true);
+    worker.send(Job::Develop {
+        edit: edit_to_develop(app, &st.develop.edit),
+        generation: st.develop.generation,
+        turn: current_turn(st),
+        of: crate::panel::edit::develop_of(st),
+    });
+}
+
 /// Note in `source`'s history that `written` was exported from it
 /// under `edit`, with `preset` the export preset the sheet was: on
 /// the state that is `edit`, which is the one the file was rendered
@@ -159,7 +183,14 @@ pub(crate) fn record_export(
         }
         // A line never opened: its blend was seeded for the export as
         // its first open would have, and that line takes the seed now.
+        let lens_of = |st: &State| {
+            st.sidecars[file]
+                .line(version)
+                .map(|l| l.current().lens.enabled)
+        };
+        let lens_was = lens_of(st);
         take_seed(&mut st.sidecars[file], source, version, edit);
+        let lens_now = lens_of(st);
         let Some(mut line) = st.sidecars[file].line_mut(version) else {
             no_version(source, version);
             return;
@@ -169,8 +200,22 @@ pub(crate) fn record_export(
             return;
         }
         write_file(st, file);
-        if st.current.is_some_and(|c| st.file_at(c) == Some(file)) {
+        if let Some(c) = st.current
+            && st.file_at(c) == Some(file)
+        {
             show_history(st, app);
+            // The seed turned the lens section to what the export was
+            // rendered at (the switch for new edits flipped since): the
+            // panel takes that section alone, or its next save would
+            // record the difference as a step; any move on it waiting to
+            // be saved stays, and is recorded by its own save.
+            if let Some(on) = lens_now
+                && lens_now != lens_was
+                && st.cells[c].version.as_deref() == version
+                && crate::rows::panel_is_frames(st, c)
+            {
+                lens_seeded(st, app, on);
+            }
         }
         // The mark on the version's cell, the file's other cells as
         // they were.

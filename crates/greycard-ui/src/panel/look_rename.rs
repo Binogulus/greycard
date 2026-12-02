@@ -1154,7 +1154,7 @@ pub(crate) fn caught_up(st: &mut State, i: usize) -> bool {
     }
     match r.written.remove(&path) {
         Some(mut copy) => {
-            crate::rows::lifted(st, i, &mut copy);
+            crate::rows::held_start(st, i, &mut copy);
             st.sidecars[i] = copy;
         }
         None => {
@@ -1286,7 +1286,7 @@ fn take_outcomes(
         let now = st.sidecars[i].revisions.last().map(|r| r.hash.clone());
         if sent.is_none() || sent == Some(now) {
             let mut sidecar = sidecar;
-            crate::rows::lifted(st, i, &mut sidecar);
+            crate::rows::held_start(st, i, &mut sidecar);
             st.sidecars[i] = sidecar;
             crate::sidecars::reread(st, &path);
             if crate::rows::versions_differ(st, i) {

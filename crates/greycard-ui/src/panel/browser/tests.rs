@@ -100,7 +100,10 @@ fn the_neighbors_are_the_frames_the_arrow_keys_reach() {
     );
     assert_eq!(
         near[1].read_first,
-        Some(crate::worker::ReadFirst { version: None }),
+        Some(crate::worker::ReadFirst {
+            version: None,
+            fresh: Default::default(),
+        }),
         "the edited stand-in read first"
     );
     // A mirror the row shows is no default geometry: read first.
@@ -142,14 +145,21 @@ fn a_neighbor_read_first_then_read_is_sent_again() {
     let sent = NeighborsSent {
         generation: 1,
         open: "/nowhere/IMG_0000.CR3".into(),
-        neighbors: vec![n(Some(crate::worker::ReadFirst { version: None }))],
+        neighbors: vec![n(Some(crate::worker::ReadFirst {
+            version: None,
+            fresh: Default::default(),
+        }))],
         filter: String::new(),
         sort: crate::sort::Choice::Hand,
     };
-    assert!(sent.serves(&[n(Some(crate::worker::ReadFirst { version: None }))]));
+    assert!(sent.serves(&[n(Some(crate::worker::ReadFirst {
+        version: None,
+        fresh: Default::default(),
+    }))]));
     assert!(!sent.serves(&[n(None)]));
     assert!(!sent.serves(&[n(Some(crate::worker::ReadFirst {
-        version: Some("v".into())
+        version: Some("v".into()),
+        fresh: Default::default(),
     }))]));
 }
 
@@ -185,7 +195,8 @@ fn a_version_standing_in_is_read_first_by_its_version() {
     assert_eq!(
         copy.read_first,
         Some(crate::worker::ReadFirst {
-            version: Some(std::sync::Arc::from(id.as_str()))
+            version: Some(std::sync::Arc::from(id.as_str())),
+            fresh: Default::default(),
         })
     );
 }

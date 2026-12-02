@@ -171,7 +171,7 @@ pub(crate) fn taken_from_disk(st: &mut State, file: usize) {
     // made from the Original) carries the frame's lift, as one read does.
     if st.sidecars.get(file).is_some() {
         let mut taken = st.sidecars[file].clone();
-        crate::rows::lifted(st, file, &mut taken);
+        crate::rows::held_start(st, file, &mut taken);
         st.sidecars[file] = taken;
     }
     let Some(app) = st.window.app.upgrade() else {

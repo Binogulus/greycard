@@ -127,6 +127,395 @@ fn the_lens_switch_decides_a_new_edits_lens_section() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A folder listed with the lens switch on, read from disk as an open
+/// reads it: frame 0 none, frame 1 an edit recorded, frame 2 a rating
+/// and no state (§724), frame 3 none; frame 0 open.
+fn listed_with_lens_on(
+    name: &str,
+) -> (PathBuf, Vec<PathBuf>, App, Rc<Shared>, Rc<Worker>, Vec<u8>) {
+    let dir = scratch(name);
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("DSC_{i:04}.NEF")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"raw").unwrap();
+    }
+    let mut brighter = greycard_edit::Edit::default();
+    brighter.light.exposure = 0.5;
+    let mut recorded = Sidecar::default();
+    recorded.record(brighter);
+    recorded
+        .save_unchecked(&files[1], Placement::Beside)
+        .unwrap();
+    let mut rated = Sidecar::default();
+    rated.meta.rating = 3;
+    rated.save_unchecked(&files[2], Placement::Beside).unwrap();
+    let rated_bytes = std::fs::read(Sidecar::path_in(&files[2], Placement::Beside)).unwrap();
+    let app = crate::testing::window(files.len());
+    let (state, worker) = crate::testing::state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.window.placement = Placement::Beside;
+        assert!(st.window.lens_on_new);
+    }
+    let fresh = state.borrow().window.fresh();
+    let held = files
+        .iter()
+        .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), fresh))
+        .collect();
+    crate::panel::browser::open_loaded(&state, &app, &worker, files.clone(), held, false, 0);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+    crate::testing::settle(&app);
+    {
+        let st = state.borrow();
+        assert_eq!(st.current, Some(0));
+        assert!(st.develop.edit.lens.enabled, "listed and opened with it on");
+        assert!((0..4).all(|f| crate::rows::file_is_loaded(&st, f)));
+    }
+    (dir, files, app, state, worker, rated_bytes)
+}
+
+/// The switch flipped in Settings with the switch's own callback.
+fn flip_lens_on_new(app: &App, on: bool) {
+    app.set_lens_on_new(on);
+    app.invoke_lens_on_new_changed();
+}
+
+/// Frame `row` opened; its lens section as the panel shows it, and
+/// whether its line holds a recorded state.
+fn open_lens(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>, row: usize) -> (bool, bool) {
+    crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, row as i32, false);
+    crate::testing::settle(app);
+    let st = state.borrow();
+    assert_eq!(st.current, Some(row));
+    let line = &st.sidecars[row].line;
+    assert_eq!(st.develop.edit.lens.enabled, line.current().lens.enabled);
+    (line.current().lens.enabled, line.recorded())
+}
+
+/// Issue 327: a folder listed with lens corrections on for new edits,
+/// the switch turned off, and another frame of the same folder opened:
+/// its lens section is off, as the guide says, though its sidecar (none)
+/// was read while the switch was on. The frame open at the flip,
+/// nobody having edited it, follows too. A frame with a rating and no
+/// state follows; one with an edit recorded keeps its own; nothing is
+/// recorded or written for any of them.
+#[test]
+fn frames_listed_before_the_lens_switch_flips_follow_it() {
+    let (dir, files, app, state, worker, rated_bytes) = listed_with_lens_on("lens-listed");
+    flip_lens_on_new(&app, false);
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        assert_eq!(
+            crate::panel::history::show_settled_pending(st, &app, &worker),
+            1,
+            "the open frame is shown again"
+        );
+        assert!(!st.develop.edit.lens.enabled, "the open frame follows");
+        assert!(!st.sidecars[0].line.recorded());
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 3), (false, false));
+    assert_eq!(open_lens(&app, &state, &worker, 2), (false, false));
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true), "its own");
+    assert_eq!(open_lens(&app, &state, &worker, 0), (false, false));
+    {
+        let st = state.borrow();
+        for f in [0, 2, 3] {
+            assert!(greycard_edit_io::on_disk::never_developed(&st.sidecars[f]));
+            let (edited, _) = greycard_library::develop_marks(&st.sidecars[f], &files[f], None);
+            assert!(!edited, "frame {f} untouched");
+        }
+    }
+    assert!(Sidecar::find(&files[0]).is_none(), "nothing written");
+    assert!(Sidecar::find(&files[3]).is_none(), "nothing written");
+    assert_eq!(
+        std::fs::read(Sidecar::path_in(&files[2], Placement::Beside)).unwrap(),
+        rated_bytes,
+        "the rating's sidecar as it was"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The other way: listed with the switch off, turned on, and every
+/// frame nobody developed opens with its lens section on, the frame
+/// open at the flip too; the one with an edit keeps its own.
+#[test]
+fn frames_listed_with_the_lens_switch_off_follow_it_on() {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on("lens-listed-back");
+    // Off first, the folder then listed again under it, as a start with
+    // the switch off lists it.
+    flip_lens_on_new(&app, false);
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker);
+    }
+    {
+        let fresh = state.borrow().window.fresh();
+        let held = files
+            .iter()
+            .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), fresh))
+            .collect();
+        crate::panel::browser::open_loaded(&state, &app, &worker, files.clone(), held, false, 0);
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 0), (false, false));
+    flip_lens_on_new(&app, true);
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        crate::panel::history::show_settled_pending(st, &app, &worker);
+        assert!(st.develop.edit.lens.enabled, "the open frame follows");
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 3), (true, false));
+    assert_eq!(open_lens(&app, &state, &worker, 2), (true, false));
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true));
+    assert!(Sidecar::find(&files[0]).is_none());
+    assert!(Sidecar::find(&files[3]).is_none());
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A frame with an edit recorded keeps its own lens section through
+/// either flip, the open one included, and the panel is not shown again.
+#[test]
+fn a_recorded_edit_keeps_its_lens_section_through_a_flip() {
+    let (dir, _files, app, state, worker, _) = listed_with_lens_on("lens-recorded");
+    // Its lens section turned off by hand on top of an exposure: a step.
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true));
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = st.sidecars[1].current().clone();
+        edit.lens.enabled = false;
+        st.sidecars[1].record(edit);
+        crate::panel::history::take_current_settled(&mut st, &app, &worker);
+        assert!(!st.develop.edit.lens.enabled);
+    }
+    for on in [false, true, false] {
+        flip_lens_on_new(&app, on);
+        let mut st = state.borrow_mut();
+        assert_eq!(
+            crate::panel::history::show_settled_pending(&mut st, &app, &worker),
+            0
+        );
+        assert!(!st.sidecars[1].current().lens.enabled, "its own");
+        assert!(st.sidecars[1].current().light.exposure == 0.5);
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A sidecar read out when the switch flips lands started as the
+/// switch says now: the read was made at the switch as it was.
+#[test]
+fn a_read_out_across_the_lens_switch_lands_as_it_says_now() {
+    let (dir, files, app, state, _worker, _) = listed_with_lens_on("lens-read-out");
+    let read_before = greycard_edit_io::on_disk::fresh_sidecar(
+        &files[3],
+        greycard_edit_io::on_disk::Fresh { lens: true },
+    );
+    flip_lens_on_new(&app, false);
+    let mut st = state.borrow_mut();
+    assert!(crate::rows::land_read(&mut st, &app, 3, read_before));
+    let line = &st.sidecars[3].line;
+    assert!(!line.current().lens.enabled);
+    assert!(!line.recorded());
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An export of the open frame, queued at the switch's old start, lands
+/// after the flip: its seed turns the lens section back to what it was
+/// rendered at and records that as the root, and the panel shows it, so
+/// leaving the frame records no LENS step of its own.
+#[test]
+fn an_export_landing_after_the_flip_leaves_no_lens_step() {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on("lens-export");
+    let rendered = state.borrow().sidecars[0].current().clone();
+    assert!(rendered.lens.enabled);
+    flip_lens_on_new(&app, false);
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker);
+        assert!(!st.develop.edit.lens.enabled);
+        let written = dir.join("out").join("DSC_0000.jpg");
+        crate::panel::history::record_export(
+            &mut st, &app, &files[0], &rendered, None, &written, None,
+        );
+        assert!(st.sidecars[0].line.recorded(), "the export's root");
+        assert!(st.sidecars[0].current().lens.enabled, "as rendered");
+        assert_eq!(
+            crate::panel::history::show_settled_pending(&mut st, &app, &worker),
+            0,
+            "only the lens section is put on the panel"
+        );
+        assert!(st.develop.edit.lens.enabled, "the panel shows the root");
+        assert!(app.get_lens_enabled());
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 3), (false, false));
+    let st = state.borrow();
+    assert!(st.sidecars[0].history.is_empty(), "no LENS step");
+    assert!(st.sidecars[0].current().lens.enabled);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A slider moved on the open frame, its save waiting on the panel to
+/// rest, when the switch flips: the move is recorded then, the waiting
+/// save put down so it cannot read the panel before the panel shows the
+/// frame's start, and the frame keeps its own lens section.
+#[test]
+fn a_save_waiting_on_the_panel_is_done_at_the_flip() {
+    let (dir, _files, app, state, worker, _) = listed_with_lens_on("lens-save-timer");
+    app.set_exposure(0.8);
+    state.borrow().develop.save_timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_secs(60),
+        || {},
+    );
+    flip_lens_on_new(&app, false);
+    let mut st = state.borrow_mut();
+    assert!(
+        !st.develop.save_timer.running(),
+        "the waiting save put down"
+    );
+    assert!(st.sidecars[0].line.recorded(), "the move recorded");
+    assert_eq!(st.sidecars[0].current().light.exposure, 0.8);
+    assert!(st.sidecars[0].current().lens.enabled, "its own");
+    assert!(app.get_can_undo(), "the History shows the step at once");
+    assert!(app.get_history_rows().row_count() >= 2);
+    assert_eq!(
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker),
+        0,
+        "the panel is the frame's already"
+    );
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A copy read before the flip taken whole in place of a frame's (a
+/// save's join, an archive's copy, a look renamed) starts as the switch
+/// says now: the one hook each of those takes it through.
+#[test]
+fn a_copy_taken_whole_after_the_flip_starts_as_the_switch_says() {
+    let (dir, files, app, state, _worker, _) = listed_with_lens_on("lens-taken");
+    flip_lens_on_new(&app, false);
+    let mut st = state.borrow_mut();
+    let mut copy = greycard_edit_io::on_disk::fresh_sidecar(
+        &files[3],
+        greycard_edit_io::on_disk::Fresh { lens: true },
+    );
+    crate::rows::held_start(&st, 3, &mut copy);
+    assert!(!copy.line.current().lens.enabled);
+    st.sidecars[3] = greycard_edit_io::on_disk::fresh_sidecar(
+        &files[3],
+        greycard_edit_io::on_disk::Fresh { lens: true },
+    );
+    crate::sidecars::taken_from_disk(&mut st, 3);
+    assert!(!st.sidecars[3].line.current().lens.enabled);
+    assert!(!st.sidecars[3].line.recorded());
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An export of the open frame lands while a slider moved on it waits
+/// to be saved, `flip` saying whether the switch flipped between the
+/// render and the landing: the move stays on the panel and is recorded
+/// by its own save, the lens section is the line's, and leaving the
+/// frame records nothing more.
+fn export_lands_over_a_pending_move(name: &str, flip: bool) {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on(name);
+    let rendered = state.borrow().sidecars[0].current().clone();
+    if flip {
+        flip_lens_on_new(&app, false);
+        crate::panel::history::show_settled_pending(&mut state.borrow_mut(), &app, &worker);
+    }
+    app.set_exposure(0.8);
+    state.borrow().develop.save_timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_secs(60),
+        || {},
+    );
+    {
+        let mut st = state.borrow_mut();
+        let written = dir.join("out").join("DSC_0000.jpg");
+        crate::panel::history::record_export(
+            &mut st, &app, &files[0], &rendered, None, &written, None,
+        );
+        // The event loop's turn before the save's.
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker);
+        assert_eq!(app.get_exposure(), 0.8, "the move stays on the panel");
+        assert!(app.get_lens_enabled(), "the lens section as rendered");
+        assert!(st.develop.edit.lens.enabled);
+        // The waiting save.
+        st.develop.save_timer.stop();
+        let edit = crate::panel::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+        crate::panel::edit::save_edit(&mut st, edit);
+        let line = &st.sidecars[0].line;
+        assert!(line.recorded());
+        assert_eq!(line.current().light.exposure, 0.8, "the move recorded");
+        assert!(line.current().lens.enabled);
+        assert_eq!(st.sidecars[0].history.len(), 1, "the root and the move");
+    }
+    assert!(!open_lens(&app, &state, &worker, 3).1);
+    let st = state.borrow();
+    assert_eq!(st.sidecars[0].history.len(), 1, "no LENS step on leaving");
+    assert_eq!(st.sidecars[0].current().light.exposure, 0.8);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
+fn an_export_over_a_pending_move_keeps_the_move() {
+    export_lands_over_a_pending_move("lens-export-move", false);
+}
+
+#[test]
+fn an_export_after_the_flip_over_a_pending_move_keeps_it_with_no_lens_step() {
+    export_lands_over_a_pending_move("lens-export-flip-move", true);
+}
+
+/// The flip sends the open frame's neighbors again, each as its open
+/// would now be sent: one made under the switch as it was is replaced.
+#[test]
+fn the_flip_sends_the_neighbors_again() {
+    use crate::worker::Side::Next;
+    let app = crate::testing::window(5);
+    let files = crate::testing::folder(5);
+    let (state, worker) = crate::testing::state_for(&app, files.clone());
+    let generation = 4;
+    worker.set_open_frame(Some(crate::versions::Key::file(files[2].clone())));
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::browser::rebuild_browser(&mut st, &app);
+        st.current = Some(2);
+        let sent = crate::panel::browser::neighbors_of(&st, 2);
+        assert!(sent.iter().all(|n| n.edit.lens.enabled));
+        st.develop.neighbors_sent =
+            Some(crate::panel::browser::NeighborsSent::of(&st, 2, generation));
+    }
+    // Made already: nothing waits.
+    worker.neighbors(generation, crate::worker::Heading::steady(Next), Vec::new());
+    flip_lens_on_new(&app, false);
+    let (at, waiting) = worker.neighbors_waiting().expect("sent");
+    assert_eq!(at, generation);
+    assert_eq!(waiting.len(), 3, "sent again");
+}
+
+/// A version "From the defaults" starts as a new edit of the frame
+/// does: its lens section as the switch says.
+#[test]
+fn a_version_from_the_defaults_starts_as_the_lens_switch_says() {
+    let (dir, _files, app, state, worker, _) = listed_with_lens_on("lens-version");
+    flip_lens_on_new(&app, false);
+    crate::panel::history::show_settled_pending(&mut state.borrow_mut(), &app, &worker);
+    crate::panel::versions::new_version(&state, &app, &worker, true, false);
+    let st = state.borrow();
+    let version = &st.sidecars[0].versions.last().expect("a version").line;
+    assert!(!version.recorded());
+    assert!(!version.current().lens.enabled);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 #[test]
 fn the_sheet_opens_counts_and_moves() {
     let dir = scratch("sheet");

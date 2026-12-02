@@ -133,6 +133,9 @@ design note behind it.
 
 ### Fixes
 
+- **Lens corrections on new edits** now reaches the photos already
+  listed that you have not edited, not only folders opened later
+  (issue 327).
 - A graphics driver that refuses greycard's window no longer leaves it unable to start: it starts again on DX12 or in software
   (issue 288,
   [§781](https://github.com/jessolmstead/greycard/blob/master/docs/notes/781-a-window-whose-device-is-refused.md)).

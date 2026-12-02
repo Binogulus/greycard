@@ -1621,6 +1621,20 @@ impl Line {
         true
     }
 
+    /// The start of a line nobody developed changed by `change` where
+    /// the setting it was made from changed since (the lens section a
+    /// new edit starts with): part of the start, not a seed, so the seed
+    /// flag and the seed itself are left as they are. A line with a
+    /// recorded state is never touched. True when the start changed.
+    pub fn restart(&mut self, change: impl FnOnce(&mut Edit)) -> bool {
+        if self.recorded {
+            return false;
+        }
+        let was = self.current.clone();
+        change(&mut self.current);
+        self.current != was
+    }
+
     /// The start of a line nobody developed (§724), as its reader makes
     /// it from the settings and the frame; one with a recorded state is
     /// left as it is, unless a build before version 10 wrote it untouched

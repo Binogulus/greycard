@@ -9,7 +9,6 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::tr;
-use greycard_edit::Edit;
 use slint::{ComponentHandle, Model};
 
 use crate::panel::browser::{file_name, open_row, row_of, show_badges, show_thumb, thumb_turns};
@@ -94,17 +93,18 @@ pub(crate) fn new_version(
     }
     let file = st.file_of(c);
     let path = st.files[file].clone();
-    let picture = greycard_core::picture::is_picture_path(&path);
     let id = if from_original {
-        let default = if picture {
-            Edit::for_picture()
-        } else {
-            // The frame's own lift, as its start has it.
-            Edit {
-                lift: greycard_edit_io::on_disk::frame_lift(&path),
-                ..Edit::default()
-            }
-        };
+        // The frame's own start, as a new edit of it starts: a
+        // picture's default, or a raw's with its lift and the lens
+        // section the switch for new edits says.
+        let default = greycard_edit_io::on_disk::fresh_sidecar_lifted(
+            &path,
+            st.window.fresh(),
+            greycard_edit_io::on_disk::Lift::Read,
+        )
+        .line
+        .current()
+        .clone();
         st.sidecars[file].new_version_from_original(default, None)
     } else {
         let from = st.version_of(c).map(str::to_string);

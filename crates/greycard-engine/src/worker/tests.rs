@@ -9218,6 +9218,7 @@ fn read_first_at(path: &std::path::Path, version: Option<&str>, side: Side) -> N
     Neighbor {
         read_first: Some(super::ReadFirst {
             version: version.map(Arc::from),
+            fresh: Default::default(),
         }),
         ..neighbor_at(path, Edit::default(), side)
     }
@@ -9660,6 +9661,41 @@ fn a_line_never_developed_is_read_first_with_its_seed_to_come() {
     assert_eq!(read(None), (true, 2), "the file's own, turned");
     assert_eq!(read(Some(&fresh)), (true, 2), "a version never developed");
     assert_eq!(read(Some(&edited)), (false, 2), "an edited version");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A neighbor whose sidecar holds a rating and no state (§724) is read
+/// first with the lens section the window's switch for new edits says,
+/// the edit its open will send (issue 327); one with an edit recorded
+/// keeps its own.
+#[test]
+fn a_neighbor_never_developed_is_read_first_as_the_lens_switch_says() {
+    use super::prefetch::Peeked;
+    let (dir, paths) = dngs(
+        "prefetch-read-lens",
+        &["pf-rf-lens-B.dng", "pf-rf-lens-C.dng"],
+        64,
+        48,
+    );
+    let mut rated = greycard_edit::Sidecar::default();
+    rated.meta.rating = 3;
+    rated
+        .save_unchecked(&paths[0], greycard_edit::Placement::Beside)
+        .expect("written");
+    write_sidecar(&paths[1], white_at(6500.0), 0);
+    let lens = |path: &std::path::Path, on: bool| {
+        let mut n = read_first_at(path, None, Side::Next);
+        if let Some(first) = n.read_first.as_mut() {
+            first.fresh = greycard_edit_io::on_disk::Fresh { lens: on };
+        }
+        match peek(&n, &|| false) {
+            Peeked::Ready(ready) => ready.edit.lens.enabled,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!lens(&paths[0], false), "the switch off");
+    assert!(lens(&paths[0], true), "the switch on");
+    assert!(lens(&paths[1], false), "its own");
     crate::testing::remove_dir_retry(&dir);
 }
 

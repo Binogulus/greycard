@@ -225,7 +225,8 @@ PROOF** section's, which still turns the proof on and off.
 ### Lens corrections on new edits
 
 On by default: whether a raw's new edit starts with the **LENS**
-section on. A raw that already has a sidecar keeps its own. See
+section on. Changing it reaches every raw you have not edited, the
+open folder's too; a raw with an edit keeps its own. See
 [Lens](develop.md#lens).
 
 ### Crop

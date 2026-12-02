@@ -118,10 +118,12 @@ pub(crate) fn from_disk_knowing(
 }
 
 /// `sidecar`, about to become file `file`'s in place of what memory
-/// holds (another writer's copy, a join), with its lines that hold no
-/// state given the frame's lift: the one memory's own line holds, when
-/// that holds no state either, else the row's, else read from the file.
-pub(crate) fn lifted(st: &State, file: usize, sidecar: &mut Sidecar) {
+/// holds (another writer's copy, a join, a copy read before the lens
+/// switch for new edits flipped), with its lines that hold no state
+/// given the frame's start: the lift the one memory's own line holds,
+/// when that holds no state either, else the row's, else read from the
+/// file; and the lens section the switch says now ([`follow_fresh`]).
+pub(crate) fn held_start(st: &State, file: usize, sidecar: &mut Sidecar) {
     let Some(path) = st.files.get(file) else {
         return;
     };
@@ -132,6 +134,7 @@ pub(crate) fn lifted(st: &State, file: usize, sidecar: &mut Sidecar) {
         _ => Lift::Read,
     };
     greycard_edit_io::on_disk::lift_unrecorded(path, sidecar, lift);
+    greycard_edit_io::on_disk::follow_fresh(path, sidecar, st.window.fresh());
 }
 
 use crate::panel::browser::file_name;
@@ -1791,6 +1794,9 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
         return false;
     }
     st.sidecars[file] = sidecar;
+    // A read that was out when the lens setting for new edits flipped
+    // starts as it says now.
+    follow_fresh_file(st, file);
     // A read that was out when a look it names was renamed: it takes the
     // new name, the open frame's too, before the panel is opened on it.
     crate::panel::look_rename::caught_up(st, file);
@@ -1827,6 +1833,30 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
         crate::panel::browser::open_frame(st, app, &worker, c);
     }
     true
+}
+
+/// Every frame held brought to what a raw's new edit starts with now
+/// (`Window::fresh`): each line nobody developed (§724), read or
+/// standing in, restarted as the setting says, its seed kept; a line
+/// with a recorded state keeps its own. Nothing is recorded or written,
+/// and the frames stay untouched. What a frame held since its list was
+/// read would otherwise keep the setting as it was then. The files whose
+/// start changed.
+pub(crate) fn follow_fresh(st: &mut State) -> Vec<usize> {
+    (0..st.files.len().min(st.sidecars.len()))
+        .filter(|&file| follow_fresh_file(st, file))
+        .collect()
+}
+
+/// [`follow_fresh`] for file `file` alone; whether its start changed.
+fn follow_fresh_file(st: &mut State, file: usize) -> bool {
+    let fresh = st.window.fresh();
+    match (st.files.get(file), st.sidecars.get_mut(file)) {
+        (Some(path), Some(sidecar)) => {
+            greycard_edit_io::on_disk::follow_fresh(path, sidecar, fresh)
+        }
+        _ => false,
+    }
 }
 
 /// Whether file `file`'s cells are not its sidecar's versions, in

@@ -263,6 +263,34 @@ pub fn fresh_sidecar(f: &Path, fresh: Fresh) -> Sidecar {
     starts[start].clone()
 }
 
+/// Raw `f`'s sidecar, held since it was read, brought to what `fresh`
+/// says now: each line nobody developed (§724) restarted as
+/// [`fresh_sidecar`] would start it (its seed and lift kept), and the
+/// start a line read later takes. A line with a recorded state, and a
+/// picture that is not a raw, are left as they are. Nothing is recorded,
+/// so nothing is written and the frame stays untouched. True when a
+/// line's start changed.
+pub fn follow_fresh(f: &Path, sidecar: &mut Sidecar, fresh: Fresh) -> bool {
+    if greycard_core::picture::is_picture_path(f) {
+        return false;
+    }
+    let lens = |e: &mut Edit| e.lens.enabled = fresh.lens;
+    lens(&mut sidecar.start);
+    // Asked of every frame a list holds: what already follows costs a
+    // look, not a copy.
+    let follows = |l: &Line| l.recorded() || l.current().lens.enabled == fresh.lens;
+    if sidecar.lines().all(follows) {
+        return false;
+    }
+    let mut changed = false;
+    for line in sidecar.lines_mut() {
+        if !follows(line) {
+            changed |= line.restart(lens);
+        }
+    }
+    changed
+}
+
 /// [`fresh_sidecar`] with its line given the frame's lift as `lift`
 /// knows it ([`lift_unrecorded`]): the sidecar of a frame nothing has
 /// been written for, as a reader that holds no file makes it.
@@ -326,12 +354,13 @@ pub fn read_edit_fresh(
 /// starts from the default edit and nothing is turned or left out, so
 /// the reader says none of what it says for an open, nor reads the
 /// raw for its stars. The window's own read says it when the frame is
-/// opened.
-pub fn peek_sidecar(f: &Path, lift: Lift) -> (Sidecar, Option<Trouble>) {
+/// opened. A raw's line nobody developed starts as `fresh` says, the
+/// edit the open will send.
+pub fn peek_sidecar(f: &Path, fresh: Fresh, lift: Lift) -> (Sidecar, Option<Trouble>) {
     load(
         f,
         None,
-        Fresh::default(),
+        fresh,
         false,
         frame_shape,
         lift,
@@ -643,6 +672,41 @@ mod tests {
         );
     }
 
+    /// A sidecar held since it was read follows the setting as it
+    /// changes, both ways, its lift and its ISO's seed kept and nothing
+    /// recorded; a line with a recorded state, and a picture, do not.
+    #[test]
+    fn a_held_start_follows_the_setting_and_a_recorded_line_does_not() {
+        let raw = Path::new("/nowhere/IMG_0003.CR3");
+        let off = Fresh { lens: false };
+        let mut held = fresh_sidecar_lifted(raw, Fresh::default(), Lift::Known(Some(1.0)));
+        held.line.seed(|e| e.noise.learned_strength = 0.25);
+        let seeded = held.line.current().clone();
+        assert!(follow_fresh(raw, &mut held, off));
+        assert!(!held.line.recorded());
+        assert!(!held.start.lens.enabled);
+        let mut want = seeded.clone();
+        want.lens.enabled = false;
+        assert_eq!(held.line.current(), &want, "only the switch moves");
+        assert!(!follow_fresh(raw, &mut held, off), "nothing more to do");
+        assert!(follow_fresh(raw, &mut held, Fresh::default()));
+        assert_eq!(held.line.current(), &seeded, "and back");
+
+        let mut recorded = fresh_sidecar(raw, Fresh::default());
+        let mut brighter = Edit::default();
+        brighter.light.exposure = 0.5;
+        recorded.record(brighter);
+        assert!(recorded.line.recorded());
+        assert!(!follow_fresh(raw, &mut recorded, off));
+        assert!(recorded.line.current().lens.enabled, "its own");
+
+        let picture = Path::new("/nowhere/IMG_0003.JPG");
+        let mut shown = fresh_sidecar(picture, Fresh::default());
+        let was = shown.clone();
+        assert!(!follow_fresh(picture, &mut shown, off));
+        assert_eq!(shown, was);
+    }
+
     /// A sidecar with an edit recorded keeps its lens section whatever
     /// the setting says; one that is not there, or that holds a rating
     /// and no state (§724), starts as it says.
@@ -730,7 +794,10 @@ mod tests {
         assert_eq!(lift_of(&read_sidecar_said(&dr400, Lift::Left).0), None);
         assert_eq!(heads(), before, "nothing opened");
         assert_eq!(lift_of(&load(&dr400, Lift::Read)), Some(2.0));
-        assert_eq!(lift_of(&peek_sidecar(&dr400, Lift::Read).0), Some(2.0));
+        assert_eq!(
+            lift_of(&peek_sidecar(&dr400, Fresh::default(), Lift::Read).0),
+            Some(2.0)
+        );
         assert_eq!(lift_of(&load(&auto, Lift::Read)), Some(1.0));
         assert_eq!(heads() - before, 3, "one head a read");
         let (off, _) = load_sidecar_said(&dr400, None, Fresh::default(), frame_shape, Lift::Read);
@@ -899,7 +966,7 @@ mod tests {
         .unwrap();
         let said_now = || SAID.with(|s| std::mem::take(&mut *s.borrow_mut()));
         said_now();
-        let (_, trouble) = peek_sidecar(&raw, Lift::Read);
+        let (_, trouble) = peek_sidecar(&raw, Fresh::default(), Lift::Read);
         assert!(matches!(trouble, Some(Trouble::Unreadable(_))));
         assert_eq!(said_now(), Vec::<String>::new(), "the peek says nothing");
         let (_, trouble) = read_sidecar_said(&raw, Lift::Read);
@@ -920,7 +987,7 @@ mod tests {
         let broken = dir.join("IMG_0002.CR3");
         std::fs::write(&broken, b"not a raw").unwrap();
         std::fs::write(xmp::short_path(&broken), b"<x:xmpmeta <<< not xml").unwrap();
-        peek_sidecar(&broken, Lift::Read);
+        peek_sidecar(&broken, Fresh::default(), Lift::Read);
         assert_eq!(said_now(), Vec::<String>::new(), "the peek says nothing");
         read_sidecar_said(&broken, Lift::Read);
         let lines = said_now();

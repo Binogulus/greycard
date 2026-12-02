@@ -75,6 +75,45 @@ fn a_folder_through_a_link_retargeted_is_followed_by_the_next_read() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A read of the list out while the lens switch for new edits was
+/// turned off lands with its new frame started at the switch as it was;
+/// the merge starts it as the switch says now (issue 327), untouched.
+#[test]
+fn a_list_read_out_across_the_lens_switch_lands_as_it_says_now() {
+    let app = window(2);
+    let files = crate::testing::folder(2);
+    let (state, worker) = state_for(&app, files[..1].to_vec());
+    let read: HashMap<PathBuf, Held> = [(
+        files[1].clone(),
+        Held {
+            sidecar: greycard_edit_io::on_disk::fresh_sidecar(
+                &files[1],
+                greycard_edit_io::on_disk::Fresh { lens: true },
+            ),
+            from_row: rows::FromRow::read(),
+            id: None,
+            trouble: None,
+        },
+    )]
+    .into();
+    state.borrow_mut().window.lens_on_new = false;
+    merge(
+        &mut state.borrow_mut(),
+        &app,
+        &worker,
+        files.clone(),
+        Brought {
+            read,
+            ..Brought::default()
+        },
+    );
+    let st = state.borrow();
+    assert_eq!(st.files, files);
+    let line = &st.sidecars[1].line;
+    assert!(!line.current().lens.enabled);
+    assert!(!line.recorded());
+}
+
 /// The merge asks the disk nothing: a list whose folders are all
 /// gone merges as given, and a read landed after its folder went
 /// merges what the read saw.

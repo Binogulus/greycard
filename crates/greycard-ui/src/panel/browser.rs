@@ -2978,6 +2978,7 @@ fn neighbors_said(st: &State, i: usize, say: bool) -> Vec<crate::worker::Neighbo
                     steps,
                     read_first: Some(crate::worker::ReadFirst {
                         version: st.cell(c)?.version.clone(),
+                        fresh: st.window.fresh(),
                     }),
                 });
             };

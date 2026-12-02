@@ -260,6 +260,8 @@ pub(crate) fn merge(
     // An edit not saved goes with its frame when the frame left.
     crate::sidecars::listed(st);
     crate::panel::merge::held(st);
+    // A read out when the lens setting for new edits flipped.
+    crate::rows::follow_fresh(st);
     // The cells by the new files, each that stays with its picture and
     // its place in the selection; a cell gone (its file, or a version
     // the read found taken out) takes nothing with it. The numbering
