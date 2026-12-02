@@ -99,6 +99,14 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     if let Err(why) = greycard_ai::runtime::status() {
         tracing::warn!("{why}");
     }
+    // Read once, before any thread could set it, and kept for the
+    // launch.
+    if greycard_ai::runtime::models_on_cpu() {
+        tracing::info!(
+            "models: on the CPU alone ({}); the picture keeps its GPU",
+            greycard_ai::runtime::MODELS_CPU
+        );
+    }
     greycard_ai::Store::sweep_user_in_background();
     let instance = claimed.and_then(said);
     // `--match-compare` measures the camera match and writes a report;

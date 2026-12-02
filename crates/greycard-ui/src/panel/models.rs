@@ -158,7 +158,13 @@ fn probed(app: &App, here: Here, generation: u64) {
         here.off
             .as_deref()
             .map_or("runs them".to_string(), |w| format!("is off ({w})")),
-        if here.webgpu { "on" } else { "off" },
+        if here.webgpu {
+            "on".to_string()
+        } else if greycard_ai::runtime::models_on_cpu() {
+            format!("off, by {}", greycard_ai::runtime::MODELS_CPU)
+        } else {
+            "off".to_string()
+        },
         here.card
             .as_ref()
             .map_or("unknown".to_string(), |(b, n)| format!(

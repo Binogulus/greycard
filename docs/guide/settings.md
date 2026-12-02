@@ -392,3 +392,6 @@ library takes a long time.
 On Linux, and on any system where they are set, the standard
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and
 `XDG_STATE_HOME` variables move these folders.
+
+`GREYCARD_MODELS_CPU=1` runs the learned models on the CPU alone,
+without the generative remove; the picture itself keeps the GPU.

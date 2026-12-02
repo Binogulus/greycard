@@ -108,14 +108,27 @@ impl Provider {
     /// run greycard's own or there is none, offers the CPU alone: it
     /// carries no other provider, and trying one would only fail a
     /// session build each time a model is opened.
+    ///
+    /// [`models_on_cpu`] asks the same of greycard's own runtime: the
+    /// CPU alone, so every model takes the path a machine without
+    /// WebGPU takes (the Subject model's CPU copy, the eraser in place
+    /// of the generative remove).
     pub fn available() -> Vec<Provider> {
         if status().is_err() {
             return Vec::new();
         }
-        if cpu_only() {
-            return vec![Provider::Cpu];
+        Self::offered_here(Self::all(), cpu_only(), models_on_cpu())
+    }
+
+    /// [`Provider::available`]'s choice once ONNX Runtime can be had:
+    /// `all` as the build offers them, unless the runtime loaded is the
+    /// CPU-only one or the models are kept on the CPU.
+    fn offered_here(all: Vec<Provider>, cpu_only: bool, models_on_cpu: bool) -> Vec<Provider> {
+        if cpu_only || models_on_cpu {
+            vec![Provider::Cpu]
+        } else {
+            all
         }
-        Self::all()
     }
 
     /// `given` less Core ML, for a model that stays off it: Core ML is
@@ -991,6 +1004,25 @@ pub fn status() -> std::result::Result<&'static Path, &'static Unavailable> {
 pub fn cpu_only() -> bool {
     !matches!(LOADED.get(), Some(Err(_)))
         && matches!(probed(), Ok(found) if found.from == dylib::Source::Fetched)
+}
+
+/// The variable that keeps every learned model on the CPU, for timing a
+/// slow GPU against it: set, and neither empty nor "0".
+pub const MODELS_CPU: &str = "GREYCARD_MODELS_CPU";
+
+/// Whether the learned models are kept on the CPU ([`MODELS_CPU`]):
+/// the environment read here and nowhere else, once a process, so the
+/// answer cannot change under a launch. The picture's own GPU work is
+/// not asked: this is only the models' providers
+/// ([`Provider::available`]).
+pub fn models_on_cpu() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| models_on_cpu_from(std::env::var_os(MODELS_CPU).as_deref()))
+}
+
+/// [`models_on_cpu`]'s reading of the variable's value.
+fn models_on_cpu_from(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// The CPU-only runtime that would turn the AI features on here, where
@@ -1942,6 +1974,57 @@ mod tests {
                 assert!(e.to_string().starts_with("the AI features are off: "));
             }
         }
+    }
+
+    #[test]
+    fn the_models_variable_is_on_when_set_and_neither_empty_nor_zero() {
+        let on = |v: Option<&str>| models_on_cpu_from(v.map(std::ffi::OsStr::new));
+        assert!(!on(None));
+        assert!(!on(Some("")));
+        assert!(!on(Some("0")));
+        assert!(on(Some("1")));
+        assert!(on(Some("yes")));
+    }
+
+    /// With the models kept on the CPU, every model kind is offered the
+    /// CPU alone, and takes the path of a machine without WebGPU: the
+    /// Subject model's CPU copy, and no generative remove (it asks for
+    /// WebGPU in the list). Off, the build's providers as before.
+    #[test]
+    fn models_kept_on_the_cpu_are_offered_the_cpu_alone() {
+        let all = vec![
+            Provider::Cuda,
+            Provider::CoreMl,
+            Provider::WebGpu,
+            Provider::Cpu,
+        ];
+        let kept = Provider::offered_here(all.clone(), false, true);
+        assert_eq!(kept, [Provider::Cpu]);
+        // Sky, depth, and the denoiser take the list as it is.
+        for offered in [
+            crate::subject::offered,
+            crate::sam::offered,
+            crate::sam3::offered,
+            crate::fill::offered,
+        ] {
+            assert_eq!(offered(&kept), [Provider::Cpu]);
+        }
+        let none = |_: &crate::Model| false;
+        assert_eq!(
+            crate::subject::pick(kept.contains(&Provider::WebGpu), none, none, none).id,
+            crate::SUBJECT.id
+        );
+        assert!(!kept.contains(&Provider::WebGpu));
+
+        assert_eq!(Provider::offered_here(all.clone(), false, false), all);
+        assert_eq!(
+            Provider::offered_here(all.clone(), true, false),
+            [Provider::Cpu]
+        );
+        assert_eq!(
+            crate::subject::pick(true, none, none, none).id,
+            crate::SUBJECT_WEBGPU.id
+        );
     }
 
     #[test]

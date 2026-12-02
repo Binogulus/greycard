@@ -133,6 +133,8 @@ design note behind it.
 
 ### Fixes
 
+- On a GPU too slow for the masks and the denoiser, starting greycard
+  with `GREYCARD_MODELS_CPU=1` keeps those models on the CPU (issue 341).
 - A library folder whose drive dropped, as after the computer sleeps,
   is looked at again and its scan carried on without a restart (issue 329,
   [§787](https://github.com/jessolmstead/greycard/blob/master/docs/notes/787-a-local-root-looked-at-again.md)).

@@ -1472,7 +1472,8 @@ pub fn prepare(store: &Store, steps: Steps) {
     if !store.have(&REMOVE) || (steps == Steps::Lcm4 && !store.have(&REMOVE_FAST)) {
         return;
     }
-    if runtime::status().is_err() {
+    // Nor where WebGPU is not on offer: the removal would refuse.
+    if !Provider::is_available(Provider::WebGpu) {
         return;
     }
     let path = unet_path(store, steps, PREPARED);

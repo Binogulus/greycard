@@ -47,8 +47,9 @@ the reasoning lives in `docs/notes.md`.
 - [ ] A slow GPU, integrated or a 2 GB card, runs the learned models at
       a minute or more a frame and stalls the desktop, at any tile
       (§431): time the first tiles and finish on the CPU below a floor
-      (issue 181, discussion 168). First a variable that keeps the
-      learned models on the CPU, for a tester's timing
+      (issue 181, discussion 168, issue 341). `GREYCARD_MODELS_CPU`
+      keeps the learned models on the CPU meanwhile, for a tester's
+      timing
 - [ ] On unified memory the models' guards see no free figure and let
       every model run; count a capped share (issue 181)
 - [ ] No frame is drawn while minimized (issue 195): tried on X11
@@ -1137,7 +1138,7 @@ clears or a tester asks for it.
       toggle shows its difference at once under the wipe instead of
       after the whole chain runs again; two snapshots side by side
       asked for too (pixls, 2026-11-01; issue 107, 2026-11-09; issue
-      100, 2026-11-13)
+      100, 2026-11-13; issue 339)
 - [ ] The curve's backdrop in two corners left by the fix for the
       weighing and the Original: a histogram dispatched under the
       Original can land just after it goes off, and a history row's
