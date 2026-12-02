@@ -147,12 +147,19 @@ pub fn expand(pattern: &str, f: &Fields) -> Result<String, PatternError> {
 /// import's name is. An unknown or unclosed token is an error, and so
 /// is a pattern that fills to nothing.
 pub fn export_stem(pattern: &str, f: &Fields, count: usize) -> Result<String, PatternError> {
-    let stem = fill(pattern, f, &EXPORT_TOKENS, Some(count))?.replace(['/', '\\'], "_");
-    let stem = safe(&stem);
-    if stem.is_empty() {
+    let filled = fill(pattern, f, &EXPORT_TOKENS, Some(count))?;
+    let mut raw: Vec<&str> = filled.split(['/', '\\']).collect();
+    let last = raw.pop().map(safe).unwrap_or_default();
+    if last.is_empty() {
         return Err(PatternError::Empty);
     }
-    Ok(stem)
+    let mut parts: Vec<String> = raw
+        .into_iter()
+        .map(safe)
+        .filter(|s| !s.is_empty())
+        .collect();
+    parts.push(last);
+    Ok(parts.join("/"))
 }
 
 /// [`expand`] over `tokens` alone, `{seq}` as wide as [`SEQ_WIDTH`]
@@ -492,8 +499,28 @@ mod tests {
         assert_eq!(stem("{seq:0001}", 9).unwrap(), "0007");
         let first = Fields { seq: 1, ..fields() };
         assert_eq!(export_stem("{seq:95}", &first, 10).unwrap(), "095");
-        // Made safe as an import's name is.
-        assert_eq!(stem("{name}: a/b", 1).unwrap(), "IMG_0042_ a_b");
+        // Made safe per path segment; `/` and `\` separate relative folders.
+        assert_eq!(stem("{name}: a/b", 1).unwrap(), "IMG_0042_ a/b");
+        assert_eq!(
+            stem("/{date:%Y}/{camera}/{name}", 1).unwrap(),
+            "2026/Canon EOS R5/IMG_0042"
+        );
+        assert_eq!(
+            stem("\\{date:%Y}\\{camera}\\{name}", 1).unwrap(),
+            "2026/Canon EOS R5/IMG_0042"
+        );
+        assert_eq!(stem("../secret/{name}", 1).unwrap(), "secret/IMG_0042");
+        let slash_cam = Fields {
+            camera: "Canon/EOS".into(),
+            ..fields()
+        };
+        assert_eq!(
+            export_stem("/{date:%Y}/{camera}/{name}", &slash_cam, 1).unwrap(),
+            "2026/Canon_EOS/IMG_0042"
+        );
+        for trailing in ["/", "//", "{date:%Y}/", "{date:%Y}/..."] {
+            assert_eq!(stem(trailing, 1), Err(PatternError::Empty), "{trailing}");
+        }
     }
 
     #[test]

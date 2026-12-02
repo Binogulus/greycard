@@ -361,21 +361,25 @@ pub fn named_as(
         .iter()
         .enumerate()
         .map(|(position, (source, version))| {
-            let stem = stems.get(position).cloned().unwrap_or_else(|| {
+            let raw_stem = stems.get(position).cloned().unwrap_or_else(|| {
                 source
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "export".into())
             });
+            let (rel_dirs, file_stem) = match raw_stem.rsplit_once('/') {
+                Some((dirs, name)) => (dirs, name.to_string()),
+                None => ("", raw_stem),
+            };
             // Virtual copies part 4: a version's name joins the stem
             // here, before the infix and the numbering below.
-            let stem = match version {
-                Some(name) => version_stem(&stem, name, position),
-                None => stem,
+            let file_stem = match version {
+                Some(name) => version_stem(&file_stem, name, position),
+                None => file_stem,
             };
             let ext = format.extension();
             let own = || source.parent().map(Path::to_path_buf).unwrap_or_default();
-            let (folder, beside) = match (folder, sub) {
+            let (mut folder, beside) = match (folder, sub) {
                 (Some(f), _) => {
                     let mine = *own_chosen
                         .entry(own())
@@ -385,9 +389,17 @@ pub fn named_as(
                 (None, Some(sub)) => (own().join(sub), false),
                 (None, None) => (own(), true),
             };
-            let mut path = folder.join(format!("{stem}.{ext}"));
+            let mut has_dirs = false;
+            if !rel_dirs.is_empty() {
+                for seg in rel_dirs.split('/').filter(|s| !s.is_empty()) {
+                    folder.push(seg);
+                    has_dirs = true;
+                }
+            }
+            let beside = beside && !has_dirs;
+            let mut path = folder.join(format!("{file_stem}.{ext}"));
             if beside || same_file(&path, source) {
-                path = folder.join(format!("{stem}.greycard.{ext}"));
+                path = folder.join(format!("{file_stem}.greycard.{ext}"));
             }
             let base = path.clone();
             let mut n = 1;
@@ -1034,5 +1046,60 @@ mod tests {
             name: "Warm".into(),
         };
         assert_eq!(label_of(&source, Some(&warm)), "IMG_0001 (Warm)");
+    }
+
+    #[test]
+    fn a_stem_with_subdirectories_places_each_frame_in_its_folder() {
+        let dir = Path::new("/out");
+        let sources = [
+            (PathBuf::from("/shoot/IMG_0001.CR3"), None),
+            (PathBuf::from("/shoot/IMG_0001.CR3"), Some("Warm".into())),
+        ];
+        let stems = [
+            "2026/Canon EOS R5/IMG_0001".to_string(),
+            "2026/Canon EOS R5/IMG_0001".to_string(),
+        ];
+        let got: Vec<PathBuf> = named_as(
+            &sources,
+            &stems,
+            Some(dir),
+            None,
+            Format::Jpeg,
+            OnExists::Overwrite,
+        )
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+        assert_eq!(
+            got,
+            vec![
+                dir.join("2026").join("Canon EOS R5").join("IMG_0001.jpg"),
+                dir.join("2026")
+                    .join("Canon EOS R5")
+                    .join("IMG_0001-Warm.jpg"),
+            ]
+        );
+        // Exporting beside the source with a pattern subdirectory writes into
+        // the subdirectory without adding `.greycard.`.
+        let beside_got: Vec<PathBuf> = named_as(
+            &sources[..1],
+            &stems[..1],
+            None,
+            None,
+            Format::Jpeg,
+            OnExists::Overwrite,
+        )
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+        assert_eq!(
+            beside_got,
+            vec![
+                Path::new("/shoot")
+                    .join("2026")
+                    .join("Canon EOS R5")
+                    .join("IMG_0001.jpg")
+            ]
+        );
     }
 }
