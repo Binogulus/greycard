@@ -7915,6 +7915,14 @@ msgstr ""
 msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "Wymaga {need} GiB VRAM, dostępne {have}. Użyj trybu Łatka."
 
+#. A card short of the generative remove by what greycard's own
+#. memory holds, even with other programs closed: its need and the
+#. card's free memory, in GiB to a tenth; Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+#, fuzzy
+msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
+msgstr "Wymaga {need} GiB VRAM, dostępne {have}. Użyj trybu Łatka."
+
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"
 msgstr "Sortowanie: {}, {way}"

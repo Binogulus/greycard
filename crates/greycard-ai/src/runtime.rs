@@ -561,15 +561,35 @@ pub fn webgpu_budget_most() -> Option<u64> {
     None
 }
 
+/// The budget the last read of the free memory read: what the backend
+/// offers this process now, its own use counted in (as
+/// [`webgpu_budget_most`]). Where it holds a run's need, what the run
+/// is short of is this process's own; under it, another program's.
+/// `None` until a free figure has been read, and wherever none is.
+pub fn webgpu_budget_last() -> Option<u64> {
+    #[cfg(all(webgpu_ep, any(windows, target_os = "linux", target_os = "android")))]
+    {
+        let last = BUDGET_LAST.load(std::sync::atomic::Ordering::Relaxed);
+        return (last > 0).then_some(last);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
 /// The largest budget [`adapter_free_memory`] has read ([`webgpu_budget_most`]).
 #[cfg(all(webgpu_ep, any(windows, target_os = "linux", target_os = "android")))]
 static BUDGET_MOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// `budget` kept as [`webgpu_budget_most`]'s answer where it is the
-/// largest yet.
+/// The budget [`adapter_free_memory`] read last ([`webgpu_budget_last`]).
+#[cfg(all(webgpu_ep, any(windows, target_os = "linux", target_os = "android")))]
+static BUDGET_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `budget` kept as [`webgpu_budget_last`]'s answer, and as
+/// [`webgpu_budget_most`]'s where it is the largest yet.
 #[cfg(all(webgpu_ep, any(windows, target_os = "linux", target_os = "android")))]
 fn budget_read(budget: u64) {
     BUDGET_MOST.fetch_max(budget, std::sync::atomic::Ordering::Relaxed);
+    BUDGET_LAST.store(budget, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The heap the allocator keeps after the models' sessions are dropped

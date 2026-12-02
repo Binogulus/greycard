@@ -936,6 +936,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             });
         })
     };
+    // A removal the card is still short of once the engine has let go
+    // of what it can has the window lend its pictures (issue 310).
+    worker.set_window_card(std::sync::Arc::new(crate::panel::card_loan::Lender::new(
+        app.as_weak(),
+    )));
     let worker = Rc::new(worker);
     // The thumbnail cache, before the first thumbnail is asked for. A
     // cap of zero is the cache off, and the cache is still handed over
@@ -1782,8 +1787,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // A capture asked of a placeholder is never of a
                     // develop: the culling path takes that one.
                     // Nor of a first round whose settle is to come: the
-                    // picture at rest is the settle's.
+                    // picture at rest is the settle's. Nor of the
+                    // stand-in drawn while the card has the picture
+                    // (issue 310): the capture waits for it back.
                     let ready = renderer.has_image()
+                        && !renderer.lent()
                         && quiet
                         && st.develop.settle_for != Some(st.develop.generation)
                         && !st.launch.awaiting_turn
@@ -1958,6 +1966,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         ran => ran,
     };
     crate::gpu_lost::leaving();
+    // The worker's asks of the window answer at once from here.
+    crate::panel::card_loan::leaving();
     // If the loop's exit did not already.
     crate::panel::handed::leave();
     // The window's device refused before the rendering setup began: the
@@ -2555,6 +2565,7 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
     let (app_weak, held, at_exit) = (app.as_weak(), state.clone(), choices.clone());
     AT_EXIT.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
+            crate::panel::card_loan::leaving();
             let (Some(app), Ok(mut st)) = (app_weak.upgrade(), held.try_borrow_mut()) else {
                 return;
             };

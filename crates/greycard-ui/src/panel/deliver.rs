@@ -1037,10 +1037,15 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 ));
             }
             // A sentence of its own, first on the line (below).
-            let card_short = fills
-                .short
-                .first()
-                .map(|&(_, need, free)| crate::panel::retouch::card_short(need, free));
+            // Short of what greycard itself holds, said so, not as a
+            // card too small or another program's.
+            let card_short = fills.short.first().map(|(name, need, free)| {
+                if fills.short_ours.contains(name) {
+                    crate::panel::retouch::card_short_ours(*need, *free)
+                } else {
+                    crate::panel::retouch::card_short(*need, *free)
+                }
+            });
             // A preset or a sync's own words ("Muted Slide onto 3
             // frames"), left here for the develop this generation is,
             // so its "developing..." does not take them away for good.

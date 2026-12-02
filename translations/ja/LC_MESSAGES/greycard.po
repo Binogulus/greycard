@@ -7480,6 +7480,16 @@ msgstr ""
 "{need} GiBのVRAMが必要ですが、使用可能なのは{have}です。「パッチ」を使ってく"
 "ださい。"
 
+#. A card short of the generative remove by what greycard's own
+#. memory holds, even with other programs closed: its need and the
+#. card's free memory, in GiB to a tenth; Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+#, fuzzy
+msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
+msgstr ""
+"{need} GiBのVRAMが必要ですが、使用可能なのは{have}です。「パッチ」を使ってく"
+"ださい。"
+
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"
 msgstr "並べ替え：{}、{way}"

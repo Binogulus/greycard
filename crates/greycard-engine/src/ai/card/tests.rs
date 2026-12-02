@@ -541,7 +541,7 @@ fn a_large_fill_short_of_both_is_refused_at_512() {
     assert_eq!(ai.take_short().as_deref(), Some(why.as_str()));
     let figures = (remove_needs(512, false), 6 * GIB);
     assert_eq!(ai.short_figures, Some(figures));
-    let (_, _, at, need, said) = &ai.refused[&patch.id];
+    let (_, _, at, need, said, _) = &ai.refused[&patch.id];
     assert_eq!(((*need, *at), said), (figures, &why));
     // On a card that never offered 1024's need but offers 512's, the
     // first ask is at 512, and refused in 512's words.
@@ -1407,7 +1407,7 @@ fn a_refusal_just_met_is_said_whatever_the_card_frees_after() {
     ai.free_memory_by_test = Some(2 * GIB + (10 << 20));
     let retouch = retouch_of(&patch);
     let ids = [patch.id];
-    let said = vec![(patch.name(), remove_needs(512, false), 2 * GIB)];
+    let said = vec![(patch.name(), remove_needs(512, false), 2 * GIB, false)];
     assert_eq!(
         ai.card_shorts(&retouch, Some(&ids), &ids, &[patch.name()]),
         said
@@ -1603,4 +1603,378 @@ fn a_give_back_waits_for_no_merge_on_the_lock() {
     assert!(give_back_hold(&LOCK).is_none());
     drop(merge);
     assert!(give_back_hold(&LOCK).is_some());
+}
+
+/// A test's window: each lend lends `bytes` and lets go of `gone` for
+/// good, and its lends and takes back are counted.
+#[derive(Default)]
+struct TestWindow {
+    bytes: u64,
+    gone: u64,
+    lent: std::sync::atomic::AtomicUsize,
+    back: std::sync::atomic::AtomicUsize,
+}
+
+impl TestWindow {
+    fn of(bytes: u64) -> Arc<Self> {
+        Arc::new(Self {
+            bytes,
+            ..Self::default()
+        })
+    }
+
+    /// Its lends and takes back so far.
+    fn counts(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering;
+        (
+            self.lent.load(Ordering::Relaxed),
+            self.back.load(Ordering::Relaxed),
+        )
+    }
+}
+
+impl WindowCard for TestWindow {
+    fn lend(&self) -> crate::ai::WindowLent {
+        self.lent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::ai::WindowLent {
+            lent: vec![("the developed picture", self.bytes)],
+            let_go: vec![("the Original's pictures", self.gone)],
+        }
+    }
+
+    fn take_back(&self) {
+        self.back.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// A test's Ai on a card with 5.9 GiB free, the engine letting go of
+/// 0.2 GiB of its sets, and `window` set: short of a cold removal at
+/// 512 (6.3 GiB) by 0.2 after the engine's sets, as issue 310's 8 GB
+/// card was.
+fn short_by_the_window(window: Option<Arc<TestWindow>>) -> Ai {
+    let mut ai = on_card(59 * GIB / 10, 0);
+    ai.set_card_release(Some(Box::new(|| {
+        vec![("the sharpen's working set", 2 * GIB / 10)]
+    })));
+    ai.set_window_card(window.map(|w| w as Arc<dyn WindowCard>));
+    ai
+}
+
+/// Short still once the engine has let go of its sets, a removal has
+/// the window lend its pictures, and is made. The loan is held across
+/// the removals after it, which do not lend again, until the worker
+/// ends it; then the card's figure is as it was, and a removal short
+/// again lends again. With no window it is refused as before.
+#[test]
+fn the_window_lends_once_for_the_removals_after_it() {
+    let image = WorkingImage::new(200, 100);
+    let patch = remove_patch(71);
+    let region = patch.region(image.width, image.height).unwrap();
+    let window = TestWindow::of(35 * GIB / 100);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    ai.fill(&patch, &region, &image)
+        .expect("made once the window lent its pictures");
+    assert_eq!(window.counts(), (1, 0), "lent, and held");
+    assert!(ai.window_lent());
+    assert!(!ai.take_fill_short() && ai.take_short().is_none());
+    // The next removal of the round: the loan stands.
+    let other = remove_patch(72);
+    ai.fill(&other, &region, &image).expect("made");
+    assert_eq!(window.counts(), (1, 0), "not lent again");
+    ai.end_window_loan();
+    assert_eq!(window.counts(), (1, 1), "taken back once");
+    assert!(!ai.window_lent());
+    // 5.9 and the release's 0.2, the loan given up again: the second
+    // removal fit with the pictures lent, nothing let go for it.
+    assert_eq!(ai.free_memory_by_test, Some(59 * GIB / 10 + 2 * GIB / 10));
+    ai.end_window_loan();
+    assert_eq!(window.counts(), (1, 1), "nothing lent, nothing taken back");
+    // Short again: lent again.
+    ai.free_memory_by_test = Some(59 * GIB / 10);
+    let third = remove_patch(73);
+    ai.fill(&third, &region, &image).expect("made");
+    assert_eq!(window.counts(), (2, 1));
+    // A window set anew takes the old one's pictures back.
+    ai.set_window_card(None);
+    assert_eq!(window.counts(), (2, 2));
+    // No window: refused.
+    let mut ai = short_by_the_window(None);
+    assert!(matches!(
+        ai.fill(&patch, &region, &image),
+        Err(NoFill::Failed(_))
+    ));
+    assert!(ai.take_fill_short());
+}
+
+/// The window takes its pictures back however the removals end:
+/// refused for all it lent, failed in their model, or a panic
+/// unwinding past the models; an export, patient, lends nothing,
+/// canceled or not; nor does a removal that fits once the engine let
+/// go, or a learned mask.
+#[test]
+fn the_window_takes_its_pictures_back_however_the_removals_end() {
+    let image = WorkingImage::new(200, 100);
+    let patch = remove_patch(73);
+    let region = patch.region(image.width, image.height).unwrap();
+    // Refused: 0.1 GiB lent is not enough.
+    let window = TestWindow::of(GIB / 10);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    assert!(matches!(
+        ai.fill(&patch, &region, &image),
+        Err(NoFill::Failed(_))
+    ));
+    assert_eq!(window.counts(), (1, 1), "refused, taken back at once");
+    ai.end_window_loan();
+    assert_eq!(window.counts(), (1, 1));
+    // Failed in its model, after it began.
+    let window = TestWindow::of(GIB / 2);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    ai.fill_by_test = Some(-1.0);
+    match ai.fill(&patch, &region, &image) {
+        Err(NoFill::Failed(why)) => assert_eq!(why, "the model would not load"),
+        other => panic!("{:?}", other.map(|(_, e)| e)),
+    }
+    ai.end_window_loan();
+    assert_eq!(window.counts(), (1, 1), "failed, taken back");
+    // A panic unwinding past the models with the loan held.
+    let window = TestWindow::of(GIB / 2);
+    let lent = window.clone();
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut ai = short_by_the_window(Some(lent));
+        ai.fill(&patch, &region, &image).expect("made");
+        panic!("a removal's round");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(window.counts(), (1, 1), "taken back on the unwind");
+    // An export, patient: it waits, it does not lend.
+    for canceled in [false, true] {
+        let window = TestWindow::of(GIB / 2);
+        let mut ai = short_by_the_window(Some(window.clone()));
+        ai.set_patience(Some(Patience {
+            tries: 1,
+            wait: std::time::Duration::ZERO,
+            canceled: Arc::new(move || canceled),
+        }));
+        assert!(ai.fill(&patch, &region, &image).is_err());
+        assert_eq!(window.counts(), (0, 0), "canceled {canceled}");
+    }
+    // Room enough once the engine let go: the window is not asked.
+    let window = TestWindow::of(GIB / 2);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    ai.free_memory_by_test = Some(62 * GIB / 10);
+    ai.fill(&patch, &region, &image).expect("made");
+    assert_eq!(window.counts(), (0, 0));
+    // A learned mask short of the card never asks the window.
+    let window = TestWindow::of(GIB / 2);
+    let (mut ai, _, _) = mask_on_card(GIB, vec![]);
+    ai.set_window_card(Some(window.clone()));
+    assert!(ai.mask_room(MaskModel::People).is_ok(), "on the CPU");
+    assert_eq!(window.counts(), (0, 0));
+}
+
+/// A refusal with the window's pictures lent records the card as it
+/// will be once they are back, and says that figure: once they are,
+/// a card that freed a little since asks again, where a refusal that
+/// counted the lent pictures as free would wait for more than they hold
+/// to free elsewhere.
+#[test]
+fn a_refusal_under_the_loan_is_judged_with_the_pictures_back() {
+    let image = WorkingImage::new(200, 100);
+    let patch = remove_patch(75);
+    let region = patch.region(image.width, image.height).unwrap();
+    let window = TestWindow::of(GIB / 10);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    // 5.9, 0.2 released, 0.1 lent: 6.2 free, refused.
+    assert!(ai.fill(&patch, &region, &image).is_err());
+    let restored = 59 * GIB / 10 + 2 * GIB / 10;
+    let need = remove_needs(512, false);
+    assert_eq!(ai.take_short_figures(), Some((need, restored)));
+    let (_, _, at, ..) = &ai.refused[&patch.id];
+    assert_eq!(*at, restored, "the refusal's own figure");
+    // Too little lent: taken back at once, not left over the refusal.
+    assert!(!ai.window_lent());
+    assert_eq!(window.counts(), (1, 1));
+    assert_eq!(ai.free_memory_by_test, Some(restored));
+    // Nothing freed since: refused as it is, nothing asked or lent.
+    ai.clear_shorts();
+    assert!(ai.fill(&patch, &region, &image).is_err());
+    assert_eq!(window.counts(), (1, 1));
+    // A little freed elsewhere, less than the pictures hold: asked
+    // again, and made once the engine lets go again.
+    ai.free_memory_by_test = Some(restored + GIB / 20);
+    ai.clear_shorts();
+    ai.fill(&patch, &region, &image).expect("asked again");
+}
+
+/// What the window lets go of for good (the Original's pictures) helps
+/// the removal but is not the loan's: the card's figure with the
+/// pictures back, what a refusal records, keeps it.
+#[test]
+fn what_the_window_lets_go_for_good_is_not_the_loans() {
+    let image = WorkingImage::new(200, 100);
+    let patch = remove_patch(78);
+    let region = patch.region(image.width, image.height).unwrap();
+    let window = Arc::new(TestWindow {
+        bytes: GIB / 20,
+        gone: GIB / 10,
+        ..TestWindow::default()
+    });
+    let mut ai = short_by_the_window(Some(window.clone()));
+    // 5.9, 0.2 released, 0.05 lent, 0.1 gone: 6.25, refused.
+    assert!(ai.fill(&patch, &region, &image).is_err());
+    let kept = 59 * GIB / 10 + 2 * GIB / 10 + GIB / 10;
+    assert_eq!(ai.take_short_figures().map(|(_, at)| at), Some(kept));
+    assert_eq!(window.counts(), (1, 1));
+    assert_eq!(ai.free_memory_by_test, Some(kept));
+}
+
+/// A lend that lends nothing (an answer past the wait, or nothing to
+/// lend) is taken back at once, not held over the removals after it,
+/// and a removal short again asks again.
+#[test]
+fn a_lend_of_nothing_is_not_held() {
+    let image = WorkingImage::new(200, 100);
+    let region = remove_patch(79).region(image.width, image.height).unwrap();
+    let window = TestWindow::of(0);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    assert!(ai.fill(&remove_patch(79), &region, &image).is_err());
+    assert!(!ai.window_lent());
+    assert_eq!(window.counts(), (1, 1));
+    // The card as it was: the engine's sets made again, and let go.
+    ai.free_memory_by_test = Some(59 * GIB / 10);
+    assert!(ai.fill(&remove_patch(80), &region, &image).is_err());
+    assert_eq!(window.counts(), (2, 2), "asked again");
+}
+
+/// A removal refused under a loan the one before it took is still said
+/// short of the card while the loan stands: its figure is the one with
+/// the pictures back, and the card's own figure is read the same way.
+#[test]
+fn a_refusal_under_the_loan_is_said_while_it_stands() {
+    let image = WorkingImage::new(200, 100);
+    let first = remove_patch(76);
+    let second = remove_patch(77);
+    let region = first.region(image.width, image.height).unwrap();
+    let window = TestWindow::of(5 * GIB / 10);
+    let mut ai = short_by_the_window(Some(window.clone()));
+    ai.fill(&first, &region, &image).expect("made, lent");
+    assert!(ai.window_lent());
+    // Something else took a GiB meanwhile: the next is refused.
+    *ai.free_memory_by_test.as_mut().unwrap() -= GIB;
+    assert!(ai.fill(&second, &region, &image).is_err());
+    assert!(ai.window_lent(), "the loan stands for the round");
+    let mut retouch = retouch_of(&first);
+    retouch.patches.push(second.clone());
+    let ids = [second.id];
+    let shorts = ai.card_shorts(&retouch, Some(&ids), &[], &[]);
+    assert_eq!(
+        shorts.iter().map(|s| s.0.clone()).collect::<Vec<_>>(),
+        [second.name()]
+    );
+}
+
+/// Refused with what other programs hold (the heap less the budget)
+/// too little to cover the rest, the removal is said short of
+/// greycard's own memory, and its refusal says so to the window; with
+/// them holding enough that closing them would cover it, or the budget
+/// not known, another program is named, as before. A UNet held, whose
+/// need leaves it out while the free figure counts it, is judged the
+/// same. The budget is a test's own, apart from the most offered.
+#[test]
+fn a_removal_short_of_greycards_own_memory_says_so() {
+    let image = WorkingImage::new(200, 100);
+    let patch = remove_patch(74);
+    let region = patch.region(image.width, image.height).unwrap();
+    let refused = |budget: Option<u64>, held: bool, free: u64| {
+        let mut ai = short_by_the_window(Some(TestWindow::of(GIB / 10)));
+        ai.free_memory_by_test = Some(free);
+        ai.card_by_test = Some(Some(8 * GIB));
+        ai.budget_by_test = budget;
+        ai.offer_by_test = Some(8 * GIB);
+        if held {
+            ai.unet_held_by_test = Some(true);
+        }
+        let why = match ai.fill(&patch, &region, &image) {
+            Err(NoFill::Failed(why)) => why,
+            other => panic!("{:?}", other.map(|(_, e)| e)),
+        };
+        (why, ai)
+    };
+    let free = 59 * GIB / 10;
+    // 5.9 and the engine's 0.2: the window's 0.1 is back once it is
+    // found too little.
+    let said = "the card has 6.1 GiB free, short of the 6.3 GiB a removal at 512 needs";
+    // The budget the whole heap: no other program holds any of it.
+    let (why, mut ai) = refused(Some(8 * GIB), false, free);
+    assert_eq!(why, format!("{said}; greycard holds the rest"));
+    assert!(ai.short_was_ours());
+    let ids = [patch.id];
+    let shorts = ai.card_shorts(&retouch_of(&patch), Some(&ids), &[], &[patch.name()]);
+    assert_eq!(shorts.len(), 1);
+    assert!(shorts[0].3, "the window is told it is ours");
+    // Refused as it is, said again: still ours.
+    ai.end_window_loan();
+    ai.clear_shorts();
+    assert!(ai.fill(&patch, &region, &image).is_err());
+    assert!(ai.short_was_ours());
+    // Others hold 1.0 GiB: closing them would cover the 0.1.
+    let (why, ai) = refused(Some(7 * GIB), false, free);
+    assert_eq!(why, format!("{said}; another program may be using it"));
+    assert!(!ai.short_was_ours());
+    // Not known, though the most offered is: as before.
+    let (why, ai) = refused(None, false, free);
+    assert_eq!(why, format!("{said}; another program may be using it"));
+    assert!(!ai.short_was_ours());
+    assert_eq!(ai.card_budget(), None);
+    assert_eq!(ai.card_offer(), Some(8 * GIB));
+    // A UNet held: its need is the smaller, the free figure counts the
+    // UNet. Others holding 2 GiB would cover it: another program's,
+    // though the budget is past the need.
+    let held = remove_needs(512, true);
+    let low = held - 4 * GIB / 10;
+    let (why, ai) = refused(Some(6 * GIB), true, low);
+    assert!(why.ends_with("; another program may be using it"), "{why}");
+    assert!(!ai.short_was_ours());
+    let (why, ai) = refused(Some(8 * GIB), true, low);
+    assert!(why.ends_with("; greycard holds the rest"), "{why}");
+    assert!(ai.short_was_ours());
+}
+
+/// The one line a tester's log sends: the need, the free memory before
+/// and after, what went, the budget against the card's heap, and the
+/// end, who holds the rest judged on the figure after the give-back.
+#[test]
+fn the_give_back_is_said_in_one_line() {
+    let given = [
+        ("the models' sessions", None),
+        ("the sharpen's working set", Some(9 * GIB / 10)),
+        ("the developed picture", Some(34 * GIB / 100)),
+    ];
+    let need = remove_needs(512, false);
+    assert_eq!(
+        given_back_said(
+            "a removal at 512",
+            need,
+            &given,
+            (Some(5 * GIB), Some(62 * GIB / 10)),
+            (Some(8 * GIB), Some(8 * GIB)),
+            false
+        ),
+        "a removal at 512: needs 6.3 GiB; 5.0 GiB free before the give-back; given back: the models' sessions, the sharpen's working set 0.9 GiB, the developed picture 0.34 GiB; 6.2 GiB free after; budget 8.0 GiB of the card's 8.0 GiB: short still by 0.1 GiB; greycard holds the rest"
+    );
+    assert!(
+        given_back_said(
+            "x",
+            need,
+            &given,
+            (Some(62 * GIB / 10), Some(62 * GIB / 10)),
+            (Some(7 * GIB), Some(8 * GIB)),
+            false
+        )
+        .ends_with("; another program holds the rest, or the budget cannot say")
+    );
+    assert!(
+        given_back_said("x", need, &given, (Some(5 * GIB), None), (None, None), true)
+            .ends_with("not known free after; budget not known of the card's not known: begun")
+    );
 }

@@ -138,6 +138,66 @@ pub type CardRelease = Box<dyn FnMut() -> Vec<(&'static str, u64)> + Send>;
 /// ([`Ai::set_on_cpu`]).
 pub type OnCpu = Box<dyn Fn() + Send>;
 
+/// The window's side of the card, lent for the open frame's removals
+/// still short once the engine has let go of what it can
+/// ([`Ai::set_window_card`]): the picture-sized textures the window
+/// draws from, which it can do without while the removals run, drawing
+/// a small stand-in of the picture meanwhile.
+pub trait WindowCard: Send + Sync {
+    /// Let go of them, and say what went: asked from the worker's
+    /// thread, it waits for the window's answer, a bounded time. Every
+    /// call is followed by one to [`WindowCard::take_back`], whatever it
+    /// answered.
+    fn lend(&self) -> WindowLent;
+    /// Take them up again, the picture as it was or the newer one that
+    /// landed meanwhile, and return once they are up, or a bounded time
+    /// later: the card's next free figure is read after it.
+    fn take_back(&self);
+}
+
+/// What the window let go of for a lend ([`WindowCard::lend`]), each
+/// named with the bytes the card got back.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WindowLent {
+    /// Put up again at the take back: the loan's.
+    pub lent: Vec<(&'static str, u64)>,
+    /// Let go for good (the Original's kept pictures, developed again
+    /// when next shown): never back, so never the loan's.
+    pub let_go: Vec<(&'static str, u64)>,
+}
+
+impl WindowLent {
+    /// The lent ones alone, as a lend that let nothing go for good.
+    pub fn lent(lent: Vec<(&'static str, u64)>) -> Self {
+        Self {
+            lent,
+            let_go: Vec::new(),
+        }
+    }
+}
+
+/// The window's textures lent for the open frame's removals
+/// ([`WindowCard::lend`]), with the bytes they gave the card: held
+/// across the removals of a fill round and the rounds after it, and
+/// taken up again when this goes, however they end: made, failed,
+/// refused, stopped, or a panic unwinding past it.
+pub struct WindowLoan {
+    card: Arc<dyn WindowCard>,
+    bytes: u64,
+}
+
+impl Drop for WindowLoan {
+    fn drop(&mut self) {
+        let started = std::time::Instant::now();
+        self.card.take_back();
+        tracing::info!(
+            "the window's pictures taken up again, {} GiB, in {:.2} s",
+            gib_said(self.bytes),
+            started.elapsed().as_secs_f64()
+        );
+    }
+}
+
 /// Which of the learned masks' sessions were loaded on the CPU for the
 /// card's memory ([`Ai::mask_room`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -216,6 +276,51 @@ fn release_said(
             "{why}; the engine let go of {freed}, {before:.1} GiB free before and {after:.1} after, short still"
         )
     }
+}
+
+/// The one line the log says of a run that was short and had our own
+/// memory given back for it ([`Ai::room`]), for a tester's report from
+/// a card of their own: the need, the free memory before anything went
+/// and after the last, what went (a session's bytes not known), the
+/// budget the backend offers this process now with its own use counted
+/// in against the card's heap, and whether it begins. Short still, who
+/// holds the rest is as [`holder`] says.
+pub(crate) fn given_back_said(
+    what: &str,
+    need: u64,
+    given: &[(&'static str, Option<u64>)],
+    (before, after): (Option<u64>, Option<u64>),
+    (budget, card): (Option<u64>, Option<u64>),
+    fits: bool,
+) -> String {
+    let gib =
+        |b: Option<u64>| b.map_or("not known".to_string(), |b| format!("{} GiB", gib_said(b)));
+    let items: Vec<String> = given
+        .iter()
+        .map(|(w, b)| match b {
+            Some(b) => format!("{w} {} GiB", gib_said(*b)),
+            None => (*w).to_string(),
+        })
+        .collect();
+    let end = if fits {
+        "begun".to_string()
+    } else {
+        let left = need.saturating_sub(after.unwrap_or(0));
+        let by = match holder(None, need, after.unwrap_or(0), budget, card) {
+            Holder::Editor => "greycard holds the rest",
+            _ => "another program holds the rest, or the budget cannot say",
+        };
+        format!("short still by {} GiB; {by}", gib_said(left))
+    };
+    format!(
+        "{what}: needs {} GiB; {} free before the give-back; given back: {}; {} free after; budget {} of the card's {}: {end}",
+        gib_said(need),
+        gib(before),
+        items.join(", "),
+        gib(after),
+        gib(budget),
+        gib(card),
+    )
 }
 
 /// What the log and a refusal call the learned denoiser at `tile`.
@@ -466,7 +571,7 @@ impl Ai {
         );
         // Refused as it is with nothing free since, the window's ask at
         // 1024 is not made again; an export's always is.
-        let free = self.free_memory().map(|(f, _)| f);
+        let free = self.free_restored();
         let hopeless = self.patience.is_none()
             && self.refused.get(&patch.id).is_some_and(|(p, w, at, ..)| {
                 same_fill(p, patch) && *w == window && free.is_some_and(|f| f <= *at)
@@ -566,16 +671,22 @@ impl Ai {
         let refuse = |ai: &mut Ai, why: String| {
             ai.fill_short = true;
             ai.short_failed = true;
-            ai.short_figures = Some((need(ai), ai.free_memory().map_or(0, |(f, _)| f)));
+            // As the card will be once the window's pictures are back.
+            let free = ai.free_restored().unwrap_or(0);
+            ai.short_figures = Some((need(ai), free));
             ai.short = Some(why.clone());
-            let free = ai.free_memory().map_or(0, |(f, _)| f);
             let needs = need(ai);
-            ai.refused
-                .insert(patch.id, (patch.clone(), window, free, needs, why.clone()));
+            let ours = ai.short_ours;
+            ai.refused.insert(
+                patch.id,
+                (patch.clone(), window, free, needs, why.clone(), ours),
+            );
             NoFill::Failed(why)
         };
         let small = move |offer| removal_small(size, offer);
-        match self.room(&what, &need, &small, keep_unet, true) {
+        // The last of our own to let go, the window's pictures, is a
+        // removal's alone.
+        match self.room(&what, &need, &small, keep_unet, true, true) {
             Ok(()) => Ok(()),
             Err(why) => Err(refuse(self, why)),
         }
@@ -603,7 +714,7 @@ impl Ai {
         let (short, hit_short) = (self.short.clone(), self.hit_short);
         let need = move |_: &Ai| mask_needs(model);
         let small = move |offer| too_small(mask_needs(model), offer).then_some("it");
-        let Err(why) = self.room("a learned mask", &need, &small, false, false) else {
+        let Err(why) = self.room("a learned mask", &need, &small, false, false, false) else {
             self.leave_cpu();
             return Ok(());
         };
@@ -794,6 +905,7 @@ impl Ai {
             &small,
             false,
             release,
+            false,
         );
         self.patience = patience;
         let Err(mut why) = first else {
@@ -862,6 +974,7 @@ impl Ai {
                     &small,
                     false,
                     false,
+                    false,
                 )
                 .is_ok()
                 && let Some(t) = fitting(self, tile)
@@ -896,15 +1009,24 @@ impl Ai {
     /// the card is given back first
     /// ([`Ai::give_back_own`]) and asked once more; then, with
     /// `release`, the engine lets go of what a develop makes again
-    /// ([`Ai::set_card_release`]) and it is asked again: our own memory
+    /// ([`Ai::set_card_release`]) and it is asked again; then, with
+    /// `lend`, the window lends the pictures it draws from
+    /// ([`Ai::set_window_card`]), held across the removals after it
+    /// until the worker ends it ([`Ai::end_window_loan`]), ended at once
+    /// where it is still short, and it is asked again: our own memory
     /// goes before we wait on another program's. Then, in an export or
     /// a merge ([`Patience`]), asked again its tries in all, its wait
     /// apart, unless the export is canceled or a short was met already
     /// in this walk. Short past all of them, the walk has met it. Where
     /// the free memory is not known it may. Refused, `small` is given
     /// what the card offers ([`Ai::card_offer`]), read after the free
-    /// figure, and answers what the card is too small for, if anything
-    /// ([`short_of`]); it never changes whether the run is refused.
+    /// figure, and answers what the card is too small for, if anything;
+    /// else the budget read with the free figure, against the card's
+    /// heap, says whether the rest is greycard's own or another
+    /// program's ([`holder`], [`short_by`]); neither changes whether the
+    /// run is refused. Where
+    /// anything was given back, one line of the log says the free
+    /// memory before and after, what went, and the budget.
     fn room(
         &mut self,
         what: &str,
@@ -912,28 +1034,60 @@ impl Ai {
         small: &dyn Fn(Option<u64>) -> Option<&'static str>,
         keep_unet: bool,
         release: bool,
+        lend: bool,
     ) -> Result<(), String> {
-        let short = |ai: &Ai| -> Result<(), String> {
+        let short = |ai: &mut Ai| -> Result<(), String> {
             let need = need(ai);
             match ai.free_memory() {
                 Some((free, card)) => {
-                    let small = small(ai.card_offer());
-                    short_of(&card, free, need, what, small).map_or(Ok(()), Err)
+                    // Both read after the free figure, as the backend
+                    // reads them with it.
+                    let by = holder(
+                        small(ai.card_offer()),
+                        need,
+                        free,
+                        ai.card_budget(),
+                        ai.card_size(),
+                    );
+                    ai.short_ours = by == Holder::Editor;
+                    short_by(&card, free, need, what, by).map_or(Ok(()), Err)
                 }
                 None => Ok(()),
             }
         };
+        self.short_ours = false;
         let Err(mut why) = short(self) else {
             return Ok(());
+        };
+        let before = self.free_memory().map(|(f, _)| f);
+        // What went, for the line said at the end: a session's bytes are
+        // not known.
+        let mut given: Vec<(&'static str, Option<u64>)> = Vec::new();
+        let said = |ai: &Ai, given: &[(&'static str, Option<u64>)], fits: bool| {
+            if !given.is_empty() {
+                let line = given_back_said(
+                    what,
+                    need(ai),
+                    given,
+                    (before, ai.free_memory().map(|(f, _)| f)),
+                    (ai.card_budget(), ai.card_size()),
+                    fits,
+                );
+                tracing::info!("{line}");
+            }
         };
         // Past the whole card nothing given back or waited for helps.
         let past_card = self.card_size().is_some_and(|size| need(self) > size);
         let patience = self.patience.clone();
         let met = patience.is_some() && self.hit_short;
+        // Asked only where it matters: a test counts the looks.
+        let canceled = || patience.as_ref().is_some_and(|p| (p.canceled)());
         if !past_card && !met && self.give_back_own(keep_unet) {
+            given.push(("the models' sessions", None));
             match short(self) {
                 Ok(()) => {
                     tracing::info!("{what}: begun once the card was given back");
+                    said(self, &given, true);
                     return Ok(());
                 }
                 Err(w) => why = w,
@@ -941,23 +1095,52 @@ impl Ai {
         }
         // Each frame of a set makes the sets again, so each lets go of
         // them, met or not; a canceled export lets nothing go.
-        if release
-            && !past_card
-            && self.card_release.is_some()
-            && !patience.as_ref().is_some_and(|p| (p.canceled)())
-        {
+        if release && !past_card && self.card_release.is_some() && !canceled() {
             let before = self.free_memory().map(|(b, _)| b);
             let freed = self.release_card();
             if freed.is_empty() {
                 tracing::info!("{why}; nothing of the engine's to let go");
             } else {
+                given.extend(freed.iter().map(|&(w, b)| (w, Some(b))));
                 let fits = short(self);
                 let after = self.free_memory().map(|(b, _)| b);
-                let said = release_said(what, &why, &freed, before, after, fits.is_ok());
-                tracing::info!("{said}");
+                let line = release_said(what, &why, &freed, before, after, fits.is_ok());
+                tracing::info!("{line}");
                 match fits {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        said(self, &given, true);
+                        return Ok(());
+                    }
                     Err(w) => why = w,
+                }
+            }
+        }
+        // The window's pictures, for the window's own removals alone
+        // (an export waits instead): lent once, and held across the
+        // removals after it until the worker ends the loan
+        // ([`Ai::end_window_loan`]).
+        if lend
+            && !past_card
+            && patience.is_none()
+            && self.window_card.is_some()
+            && self.window_loan.is_none()
+        {
+            let freed = self.lend_window();
+            if freed.is_empty() {
+                tracing::info!("{why}; nothing of the window's to let go");
+            } else {
+                given.extend(freed.iter().map(|&(w, b)| (w, Some(b))));
+                match short(self) {
+                    Ok(()) => {
+                        said(self, &given, true);
+                        return Ok(());
+                    }
+                    // Too little: the pictures go back up at once
+                    // rather than stand in over a refusal.
+                    Err(w) => {
+                        self.end_window_loan();
+                        why = short(self).err().unwrap_or(w);
+                    }
                 }
             }
         }
@@ -974,7 +1157,10 @@ impl Ai {
                 WAITS_BY_TEST.with(|w| w.set(w.get() + 1));
                 std::thread::sleep(p.wait);
                 match short(self) {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        said(self, &given, true);
+                        return Ok(());
+                    }
                     Err(w) => why = w,
                 }
             }
@@ -982,9 +1168,99 @@ impl Ai {
         if patience.is_some() {
             self.hit_short = true;
         }
+        said(self, &given, false);
         tracing::info!("{why}");
         self.short = Some(why.clone());
         Err(why)
+    }
+
+    /// The window's pictures lent for the open frame's removals
+    /// ([`WindowCard::lend`]), held until the worker ends the loan
+    /// ([`Ai::end_window_loan`]): what went, lent or let go for good, by
+    /// name and the bytes the card got back; the loan holds the lent
+    /// alone, and there is none where nothing was lent or no window is
+    /// set. A test's card gets the bytes back.
+    fn lend_window(&mut self) -> Vec<(&'static str, u64)> {
+        let Some(card) = self.window_card.clone() else {
+            return Vec::new();
+        };
+        let answer = card.lend();
+        let some = |v: Vec<(&'static str, u64)>| -> Vec<_> {
+            v.into_iter().filter(|(_, b)| *b > 0).collect()
+        };
+        let (lent, let_go) = (some(answer.lent), some(answer.let_go));
+        let bytes = lent.iter().map(|(_, b)| b).sum::<u64>();
+        // Taken back after whatever it answered: an answer too late for
+        // the wait still lent.
+        self.window_loan = Some(WindowLoan { card, bytes });
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(free) = self.free_memory_by_test.as_mut() {
+            *free += bytes + let_go.iter().map(|(_, b)| b).sum::<u64>();
+        }
+        // Nothing lent (an answer past the wait, or nothing to lend):
+        // taken back now, a late lend with it, rather than held over the
+        // rounds after for nothing; a removal short again asks again.
+        if lent.is_empty() {
+            self.end_window_loan();
+        }
+        lent.into_iter().chain(let_go).collect()
+    }
+
+    /// The window's side of the card, lent for the open frame's
+    /// removals still short once the engine has let go of what it can
+    /// ([`Ai::room`]); none where there is no window (a headless
+    /// export), and then nothing is lent. One lent already is taken
+    /// back first.
+    pub fn set_window_card(&mut self, card: Option<Arc<dyn WindowCard>>) {
+        self.end_window_loan();
+        self.window_card = card;
+    }
+
+    /// Whether the window's pictures are lent ([`Ai::lend_window`]).
+    pub fn window_lent(&self) -> bool {
+        self.window_loan.is_some()
+    }
+
+    /// The window's pictures taken up again, returning once they are up
+    /// or a bounded time later ([`WindowCard::take_back`]): called by
+    /// the worker before anything but the open frame's next fill, so the
+    /// card's next free figure is read with them back. A test's card
+    /// gives the bytes up again.
+    pub fn end_window_loan(&mut self) {
+        let Some(loan) = self.window_loan.take() else {
+            return;
+        };
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(free) = self.free_memory_by_test.as_mut() {
+            *free = free.saturating_sub(loan.bytes);
+        }
+        drop(loan);
+    }
+
+    /// The card's free memory as it will be once the window's pictures
+    /// are back: what a refusal records and says, and what a refusal is
+    /// judged against again ([`Ai::room_for_remove`]).
+    pub(super) fn free_restored(&self) -> Option<u64> {
+        let lent = self.window_loan.as_ref().map_or(0, |l| l.bytes);
+        self.free_memory().map(|(f, _)| f.saturating_sub(lent))
+    }
+
+    /// The budget the backend offers this process now, read with the
+    /// free figure ([`greycard_ai::runtime::webgpu_budget_last`]), or as
+    /// a test has it: its [`Ai::budget_by_test`] beside a free figure it
+    /// set, else none.
+    fn card_budget(&self) -> Option<u64> {
+        #[cfg(any(test, feature = "testing"))]
+        if self.free_memory_by_test.is_some() || self.fill_by_test.is_some() {
+            return self
+                .budget_by_test
+                .filter(|_| self.free_memory_by_test.is_some());
+        }
+        #[cfg(any(test, feature = "testing"))]
+        if FREE_BY_TEST.with(|f| f.borrow().is_some()) {
+            return None;
+        }
+        greycard_ai::runtime::webgpu_budget_last()
     }
 
     /// The card given back by this alone, right before a run it is
@@ -1049,14 +1325,15 @@ impl Ai {
     /// while that refusal holds ([`Ai::still_refused`]'s rule) and it is
     /// not still to be made this round (`pending`) unless this round's
     /// own ask was the refusal (`failed`, by name). A fill held,
-    /// deleted, made Patch, or being made says nothing.
+    /// deleted, made Patch, or being made says nothing. Last, whether
+    /// the rest of the card was greycard's own ([`Holder::Editor`]).
     pub fn card_shorts(
         &self,
         retouch: &Retouch,
         unmade: Option<&[u64]>,
         pending: &[u64],
         failed: &[String],
-    ) -> Vec<(String, u64, u64)> {
+    ) -> Vec<(String, u64, u64, bool)> {
         let Some(unmade) = unmade else {
             return Vec::new();
         };
@@ -1081,20 +1358,20 @@ impl Ai {
                         |(_, _, w, _)| *w,
                     );
                 if let Some((need, have)) = self.never_on_card(p, window) {
-                    return Some((p.name(), need, have));
+                    return Some((p.name(), need, have, false));
                 }
-                let (kept, _, at, need, _) = self.refused.get(&p.id)?;
+                let (kept, _, at, need, _, ours) = self.refused.get(&p.id)?;
                 if !same_fill(kept, p) {
                     return None;
                 }
                 // Refused by this round's own ask: its figure is the one
                 // to say, whatever the card frees after it.
                 if failed.contains(&p.name()) {
-                    return Some((p.name(), *need, *at));
+                    return Some((p.name(), *need, *at, *ours));
                 }
                 // Else while the refusal holds and it is not asked again.
-                let holds = self.free_memory().is_none_or(|(f, _)| f <= *at);
-                (holds && !pending.contains(&p.id)).then(|| (p.name(), *need, *at))
+                let holds = self.free_restored().is_none_or(|f| f <= *at);
+                (holds && !pending.contains(&p.id)).then(|| (p.name(), *need, *at, *ours))
             })
             .collect()
     }
@@ -1194,6 +1471,7 @@ impl Ai {
         self.mask_cpu = false;
         self.short = None;
         self.short_figures = None;
+        self.short_ours = false;
     }
 
     /// How an export or a merge waits on a card that is short, or none
@@ -1235,6 +1513,13 @@ impl Ai {
     /// card's memory, taken.
     pub fn take_short_figures(&mut self) -> Option<(u64, u64)> {
         self.short_figures.take()
+    }
+
+    /// Whether the last run refused for the card's memory was short of
+    /// what greycard itself held ([`Holder::Editor`]), not another
+    /// program's or the card's size: the window says so.
+    pub fn short_was_ours(&self) -> bool {
+        self.short_ours
     }
 
     /// Every ONNX Runtime session this holds dropped: the remove's,
@@ -1318,6 +1603,10 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
                 offer_read_by_test: _,
             #[cfg(any(test, feature = "testing"))]
+                budget_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                held_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
                 ran_at_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 unet_by_test: _,
@@ -1334,6 +1623,9 @@ impl Ai {
             hit_short: _,
             short_failed: _,
             short_figures: _,
+            short_ours: _,
+            window_card: _,
+            window_loan: _,
         } = self;
         *subject = None;
         *sam = None;
@@ -1432,6 +1724,10 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
                 offer_read_by_test: _,
             #[cfg(any(test, feature = "testing"))]
+                budget_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                held_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
                 ran_at_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 unet_by_test: _,
@@ -1448,6 +1744,9 @@ impl Ai {
             hit_short: _,
             short_failed: _,
             short_figures: _,
+            short_ours: _,
+            window_card: _,
+            window_loan: _,
         } = self;
         let held = subject.is_some()
             || sam.is_some()
@@ -1480,7 +1779,13 @@ impl Ai {
                 self.offer_read_by_test
                     .fetch_max(offer, std::sync::atomic::Ordering::Relaxed);
             }
-            return self.free_memory_by_test.map(|b| (b, "the card".into()));
+            let held = self
+                .held_by_test
+                .as_ref()
+                .map_or(0, |h| h.load(std::sync::atomic::Ordering::Relaxed));
+            return self
+                .free_memory_by_test
+                .map(|b| (b.saturating_sub(held), "the card".into()));
         }
         card_free_now()
     }

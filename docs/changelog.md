@@ -133,6 +133,9 @@ design note behind it.
 
 ### Fixes
 
+- A generative removal just short of memory on an 8 GB card now
+  borrows the window's own pictures off the card to run, and says so when greycard itself holds the rest (issue 310,
+  [§786](https://github.com/jessolmstead/greycard/blob/master/docs/notes/786-the-window-lends-its-pictures-to-a-removal.md)).
 - **Lens corrections on new edits** now reaches the photos already
   listed that you have not edited, not only folders opened later
   (issue 327).

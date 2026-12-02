@@ -306,11 +306,25 @@ impl Renderer {
     /// by: 1 where it holds it whole, else the one [`Self::upload`]
     /// and [`Self::encoded_texture`] reduce by on this device.
     pub(super) fn factor_of(&self, texture: &gpu::Texture, full: (u32, u32)) -> u32 {
-        if (texture.width(), texture.height()) == full {
-            1
-        } else {
-            reduce::factor(full.0, full.1, self.most_side)
+        self.factor_between((texture.width(), texture.height()), full)
+    }
+
+    /// The whole factor a texture of `size` holds a picture of `full`
+    /// reduced by ([`Self::factor_of`]).
+    pub(super) fn factor_between(&self, size: (u32, u32), full: (u32, u32)) -> u32 {
+        if size == full {
+            return 1;
         }
+        // Found from the two sizes, so a stand-in reduced further for a
+        // lend ([`Self::lend`]) is read as it was made.
+        let mut k = full.0.div_ceil(size.0.max(1)).max(1);
+        while k <= full.0.max(full.1) {
+            if reduce::reduced_size(full.0, full.1, k) == size {
+                return k;
+            }
+            k += 1;
+        }
+        reduce::factor(full.0, full.1, self.most_side)
     }
 
     /// Draw the view of `source` into `target`, or into the part of it
@@ -783,11 +797,14 @@ impl Renderer {
     }
 
     /// The developed picture on show, as uploaded or set: none while
-    /// an encoded one (the camera's JPEG) stands in. Handed back to
+    /// an encoded one (the camera's JPEG) stands in, or while it is
+    /// lent and a stand-in is drawn ([`Self::lend`]). Handed back to
     /// [`Renderer::set_source`] later, it shows again without another
     /// upload.
     pub fn developed(&self) -> Option<&gpu::Texture> {
-        self.source.as_ref().filter(|_| !self.encoded)
+        self.source
+            .as_ref()
+            .filter(|_| !self.encoded && self.lent.is_none())
     }
 
     /// Show a developed picture that is on the GPU already: an
@@ -812,6 +829,14 @@ impl Renderer {
         self.full = full;
         if (texture.width(), texture.height()) == full {
             self.reduced_said = None;
+        }
+        // Landing while lent: into memory in the lent one's place, drawn
+        // through its stand-in.
+        if self.lent.is_some() {
+            if self.lend_texture(&texture) {
+                return;
+            }
+            self.take_back_replaced();
         }
         self.source = Some(texture);
         self.encoded = false;
@@ -961,10 +986,20 @@ impl Renderer {
     /// fits ([`reduce`]). The view stays in the picture's own pixels;
     /// 1:1 then shows the reduced picture magnified.
     pub fn upload(&mut self, image: &Halves) {
+        self.put_up(image, None);
+    }
+
+    /// [`Self::upload`] of a developed picture the caller shares: one
+    /// landing while lent is kept by its handle rather than copied.
+    pub fn upload_shared(&mut self, image: &Arc<Halves>) {
+        self.put_up(image, Some(image));
+    }
+
+    fn put_up(&mut self, image: &Halves, shared: Option<&Arc<Halves>>) {
         self.redraw = true;
         let full = (image.width, image.height);
         let k = reduce::factor(full.0, full.1, self.most_side);
-        let reduced;
+        let mut reduced = None;
         let (w, h, halves) = if k > 1 {
             let (w, h) = reduce::reduced_size(full.0, full.1, k);
             if self.reduced_said != Some((full, k)) {
@@ -976,13 +1011,29 @@ impl Renderer {
                 );
                 self.reduced_said = Some((full, k));
             }
-            reduced =
-                reduce::halves::<4>(&image.pixels, full.0 as usize, full.1 as usize, k as usize);
-            (w, h, &reduced)
+            reduced = Some(reduce::halves::<4>(
+                &image.pixels,
+                full.0 as usize,
+                full.1 as usize,
+                k as usize,
+            ));
+            (w, h, reduced.as_deref().unwrap_or_default())
         } else {
             self.reduced_said = None;
-            (full.0, full.1, &image.pixels)
+            (full.0, full.1, image.pixels.as_slice())
         };
+        // Landing while lent: into memory in the lent one's place, as it
+        // would have gone up, and drawn through its stand-in.
+        if self.lent.is_some() {
+            self.full = full;
+            let texels = match (reduced, shared) {
+                (Some(r), _) => lend::Texels::Made(r),
+                (None, Some(s)) => lend::Texels::Shared(s.clone()),
+                (None, None) => lend::Texels::Made(image.pixels.clone()),
+            };
+            self.lend_landed(texels, (w, h));
+            return;
+        }
         let texture = self.device.create_texture(&gpu::TextureDescriptor {
             label: Some("developed"),
             size: gpu::Extent3d {

@@ -93,7 +93,7 @@ fn the_shaders_midtones_bell_is_the_cpus() {
 }
 
 /// A local with `shapes` joined in order and nothing to its look.
-fn local_of(shapes: Vec<(Shape, Mode)>) -> Local {
+pub(super) fn local_of(shapes: Vec<(Shape, Mode)>) -> Local {
     Local {
         baked: Baked::of(&Look::default()),
         mask: Mask {
@@ -281,7 +281,7 @@ fn range_locals() -> Vec<Local> {
 
 /// A field that runs every hue across and every lightness down,
 /// with a little noise so the local mean has something to do.
-fn field() -> WorkingImage {
+pub(super) fn field() -> WorkingImage {
     let (w, h) = (360usize, 240usize);
     let ok = greycard_core::color::Oklab::for_working_space();
     let from_lms = greycard_core::color::invert3(ok.to_lms).unwrap();
@@ -5690,7 +5690,7 @@ fn random_case(
 /// varying pixel to pixel, so a plane read at the wrong texel shows;
 /// the airlight warm, and the clip at one, where the frame has
 /// highlights past.
-fn parity_planes(w: usize, h: usize) -> greycard_render::detail::DetailPlanes {
+pub(super) fn parity_planes(w: usize, h: usize) -> greycard_render::detail::DetailPlanes {
     let mut rng = Rng::new(7, u64::MAX - 1);
     let data: Vec<half::f16> = (0..w * h)
         .flat_map(|_| {

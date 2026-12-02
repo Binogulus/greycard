@@ -784,6 +784,16 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// The window's side of the card, which a removal of the open frame
+    /// still short once the engine has let go of what it can has the
+    /// window lend (`crate::ai::WindowCard`); an export never borrows
+    /// it. Without one nothing is lent.
+    pub fn set_window_card(&self, card: Arc<dyn crate::ai::WindowCard>) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").window_card = Some(card);
+        cv.notify_one();
+    }
+
     /// Run the engine's GPU ops on `ctx`, built by the caller on a
     /// device of its own (`Context::for_export`), whose lost callback
     /// is the context's: the command line's export, which has no window
@@ -907,6 +917,15 @@ impl Worker {
         let mut q = lock.lock().expect("worker queue");
         q.free_by_test = Some((free, freed));
         q.elsewhere_by_test = elsewhere;
+        cv.notify_one();
+    }
+
+    /// Bytes of the card held by the test's window, taken off the
+    /// test's free figure at every read.
+    #[cfg(test)]
+    pub(super) fn held_by_test(&self, held: Arc<std::sync::atomic::AtomicU64>) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").held_by_test = Some(held);
         cv.notify_one();
     }
 

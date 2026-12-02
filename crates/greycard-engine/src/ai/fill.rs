@@ -85,6 +85,20 @@ impl FillNotHere {
     }
 }
 
+/// What an export's line says of a removal refused for memory greycard
+/// itself held, not another program's nor the card's size
+/// ([`Holder::Editor`]): `need` and the card's free memory, `have`. In
+/// English, as [`FillNotHere::words`]; the window says it in the user's
+/// language.
+pub fn editor_holds_words(need: u64, have: u64) -> String {
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    format!(
+        "Needs {:.1} GiB VRAM, {:.1} free; greycard holds the rest. Use Patch.",
+        gib(need),
+        gib(have)
+    )
+}
+
 impl FillHaves {
     /// The store's models and this machine's providers.
     pub fn of(store: Option<&Store>) -> Self {
@@ -554,10 +568,10 @@ impl Ai {
         if self.patience.is_some() || self.due_at_512_for(patch, window) {
             return None;
         }
-        let (p, w, at, _, why) = self.refused.get(&patch.id)?;
+        let (p, w, at, _, why, _) = self.refused.get(&patch.id)?;
         let still = same_fill(p, patch)
             && *w == window
-            && self.free_memory().is_some_and(|(free, _)| free <= *at);
+            && self.free_restored().is_some_and(|free| free <= *at);
         let why = still.then(|| why.clone());
         if why.is_none() {
             self.refused.remove(&patch.id);
@@ -806,17 +820,18 @@ impl Ai {
         {
             // Its figures again, so the window says what it said the
             // first time.
-            self.short_figures = self
-                .refused
-                .get(&patch.id)
-                .map(|(_, _, at, need, _)| (*need, *at));
+            let refused = self.refused.get(&patch.id);
+            self.short_figures = refused.map(|(_, _, at, need, ..)| (*need, *at));
+            self.short_ours = refused.is_some_and(|r| r.5);
             return Err(NoFill::Failed(why));
         }
         if !starting(engine) {
             return Err(NoFill::Later);
         }
         // Sure to start, the card is asked: given back on a short, and
-        // waited on as an export's [`Patience`] says ([`Ai::room`]).
+        // waited on as an export's [`Patience`] says ([`Ai::room`]). What
+        // the window lent for it stays lent across the removals after it
+        // until the worker ends the loan ([`Ai::end_window_loan`]).
         let side = if self.held_to_card(patch, window, engine) {
             self.room_for_remove(patch, window)?
         } else {

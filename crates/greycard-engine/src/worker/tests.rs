@@ -10150,3 +10150,325 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
         crate::testing::remove_dir_retry(&dir);
     }
 }
+
+/// A window whose take back is done on the test's thread, as the
+/// window's own is done on its event loop: asked from the worker, it
+/// waits there for the test to answer.
+struct SlowWindow {
+    lent: std::sync::atomic::AtomicUsize,
+    asked: Mutex<std::sync::mpsc::Sender<()>>,
+    done: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// Where given, each lend says so on the first and waits on the
+    /// second before it answers.
+    lending: Option<Lending>,
+}
+
+/// A lend's word that it was asked, and the word it waits on.
+type Lending = (
+    Mutex<std::sync::mpsc::Sender<()>>,
+    Mutex<std::sync::mpsc::Receiver<()>>,
+);
+
+impl crate::ai::WindowCard for SlowWindow {
+    fn lend(&self) -> crate::ai::WindowLent {
+        self.lent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some((said, go)) = &self.lending {
+            let _ = said.lock().unwrap().send(());
+            let _ = go
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(60));
+        }
+        crate::ai::WindowLent::lent(vec![("the developed picture", 1 << 29)])
+    }
+
+    fn take_back(&self) {
+        let _ = self.asked.lock().unwrap().send(());
+        let _ = self
+            .done
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(60));
+    }
+}
+
+/// The window lends its pictures for the open frame's first removal
+/// short of the card, and the loan stands across the fills after it.
+/// It is taken back once, after the last fill's picture is delivered,
+/// and the worker waits for the window to have them up before its next
+/// job (a mask here) reads the card: the window's answer held back,
+/// the mask is not made.
+#[test]
+fn the_worker_waits_for_the_windows_pictures_before_its_next_job() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    const GIB: u64 = 1 << 30;
+    let (worker, dir, path, rx, go) = fill_worker_at("window-loan", 0.9, (128, 96));
+    // 5.9 free, the engine's 0.2 not enough for a cold 6.3, the
+    // window's 0.5 more than enough.
+    worker.free_by_test(59 * GIB / 10, 0, 0);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    worker.fills_release_by_test(2 * GIB / 10, calls);
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let window = Arc::new(SlowWindow {
+        lent: Default::default(),
+        asked: Mutex::new(asked_tx),
+        done: Mutex::new(done_rx),
+        lending: None,
+    });
+    worker.set_window_card(window.clone());
+    go.send(()).unwrap();
+    worker.send(Job::Open {
+        path: path.to_path_buf(),
+        version: None,
+        edit: three_removes(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    worker.send(Job::Mask {
+        key: (1, 0),
+        shape: Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.8, 0.5],
+        },
+        model: None,
+    });
+    // The take back asked: by then every fill's picture was delivered,
+    // and the mask not made.
+    asked_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the pictures asked back");
+    let said: Vec<String> = rx.try_iter().collect();
+    assert_eq!(
+        said,
+        [
+            "developed 1: [1, 2, 3]",
+            "filling 1: Fill 1",
+            "developed 1: [2, 3]",
+            "filling 1: Fill 2",
+            "developed 1: [3]",
+            "filling 1: Fill 3",
+            "developed 1: []",
+        ]
+    );
+    assert_eq!(window.lent.load(Ordering::Relaxed), 1, "lent once");
+    // The window's answer held back: the worker waits for it.
+    assert!(
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "nothing done before the pictures are up"
+    );
+    done_tx.send(()).unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(60)).as_deref(),
+        Ok("mask")
+    );
+    assert!(asked_rx.try_recv().is_err(), "taken back once");
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// With nothing asked after the open frame's last fill, the worker still
+/// has the window's pictures back before it waits for work: a loan is
+/// never left standing over an idle worker.
+#[test]
+fn an_idle_worker_has_the_windows_pictures_back() {
+    use std::time::Duration;
+    const GIB: u64 = 1 << 30;
+    let (worker, dir, path, rx, go) = fill_worker_at("window-loan-idle", 0.9, (128, 96));
+    worker.free_by_test(59 * GIB / 10, 0, 0);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    worker.fills_release_by_test(2 * GIB / 10, calls);
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let window = Arc::new(SlowWindow {
+        lent: Default::default(),
+        asked: Mutex::new(asked_tx),
+        done: Mutex::new(done_rx),
+        lending: None,
+    });
+    worker.set_window_card(window.clone());
+    go.send(()).unwrap();
+    worker.send(Job::Open {
+        path: path.to_path_buf(),
+        version: None,
+        edit: three_removes(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    asked_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the pictures asked back");
+    assert_eq!(
+        rx.try_iter().last().as_deref(),
+        Some("developed 1: []"),
+        "after the last fill's picture"
+    );
+    done_tx.send(()).unwrap();
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A window that lends half a GiB and holds every texture delivered to
+/// it on the card until it is asked for its pictures back, as the real
+/// one holds a picture landed while lent until it has read it back.
+#[derive(Default)]
+struct HoldingWindow {
+    lent: std::sync::atomic::AtomicBool,
+    held: Arc<std::sync::atomic::AtomicU64>,
+    textures: Mutex<Vec<greycard_gpu::wgpu::Texture>>,
+    /// Textures delivered while lent.
+    while_lent: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::ai::WindowCard for HoldingWindow {
+    fn lend(&self) -> crate::ai::WindowLent {
+        self.lent.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::ai::WindowLent::lent(vec![("the developed picture", 1 << 29)])
+    }
+
+    fn take_back(&self) {
+        self.lent.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.textures.lock().unwrap().clear();
+        self.held.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Under the window's loan each fill's picture reaches the window in
+/// memory, never as a texture of the frame's size: the next removal
+/// reads the card without it. The test's card is short of each removal
+/// by any byte the window holds.
+#[test]
+fn the_removals_under_a_loan_deliver_their_pictures_in_memory() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the removals' pictures under a loan");
+        return;
+    };
+    let (dir, paths) = dngs("loan-memory", &["loan-memory.dng"], 128, 96);
+    let window = Arc::new(HoldingWindow::default());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let seen = window.clone();
+    let worker = Worker::new(move |o| {
+        if let Outcome::Developed { image, fills, .. } = o {
+            if let Developed::Texture(t) = image
+                && seen.lent.load(Ordering::Relaxed)
+            {
+                seen.while_lent.fetch_add(1, Ordering::Relaxed);
+                let bytes = u64::from(t.width()) * u64::from(t.height()) * 8;
+                seen.held.fetch_add(bytes, Ordering::Relaxed);
+                seen.textures.lock().unwrap().push(t);
+            }
+            let short: Vec<String> = fills.short.iter().map(|(n, ..)| n.clone()).collect();
+            tx.lock().unwrap().send((fills.pending, short)).unwrap();
+        }
+    });
+    worker.fill_by_test(0.9);
+    // Nothing of the engine's kept to let go, which would cover a held
+    // texture's bytes.
+    ctx.keep_local_contrast_planes(false);
+    ctx.keep_sharpen_planes(false);
+    worker.set_context(ctx);
+    // Exactly the need once the window has lent.
+    worker.free_by_test(crate::ai::remove_needs(512, false) - (1 << 29), 0, 0);
+    worker.held_by_test(window.held.clone());
+    worker.set_window_card(window.clone());
+    worker.send(Job::Open {
+        path: paths[0].to_path_buf(),
+        version: None,
+        edit: three_removes(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    let mut short = Vec::new();
+    loop {
+        let (pending, s) = rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("a develop");
+        short.extend(s);
+        if pending.is_empty() {
+            break;
+        }
+    }
+    assert!(short.is_empty(), "short of {short:?}");
+    assert_eq!(window.while_lent.load(Ordering::Relaxed), 0);
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A develop asked for while a removal has the window's pictures lent
+/// (a slider moved during the fills) is not made until they are back:
+/// the worker takes them back before it, whatever the queue holds.
+#[test]
+fn a_develop_during_the_removals_waits_for_the_windows_pictures() {
+    use std::time::Duration;
+    const GIB: u64 = 1 << 30;
+    let (worker, dir, path, rx, go) = fill_worker_at("window-loan-develop", 0.9, (128, 96));
+    worker.free_by_test(59 * GIB / 10, 0, 0);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    worker.fills_release_by_test(2 * GIB / 10, calls);
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let (said_tx, said_rx) = std::sync::mpsc::channel();
+    let (lend_tx, lend_rx) = std::sync::mpsc::channel();
+    let window = Arc::new(SlowWindow {
+        lent: Default::default(),
+        asked: Mutex::new(asked_tx),
+        done: Mutex::new(done_rx),
+        lending: Some((Mutex::new(said_tx), Mutex::new(lend_rx))),
+    });
+    worker.set_window_card(window.clone());
+    go.send(()).unwrap();
+    let edit = three_removes();
+    worker.send(Job::Open {
+        path: path.to_path_buf(),
+        version: None,
+        edit: edit.clone(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    // The first removal lending: a develop asked for meanwhile.
+    said_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the window asked to lend");
+    worker.send(Job::Develop {
+        edit,
+        generation: 2,
+        turn: 0,
+        of: None,
+    });
+    lend_tx.send(()).unwrap();
+    asked_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the pictures asked back");
+    let said: Vec<String> = rx.try_iter().collect();
+    assert!(
+        !said.iter().any(|s| s.starts_with("developed 2")),
+        "the develop waits for the pictures: {said:?}"
+    );
+    done_tx.send(()).unwrap();
+    loop {
+        let s = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the develop");
+        if s.starts_with("developed 2") {
+            break;
+        }
+    }
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}

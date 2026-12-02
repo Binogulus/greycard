@@ -75,7 +75,7 @@ pub(crate) fn picture_up(develop: &mut owners::Develop, landed: &crate::panel::d
         return;
     };
     match &landed.image {
-        Developed::Halves(halves) => renderer.upload(halves),
+        Developed::Halves(halves) => renderer.upload_shared(halves),
         Developed::Texture(texture) => match landed.full {
             Some(full) => renderer.set_source_sized(texture.clone(), full),
             None => renderer.set_source(texture.clone()),

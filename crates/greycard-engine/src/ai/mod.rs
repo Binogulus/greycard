@@ -123,12 +123,13 @@ pub struct Ai {
     /// ([`Ai::set_shown`]).
     shown: Option<crate::shown::Shown>,
     /// Each fill refused for the card's memory, by patch id, with the
-    /// patch, its window, the card's free memory then, and why: neither
+    /// patch, its window, the card's free memory then, the need, why,
+    /// and whether the rest was greycard's own ([`Holder::Editor`]): neither
     /// counted ahead nor asked of the card again by a develop
     /// ([`Ai::still_refused`]) until something changes, so a fill the
     /// card stays short of does not bring a fill round, and a
     /// give-back, on every develop.
-    refused: HashMap<u64, (Patch, Window, u64, u64, String)>,
+    refused: HashMap<u64, (Patch, Window, u64, u64, String, bool)>,
     /// Removals of a window run at 1024 refused at 1024, by patch id,
     /// with the patch and its window, before the card was given back
     /// across the worker's models ([`Ai::card_given_back`]).
@@ -269,6 +270,16 @@ pub struct Ai {
     /// The most of [`Ai::offer_by_test`] read so far, 0 for none.
     #[cfg(any(test, feature = "testing"))]
     offer_read_by_test: std::sync::atomic::AtomicU64,
+    /// The budget the backend offers this process now, beside a test's
+    /// free figure ([`Ai::card_budget`]): its own, apart from the most
+    /// offered ([`Ai::offer_by_test`]).
+    #[cfg(any(test, feature = "testing"))]
+    pub budget_by_test: Option<u64>,
+    /// Bytes of the card a test has held by something outside the
+    /// models (a picture delivered and not yet let go), taken off its
+    /// free figure at every read.
+    #[cfg(any(test, feature = "testing"))]
+    pub held_by_test: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Each fill begun, by name, and the side it ran at
     /// ([`Ai::room_for_remove`]), a test's fill being made with no model.
     #[cfg(any(test, feature = "testing"))]
@@ -286,6 +297,17 @@ pub struct Ai {
     /// for the card's memory, taken with the refusal: what the window
     /// says of it ([`Ai::take_short_figures`]).
     short_figures: Option<(u64, u64)>,
+    /// The last short `room` met was greycard's own memory
+    /// ([`Holder::Editor`]): the window says so rather than blame
+    /// another program. Taken with the figures.
+    short_ours: bool,
+    /// The window's side of the card, lent for a removal still short
+    /// once the engine has let go of what it can
+    /// ([`Ai::set_window_card`]).
+    window_card: Option<Arc<dyn WindowCard>>,
+    /// What the window lent for the open frame's removals, held across
+    /// them until the worker ends it ([`Ai::end_window_loan`]).
+    window_loan: Option<WindowLoan>,
     /// A fill's model ran since the card was last given back
     /// ([`give_back_card`]).
     fills_ran: bool,
@@ -448,6 +470,10 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
             offer_read_by_test: std::sync::atomic::AtomicU64::new(0),
             #[cfg(any(test, feature = "testing"))]
+            budget_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            held_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
             ran_at_by_test: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             unet_by_test: None,
@@ -464,6 +490,9 @@ impl Ai {
             hit_short: false,
             short_failed: false,
             short_figures: None,
+            short_ours: false,
+            window_card: None,
+            window_loan: None,
             denoiser_tiling: None,
         }
     }

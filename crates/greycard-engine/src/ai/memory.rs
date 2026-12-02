@@ -336,6 +336,53 @@ pub fn mask_needs(model: MaskModel) -> u64 {
     mask_peak(model) + CARD_MARGIN
 }
 
+/// Who holds the memory a run is short of, as its refusal says it
+/// ([`short_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// The run is past what the card offers in total (`too_small`):
+    /// what the card is too small for.
+    Small(&'static str),
+    /// Even with what other programs hold given back, the run would be
+    /// short: the rest is greycard's own.
+    Editor,
+    /// What other programs hold would cover the rest, or the figures
+    /// cannot say: the old words, another program's.
+    Other,
+}
+
+/// Who holds what a run needing `need` is short of with `free` free
+/// ([`Holder`]): `small` where the card is too small for it. Else
+/// what other programs hold is about the card's heap, `card`, less
+/// `budget`, what the backend offers this process with its own use
+/// counted in ([`greycard_ai::runtime::webgpu_budget_last`]): another
+/// program's where `free` and that would cover the need, so closing
+/// them would; greycard's own where they would not. A budget not known,
+/// or past the heap (a driver whose budget is not this process's), says
+/// nothing of the others: the old words, another program's.
+pub fn holder(
+    small: Option<&'static str>,
+    need: u64,
+    free: u64,
+    budget: Option<u64>,
+    card: Option<u64>,
+) -> Holder {
+    if let Some(it) = small {
+        return Holder::Small(it);
+    }
+    match (budget, card) {
+        (Some(budget), Some(card)) if budget <= card => {
+            let others = card - budget;
+            if free.saturating_add(others) >= need {
+                Holder::Other
+            } else {
+                Holder::Editor
+            }
+        }
+        _ => Holder::Other,
+    }
+}
+
 /// Why `what` is not begun on `card` with `free` bytes free when it
 /// needs `need`, or `None` when it fits: ONNX Runtime does not fail
 /// cleanly when the card runs out of memory, the driver takes the
@@ -348,13 +395,25 @@ pub fn short_of(
     free: u64,
     need: u64,
     what: &str,
-    small: Option<&str>,
+    small: Option<&'static str>,
 ) -> Option<String> {
+    short_by(
+        card,
+        free,
+        need,
+        what,
+        small.map_or(Holder::Other, Holder::Small),
+    )
+}
+
+/// [`short_of`], with who holds the rest said as `by` has it.
+pub fn short_by(card: &str, free: u64, need: u64, what: &str, by: Holder) -> Option<String> {
     let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
     (free < need).then(|| {
-        let why = match small {
-            Some(it) => format!("this card is too small for {it}"),
-            None => "another program may be using it".into(),
+        let why = match by {
+            Holder::Small(it) => format!("this card is too small for {it}"),
+            Holder::Editor => "greycard holds the rest".into(),
+            Holder::Other => "another program may be using it".into(),
         };
         format!(
             "{card} has {:.1} GiB free, short of the {:.1} GiB {what} needs; {why}",

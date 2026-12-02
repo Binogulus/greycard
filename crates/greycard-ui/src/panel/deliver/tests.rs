@@ -486,6 +486,32 @@ fn a_card_short_of_a_fill_now_is_said_once_with_its_figures() {
     );
 }
 
+/// A removal short of what greycard's own memory holds is said so, with
+/// no word of another program, and Patch still offered (issue 310).
+#[test]
+fn a_card_short_by_greycards_own_memory_says_so() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    let gib = 1u64 << 30;
+    let status = land_develop(
+        &app,
+        &state,
+        LearnedReport::Off,
+        FillReport {
+            failed: vec![("Fill 1".into(), "the card is short".into())],
+            short: vec![("Fill 1".into(), 63 * gib / 10, 62 * gib / 10)],
+            short_ours: vec!["Fill 1".into()],
+            ..FillReport::default()
+        },
+    );
+    assert_eq!(
+        status,
+        "Needs 6.3 GiB VRAM, 6.2 free; greycard holds the rest. Use Patch."
+    );
+}
+
 /// An action's own words left for the develop come first, and what
 /// the edit went without after them.
 #[test]

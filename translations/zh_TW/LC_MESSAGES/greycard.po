@@ -7343,6 +7343,14 @@ msgstr "按一下或拖曳進行修復；捲動以調整大小；拖曳圖釘可
 msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "需要 {need} GiB 顯示記憶體，可用 {have} GiB。請使用「修補」。"
 
+#. A card short of the generative remove by what greycard's own
+#. memory holds, even with other programs closed: its need and the
+#. card's free memory, in GiB to a tenth; Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+#, fuzzy
+msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
+msgstr "需要 {need} GiB 顯示記憶體，可用 {have} GiB。請使用「修補」。"
+
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"
 msgstr "排序：{}，{way}"

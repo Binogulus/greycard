@@ -31,6 +31,22 @@ pub(crate) fn card_short(need: u64, have: u64) -> String {
     )
 }
 
+/// What the window says of a removal refused for memory greycard itself
+/// holds, not another program's nor the card's size (issue 310): `need`
+/// and the card's free memory, `have`, bytes, to a tenth of a GiB.
+/// WORDING PENDING the user's approval.
+pub(crate) fn card_short_ours(need: u64, have: u64) -> String {
+    let gib = |b: u64| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
+    // A card short of the generative remove by what greycard's own
+    // memory holds, even with other programs closed: its need and the
+    // card's free memory, in GiB to a tenth; Patch still works.
+    tr!(
+        "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch.",
+        need = gib(need),
+        have = gib(have)
+    )
+}
+
 /// Why a Fill choice can never run here, as the panel greys it.
 fn not_here(why: FillNotHere) -> String {
     match why {

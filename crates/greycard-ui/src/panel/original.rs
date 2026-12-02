@@ -288,6 +288,82 @@ pub(crate) fn drop_picture(st: &mut State) {
     st.develop.original.of = None;
 }
 
+/// The Original's kept pictures let go for a removal the card is short
+/// of ([`crate::panel::card_loan`]): its own and the edit's it stands
+/// over; the next press either way develops again. A texture that is
+/// `source`, the viewport's picture, goes only with `lending` (the
+/// viewport lends it, and its bytes are said there); one that is the
+/// landed picture not yet up goes uncounted, said where that picture
+/// goes to memory, or held by it; the bytes of the others, each counted
+/// once.
+pub(crate) fn let_go_for_card(
+    st: &mut State,
+    source: Option<&greycard_gpu::wgpu::Texture>,
+    lending: bool,
+) -> u64 {
+    let landing = match st.develop.pending.as_ref().map(|l| &l.image) {
+        Some(Developed::Texture(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let o = &mut st.develop.original;
+    let mut seen: Vec<greycard_gpu::wgpu::Texture> = landing.into_iter().collect();
+    let mut bytes = 0;
+    for kept in [&mut o.picture, &mut o.edited] {
+        let Some(texture) = kept.as_ref().and_then(|k| k.texture.clone()) else {
+            continue;
+        };
+        if source == Some(&texture) {
+            if lending {
+                *kept = None;
+            }
+            continue;
+        }
+        if !seen.contains(&texture) {
+            let texel = texture.format().block_copy_size(None).unwrap_or(8);
+            bytes += u64::from(texture.width()) * u64::from(texture.height()) * u64::from(texel);
+            seen.push(texture);
+        }
+        *kept = None;
+    }
+    if o.picture.is_none() {
+        o.of = None;
+    }
+    bytes
+}
+
+/// The Original kept as a test has it: on show or not, its own picture
+/// and the edit's it stands over.
+#[cfg(test)]
+pub(crate) fn keep_by_test(
+    st: &mut State,
+    on: bool,
+    picture: Option<greycard_gpu::wgpu::Texture>,
+    edited: Option<greycard_gpu::wgpu::Texture>,
+) {
+    let shown = |texture: greycard_gpu::wgpu::Texture| Shown {
+        texture_size: None,
+        kind: st.develop.drawn_kind,
+        guide: Arc::new(finish::Guide::NONE),
+        planes: None,
+        white: WhiteBase::IDENTITY,
+        size: (texture.width(), texture.height()),
+        turn: 0,
+        texture: Some(texture),
+    };
+    let (picture, edited) = (picture.map(shown), edited.map(shown));
+    let o = &mut st.develop.original;
+    o.on = on;
+    o.picture = picture;
+    o.edited = edited;
+}
+
+/// What the Original keeps, for a test: its own picture and the edit's.
+#[cfg(test)]
+pub(crate) fn kept_by_test(st: &State) -> (bool, bool) {
+    let o = &st.develop.original;
+    (o.picture.is_some(), o.edited.is_some())
+}
+
 /// The open frame's file is read again at `generation`
 /// (`browser::reread_open`): both pictures kept are of the old bytes
 /// and go, the edit's the Original stands over too, so turning it off

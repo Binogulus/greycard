@@ -339,7 +339,7 @@ impl Renderer {
     }
 
     /// The range masks' texture back to a texel.
-    fn drop_sample(&mut self) {
+    pub(super) fn drop_sample(&mut self) {
         self.sample = Self::sample_texture(&self.device, 1, 1);
         self.sample_of = None;
         self.redraw = true;
@@ -464,7 +464,7 @@ impl Renderer {
             );
         }
         let (pw, ph) = (planes.width as u32, planes.height as u32);
-        let (w, h) = reduce::reduced_size(pw, ph, reduce::factor(pw, ph, self.most_side));
+        let (w, h) = reduce::reduced_size(pw, ph, self.source_factor(pw, ph));
         let extent = gpu::Extent3d {
             width: w,
             height: h,
@@ -552,7 +552,7 @@ impl Renderer {
         height: u32,
         data: &'a [half::f16],
     ) -> (u32, u32, std::borrow::Cow<'a, [half::f16]>) {
-        let k = reduce::factor(width, height, self.most_side);
+        let k = self.source_factor(width, height);
         if k == 1 {
             return (width, height, data.into());
         }

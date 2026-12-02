@@ -770,12 +770,21 @@ fn develop_with(
     // What the card keeps from the picture shown, worked out afresh on
     // every develop, one that started past the retouch too.
     let failed: Vec<String> = fills.failed.iter().map(|(n, _)| n.clone()).collect();
-    fills.short = models.card_shorts(
+    let shorts = models.card_shorts(
         &edit.retouch,
         walked.unmade.as_deref(),
         &fills.pending,
         &failed,
     );
+    fills.short_ours = shorts
+        .iter()
+        .filter(|(.., ours)| *ours)
+        .map(|(name, ..)| name.clone())
+        .collect();
+    fills.short = shorts
+        .into_iter()
+        .map(|(name, need, have, _)| (name, need, have))
+        .collect();
     h.filling = !fills.pending.is_empty();
     let mut stages: Stages = walked
         .seconds

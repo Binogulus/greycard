@@ -310,11 +310,25 @@ pub(super) fn run(
                     ]);
                 }
                 #[cfg(test)]
+                if let Some(held) = q.held_by_test.take() {
+                    ai.held_by_test = Some(held);
+                }
+                #[cfg(test)]
                 if let Some(unet) = q.unet_by_test.take() {
                     ai.unet_by_test = Some(unet);
                 }
                 if let Some(check) = q.remote_check.take() {
                     peeks.set_remote(check);
+                }
+                // The window's side of the card, lent for the open
+                // frame's removals alone: an export waits instead. Set
+                // off the lock, since one lent already is taken back
+                // first and the window sends to the queue.
+                if let Some(card) = q.window_card.take() {
+                    drop(q);
+                    ai.set_window_card(Some(card));
+                    q = lock.lock().expect("worker queue");
+                    continue;
                 }
                 if let Some(db) = q.lenses.take() {
                     lenses = Some(db);
@@ -397,6 +411,16 @@ pub(super) fn run(
                         q = lock.lock().expect("worker queue");
                         continue;
                     }
+                }
+                // Past the open frame's next fill: the window's pictures
+                // lent for its removals go back, off the lock (the window
+                // sends to the queue), before anything else reads the
+                // card or the worker waits.
+                if ai.window_lent() {
+                    drop(q);
+                    ai.end_window_loan();
+                    q = lock.lock().expect("worker queue");
+                    continue;
                 }
                 // A new base's masks once the develops have settled.
                 settle_due(&mut q, Instant::now());
@@ -625,6 +649,12 @@ pub(super) fn run(
             q.doing = Some((job.kind(), Instant::now()));
             job
         };
+        // Anything but the open frame's next fill has the window's
+        // pictures back first, off the lock, so nothing it does reads the
+        // card with them lent or runs beside their going up.
+        if !matches!(job, Job::Fill { .. }) {
+            ai.end_window_loan();
+        }
         // No caller hands over both; a device waiting beside a context
         // would be dropped unseen.
         if built.is_some() && device.is_some() {
@@ -1964,6 +1994,15 @@ pub(super) fn run(
                     if ended {
                         ai.release_fills();
                     }
+                    // Under the window's loan the picture goes to the
+                    // window in memory: a texture of the frame's size
+                    // would hold the card the next removal reads until
+                    // the window got round to reading it back.
+                    if ai.window_lent()
+                        && let Some(ctx) = gpu.as_ref()
+                    {
+                        picture_to_memory(ctx, &mut outcome);
+                    }
                     shown = ShownTexture::of(&due.edit, turn, &outcome, base.as_ref());
                     after_develop(
                         lock,
@@ -2975,6 +3014,44 @@ pub(super) fn card_release(ctx: &greycard_gpu::Context) -> crate::ai::CardReleas
             ("the local contrast's working set", freed.local_contrast),
         ]
     })
+}
+
+/// A developed picture on the device read into memory a band of rows at
+/// a time, its texture destroyed and the device polled so the card has
+/// it back before anything reads the card again. A read that fails
+/// leaves the texture as it was.
+fn picture_to_memory(ctx: &greycard_gpu::Context, outcome: &mut Outcome) {
+    let Outcome::Developed { image, .. } = outcome else {
+        return;
+    };
+    let Developed::Texture(texture) = image else {
+        return;
+    };
+    let (w, h) = (texture.width(), texture.height());
+    // About 64 MB a band.
+    let per_band = ((64u32 << 20) / (w * 8)).max(1);
+    let mut pixels: Vec<half::f16> = Vec::with_capacity(w as usize * h as usize * 4);
+    let mut y = 0;
+    while y < h {
+        let rows = per_band.min(h - y);
+        match ctx.read_viewport_rows(texture, y, rows) {
+            Ok(bytes) => pixels.extend_from_slice(bytemuck::cast_slice(&bytes)),
+            Err(e) => {
+                tracing::warn!("the fill's picture stays on the card: {e}");
+                return;
+            }
+        }
+        y += rows;
+    }
+    texture.destroy();
+    *image = Developed::Halves(Arc::new(greycard_render::halves::Halves {
+        width: w,
+        height: h,
+        pixels,
+    }));
+    let _ = ctx
+        .device()
+        .poll(greycard_gpu::wgpu::PollType::wait_indefinitely());
 }
 
 /// What a test has the open frame's develops, fills, and exports let go

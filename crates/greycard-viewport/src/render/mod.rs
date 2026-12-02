@@ -21,12 +21,16 @@ use greycard_render::finish::{DepthRef, Local, MAX_LOCALS, RasterRef, Source};
 
 mod draw;
 mod inputs;
+mod lend;
+#[cfg(test)]
+mod lend_tests;
 mod locals;
 #[cfg(test)]
 mod magnified_tests;
 pub mod magnify;
 pub(crate) mod minify;
 mod osharp;
+pub use lend::STAND_IN_SIDE;
 mod peaking;
 pub mod reduce;
 #[cfg(test)]
@@ -370,6 +374,10 @@ pub struct Renderer {
     most_taps: u32,
     /// The output sharpen's passes and targets.
     osharp: osharp::OutputSharpen,
+    /// The developed picture in memory while its texture is lent to the
+    /// card for a model's run, a stand-in drawn meanwhile
+    /// ([`Renderer::lend`]).
+    lent: Option<lend::Lent>,
 }
 
 /// The scopes: the whole image drawn small through the same shader,
@@ -687,6 +695,7 @@ impl Renderer {
             gamut_marks: false,
             most_taps: minify::MOST_TAPS,
             osharp,
+            lent: None,
             device: device.clone(),
             queue: queue.clone(),
             pipeline,

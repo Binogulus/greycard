@@ -220,3 +220,45 @@ fn a_shorts_figures_are_what_is_compared() {
     assert_eq!(gib_said(GIB), "1.0");
     assert_eq!(gib_said(18 * GIB / 10), "1.8");
 }
+
+/// Who holds the rest of a short: the card's size where the run is
+/// past it. Else what other programs hold is about the heap less the
+/// budget: another program where free and that would cover the need,
+/// greycard's own where not, and the old words where the budget says
+/// nothing of the others (not known, or past the heap).
+#[test]
+fn a_short_is_said_of_whoever_holds_the_rest() {
+    let need = remove_needs(512, false);
+    let (free, card) = (6 * GIB, Some(8 * GIB));
+    assert_eq!(
+        holder(Some("it"), need, free, Some(7 * GIB), card),
+        Holder::Small("it")
+    );
+    // Others hold 1.0 GiB of the 8: closing them would cover 6.3.
+    assert_eq!(holder(None, need, free, Some(7 * GIB), card), Holder::Other);
+    // Others hold 0.2: 6.2 would not; the rest is greycard's own.
+    assert_eq!(
+        holder(None, need, free, Some(78 * GIB / 10), card),
+        Holder::Editor
+    );
+    // Met to the byte, closing them covers it.
+    assert_eq!(
+        holder(None, need, need - 2 * GIB, Some(6 * GIB), card),
+        Holder::Other
+    );
+    assert_eq!(holder(None, need, free, None, card), Holder::Other);
+    assert_eq!(holder(None, need, free, Some(7 * GIB), None), Holder::Other);
+    assert_eq!(
+        holder(None, need, free, Some(9 * GIB), card),
+        Holder::Other,
+        "a budget past the heap is not this process's"
+    );
+    let said = |by| short_by("c", 62 * GIB / 10, need, "a removal at 512", by).unwrap();
+    assert!(said(Holder::Editor).ends_with("; greycard holds the rest"));
+    assert!(said(Holder::Other).ends_with("; another program may be using it"));
+    assert!(said(Holder::Small("it")).ends_with("; this card is too small for it"));
+    assert_eq!(
+        short_of("c", 62 * GIB / 10, need, "a removal at 512", None).unwrap(),
+        said(Holder::Other)
+    );
+}

@@ -345,7 +345,7 @@ impl WorkerModels<'_> {
         unmade: Option<&[u64]>,
         pending: &[u64],
         failed: &[String],
-    ) -> Vec<(String, u64, u64)> {
+    ) -> Vec<(String, u64, u64, bool)> {
         self.ai.card_shorts(retouch, unmade, pending, failed)
     }
 
@@ -605,6 +605,9 @@ impl crate::walk::Models for WorkerModels<'_> {
                 // What the window says of a removal the card was short
                 // of, now or still: its need and the card's free memory.
                 if let Some((need, free)) = self.ai.take_short_figures() {
+                    if self.ai.short_was_ours() {
+                        self.fills.short_ours.push(patch.name());
+                    }
                     self.fills.short.push((patch.name(), need, free));
                 }
                 if self.ai.never_here(&why) {

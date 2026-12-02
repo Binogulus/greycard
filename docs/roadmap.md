@@ -1649,6 +1649,11 @@ clears or a tester asks for it.
       both parity floors; 4-bit fails them. A CPU branch in `Remove`
       with a RAM check, and the file in the registry (issue 153;
       asked for again on a 4 GB card, issue 316)
+- [ ] The window's loan (§786), what is left: an export from the
+      window lending as a removal does; the loan kept over a slider
+      move or a stroke where it now goes back and out again; and the
+      figures from a real 8 GB card. Waits on the reporter of issue
+      310
 - [ ] The crop's numbers shown so one can be typed (discussion 59,
       2026-11-12; issue 221). And what §782 left: a frame whose crop
       was not laid named in the status line, which waits on its words

@@ -7801,6 +7801,16 @@ msgstr ""
 "Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez "
 "« Correctif »."
 
+#. A card short of the generative remove by what greycard's own
+#. memory holds, even with other programs closed: its need and the
+#. card's free memory, in GiB to a tenth; Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+#, fuzzy
+msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
+msgstr ""
+"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez "
+"« Correctif »."
+
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"
 msgstr "Tri : {}, {way}"

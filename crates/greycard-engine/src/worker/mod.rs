@@ -365,6 +365,10 @@ pub struct FillReport {
     /// the need, and the card's free memory, bytes, for the window's
     /// word on them; the reason in `failed` is the log's.
     pub short: Vec<(String, u64, u64)>,
+    /// Of those, the names of the ones short of memory greycard itself
+    /// held, not another program's nor the card's size: the window says
+    /// so rather than blame another program.
+    pub short_ours: Vec<String>,
     /// Fill patches left as they were for now, by id: the picture is
     /// delivered first, and the worker makes these after it, one a
     /// develop of the same generation.
@@ -824,6 +828,10 @@ struct Queue {
     /// them, for the engine's GPU ops to run on: the picture they
     /// leave is then the viewport's without a copy.
     gpu: Option<(greycard_gpu::wgpu::Device, greycard_gpu::wgpu::Queue)>,
+    /// The window's side of the card, handed over once, for a removal
+    /// still short once the engine let go of what it can
+    /// (`Worker::set_window_card`).
+    window_card: Option<Arc<dyn crate::ai::WindowCard>>,
     /// A context built by whoever holds the device (the command line's
     /// export, on a device of its own), taken as it is.
     context: Option<greycard_gpu::Context>,
@@ -942,6 +950,9 @@ struct Queue {
     /// dropped, as a test has them (`Ai::free_memory_by_test`).
     #[cfg(test)]
     free_by_test: Option<(u64, u64)>,
+    /// Bytes of the card a test's window holds (`Ai::held_by_test`).
+    #[cfg(test)]
+    held_by_test: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// The machine's free memory as an export's hand-off reads it, as a
     /// test has it (`writer::room_beside`): none to read the machine's.
     #[cfg(test)]
