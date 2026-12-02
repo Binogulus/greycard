@@ -243,3 +243,27 @@ jobs:
 
       - name: cargo audit
         run: cargo audit
+
+  # Advisories and banned crates over the tree cargo-about reads
+  # licenses from: every triple a release builds, so a crate only one
+  # platform uses is checked on this one Linux runner too. The
+  # advisories are the RustSec database cargo-audit reads, and the
+  # policy is the same: a vulnerability fails, an "unmaintained"
+  # notice prints and passes. cargo-deny's own setting for that has no
+  # warn level, so the command line carries it.
+  #
+  # It runs weekly with the audit, so an advisory filed against a lock
+  # file that has not changed is still seen.
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.22.2
+
+      - name: cargo deny
+        run: cargo deny --locked check advisories bans --warn unmaintained

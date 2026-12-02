@@ -1,0 +1,53 @@
+# cargo-deny's configuration, for the advisories and the bans CI
+# checks beside cargo-about's licenses (about.toml). Run it from the
+# repository root, as CI does:
+#
+#     cargo deny --locked check advisories bans --warn unmaintained
+#
+# A vulnerability fails. An unmaintained notice prints and passes, the
+# policy §272 set for cargo-audit: there is no release to move to. The
+# --warn on the command line is what keeps that for this check, whose
+# own `unmaintained` setting has no warn level.
+
+[graph]
+# Every triple a release builds, the list about.toml carries, so a
+# crate only some platforms use is checked on the one Linux runner
+# too. nikon-he is off in every published build: JPEG XS is licensed
+# per copy of a decoder, with no free-software exemption (see
+# greycard-core's Cargo.toml), so the default features are the ones
+# checked.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+all-features = false
+
+[advisories]
+# Every crate is read, not only the workspace's direct dependencies,
+# so a notice is seen wherever it sits; the command line makes it a
+# warning. A vulnerability has no such setting and always fails.
+unmaintained = "all"
+
+[bans]
+# The tree carries several versions of some crates, most of them
+# Slint's and the Windows crates', and a deny would need a skip list
+# that moves with every Slint release. A warning keeps a new duplicate
+# visible without one.
+multiple-versions = "warn"
+# Every crate here depends on its siblings by path with no version,
+# which reads as a wildcard. These are an application's crates, not
+# published ones, and allow-wildcard-paths cannot tell them from a
+# release: it exempts only crates marked publish = false.
+wildcards = "allow"
+# ureq is on rustls. A native TLS would add a system library the
+# builds do not have: lcms2 is the one, and it builds from its
+# crate's source. CI installs no OpenSSL.
+deny = [
+    { crate = "openssl", reason = "ureq uses rustls; no OpenSSL in the tree" },
+    { crate = "openssl-sys", reason = "ureq uses rustls; no OpenSSL in the tree" },
+    { crate = "native-tls", reason = "ureq uses rustls; no platform TLS in the tree" },
+]
