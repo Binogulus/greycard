@@ -120,6 +120,9 @@ design note behind it.
   is several times quicker: each file is read once, not seven times
   (issue 231,
   [§769](https://github.com/jessolmstead/greycard/blob/master/docs/notes/769-one-read-a-frame-on-a-share-s-first-pass.md)).
+- An import no longer reads each whole raw off the card to learn it is
+  already imported: a frame already here now costs milliseconds, not
+  most of a second (issue 317).
 
 ### Fixes
 

@@ -1648,7 +1648,8 @@ clears or a tester asks for it.
       2.9 GB file) runs on the CPU in 5 to 10 GB of RAM, 37 dB from
       fp32, minutes a fill, and on a 6 GB card at full speed inside
       both parity floors; 4-bit fails them. A CPU branch in `Remove`
-      with a RAM check, and the file in the registry (issue 153)
+      with a RAM check, and the file in the registry (issue 153;
+      asked for again on a 4 GB card, issue 316)
 - [ ] The crop's numbers shown so one can be typed (discussion 59,
       2026-11-12; issue 221). And what §782 left: a frame whose crop
       was not laid named in the status line, which waits on its words
@@ -1666,6 +1667,10 @@ clears or a tester asks for it.
       (issue 293, a pull request offered). With it the Name wants
       the date's parts as tokens, `{yyyy}`, `{mm}`, and `{dd}` as the
       import has them, for a year and month tree (issue 297)
+- [ ] A new frame read off the card once at import: its probe maps
+      and reads the whole ORF or NEF, then the copy reads it again; a
+      TIFF-directory head for the probe, or the probe taken from the
+      landed copy (found with issue 317)
 - [ ] A touchpad's pinch zooming the picture, and its sideways scroll
       panning it, on GNOME Wayland: one tester's pinch does nothing
       and the scroll pans up and down only (issue 296, Ubuntu 20.04);

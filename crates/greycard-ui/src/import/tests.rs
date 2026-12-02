@@ -406,6 +406,34 @@ fn an_import_copies_verifies_and_backs_up_and_a_second_is_already_there() {
     );
 }
 
+/// A frame already there is known without its probe, which reads most
+/// raws whole: off a slow card that was most of a second a frame
+/// before a single new one was copied. The first run probes each new
+/// frame (the count sees it); the second, all of them there, none.
+#[test]
+fn a_frame_already_there_is_not_probed() {
+    let root = dir("unprobed");
+    let card = root.join("card/DCIM/100OMSYS");
+    write(&card.join("P0000001.ORF"), &vec![3u8; 70_000]);
+    write(&card.join("P0000002.ORF"), &vec![4u8; 90_000]);
+    let dest = root.join("dest");
+    let o = options(&root.join("card/DCIM"), &dest);
+    greycard_core::decode::watch_maps_under(&card);
+    let first = go(&o);
+    assert_eq!((first.frames, first.error), (2, None));
+    let probed = greycard_core::decode::maps_under(&card);
+    assert_eq!(probed, 2, "each new frame probed once");
+
+    let again = go(&o);
+    assert_eq!((again.already, again.frames, again.error), (2, 0, None));
+    assert_eq!(
+        greycard_core::decode::maps_under(&card) - probed,
+        0,
+        "a frame already there probed"
+    );
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// A frame already there still gets its companions and its backup:
 /// a run with no backup then one with a backup leaves a full backup,
 /// and a companion missing from the destination is put back.
