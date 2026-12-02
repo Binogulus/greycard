@@ -34,7 +34,7 @@ use std::io::{Read, Seek};
 use ::rawler::bits::Endian;
 
 use super::{Spot, u16_in};
-use crate::decode::style::{Field, Tiff, find, maker_note};
+use crate::decode::style::{Field, Tiff, find, maker_note, nikon_note_ifd};
 use crate::error::Result;
 
 const NIKON_FOCUS_MODE: u16 = 0x0007;
@@ -50,21 +50,10 @@ pub(super) fn read<R: Read + Seek>(
     let Some(note) = maker_note(tiff, ifd0, endian)? else {
         return Ok(None);
     };
-    if note.count < 18 {
+    // The oldest bodies' note has no header and no AFInfo2.
+    let Some(ifd) = nikon_note_ifd(tiff, &note)? else {
         return Ok(None);
-    }
-    // "Nikon\0", a version, two spare bytes, and a TIFF header whose
-    // offsets count from itself; the oldest bodies' note has no header
-    // and no AFInfo2.
-    let head = tiff.read_at(note.at, 18)?;
-    let endian = match (&head[..6], &head[10..12]) {
-        (b"Nikon\0", b"II") => Endian::Little,
-        (b"Nikon\0", b"MM") => Endian::Big,
-        _ => return Ok(None),
     };
-    let base = note.at + 10;
-    let first = u64::from(u32_of(endian, &head[14..18]));
-    let ifd = tiff.ifd(base + first, base, endian)?;
     if find(&ifd, NIKON_FOCUS_MODE)
         .and_then(|f| tiff.ascii(&f))
         .is_some_and(|m| manual(&m))
@@ -76,17 +65,13 @@ pub(super) fn read<R: Read + Seek>(
     {
         return Ok(None);
     }
-    Ok(find(&ifd, NIKON_AF_INFO2)
-        .and_then(|f| tiff.bytes(&f))
-        .and_then(|b| af_info2(&b, endian)))
-}
-
-fn u32_of(endian: Endian, b: &[u8]) -> u32 {
-    let b = [b[0], b[1], b[2], b[3]];
-    match endian {
-        Endian::Little => u32::from_le_bytes(b),
-        Endian::Big => u32::from_be_bytes(b),
-    }
+    // In the note's byte order, which each of its fields carries.
+    let Some(record) = find(&ifd, NIKON_AF_INFO2) else {
+        return Ok(None);
+    };
+    Ok(tiff
+        .bytes(&record)
+        .and_then(|b| af_info2(&b, record.endian)))
 }
 
 /// FocusMode is text: "AF-S", "AF-C", "AF-A", "MF", or "Manual".

@@ -937,6 +937,14 @@ pub fn seconds_of(date: &str) -> Option<i64> {
     Some(days_from_civil(y, m as u32, d as u32) * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
+/// A zone `minutes` east of UTC as EXIF's `OffsetTime` tags spell it:
+/// `+HH:MM` or `-HH:MM`, UTC itself `+00:00`.
+pub fn zone_text(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let m = minutes.unsigned_abs();
+    format!("{sign}{:02}:{:02}", m / 60, m % 60)
+}
+
 /// `date` (as [`seconds_of`] reads it) moved by `by` seconds, in
 /// EXIF's form. None when `date` is not a date.
 pub fn shifted(date: &str, by: i64) -> Option<String> {

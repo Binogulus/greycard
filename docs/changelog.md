@@ -51,6 +51,8 @@ design note behind it.
 
 ### Export
 
+- An export of a Nikon raw keeps the capture time's zone when the camera
+  recorded it only in its own World Time setting (issue 326).
 - **ProPhoto RGB** joins the export color spaces, and **From a
   file...** exports to an RGB matrix ICC profile you load
   (discussion 193).

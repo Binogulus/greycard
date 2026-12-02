@@ -1460,22 +1460,93 @@ fn nikon_title(name: &str) -> String {
         .join(" ")
 }
 
-fn nikon_from_note<R: Read + Seek>(tiff: &mut Tiff<R>, note: &Field) -> Result<CameraStyle> {
-    let mut style = CameraStyle::bare(Maker::Nikon);
+/// The IFD of a Nikon type 3 note: "Nikon\0", a version, two spare
+/// bytes, and a TIFF header whose offsets count from itself. `None` for
+/// any other note, the older bodies' type 1 among them ("Nikon\0\x01\0"
+/// and an IFD with no TIFF header, the first Coolpix raws), which holds
+/// none of the tags read here. An error is a note whose IFD runs past
+/// the file.
+pub(super) fn nikon_note_ifd<R: Read + Seek>(
+    tiff: &mut Tiff<R>,
+    note: &Field,
+) -> Result<Option<Vec<Field>>> {
     if note.count < 18 {
-        return Ok(style);
+        return Ok(None);
     }
     let head = tiff.read_at(note.at, 18)?;
-    // The type 3 note; the older bodies' type 1 ("Nikon\0\x01\0" and an
-    // IFD with no TIFF header, the first Coolpix raws) has none of
-    // these tags, and is a maker with no style like any other not read.
     let endian = match (&head[..6], &head[10..12]) {
         (b"Nikon\0", b"II") => Endian::Little,
         (b"Nikon\0", b"MM") => Endian::Big,
-        _ => return Ok(style),
+        _ => return Ok(None),
     };
     let base = note.at + 10;
-    let ifd = tiff.ifd(base + u32_of(endian, &head[14..18]) as u64, base, endian)?;
+    let first = u64::from(u32_of(endian, &head[14..18]));
+    Ok(Some(tiff.ifd(base + first, base, endian)?))
+}
+
+/// Nikon's World Time, maker note tag 0x0024: the time zone in minutes
+/// east of UTC, a signed 16-bit word in the note's byte order, at 0;
+/// daylight saving at 2 (1 adds an hour); the date's display format at
+/// 3, not read. Layout as exiv2's NikonWt group and ExifTool's
+/// WorldTime, checked against Z6III files whose standard
+/// `OffsetTimeOriginal` says the same zone.
+const NIKON_WORLD_TIME: u16 = 0x0024;
+
+/// The capture's zone, in minutes east of UTC, from a World Time
+/// record ([`NIKON_WORLD_TIME`]) read in `endian`. `None` for a record
+/// under three bytes, a daylight saving byte that is neither 0 nor 1,
+/// and a zone, the daylight hour added, that no place keeps: not a
+/// multiple of 15 minutes, or outside -12:00 to +14:00.
+pub(crate) fn nikon_world_time(record: &[u8], endian: Endian) -> Option<i32> {
+    let zone = i32::from(u16_of(endian, record.get(..2)?) as i16);
+    let daylight = match record.get(2)? {
+        0 => 0,
+        1 => 60,
+        _ => return None,
+    };
+    let offset = zone + daylight;
+    (offset % 15 == 0 && (-12 * 60..=14 * 60).contains(&offset)).then_some(offset)
+}
+
+/// The capture's zone a NEF's maker note keeps in its World Time
+/// ([`nikon_world_time`]), in minutes east of UTC; `None` for a file
+/// that is not TIFF-based, is not a Nikon's, or whose note has no
+/// record of a zone a place keeps. Read with the style's bounded walk,
+/// no decode. An error is a TIFF or a note that is damaged.
+pub(crate) fn nikon_zone_stream(file: impl Read + Seek) -> Result<Option<i32>> {
+    let mut tiff = Tiff::new(file)?;
+    let head = tiff.read_at(0, 2.min(tiff.len))?;
+    if head != b"II" && head != b"MM" {
+        return Ok(None);
+    }
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    let make = find(&ifd0, TAG_MAKE)
+        .and_then(|f| tiff.ascii(&f))
+        .unwrap_or_default();
+    if Maker::from_make(&make) != Maker::Nikon {
+        return Ok(None);
+    }
+    let Some(note) = maker_note(&mut tiff, &ifd0, endian)? else {
+        return Ok(None);
+    };
+    let Some(ifd) = nikon_note_ifd(&mut tiff, &note)? else {
+        return Ok(None);
+    };
+    // BYTE or UNDEFINED, as the cameras write it: a record of another
+    // type is not one whose bytes we know the order of.
+    let Some(record) = find(&ifd, NIKON_WORLD_TIME).filter(|f| matches!(f.typ, 1 | 7)) else {
+        return Ok(None);
+    };
+    Ok(tiff
+        .bytes(&record)
+        .and_then(|b| nikon_world_time(&b, record.endian)))
+}
+
+fn nikon_from_note<R: Read + Seek>(tiff: &mut Tiff<R>, note: &Field) -> Result<CameraStyle> {
+    let mut style = CameraStyle::bare(Maker::Nikon);
+    let Some(ifd) = nikon_note_ifd(tiff, note)? else {
+        return Ok(style);
+    };
 
     let pc = find(&ifd, NIKON_PICTURE_CONTROL)
         .and_then(|f| tiff.bytes(&f))
@@ -2225,7 +2296,7 @@ fn olympus_frame(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ::rawler::formats::tiff::GenericTiffReader;
 
@@ -3708,6 +3779,171 @@ mod tests {
             read_bytes(bytes).unwrap(),
             Some(CameraStyle::bare(Maker::Nikon))
         );
+    }
+
+    /// A NEF whose Nikon note holds `entries`, the note's TIFF in
+    /// big-endian when `big` and little-endian when not, its values
+    /// written as given; the file around it is little-endian.
+    fn nef_in(entries: &[(u16, u16, u32, Vec<u8>)], big: bool) -> Vec<u8> {
+        let entries = entries.to_vec();
+        raw_file("NIKON CORPORATION", move |_| {
+            let mut note = b"Nikon\0\x02\x10\0\0".to_vec();
+            if big {
+                note.extend_from_slice(b"MM\0*");
+                note.extend_from_slice(&8u32.to_be_bytes());
+            } else {
+                note.extend_from_slice(b"II*\0");
+                note.extend_from_slice(&8u32.to_le_bytes());
+            }
+            note.extend(ifd_bytes_in(8, &entries, big));
+            note
+        })
+    }
+
+    /// A World Time record: the zone in minutes in the given byte
+    /// order, the daylight saving byte, and a date format of 0.
+    pub(crate) fn world_time(zone: i16, daylight: u8, big: bool) -> Vec<u8> {
+        let mut record = if big {
+            zone.to_be_bytes().to_vec()
+        } else {
+            zone.to_le_bytes().to_vec()
+        };
+        record.extend([daylight, 0]);
+        record
+    }
+
+    /// A NEF whose note carries `record` as its World Time, UNDEFINED
+    /// as the cameras write it, or no World Time for `None`, beside
+    /// one other tag.
+    pub(crate) fn nef_with_world_time(record: Option<Vec<u8>>, big: bool) -> Vec<u8> {
+        let off = if big {
+            0u16.to_be_bytes()
+        } else {
+            0u16.to_le_bytes()
+        };
+        let mut entries = vec![(NIKON_ACTIVE_D_LIGHTING, SHORT, 1, off.to_vec())];
+        if let Some(r) = record {
+            entries.push((NIKON_WORLD_TIME, UNDEFINED, r.len() as u32, r));
+        }
+        nef_in(&entries, big)
+    }
+
+    fn zone_of(bytes: Vec<u8>) -> Option<i32> {
+        nikon_zone_stream(Cursor::new(bytes)).unwrap()
+    }
+
+    #[test]
+    fn nikon_world_time_is_the_zone_and_its_daylight_hour() {
+        for big in [false, true] {
+            let e = if big { Endian::Big } else { Endian::Little };
+            let wt = |zone, dst| nikon_world_time(&world_time(zone, dst, big), e);
+            assert_eq!(wt(-480, 0), Some(-480), "UTC-8, big {big}");
+            assert_eq!(wt(-480, 1), Some(-420), "UTC-8 in summer, big {big}");
+            assert_eq!(wt(330, 0), Some(330), "+05:30, big {big}");
+            assert_eq!(wt(345, 0), Some(345), "+05:45, big {big}");
+            assert_eq!(wt(840, 0), Some(840), "+14:00, big {big}");
+            assert_eq!(wt(-720, 0), Some(-720), "-12:00, big {big}");
+            assert_eq!(wt(0, 0), Some(0), "UTC, big {big}");
+        }
+    }
+
+    #[test]
+    fn a_world_time_no_place_keeps_is_no_zone() {
+        let e = Endian::Little;
+        let wt = |zone, dst| nikon_world_time(&world_time(zone, dst, false), e);
+        // Past the ends, the daylight hour included.
+        assert_eq!(wt(840, 1), None, "+15:00");
+        assert_eq!(wt(-780, 0), None, "-13:00");
+        assert_eq!(wt(900, 0), None);
+        // Not a quarter hour.
+        assert_eq!(wt(-481, 0), None);
+        assert_eq!(wt(7, 0), None);
+        // A daylight byte that is neither off nor on.
+        assert_eq!(wt(-480, 2), None);
+        assert_eq!(wt(-480, 0xff), None);
+        assert_eq!(wt(i16::MIN, 0), None);
+        assert_eq!(wt(i16::MAX, 1), None);
+        // Truncated: the zone's word with no daylight byte, half a
+        // word, nothing.
+        assert_eq!(nikon_world_time(&[0x20, 0xfe], e), None);
+        assert_eq!(nikon_world_time(&[0x20], e), None);
+        assert_eq!(nikon_world_time(&[], e), None);
+        // Three bytes are enough: the date format is not read.
+        assert_eq!(nikon_world_time(&[0x20, 0xfe, 1], e), Some(-420));
+    }
+
+    #[test]
+    fn a_nefs_note_says_its_zone_in_either_byte_order() {
+        for big in [false, true] {
+            let nef = |zone, dst| nef_with_world_time(Some(world_time(zone, dst, big)), big);
+            assert_eq!(zone_of(nef(-480, 0)), Some(-480), "big {big}");
+            assert_eq!(zone_of(nef(-480, 1)), Some(-420), "big {big}");
+            assert_eq!(zone_of(nef(330, 0)), Some(330), "big {big}");
+            assert_eq!(zone_of(nef(840, 0)), Some(840), "big {big}");
+            assert_eq!(zone_of(nef(-720, 0)), Some(-720), "big {big}");
+            assert_eq!(zone_of(nef(900, 0)), None, "big {big}");
+            assert_eq!(zone_of(nef_with_world_time(None, big)), None);
+        }
+    }
+
+    #[test]
+    fn a_world_time_read_in_the_other_byte_order_is_not_believed() {
+        // -480 written little-endian in a big-endian note reads as
+        // 0x20fe, 8446 minutes: no zone, not a wrong one.
+        let nef = nef_with_world_time(Some(world_time(-480, 0, false)), true);
+        assert_eq!(zone_of(nef), None);
+    }
+
+    #[test]
+    fn a_world_time_of_another_type_or_too_short_is_no_zone() {
+        let record = world_time(-480, 0, true);
+        let short = nef_in(&[(NIKON_WORLD_TIME, SHORT, 2, record.clone())], true);
+        assert_eq!(zone_of(short), None);
+        let two = nef_in(
+            &[(NIKON_WORLD_TIME, UNDEFINED, 2, record[..2].to_vec())],
+            true,
+        );
+        assert_eq!(zone_of(two), None);
+    }
+
+    #[test]
+    fn only_a_nikons_note_is_read_for_a_zone() {
+        let entries = [(NIKON_WORLD_TIME, UNDEFINED, 4, world_time(-480, 0, true))];
+        let other = raw_file("SONY", |_| {
+            let mut note = b"Nikon\0\x02\x10\0\0MM\0*".to_vec();
+            note.extend_from_slice(&8u32.to_be_bytes());
+            note.extend(ifd_bytes_in(8, &entries, true));
+            note
+        });
+        assert_eq!(zone_of(other), None);
+        // A type 1 note has no TIFF header and is not read.
+        let type_one = raw_file("NIKON", |_| {
+            let mut note = b"Nikon\0\x01\0".to_vec();
+            let record = world_time(-480, 0, false);
+            note.extend(ifd_bytes(8, &[(NIKON_WORLD_TIME, UNDEFINED, 4, record)]));
+            note.resize(40, 0);
+            note
+        });
+        assert_eq!(zone_of(type_one), None);
+        assert_eq!(zone_of(b"not a raw at all".to_vec()), None);
+    }
+
+    #[test]
+    fn a_truncated_nef_never_says_a_wrong_zone_nor_panics() {
+        let whole = nef_with_world_time(Some(world_time(-480, 1, true)), true);
+        assert_eq!(zone_of(whole.clone()), Some(-420));
+        let mut refused = 0;
+        for len in 0..whole.len() {
+            match nikon_zone_stream(Cursor::new(whole[..len].to_vec())) {
+                // Only the IFD's next pointer, never read, is cut.
+                Ok(Some(zone)) => {
+                    assert_eq!(zone, -420, "cut at {len}");
+                    assert!(len + 4 >= whole.len(), "cut at {len}");
+                }
+                Ok(None) | Err(_) => refused += 1,
+            }
+        }
+        assert!(refused >= whole.len() - 4);
     }
 
     #[test]

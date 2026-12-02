@@ -1506,7 +1506,42 @@ fn metadata_of(
 ) -> ::rawler::Result<RawMetadata> {
     let mut metadata = decoder.raw_metadata(source, params)?;
     with_maker_note_lens(decoder, source, &mut metadata);
+    with_maker_note_zone(&mut metadata, source.buf());
     Ok(metadata)
+}
+
+/// The capture's zone of a Nikon that keeps it only in its maker
+/// note's World Time ([`super::style::nikon_zone_stream`]), put into
+/// the metadata as `OffsetTimeOriginal` and, where the file has none,
+/// `OffsetTimeDigitized`, in EXIF's `+HH:MM`: the tags a file that
+/// states its zone carries, so such a frame is everywhere what one
+/// with the tags is, its exports' EXIF among them. A file whose own
+/// `OffsetTimeOriginal` or `TimeZoneOffset` says a zone keeps its
+/// word, and a note that says none, or is damaged, adds nothing.
+/// `OffsetTime` is the modify date's, not the capture's, and is left.
+fn with_maker_note_zone(metadata: &mut RawMetadata, buf: &[u8]) {
+    let said = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let exif = &mut metadata.exif;
+    if said(&exif.offset_time_original)
+        || exif.timezone_offset.is_some()
+        || super::style::Maker::from_make(&metadata.make) != super::style::Maker::Nikon
+    {
+        return;
+    }
+    let zone = match super::style::nikon_zone_stream(std::io::Cursor::new(buf)) {
+        Ok(Some(zone)) => zone,
+        Ok(None) => return,
+        Err(e) => {
+            log::debug!("the maker note's time zone: {e}");
+            return;
+        }
+    };
+    let text = crate::exif::zone_text(zone);
+    log::debug!("capture time zone {text} from the Nikon maker note");
+    if !said(&exif.offset_time_digitized) {
+        exif.offset_time_digitized = Some(text.clone());
+    }
+    exif.offset_time_original = Some(text);
 }
 
 /// The lens of a Pentax DNG put into its metadata as rawler puts a
@@ -2722,6 +2757,146 @@ mod tests {
         let source = RawSource::new_from_slice(&bytes);
         let decoder = ::rawler::get_decoder(&source).unwrap();
         metadata_of(decoder.as_ref(), &source, &RawDecodeParams::default()).unwrap()
+    }
+
+    /// A Nikon's metadata as rawler gives it, with the zones `standard`
+    /// says (`OffsetTimeOriginal`, `OffsetTimeDigitized`), after ours
+    /// have read the NEF `nef`.
+    fn nikon_zoned(nef: &[u8], standard: (Option<&str>, Option<&str>)) -> RawMetadata {
+        let mut m = RawMetadata {
+            exif: ::rawler::exif::Exif {
+                date_time_original: Some("2026:07:04 18:30:00".into()),
+                offset_time_original: standard.0.map(str::to_string),
+                offset_time_digitized: standard.1.map(str::to_string),
+                ..Default::default()
+            },
+            make: "Nikon".into(),
+            model: "Z 6_3".into(),
+            ..Default::default()
+        };
+        with_maker_note_zone(&mut m, nef);
+        m
+    }
+
+    fn zones(m: &RawMetadata) -> (Option<&str>, Option<&str>) {
+        (
+            m.exif.offset_time_original.as_deref(),
+            m.exif.offset_time_digitized.as_deref(),
+        )
+    }
+
+    /// A Nikon that keeps its zone only in the maker note's World Time
+    /// carries it as the standard tags would, in either byte order.
+    #[test]
+    fn a_nikons_world_time_is_its_capture_zone() {
+        use crate::decode::style::tests::{nef_with_world_time, world_time};
+        for big in [false, true] {
+            for (zone, dst, want) in [
+                (-480, 0, "-08:00"),
+                (-480, 1, "-07:00"),
+                (330, 0, "+05:30"),
+                (840, 0, "+14:00"),
+                (-720, 0, "-12:00"),
+                (0, 0, "+00:00"),
+            ] {
+                let nef = nef_with_world_time(Some(world_time(zone, dst, big)), big);
+                let m = nikon_zoned(&nef, (None, None));
+                assert_eq!(zones(&m), (Some(want), Some(want)), "{zone} {dst} {big}");
+                assert_eq!(m.exif.offset_time, None, "the modify date's is not ours");
+            }
+        }
+    }
+
+    /// A file's own zone wins, a note with none adds none, and a zone
+    /// no place keeps is no zone.
+    #[test]
+    fn a_nikons_standard_zone_tags_win_over_its_world_time() {
+        use crate::decode::style::tests::{nef_with_world_time, world_time};
+        let nef = nef_with_world_time(Some(world_time(-480, 0, true)), true);
+        let m = nikon_zoned(&nef, (Some("+09:00"), Some("+09:00")));
+        assert_eq!(zones(&m), (Some("+09:00"), Some("+09:00")));
+        let m = nikon_zoned(&nef, (Some("+09:00"), None));
+        assert_eq!(zones(&m), (Some("+09:00"), None));
+        // A digitized zone the file has is kept beside ours.
+        let m = nikon_zoned(&nef, (None, Some("+09:00")));
+        assert_eq!(zones(&m), (Some("-08:00"), Some("+09:00")));
+        // TIFF/EP's zone, in hours, is the file's word too.
+        let mut m = nikon_zoned(&[], (None, None));
+        m.exif.timezone_offset = Some(vec![9]);
+        with_maker_note_zone(&mut m, &nef);
+        assert_eq!(zones(&m), (None, None));
+
+        let none = nef_with_world_time(None, true);
+        assert_eq!(zones(&nikon_zoned(&none, (None, None))), (None, None));
+        let absurd = nef_with_world_time(Some(world_time(901, 0, true)), true);
+        assert_eq!(zones(&nikon_zoned(&absurd, (None, None))), (None, None));
+        let cut = &nef[..nef.len() / 2];
+        assert_eq!(zones(&nikon_zoned(cut, (None, None))), (None, None));
+        // Another maker's file is not walked for a Nikon's note.
+        let mut m = nikon_zoned(&[], (None, None));
+        m.make = "Canon".into();
+        with_maker_note_zone(&mut m, &nef);
+        assert_eq!(zones(&m), (None, None));
+    }
+
+    /// An export of a frame whose zone came from the maker note carries
+    /// `OffsetTimeOriginal` and `OffsetTimeDigitized`, in the EXIF a
+    /// JPEG or PNG takes and in a TIFF's, beside the export's own
+    /// `OffsetTime`.
+    #[test]
+    fn an_export_of_a_nikon_carries_its_world_time_zone() {
+        use crate::decode::style::tests::{nef_with_world_time, world_time};
+        use crate::exif::{NO_RIGHTS, Provenance, Tags};
+        use ::rawler::formats::tiff::reader::TiffReader;
+        use ::rawler::formats::tiff::{GenericTiffReader, IFD};
+        use ::rawler::tags::{ExifTag, TiffCommonTag};
+
+        let nef = nef_with_world_time(Some(world_time(-480, 1, false)), false);
+        let m = nikon_zoned(&nef, (None, None));
+        let provenance = Provenance {
+            metadata: &m,
+            software: "greycard test",
+            width: 2,
+            height: 1,
+            srgb: true,
+            written: Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000)),
+            source_name: None,
+            output: None,
+            edit: None,
+            rights: &NO_RIGHTS,
+        };
+        let text = |ifd: &IFD, tag: ExifTag| {
+            ifd.get_entry(tag)
+                .and_then(|e| e.value.as_string().cloned())
+        };
+        let check = |bytes: &[u8], what: &str| {
+            let reader = GenericTiffReader::new_with_buffer(bytes, 0, 0, None).unwrap();
+            let exif = reader
+                .root_ifd()
+                .get_sub_ifd(TiffCommonTag::ExifIFDPointer)
+                .expect("an EXIF directory")
+                .clone();
+            for (tag, want) in [
+                (ExifTag::OffsetTimeOriginal, "-07:00"),
+                (ExifTag::OffsetTimeDigitized, "-07:00"),
+                (ExifTag::OffsetTime, "+00:00"),
+                (ExifTag::DateTimeOriginal, "2026:07:04 18:30:00"),
+            ] {
+                assert_eq!(text(&exif, tag).as_deref(), Some(want), "{what} {tag:?}");
+            }
+        };
+        check(&crate::exif::payload(&provenance).unwrap(), "payload");
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        crate::exif::write_rgb8_tiff_tagged(
+            &mut tiff,
+            2,
+            1,
+            &[0; 6],
+            None,
+            Tags::Provenance(&provenance),
+        )
+        .unwrap();
+        check(tiff.get_ref(), "TIFF");
     }
 
     /// A Pentax DNG's lens is the one its maker note's `LensRec` names

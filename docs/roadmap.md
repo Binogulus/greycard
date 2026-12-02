@@ -812,6 +812,13 @@ comes across with its ratings and collections.
 - [ ] The RawTherapee sheet: a menu entry back into it for a folder
       already answered, and its frame list laid out lazily rather than
       capped at 200 (§340)
+- [ ] A capture zone from a maker note, what is left (issue 326): a
+      Canon's TimeInfo (0x0035), whose TimeZone seemed to hold the
+      daylight hour already on one R6 II file, so it waits on more
+      files; a Nikon JPEG or HEIF, which takes another path; and a
+      file with OffsetTimeDigitized alone, whose Original should be
+      that and not World Time. A shifted capture time keeps the
+      zone, as below
 - [ ] A time zone shift beside the capture time shift: a "Time zone"
       choice in the sheet that moves the local time and the EXIF
       offset (OffsetTimeOriginal, OffsetTimeDigitized, the XMP date's
