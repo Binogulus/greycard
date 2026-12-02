@@ -1114,20 +1114,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // launch's check if a day has gone.
     crate::update::start(&app, state.borrow().window.batch, &remembered.update);
 
+    // Frames drawn, said in the log on a timer from launch: a report
+    // of a GPU or memory kept busy by an idle window names the cause.
+    let _frame_count = crate::panel::stall::count_frames(&app, &state);
     // The viewport is rendered inside Slint's frame, on its device.
     {
         let timing = std::env::var_os("GREYCARD_UI_TIMING").is_some();
         let cpu_ops = cli.cpu_ops;
         let state = state.clone();
         let app_weak = app.as_weak();
-        // Frames drawn, counted by the minute. A window at rest draws
-        // none; one that draws hundreds has something marking it dirty
-        // every frame. Said in the log with what was on, so a report
-        // of a GPU kept busy by an idle window names the cause.
-        // Frames since the count began, those that drew the viewport
-        // anew, and those a scope readback asked for: the last two say
-        // what a window drawing at rest is drawing for.
-        let mut frames: (std::time::Instant, u32, u32, u32) = (std::time::Instant::now(), 0, 0, 0);
         app.window()
             .set_rendering_notifier(move |phase, api| match phase {
                 slint::RenderingState::RenderingSetup => {
@@ -1267,33 +1262,6 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 }
                 slint::RenderingState::BeforeRendering => {
                     crate::panel::stall::frame_drawn(std::time::Instant::now());
-                    frames.1 += 1;
-                    if frames.0.elapsed() >= FRAMES_COUNTED_OVER {
-                        let (since, n, drawn, for_scopes) =
-                            std::mem::replace(&mut frames, (std::time::Instant::now(), 0, 0, 0));
-                        // Over the span the frames came in: a window
-                        // left at rest for an hour reaches here on its
-                        // next frame with that hour behind it.
-                        let seconds = since.elapsed().as_secs_f64();
-                        if f64::from(n) >= FRAMES_A_SECOND_SAID * seconds
-                            && let Some(app) = app_weak.upgrade()
-                        {
-                            let pictures = state
-                                .try_borrow()
-                                .map(|st| st.views.thumb_run.is_some())
-                                .unwrap_or(false);
-                            tracing::info!(
-                                "window: {n} frames in the last {:.0} s, {drawn} drawing the \
-                                 viewport, {for_scopes} for a scope readback; grid {}, busy {}, \
-                                 queue busy {}, pictures coming {pictures}, status \"{}\"",
-                                seconds,
-                                app.get_grid_open(),
-                                app.get_busy(),
-                                app.get_queue_busy(),
-                                app.get_status(),
-                            );
-                        }
-                    }
                     // On a lost device the viewport draws nothing until
                     // the quit the loss asked for.
                     if crate::gpu_lost::lost() {
@@ -1777,7 +1745,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     }
                     if in_flight {
                         // The bins arrive a frame later; have that frame.
-                        frames.3 += 1;
+                        crate::panel::stall::readback_asked();
                         app.window().request_redraw();
                     }
                     // `--turn` has a key still to press, and the
@@ -1818,7 +1786,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // one handed over again would mark the window dirty
                     // and have it draw another frame, without end.
                     if drew {
-                        frames.2 += 1;
+                        crate::panel::stall::viewport_drawn();
                         app.set_texture(
                             slint::Image::try_from(texture).expect("the texture imports"),
                         );
@@ -2816,12 +2784,6 @@ impl Choices {
         *self.last.borrow_mut() = now;
     }
 }
-
-/// How long the window's frames are counted over before the count is
-/// weighed, and the rate over that span from which it is said in the
-/// log: five a second, averaged, where a window at rest draws none.
-const FRAMES_COUNTED_OVER: std::time::Duration = std::time::Duration::from_secs(60);
-const FRAMES_A_SECOND_SAID: f64 = 5.0;
 
 /// A timer that writes the panel's choices whenever they differ from
 /// the last written, so a run that ends without the close's write (a

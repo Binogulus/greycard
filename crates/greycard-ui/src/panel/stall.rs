@@ -19,7 +19,8 @@
 //! some and none was drawn (the surface skipped them: occluded, timed
 //! out, or outdated, which Slint's renderer keeps to itself). The next
 //! frame says how long the stall lasted. Each hook is a few `Cell`s;
-//! nothing allocates or logs while the window is well.
+//! nothing allocates or logs while the window is well, but for the
+//! frame count a run's first two minutes say every ten seconds.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -60,7 +61,42 @@ struct Watch {
     /// The last focus and occlusion winit reported, and since when.
     focused: Cell<Option<(bool, Instant)>>,
     occluded: Cell<Option<(bool, Instant)>>,
+    /// Frames that drew the viewport anew, and those a scope readback's
+    /// re-request asked for, for the frame count's line.
+    viewport: Cell<u64>,
+    readbacks: Cell<u64>,
+    /// When counting began, and the counts as the current span began.
+    counting: Cell<Option<(Instant, Span)>>,
 }
+
+/// The counts as a span of the frame count began.
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    at: Instant,
+    frames: u64,
+    viewport: u64,
+    readbacks: u64,
+}
+
+/// Frames drawn over a span, said in the log.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Count {
+    pub(crate) seconds: f64,
+    pub(crate) frames: u64,
+    pub(crate) viewport: u64,
+    pub(crate) readbacks: u64,
+}
+
+/// The frame count's span for the first two minutes from launch, each
+/// said whatever its count, so a run that climbs fast is decided in
+/// its first seconds; after, the minute's span, said only at a rate a
+/// window at rest never draws (five a second).
+const EARLY_SPAN: Duration = Duration::from_secs(10);
+const EARLY: Duration = Duration::from_secs(120);
+const LATE_SPAN: Duration = Duration::from_secs(60);
+const LATE_RATE_SAID: f64 = 5.0;
+/// Slack for a timer that fires a little before its span is full.
+const SPAN_SLACK: Duration = Duration::from_millis(500);
 
 thread_local! {
     static WATCH: Watch = Watch::default();
@@ -187,6 +223,92 @@ pub(crate) fn occluded(on: bool, now: Instant) {
     });
 }
 
+/// A frame that drew the viewport anew.
+pub(crate) fn viewport_drawn() {
+    WATCH.with(|w| w.viewport.set(w.viewport.get() + 1));
+}
+
+/// A frame asked for by a scope readback still in flight.
+pub(crate) fn readback_asked() {
+    WATCH.with(|w| w.readbacks.set(w.readbacks.get() + 1));
+}
+
+impl Watch {
+    fn span(&self, at: Instant) -> Span {
+        Span {
+            at,
+            frames: self.frames.get(),
+            viewport: self.viewport.get(),
+            readbacks: self.readbacks.get(),
+        }
+    }
+
+    /// The frame count's look at `now`: the span's count when it is
+    /// full and to be said. A full span begins the next whether said or
+    /// not; the first look begins counting.
+    fn count_at(&self, now: Instant) -> Option<Count> {
+        let Some((start, span)) = self.counting.get() else {
+            self.counting.set(Some((now, self.span(now))));
+            return None;
+        };
+        let early = span.at.saturating_duration_since(start) < EARLY;
+        let length = if early { EARLY_SPAN } else { LATE_SPAN };
+        let elapsed = now.saturating_duration_since(span.at);
+        if elapsed + SPAN_SLACK < length {
+            return None;
+        }
+        self.counting.set(Some((start, self.span(now))));
+        let count = Count {
+            seconds: elapsed.as_secs_f64(),
+            frames: self.frames.get() - span.frames,
+            viewport: self.viewport.get() - span.viewport,
+            readbacks: self.readbacks.get() - span.readbacks,
+        };
+        // Over the span the frames came in, at the rate said.
+        (early || count.frames as f64 >= LATE_RATE_SAID * count.seconds).then_some(count)
+    }
+}
+
+/// The count's words, the start of its line in the log.
+pub(crate) fn said(c: &Count) -> String {
+    format!(
+        "window: {} frames in the last {:.0} s, {} drawing the viewport, {} for a scope readback",
+        c.frames, c.seconds, c.viewport, c.readbacks
+    )
+}
+
+/// Begins the frame count at launch and keeps it on a timer of its own,
+/// so a window that stops drawing still gets its line. The timer only
+/// reads and logs: nothing it does marks the window dirty.
+pub(crate) fn count_frames(app: &App, state: &std::rc::Rc<crate::Shared>) -> slint::Timer {
+    WATCH.with(|w| {
+        let _ = w.count_at(Instant::now());
+    });
+    let (app_weak, state) = (app.as_weak(), state.clone());
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, EARLY_SPAN, move || {
+        let Some(c) = WATCH.with(|w| w.count_at(Instant::now())) else {
+            return;
+        };
+        let Some(app) = app_weak.upgrade() else {
+            return;
+        };
+        let pictures = state
+            .try_borrow()
+            .map(|st| st.views.thumb_run.is_some())
+            .unwrap_or(false);
+        tracing::info!(
+            "{}; grid {}, busy {}, queue busy {}, pictures coming {pictures}, status \"{}\"",
+            said(&c),
+            app.get_grid_open(),
+            app.get_busy(),
+            app.get_queue_busy(),
+            app.get_status(),
+        );
+    });
+    timer
+}
+
 /// The timer's look at the press waiting for a frame: see the module.
 pub(crate) fn tick(app: &App) {
     tick_at(app, Instant::now(), &|| app.window().request_redraw());
@@ -260,6 +382,64 @@ mod tests {
 
     const S: fn(u64) -> Duration = Duration::from_secs;
     const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    /// The frame count is said every 10 s for two minutes from launch,
+    /// frames or none, then each minute at five frames a second or more;
+    /// a quiet minute is not said but still begins the next.
+    #[test]
+    fn the_frame_count_is_said_every_ten_seconds_then_each_busy_minute() {
+        let w = Watch::default();
+        let t0 = Instant::now();
+        let frames = |n: u64| w.frames.set(w.frames.get() + n);
+        assert_eq!(w.count_at(t0), None, "the first look begins counting");
+        let mut said = Vec::new();
+        // The timer every 10 s, a little late; frames only in the third
+        // span, so the others are zero-frame spans.
+        for k in 1..=12 {
+            if k == 3 {
+                frames(7);
+            }
+            let c = w.count_at(t0 + S(10 * k) + MS(20)).expect("said");
+            said.push(c.frames);
+            assert!((c.seconds - 10.0).abs() < 0.1, "{c:?}");
+        }
+        assert_eq!(said, [0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // From two minutes, minute spans: the 10 s looks between say
+        // nothing, an idle minute is not said, a busy one is.
+        let at = |s: u64| t0 + S(s) + MS(20);
+        for s in [130, 140, 150, 160, 170] {
+            assert_eq!(w.count_at(at(s)), None);
+        }
+        frames(10);
+        assert_eq!(w.count_at(at(180)), None, "a quiet minute");
+        for s in [190, 200, 210, 220, 230] {
+            assert_eq!(w.count_at(at(s)), None);
+        }
+        frames(600);
+        let c = w.count_at(at(240)).expect("a busy minute is said");
+        assert_eq!(c.frames, 600);
+        assert!((c.seconds - 60.0).abs() < 0.1, "{c:?}");
+    }
+
+    /// The scope readback's re-requests are counted apart and said.
+    #[test]
+    fn the_readback_re_requests_are_said() {
+        let t0 = Instant::now();
+        WATCH.with(|w| {
+            let _ = w.count_at(t0);
+        });
+        for _ in 0..4 {
+            frame_drawn(t0);
+            readback_asked();
+        }
+        frame_drawn(t0);
+        viewport_drawn();
+        let c = WATCH.with(|w| w.count_at(t0 + S(10))).expect("said");
+        assert_eq!(
+            said(&c),
+            "window: 5 frames in the last 10 s, 1 drawing the viewport, 4 for a scope readback"
+        );
+    }
 
     /// A frame ends the wait at any age; one redraw is asked for after
     /// a second; the stall is said at three, after the ask, by what

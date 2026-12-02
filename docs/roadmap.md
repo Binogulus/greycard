@@ -2015,6 +2015,9 @@ clears or a tester asks for it.
 - [ ] A root on a bare mount point dimmed in the window: its look
       has no connection to the library's recorded mount points
       (§771, issue 231)
+- [ ] The frame count a run's first two minutes log every ten
+      seconds taken out again, or kept to the first span. Waits on
+      issue 328
 - [ ] **Read again**, in a root's menu, asks for a pass over it; a
       slow share said in softer words than "isn't reachable"; a
       second look before a root's tiles are dimmed (issue 231; the
