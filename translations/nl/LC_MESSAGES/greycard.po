@@ -9,14 +9,16 @@ msgid ""
 msgstr ""
 "Project-Id-Version: greycard\n"
 "Report-Msgid-Bugs-To: https://github.com/jessolmstead/greycard/issues\n"
-"PO-Revision-Date: 2026-11-20 12:00+0100\n"
-"Last-Translator: draft, unreviewed\n"
+"POT-Creation-Date: \n"
+"PO-Revision-Date: 2026-12-01 17:15+1030\n"
+"Last-Translator: Ed Baak <13513414+edbaak@users.noreply.github.com>\n"
 "Language-Team: Dutch\n"
 "Language: nl\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Generator: Poedit 3.10\n"
 
 #. The effective zoom in words: "Fit", or a percentage.
 #: crates/greycard-slint/ui/app.slint
@@ -104,8 +106,8 @@ msgstr "Alles downloaden"
 #: crates/greycard-slint/ui/app.slint
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr ""
-"In de wachtrij voor export, getoond zoals hij wordt geëxporteerd. Bewerk hem "
-"vanuit zijn map."
+"In de wachtrij voor export. De weergave toont het exportresultaat. Bewerk de "
+"foto vanuit de oorspronkelijke map."
 
 #. The Loupe's mode button at the top of the develop panel
 #: crates/greycard-slint/ui/app.slint
@@ -237,10 +239,11 @@ msgstr "Stoppen..."
 msgid "Importing the catalog..."
 msgstr "De catalogus importeren..."
 
+# Not sure if ‘kaart’ is the right word here. Kaart is more used for a world-map and such. Maybe ‘memory-card’ is better here.
 #. File menu, under Import
 #: crates/greycard-slint/ui/app.slint
 msgid "From a card or folder..."
-msgstr "Van een kaart of map..."
+msgstr "Van een geheugenkaart of map..."
 
 #. File menu, under Import
 #: crates/greycard-slint/ui/app.slint
@@ -746,6 +749,7 @@ msgstr "KLEURGRADATIE"
 msgid "Enlarged wheel"
 msgstr "Vergroot wiel"
 
+# I don’t like ‘Hooglichten’ a better term IMO would be ‘Hoge tonen” (High Tones), but am not 100% what is the standard language used by dutch photographers. So leaving as-is for now. There are plenty of places in the po. where this is used.
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Highlights"
 msgstr "Hooglichten"
@@ -984,16 +988,16 @@ msgid ""
 "1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · Enter "
 "develops"
 msgstr ""
-"1-5 sterren · P markeren · X afwijzen · U geen vlag · 6-9 label · Space 1:1 "
-"· Enter ontwikkelt"
+"1-5 sterren · P markeren · X afwijzen · U vlag verwijderen · 6-9 label · "
+"Space 1:1 · Enter ontwikkelt"
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
 "1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
 "· Enter develops"
 msgstr ""
-"1-5 sterren · P markeren · X afwijzen · U geen vlag · 6-9 label · Space 1:1 "
-"· V vergelijken · Enter ontwikkelt"
+"1-5 sterren · P markeren · X afwijzen · U vlag verwijderen · 6-9 label · "
+"Space 1:1 · V vergelijken · Enter ontwikkelt"
 
 #. Culling section: the row with the Left and Right buttons
 #: crates/greycard-slint/ui/panel/cull.slint
@@ -1231,7 +1235,7 @@ msgstr "Pixels"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "{} × {}, as it is"
-msgstr "{} × {}, zoals hij is"
+msgstr "{} × {}, zoals het is"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Sharpen"
@@ -1257,6 +1261,7 @@ msgstr "Uit"
 msgid "Standard"
 msgstr "Standaard"
 
+# This is a weird sentence but I need to see the full scope to decide what it should be
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Frames with Output sharpen use it instead"
 msgstr "Foto's met Uitvoerverscherping gebruiken in plaats hiervan die"
@@ -1423,10 +1428,15 @@ msgid_plural "Clear the queue of {n} sets?"
 msgstr[0] "De wachtrij van {n} set wissen?"
 msgstr[1] "De wachtrij van {n} sets wissen?"
 
+# This is half translated (PROEF) and half english (SOFT). Don’t know what the correct dutch term is. Suggest to keep it as Softproof, or translate to Shermproef or Proefdruk
 #: crates/greycard-slint/ui/panel/display.slint
 msgid "SOFT PROOF"
 msgstr "SOFTPROEF"
 
+# As above: This is half translated (PROEF) and half english
+# (SOFT). Don’t know what the correct dutch term is.
+# Suggest to keep it as Softproof, or translate to
+# Shermproef or Proefdruk
 #. Editing: the soft proof row
 #: crates/greycard-slint/ui/panel/display.slint
 msgid "Soft proof"
@@ -1490,7 +1500,7 @@ msgstr "Contrast"
 #. Light: the learned fill of clipped highlights
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Highlight fill"
-msgstr "Hooglichtvulling"
+msgstr "Hooglichten vullen"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Whites"
@@ -2038,7 +2048,7 @@ msgstr "Kopiëren"
 
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "Copies are verified; the card is untouched."
-msgstr "Kopieën worden gecontroleerd; de kaart blijft onaangeroerd."
+msgstr "Kopieën worden gecontroleerd; de geheugenkaart blijft onaangeroerd."
 
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid ""
@@ -2059,7 +2069,7 @@ msgstr "Van"
 
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
-msgstr "Geen kaart gevonden"
+msgstr "Geen geheugenkaart gevonden"
 
 #. Import sheet: the destination row
 #: crates/greycard-slint/ui/panel/import-sheet.slint
@@ -2091,7 +2101,7 @@ msgstr "Geen: maar één kopie"
 
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "Verify against the card"
-msgstr "Controleren met de kaart"
+msgstr "Controleren met de geheugenkaart"
 
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "Verify compares every byte (slower)."
@@ -2610,7 +2620,8 @@ msgstr "Overschrijven schrijft over elk van deze bestanden:"
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Keep both writes each beside the one there, under the next free name."
 msgstr ""
-"Beide houden schrijft elk naast het bestaande, onder de volgende vrije naam."
+"Behoud het bestaande bestand en sla het nieuwe op onder de eerstvolgende "
+"vrije naam."
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Keep both"
@@ -2676,9 +2687,9 @@ msgstr "Synchroniseren..."
 #: crates/greycard-slint/ui/panel/rawtherapee-sheet.slint
 msgid "Write over the {n} frame developed or rated here already"
 msgid_plural "Write over the {n} frames developed or rated here already"
-msgstr[0] "De {n} foto die hier al ontwikkeld of gewaardeerd is overschrijven"
+msgstr[0] "Overschrijf de {n} foto die hier al ontwikkeld of gewaardeerd is"
 msgstr[1] ""
-"De {n} foto's die hier al ontwikkeld of gewaardeerd zijn overschrijven"
+"Overschrijf de {n} foto's die hier al ontwikkeld of gewaardeerd zijn"
 
 #: crates/greycard-slint/ui/panel/rawtherapee-sheet.slint
 msgid "The report goes on below: scroll for the rest."
@@ -2817,11 +2828,11 @@ msgstr "Alle bronmappen"
 
 #: crates/greycard-slint/ui/panel/roots.slint
 msgid "+ Add this folder"
-msgstr "+ Deze map"
+msgstr "+ Voeg deze map toe"
 
 #: crates/greycard-slint/ui/panel/roots.slint
 msgid "+ Add a root..."
-msgstr "+ Bronmap..."
+msgstr "+ Voeg bronmap toe…"
 
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
@@ -2849,7 +2860,7 @@ msgstr "Schaduwclipping"
 #. paints the highlights' clipping over the picture
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Highlight clipping"
-msgstr "Hooglichtclipping"
+msgstr "Hooglichten clipping"
 
 #. histogram or a scope
 #: crates/greycard-slint/ui/panel/scopes.slint
@@ -2919,7 +2930,7 @@ msgstr "Tekst en bedieningselementen, bovenop de schaling van het systeem."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SLINT_SCALE_FACTOR is set, and wins over this."
-msgstr "SLINT_SCALE_FACTOR is ingesteld en gaat hiervoor."
+msgstr "SLINT_SCALE_FACTOR is ingesteld en heeft voorrang."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Applies at the next start."
@@ -3120,6 +3131,7 @@ msgstr "MB, 0 voor geen"
 msgid "Previews up to"
 msgstr "Voorvertoningen tot"
 
+# Schiften is technically the correct phrase, but I don’t like it. I’d prefer to use ‘Selecteren’ i.e. Selecting.
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Previews let you cull offline drives; about 0.5 MB a frame."
 msgstr ""
@@ -3218,7 +3230,7 @@ msgstr "UPDATES"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
-msgstr "Bij het starten op een nieuwe versie controleren"
+msgstr "Controleer bij het starten of een nieuwe versie beschikbaar is"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Once a day; sends only the version number."
@@ -3808,7 +3820,8 @@ msgstr "{bytes} bytes gelezen van de {length} die het heeft"
 
 #: crates/greycard-ui/src/import.rs
 msgid "the copy it was made from no longer matches the card"
-msgstr "de kopie waarvan deze is gemaakt komt niet meer overeen met de kaart"
+msgstr ""
+"de kopie waarvan deze is gemaakt komt niet meer overeen met de geheugenkaart"
 
 #: crates/greycard-ui/src/import.rs
 msgid "reading the copy back"
@@ -3844,11 +3857,11 @@ msgstr "de bestemming {} bevat de bron {}"
 
 #: crates/greycard-ui/src/import.rs
 msgid "the backup {} is on the card ({})"
-msgstr "de back-up {} staat op de kaart ({})"
+msgstr "de back-up {} staat op de geheugenkaart ({})"
 
 #: crates/greycard-ui/src/import.rs
 msgid "the destination {} is on the card ({})"
-msgstr "de bestemming {} staat op de kaart ({})"
+msgstr "de bestemming {} staat op de geheugenkaart ({})"
 
 #: crates/greycard-ui/src/import.rs
 msgid "the backup is the destination, or inside it"
@@ -3856,7 +3869,7 @@ msgstr "de back-up is de bestemming, of zit erin"
 
 #: crates/greycard-ui/src/import.rs
 msgid "the card read differently twice"
-msgstr "de kaart las twee keer anders"
+msgstr "de geheugenkaart las twee keer anders"
 
 #: crates/greycard-ui/src/import.rs
 msgid "{} (with {})"
@@ -4152,7 +4165,7 @@ msgstr "Een map openen"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Import from a card"
-msgstr "Van een kaart importeren"
+msgstr "Van een geheugenkaart importeren"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Export with the last settings"
@@ -4798,15 +4811,15 @@ msgstr "er loopt nog een taak op een archief"
 
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 msgid "there is no archive: mark a root as one from its menu"
-msgstr "er is geen archief: maak een bronmap er een via het menu ervan"
+msgstr "er is geen archief: selecteer een bronmap via het bronmap menu"
 
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 msgid ""
 "Remove rejects works on one folder: pick one in the tree with With "
 "subfolders off"
 msgstr ""
-"Afgewezen verwijderen werkt op één map: kies er een in de boom met Met "
-"submappen uit"
+"Afgewezen verwijderen werkt op één map: kies er een in de Met submappen uit "
+"sectie"
 
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 #: crates/greycard-ui/src/panel/delete.rs
@@ -5053,7 +5066,7 @@ msgstr[1] ", {n} sidecars erbij"
 
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 msgid "{} in a rejects folder there already"
-msgstr "{} al in een map met afgewezen foto's daar"
+msgstr "{} al in een map met afgewezen foto's"
 
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 msgid "left: {} ({why})"
@@ -5560,8 +5573,8 @@ msgstr "stopt na deze foto..."
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Done. Change a group, the scope or Replace existing looks to fit again."
 msgstr ""
-"Klaar. Wijzig een groep, het bereik of Bestaande looks vervangen om opnieuw "
-"aan te passen."
+"Klaar. Wijzig een groep of het bereik, of selecteer ‘Bestaande looks "
+"vervangen’ om opnieuw aan te passen."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Fits under {curve}; the look applies only there."
@@ -6606,8 +6619,8 @@ msgstr ", {files} bestanden met de JPEG's en XMP's die bij hun raws horen"
 #: crates/greycard-ui/src/panel/import.rs
 msgid "; {} left on the card (videos, and files the editor does not open)"
 msgstr ""
-"; {} achtergelaten op de kaart (video's, en bestanden die de editor niet "
-"opent)"
+"; {} achtergelaten op de geheugenkaart (video's, en bestanden die de editor "
+"niet opent)"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "no subfolders"
@@ -6661,11 +6674,11 @@ msgstr "{} lezen..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "looking for a card..."
-msgstr "een kaart zoeken..."
+msgstr "een geheugenkaart zoeken..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "no card found; choose the folder to import from"
-msgstr "geen kaart gevonden; kies de map om uit te importeren"
+msgstr "geen geheugenkaart gevonden; kies de map om uit te importeren"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "importing {n} frame..."
@@ -7148,9 +7161,10 @@ msgstr "De look {shown} hernoemen"
 msgid "{} could not be made ({e})"
 msgstr "{} kon niet worden gemaakt ({e})"
 
+# Pretty sure what is meant is “not complete”. If so then “niet compleet” is a better translation.
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "its new copy is not whole"
-msgstr "de nieuwe kopie is niet heel"
+msgstr "de nieuwe kopie is niet volledig"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "renamed {old} to {new}: {}"
@@ -7564,8 +7578,8 @@ msgstr "de andere beelden hebben dit masker niet meer"
 #: crates/greycard-ui/src/panel/parts_all.rs
 msgid "looking for this person on {n} more picture"
 msgid_plural "looking for this person on {n} more pictures"
-msgstr[0] "deze persoon zoeken op nog {n} beeld"
-msgstr[1] "deze persoon zoeken op nog {n} beelden"
+msgstr[0] "nog aan het zoeken naar deze persoon op {n} beeld"
+msgstr[1] "nog aan het zoeken naar deze persoon op {n} beelden"
 
 #: crates/greycard-ui/src/panel/parts_all.rs
 msgid "looking for this person: {looked} of {n} picture looked at"
@@ -7617,6 +7631,7 @@ msgid_plural "Off. {n} pictures from before, {mb} MB."
 msgstr[0] "Uit. {n} beeld van eerder, {mb} MB."
 msgstr[1] "Uit. {n} beelden van eerder, {mb} MB."
 
+# ‘Miniatuur’ is correct but pretty sure that ‘thumbnail’ is also a known expression in Dutch and maybe used more?
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
 msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
