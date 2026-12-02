@@ -796,3 +796,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§782. A crop on the paste and sync sheets](notes/782-a-crop-on-the-paste-and-sync-sheets.md) (2026-11-30)
 - [§783. A camera match pair under the camera's grain](notes/783-a-camera-match-pair-under-the-cameras-grain.md) (2026-12-01)
 - [§784. The sharpen starts at ten](notes/784-the-sharpen-starts-at-ten.md) (2026-12-01)
+- [§785. cargo-deny in CI](notes/785-cargo-deny-in-ci.md) (2026-12-01)

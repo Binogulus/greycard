@@ -26,7 +26,7 @@ on:
   pull_request:
   workflow_call:
   # Weekly, so an advisory filed against a lock file that has not
-  # changed is still seen; only the audit job runs then.
+  # changed is still seen; only the audit and deny jobs run then.
   schedule:
     - cron: '17 5 * * 1'
 
@@ -52,6 +52,9 @@ jobs:
   check:
     if: github.event_name != 'schedule'
     name: fmt, clippy, test (${{ matrix.os }})
+    # A run takes 70 to 100 minutes; a hung test would otherwise hold
+    # the runner for GitHub's six hours.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

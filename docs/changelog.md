@@ -78,6 +78,8 @@ design note behind it.
 
 ### The window
 
+- The Dutch translation was reviewed by a native speaker and reads
+  more naturally. Thanks to @edbaak (PR 308)!
 - Ctrl+Q quits on Linux and Windows, for a window manager that draws no close button (issue 300).
 - The frame menu gains Delete..., which opens the delete sheet as the Delete key does.
 - The frame menu's **Remove from** lists every collection a frame is

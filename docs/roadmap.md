@@ -1556,8 +1556,6 @@ clears or a tester asks for it.
       Windows SDK's; the notices say whose it is and no more (§660)
 - [ ] cargo-about from a pinned prebuilt binary where one exists, in
       place of a build from source behind a cache (§660)
-- [ ] cargo-deny over the tree: advisories and bans beside the
-      licenses cargo-about checks (review, 2026-11-11)
 - [ ] Split symbols kept for each release, so a stripped build's
       backtrace can be named (review, 2026-11-11; the read-only tokens
       and SHA256SUMS are §657)

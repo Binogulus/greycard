@@ -1,4 +1,6 @@
-# cargo-deny in CI
+# §785. cargo-deny in CI (2026-12-01)
+
+PR 325.
 
 The roadmap's cargo-deny item: advisories and bans beside the
 licenses cargo-about accepts. `deny.toml` gives the check the tree
