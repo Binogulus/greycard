@@ -1077,7 +1077,8 @@ fn write_halves(path: &Path, top: u8, bottom: u8) {
 /// A save that changes the file past the hashed head at the same
 /// length keeps its hash: it shows all the same, the edit's
 /// pictures kept under that hash let go, the save landing before
-/// the watch's first look read the export's key.
+/// the watch's first look read the export's key, and after a list
+/// that left the frame's key to be read again.
 #[test]
 fn a_save_past_the_hashed_head_shows() {
     let (mut h, out) = handed_as("save-head", &|out| write_halves(out, 80, 25));
@@ -1098,6 +1099,10 @@ fn a_save_past_the_hashed_head_shows() {
     h.open(&h.s.files[0].clone());
     let tiff = h.cell_of(&out);
     let before = h.thumb_of(tiff);
+    // A list taken in since that lookup, as any refresh of the view is:
+    // the frame's key is to be read again, so the save finds no key it
+    // was shown under. Without this step the order was left to timing.
+    crate::edited::note_list(&h.s.state.borrow(), &h.s.worker);
     saved_as(&mut h.s, &out, &|out| write_halves(out, 80, 200));
     assert_eq!(greycard_library::hash_file(&out).unwrap(), hash, "one hash");
     assert_eq!(std::fs::metadata(&out).unwrap().len(), len);

@@ -977,7 +977,18 @@ mod tests {
             thumbs: grid::MADE.iter().map(|&s| (s, bright(s))).collect(),
         };
         edited
-            .store_reduced(&hash, edited.key_of(&kept, &edit), &made)
+            .store_reduced(
+                &hash,
+                edited.key_of(&kept, &edit),
+                &made,
+                &edited
+                    .mark(
+                        &hash,
+                        edited.key_of(&kept, &edit),
+                        crate::edited_pictures::REDUCED_RECIPE,
+                    )
+                    .unwrap(),
+            )
             .unwrap();
         let previews = Arc::new(crate::previews::Previews::new(cache).with_edited(edited));
         let fetched = |path: &Path, size: u32| {

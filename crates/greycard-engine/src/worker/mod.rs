@@ -1129,6 +1129,9 @@ impl ShownTexture {
 /// can be made from.
 struct InHand<'a> {
     opened: Option<&'a std::path::Path>,
+    /// The open file as it was before its decode, which the base in
+    /// hand was made from.
+    file: Option<&'a shelf::FileKey>,
     shown: Option<&'a ShownTexture>,
     base: Option<&'a mut FrameKept>,
     gpu: Option<&'a greycard_gpu::Context>,

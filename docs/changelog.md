@@ -133,6 +133,8 @@ design note behind it.
 
 ### Fixes
 
+- After **Edit in**, a frame the other app saved again no longer keeps
+  showing the thumbnail of its earlier save.
 - On a GPU too slow for the masks and the denoiser, starting greycard
   with `GREYCARD_MODELS_CPU=1` keeps those models on the CPU (issue 341).
 - A library folder whose drive dropped, as after the computer sleeps,

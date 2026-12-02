@@ -2023,6 +2023,10 @@ clears or a tester asks for it.
       never returns, a root offline at launch, files failing one by
       one, and a disk that drops while nothing reads it. The log
       from issue 329 showed none of these (§788)
+- [ ] The parts masks kept by a file's content hash alone: a save
+      from another app that leaves the hash as it was (the same
+      length, a change past the hashed head) finds the old masks,
+      as the edit's pictures did before 0.14.0
 - [ ] The window's status kept as the root it is for, not as text,
       so two roots of one name do not take each other's words back;
       and the window's own folder pass set aside told as a root's

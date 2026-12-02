@@ -5932,7 +5932,18 @@ fn cull_on_the_camera_jpeg_shows_the_camera_s_picture_of_an_edited_frame() {
     for f in &files {
         let hash = greycard_library::hash_file(f).unwrap();
         edited
-            .store_reduced(&hash, edited.key_of(f, &edit), &made)
+            .store_reduced(
+                &hash,
+                edited.key_of(f, &edit),
+                &made,
+                &edited
+                    .mark(
+                        &hash,
+                        edited.key_of(f, &edit),
+                        crate::edited_pictures::REDUCED_RECIPE,
+                    )
+                    .unwrap(),
+            )
             .unwrap();
     }
     let previews = Arc::new(crate::previews::Previews::new(cache).with_edited(edited));

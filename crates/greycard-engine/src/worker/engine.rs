@@ -789,6 +789,7 @@ pub(super) fn run(
         {
             let hand = InHand {
                 opened: opened_path.as_deref(),
+                file: opened_file.as_ref(),
                 shown: shown.as_ref(),
                 base: base.as_mut(),
                 gpu: gpu.as_ref(),
@@ -844,6 +845,7 @@ pub(super) fn run(
             };
             let hand = InHand {
                 opened: opened_path.as_deref(),
+                file: opened_file.as_ref(),
                 shown: shown.as_ref(),
                 base: base.as_mut(),
                 gpu: gpu.as_ref(),
@@ -2322,6 +2324,7 @@ pub(super) fn run(
             if let Some(keep) = pending.take() {
                 let hand = InHand {
                     opened: opened_path.as_deref(),
+                    file: opened_file.as_ref(),
                     shown: shown.as_ref(),
                     base: base.as_mut(),
                     gpu: gpu.as_ref(),

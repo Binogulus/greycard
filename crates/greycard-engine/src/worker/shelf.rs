@@ -189,6 +189,13 @@ impl FileKey {
         })
     }
 
+    /// Whether the file is still as it was before its decode: a rewrite
+    /// in place since (another app's save past the hashed head) moves
+    /// its stat, and what was decoded is of bytes that are gone.
+    pub(super) fn unchanged(&self) -> bool {
+        Stat::of(&self.path).as_ref() == Some(&self.stat)
+    }
+
     /// This key with what the decode of the file, `input`, said of its
     /// frame. A picture that is not a raw says nothing here, and its
     /// base is not shelved ([`Shelf::put`]).

@@ -303,8 +303,8 @@ pub(crate) fn changed(st: &mut crate::State, c: usize) {
 }
 
 /// File `file` was written again in place under the window (a merge
-/// made again, an app's save): the pictures of each of its lines kept
-/// under its old content `hash` are taken out, since a file of the
+/// made again, an app's save): the pictures of an edit kept under its
+/// old content `hash` are taken out, every key's, since a file of the
 /// same head and length would take them for its own, and each cell
 /// holds its edit as before, its key read again, and asks for its
 /// picture again. The loupe's copies go whatever they show, the
@@ -318,11 +318,15 @@ pub(crate) fn rewritten(st: &mut crate::State, file: usize, hash: &str) {
         .into_iter()
         .filter_map(|c| Some((c, st.key_of(c)?)))
         .collect();
-    // Every line let go before any is held again: one still held at a
-    // key keeps the pictures of that key from going.
+    // Every line let go before any is held again.
     for (_, frame) in &cells {
         worker.edited().reset(frame, Some(hash));
     }
+    // And every picture of an edit kept under the old content, whatever
+    // its key: a line whose key is still to be read (any list taken in
+    // since its last lookup holds it so) was let go of none above, and
+    // with the hash unchanged its read would find the old pictures again.
+    worker.edited().content_rewritten(hash);
     for (c, frame) in &cells {
         for cull in [st.culling.cull.as_mut(), st.culling.hold.as_mut()]
             .into_iter()

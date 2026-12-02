@@ -573,7 +573,11 @@ fn the_reduced_develop_of_the_samples_timed() {
                     run + 1,
                     None,
                     &made,
+                    &edited
+                        .mark(&hash, run + 1, crate::edited_pictures::EDITED_RECIPE)
+                        .unwrap(),
                 )
+                .unwrap()
                 .unwrap();
             let total = started.elapsed().as_secs_f64();
             println!(

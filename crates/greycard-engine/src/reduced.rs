@@ -1129,7 +1129,7 @@ impl Reducer {
         let making =
             started.elapsed().as_secs_f64() - developed.decode - developed.develop - developed.rest;
         let kept = edited
-            .store_reduced(&hash, key, &made)
+            .store_reduced(&hash, key, &made, &marked)
             .map_err(|e| Why::Failed(e.to_string()))?;
         drop(marked);
         match kept {
@@ -1151,9 +1151,11 @@ impl Reducer {
             ),
             None => tracing::info!(
                 "the edit's pictures of {name}, reduced: the open frame's develop kept its own \
-                 meanwhile; these are let go"
+                 meanwhile, or the file was written over; these are let go"
             ),
         }
+        // Kept or let go, the cell asks again: it finds them, or, the
+        // file written over, is queued again and made of the new bytes.
         Ok(true)
     }
 }
@@ -1526,6 +1528,80 @@ mod tests {
         assert!(
             !reducer.wanted(&edited, &a).develop && !reducer.wanted(&edited, &b).develop,
             "both settled"
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file written over past its hashed head at the same length (the
+    /// same hash, the same key) while a making of the old bytes is in
+    /// hand: that making keeps nothing when it lands, the frame's own
+    /// making waiting on it adopts nothing and asks again, and the
+    /// picture then kept is of the new bytes.
+    #[test]
+    fn a_making_of_bytes_written_over_keeps_nothing_and_its_waiter_makes_anew() {
+        use crate::edited_pictures::{BIG, Made, REDUCED_RECIPE};
+        let dir = scratch("written-over");
+        // An uncompressed TIFF, its bottom half past the hashed head.
+        let write = |path: &Path, bottom: u8| {
+            image::RgbImage::from_fn(600, 400, |_, y| {
+                image::Rgb([if y < 200 { 80 } else { bottom }; 3])
+            })
+            .save_with_format(path, image::ImageFormat::Tiff)
+            .unwrap();
+        };
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 0.5;
+        let (a, edited) = frame(&dir, "a.tif", &bright, None);
+        write(&a.path, 25);
+        let hash = greycard_library::hash_file(&a.path).unwrap();
+        let key = edited.key_of(&a.path, &bright);
+        let reducer = Reducer::new();
+        let mean = |t: &greycard_library::thumbs::Thumb| {
+            t.rgb.iter().map(|&v| f64::from(v)).sum::<f64>() / t.rgb.len() as f64
+        };
+        let kept = |size: u32| edited.lookup(&hash, size, Shows::Edit(key));
+        // The old bytes' pictures, made and read back: what a making in
+        // hand of them would land.
+        assert!(matches!(reducer.make(&edited, &a), Ok(true)));
+        let old = Made {
+            big: kept(BIG).unwrap(),
+            thumbs: crate::made::MADE
+                .iter()
+                .map(|&s| (s, kept(s).unwrap()))
+                .collect(),
+        };
+        let dark = mean(&old.big);
+        // A making of the old bytes in hand, and the file written over.
+        let marked = edited.mark(&hash, key, REDUCED_RECIPE).expect("free");
+        write(&a.path, 200);
+        assert_eq!(greycard_library::hash_file(&a.path).unwrap(), hash);
+        assert!(edited.content_rewritten(&hash) > 0);
+        assert!(!edited.all_kept(&hash, key));
+        let waited = std::thread::scope(|s| {
+            let own = s.spawn(|| reducer.make(&edited, &a));
+            while edited.waiting_in_hand() == 0 {
+                assert!(!own.is_finished(), "waits on the making in hand");
+                std::thread::yield_now();
+            }
+            // The making lands: nothing of the old bytes is kept.
+            assert!(
+                edited
+                    .store_reduced(&hash, key, &old, &marked)
+                    .unwrap()
+                    .is_none()
+            );
+            drop(marked);
+            own.join().unwrap()
+        });
+        assert!(matches!(waited, Ok(true)), "asks again: {waited:?}");
+        assert!(!edited.all_kept(&hash, key), "adopted nothing");
+        assert!(reducer.wanted(&edited, &a).develop, "queued again");
+        assert!(matches!(reducer.make(&edited, &a), Ok(true)));
+        assert!(edited.all_kept(&hash, key));
+        let new = mean(&kept(BIG).unwrap());
+        assert!(
+            new > dark + 30.0,
+            "of the new bytes: {dark:.1} then {new:.1}"
         );
         crate::testing::remove_dir_retry(&dir);
     }
@@ -1998,7 +2074,16 @@ mod tests {
                 .collect(),
             big,
         };
-        assert!(edited.store_reduced(&hash, old, &made).unwrap().is_some());
+        let marked = edited
+            .mark(&hash, old, crate::edited_pictures::REDUCED_RECIPE)
+            .unwrap();
+        assert!(
+            edited
+                .store_reduced(&hash, old, &made, &marked)
+                .unwrap()
+                .is_some()
+        );
+        drop(marked);
         edited.settle_key(&frame, &hash, old, None);
         assert!(edited.all_kept(&hash, old));
         let now = edited.key_of(&path, &edit);

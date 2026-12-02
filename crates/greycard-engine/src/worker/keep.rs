@@ -76,6 +76,18 @@ pub(super) fn keep_open(
     // Being made already, from a save or a develop just before: that
     // making says when it is kept, and nothing waits here.
     let marked = edited.mark(&hash, key, crate::edited_pictures::EDITED_RECIPE)?;
+    // The develop in hand is of the bytes the file held at its decode. A
+    // rewrite in place since (another app's save past the hashed head,
+    // the same hash and key) leaves it the old picture: nothing is kept
+    // of it, and the reread the rewrite asked for keeps the new one. A
+    // rewrite after this look comes after the mark, and its
+    // `Edited::content_rewritten` lets this making go unkept.
+    if !hand.file.is_some_and(|f| f.path == path && f.unchanged()) {
+        tracing::info!("the edit's pictures of {name}: the file changed since its decode; let go");
+        drop(marked);
+        left(edited);
+        return None;
+    }
     // The develop in hand of this edit at this turn: the frame's turn is
     // not in the key, but the picture in hand is turned by it, and the
     // making takes it back out.

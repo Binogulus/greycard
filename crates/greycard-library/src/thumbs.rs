@@ -532,6 +532,22 @@ impl Thumbs {
     /// the same content may be showing pictures under another, and those
     /// are left to the eviction. Answers how many went.
     pub fn remove_tag(&mut self, hash: &str, tag: Tag) -> usize {
+        self.remove_where(hash, |found| found == tag)
+    }
+
+    /// Remove the entries kept for `hash` under any of `recipes`, every
+    /// stamp and size: what a caller that keys pictures by something
+    /// other than the file's time takes out when the content under the
+    /// hash is written over in place (a change past the hashed head at
+    /// the same length), since every one of them was made of the bytes
+    /// that are gone. Answers how many went.
+    pub fn remove_recipes(&mut self, hash: &str, recipes: &[u16]) -> usize {
+        self.remove_where(hash, |found| recipes.contains(&found.recipe))
+    }
+
+    /// Remove the entries kept for `hash` whose tag `takes` says, every
+    /// size; how many went.
+    fn remove_where(&mut self, hash: &str, takes: impl Fn(Tag) -> bool) -> usize {
         let fan = self.root.join(hash.get(..2).unwrap_or("__"));
         let Ok(entries) = std::fs::read_dir(&fan) else {
             return 0;
@@ -542,7 +558,7 @@ impl Thumbs {
             let Some((size, found)) = name.to_str().and_then(|n| parse_name(n, hash)) else {
                 continue;
             };
-            if found != tag {
+            if !takes(found) {
                 continue;
             }
             let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
@@ -1035,6 +1051,16 @@ mod tests {
         assert!(cache.get(&key, 128, at(camera, 7)).is_some());
         assert_eq!(cache.known_split(), Some(cache.split()));
         assert_eq!(cache.remove_tag(&"ff".repeat(32), at(edited, 1)), 0);
+        // The content written over: every key of the edit's recipes
+        // goes, the camera's and another hash's stay.
+        cache.put(&key, 128, at(edited, 44), &thumb).unwrap();
+        cache.put(&key, 256, at(edited, 45), &thumb).unwrap();
+        cache.put(&key, 2048, at(reduced, 46), &big).unwrap();
+        assert_eq!(cache.remove_recipes(&key, &[edited, reduced]), 3);
+        assert_eq!(cache.newest(&key, &[edited, reduced]), None);
+        assert!(cache.has(&key, 128, at(camera, 7)) && cache.has(&key, 2048, at(camera, 7)));
+        assert!(cache.has(&other, 128, at(edited, 41)));
+        assert_eq!(cache.known_split(), Some(cache.split()));
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
