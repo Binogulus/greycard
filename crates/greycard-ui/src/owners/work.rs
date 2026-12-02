@@ -38,8 +38,9 @@ pub(crate) struct Work {
     pub(crate) export_looking: Option<PathBuf>,
     /// The line a set of one frame ends on, made as its frame is done:
     /// the file's name, a rename and what the edit went without, which
-    /// a set's count does not say.
-    pub(crate) export_one_line: Option<(Arc<queue::Set>, String)>,
+    /// a set's count does not say; and whether it says a rename or
+    /// something left out, which holds the card until Close.
+    pub(crate) export_one_line: Option<(Arc<queue::Set>, String, bool)>,
     /// The status line the export wrote on its way to a set (the folder
     /// looked at or chosen, an overwrite asked, the queue's files looked
     /// for): taken off as the set begins, when nothing has replaced it.

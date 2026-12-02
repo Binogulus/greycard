@@ -1820,7 +1820,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     // what it went without.
                     if set.total == 1 {
                         let line = exported_line(&path, seconds, note.as_deref(), &left_out);
-                        state.borrow_mut().work.export_one_line = Some((set.clone(), line));
+                        let noted = note.is_some() || !left_out.is_empty();
+                        state.borrow_mut().work.export_one_line = Some((set.clone(), line, noted));
                     }
                     crate::panel::history::record_export(
                         &mut state.borrow_mut(),
@@ -1839,7 +1840,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                             "{name} is there already: nothing exported",
                             name = file_name(&path)
                         );
-                        state.borrow_mut().work.export_one_line = Some((set.clone(), line));
+                        // Nothing exported: the tally's skip holds the card.
+                        state.borrow_mut().work.export_one_line = Some((set.clone(), line, false));
                     }
                 }
                 // One line for the frame; the rest of the set goes on.
@@ -1867,9 +1869,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .work
                 .export_one_line
                 .take()
-                .filter(|(of, _)| Arc::ptr_eq(of, &set) && set.total == 1)
-                .map(|(_, line)| line);
-            let line = one.unwrap_or_else(|| {
+                .filter(|(of, _, _)| Arc::ptr_eq(of, &set) && set.total == 1)
+                .map(|(_, line, noted)| (line, noted));
+            let noted = one.as_ref().is_some_and(|(_, noted)| *noted);
+            let line = one.map(|(line, _)| line).unwrap_or_else(|| {
                 queue::finished_line(
                     &tally,
                     set.total,
@@ -1887,8 +1890,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 st.work.exporting = None;
                 app.set_export_running(false);
                 app.set_export_stopping(false);
-                app.set_status(line.clone().into());
-                // A queue's set: its run says the end, or begins the
+                // The end is the card's alone. A queue's set: its run
+                // says the end, counting this set in it, or begins the
                 // next set, the card up between.
                 let queued = st
                     .work
@@ -1896,7 +1899,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .as_ref()
                     .is_some_and(|r| r.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, &set)));
                 if !queued {
-                    ended(app, &line, !tally.failed.is_empty() || tally.canceled > 0);
+                    ended(&mut st, app, &line, noted || !plain(&tally));
                 }
             }
             // The queue's entry: what is left of it kept, and the next
@@ -1906,10 +1909,29 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
     }
 }
 
+/// Whether a set's end is a plain success, which the card may take
+/// away by itself: something exported, and nothing skipped, failed,
+/// stopped, or gone without a person's part.
+pub(crate) fn plain(tally: &queue::Tally) -> bool {
+    tally.exported > 0
+        && tally.skipped == 0
+        && tally.canceled == 0
+        && tally.failed.is_empty()
+        && tally.parts == (0, 0)
+}
+
 /// The export is over: the card stays up with `line`, what came of
-/// it, held until Close when `held` (a frame failed, or it was
-/// stopped), and going by itself after a few seconds otherwise.
-pub(crate) fn ended(app: &App, line: &str, held: bool) {
+/// it, held until Close when `held` (anything beyond a plain success:
+/// a note, something left out or failed, nothing exported, or a stop),
+/// and going by itself after a few seconds otherwise. The card is up
+/// in every view, so the end is said there alone: the status line's
+/// step on the way, and a status line that says the same (a queue's
+/// why, taken from it), are taken off.
+pub(crate) fn ended(st: &mut State, app: &App, line: &str, held: bool) {
+    way_done(st, app);
+    if app.get_status() == line {
+        app.set_status("".into());
+    }
     app.set_export_line(line.into());
     app.set_export_ended_held(held);
     app.set_export_ended(true);

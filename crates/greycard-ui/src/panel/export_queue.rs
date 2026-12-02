@@ -458,16 +458,13 @@ fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: 
                     left = left
                 );
                 tracing::info!("export queue done: {said}");
-                app.set_status(said.as_str().into());
                 said
             } else {
                 app.get_status().to_string()
             };
-            let held = run.whole.before == 0
-                || left_behind > 0
-                || run.whole.tally.canceled > 0
-                || !run.whole.tally.failed.is_empty();
-            crate::panel::deliver::ended(app, &said, held);
+            // Nothing sent is no plain success: its tally exported none.
+            let held = !crate::panel::deliver::plain(&run.whole.tally) || left_behind > 0;
+            crate::panel::deliver::ended(st, app, &said, held);
         }
         show_queue(st, app);
         return;
@@ -505,6 +502,7 @@ fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: 
         sent: Vec::new(),
     });
     show_queue(st, app);
+    crate::panel::deliver::say_on_the_way(st, app, tr!("looking for the queued files..."));
     // A test answers at once; the window asks a thread, whose answer
     // comes back through the event loop.
     if cfg!(test) {
@@ -516,7 +514,6 @@ fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: 
         found_files(st, app, probe, found);
         return;
     }
-    crate::panel::deliver::say_on_the_way(st, app, tr!("looking for the queued files..."));
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let found = look(&checks, folder.as_deref(), png.as_deref());
@@ -556,8 +553,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
             why = why,
             left = export_queue::count_line(&st.work.export_queue)
         );
-        app.set_status(line.as_str().into());
-        crate::panel::deliver::ended(app, &line, true);
+        crate::panel::deliver::ended(st, app, &line, true);
     };
     // An export begun while the files were looked for has the worker.
     if st.work.exporting.is_some() {
@@ -823,10 +819,8 @@ pub(crate) fn set_done(
     keep(st);
     show_queue(st, app);
     let behind = left_behind(run.left_behind);
-    let held = !run.whole.tally.failed.is_empty()
-        || run.whole.tally.canceled > 0
-        || run.left_behind > 0
-        || set.is_canceled();
+    let held =
+        !crate::panel::deliver::plain(&run.whole.tally) || run.left_behind > 0 || set.is_canceled();
     if set.is_canceled() {
         let left = match st.work.export_queue.len() {
             0 => tr!("nothing left in the queue"),
@@ -841,8 +835,7 @@ pub(crate) fn set_done(
             behind = behind,
             left = left
         );
-        app.set_status(said.as_str().into());
-        crate::panel::deliver::ended(app, &said, held);
+        crate::panel::deliver::ended(st, app, &said, held);
         return;
     }
     if next >= st.work.export_queue.len() {
@@ -860,8 +853,7 @@ pub(crate) fn set_done(
             behind = behind,
             left = end
         );
-        app.set_status(said.as_str().into());
-        crate::panel::deliver::ended(app, &said, held);
+        crate::panel::deliver::ended(st, app, &said, held);
         return;
     }
     begin_at(st, app, next, run.left_behind, run.whole);
@@ -907,8 +899,7 @@ pub(crate) fn stop_look(st: &mut State, app: &App) {
             left = export_queue::count_line(&st.work.export_queue)
         )
     );
-    app.set_status(said.as_str().into());
-    crate::panel::deliver::ended(app, &said, true);
+    crate::panel::deliver::ended(st, app, &said, true);
 }
 
 /// Clear: every entry and the file. Not while an entry is being

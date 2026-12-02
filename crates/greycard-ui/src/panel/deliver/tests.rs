@@ -1429,11 +1429,12 @@ fn a_set_takes_each_frame_s_edit_and_stops_on_escape() {
     assert!(!app.get_export_stopping());
     assert!(state.borrow().work.exporting.is_none());
     assert!(
-        app.get_status()
+        app.get_export_line()
             .starts_with("export stopped: 1 of 2 exported to"),
         "{}",
-        app.get_status()
+        app.get_export_line()
     );
+    assert_eq!(app.get_status(), "");
 }
 
 #[test]
@@ -2048,8 +2049,9 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
             tally,
         },
     );
-    let line = app.get_status().to_string();
+    let line = app.get_export_line().to_string();
     assert_eq!(line, exported_line(&path, 1.25, Some(note), &left_out));
+    assert_eq!(app.get_status(), "", "said once, on the card");
     assert!(
         line.starts_with("exported IMG_0000-1.jpg in 1.25 s"),
         "{line}"
@@ -2086,7 +2088,7 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
     };
     deliver(&app, Outcome::SetDone { set, tally });
     assert_eq!(
-        app.get_status(),
+        app.get_export_line(),
         "IMG_0000.jpg is there already: nothing exported"
     );
 
@@ -2106,10 +2108,105 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
     };
     deliver(&app, Outcome::SetDone { set, tally });
     assert!(
-        app.get_status().starts_with("exported 2 frames"),
+        app.get_export_line().starts_with("exported 2 frames"),
         "{}",
-        app.get_status()
+        app.get_export_line()
     );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The card goes by itself only after a plain success. An end that
+/// says more (a rename, something the edit went without, a person's
+/// part left out, a frame skipped or failed, nothing exported) is
+/// held until Close, so what it says is not missed.
+#[test]
+fn an_end_that_says_more_than_success_holds_the_card() {
+    let app = crate::testing::window(2);
+    let dir = crate::testing::scratch_dir("export-held-notes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(dir.clone());
+    }
+    let source = state.borrow().files[0].clone();
+    // One set run to its end: `done` for each frame, then `tally`.
+    let end = |picked: Vec<usize>, done: Vec<queue::Done>, tally: queue::Tally| {
+        state.borrow_mut().views.picked = picked;
+        app.invoke_export();
+        let set = state.borrow().work.exporting.clone().expect("the set");
+        for (index, done) in done.into_iter().enumerate() {
+            deliver(
+                &app,
+                Outcome::SetFrameDone {
+                    set: set.clone(),
+                    index,
+                    source: source.clone(),
+                    edit: Edit::default(),
+                    version: None,
+                    done,
+                },
+            );
+        }
+        deliver(&app, Outcome::SetDone { set, tally });
+        assert!(app.get_export_ended());
+        app.get_export_ended_held()
+    };
+    let exported = |note: Option<&str>, left_out: &[&str]| queue::Done::Exported {
+        path: dir.join("IMG_0000.jpg"),
+        seconds: 1.0,
+        note: note.map(str::to_string),
+        left_out: left_out.iter().map(|s| s.to_string()).collect(),
+    };
+    let tally = |exported, skipped, failed: usize, parts| queue::Tally {
+        exported,
+        skipped,
+        failed: (0..failed)
+            .map(|i| (format!("IMG_{i}"), "no".into()))
+            .collect(),
+        parts,
+        ..queue::Tally::default()
+    };
+    // A set of one.
+    assert!(!end(
+        vec![],
+        vec![exported(None, &[])],
+        tally(1, 0, 0, (0, 0))
+    ));
+    assert!(
+        end(
+            vec![],
+            vec![exported(Some("IMG_0000.jpg was there already"), &[])],
+            tally(1, 0, 0, (0, 0))
+        ),
+        "a rename"
+    );
+    assert!(
+        end(
+            vec![],
+            vec![exported(None, &["look Faded: not on this machine"])],
+            tally(1, 0, 0, (0, 0))
+        ),
+        "something left out"
+    );
+    assert!(
+        end(
+            vec![],
+            vec![queue::Done::Skipped {
+                path: dir.join("IMG_0000.jpg")
+            }],
+            tally(0, 1, 0, (0, 0))
+        ),
+        "nothing exported"
+    );
+    // A set of two, on its count.
+    let two = || vec![0, 1];
+    assert!(!end(two(), vec![], tally(2, 0, 0, (0, 0))));
+    assert!(end(two(), vec![], tally(1, 1, 0, (0, 0))), "a skip");
+    assert!(end(two(), vec![], tally(1, 0, 1, (0, 0))), "a failure");
+    assert!(end(two(), vec![], tally(2, 0, 0, (1, 0))), "a part");
+    assert!(end(two(), vec![], tally(0, 2, 0, (0, 0))), "none");
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -3986,13 +4083,13 @@ fn a_running_export_is_on_one_card_in_every_view_and_a_stop_stays_said() {
             tally,
         },
     );
-    // What came of it, on the card and the status line, held.
-    let status = app.get_status().to_string();
-    assert!(status.starts_with("export stopped: 2 of 3"), "{status}");
-    assert_eq!(card_line(&app), status);
+    // What came of it, on the card alone, held.
+    let said = card_line(&app);
+    assert!(said.starts_with("export stopped: 2 of 3"), "{said}");
+    assert_eq!(app.get_status(), "", "said once, on the card");
     assert_eq!(card_action(&app), crate::tr!("Close"));
     wait(&app, 30);
-    assert_eq!(card_line(&app), status, "held until Close");
+    assert_eq!(card_line(&app), said, "held until Close");
     click_on(&app, &card_part(&app, "JobCard::action-button"));
     assert_eq!(crate::testing::count_id(&app, "App::export-card"), 0);
     crate::testing::remove_dir_retry(&dir);
@@ -4012,9 +4109,9 @@ fn a_finished_export_is_said_on_the_card_then_goes() {
         ..queue::Tally::default()
     };
     deliver(&app, Outcome::SetDone { set, tally });
-    let status = app.get_status().to_string();
-    assert!(status.starts_with("exported 3 frames"), "{status}");
-    assert_eq!(card_line(&app), status);
+    let said = card_line(&app);
+    assert!(said.starts_with("exported 3 frames"), "{said}");
+    assert_eq!(app.get_status(), "", "said once, on the card");
     assert_eq!(card_action(&app), crate::tr!("Close"));
     wait(&app, 1);
     assert_eq!(crate::testing::count_id(&app, "App::export-card"), 1);

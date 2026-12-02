@@ -277,7 +277,7 @@ fn edit_in_exports_beside_the_raw_and_hands_the_file_over() {
     };
     crate::panel::deliver::deliver(&app, Outcome::SetDone { set, tally });
     assert_eq!(
-        app.get_status(),
+        app.get_export_line(),
         "exported IMG_0001-edit.greycard.tif in 1.50 s"
     );
 
