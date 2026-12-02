@@ -712,6 +712,9 @@ pub struct Library {
     /// its size and time then: a pass reports a file again only when
     /// they changed ([`Report::sets`]).
     sets_seen: HashMap<PathBuf, carry::Seen>,
+    /// The files whose stat answered on this connection, every pass and
+    /// folder ([`index::Progress::read`]).
+    files_read: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What a file's EXIF says that a filter can ask about.
@@ -1462,6 +1465,7 @@ impl Library {
                     read_only: false,
                     jpegs_apart: false,
                     lightroom: None,
+                    files_read: Default::default(),
                     renames: index::Renames::default(),
                     sets_seen: HashMap::new(),
                     network: None,
@@ -1571,6 +1575,7 @@ impl Library {
                     read_only,
                     jpegs_apart: false,
                     lightroom: None,
+                    files_read: Default::default(),
                     renames: index::Renames::default(),
                     sets_seen: HashMap::new(),
                     network: None,
@@ -1675,6 +1680,7 @@ impl Library {
             read_only,
             jpegs_apart: false,
             lightroom: None,
+            files_read: Default::default(),
             renames: index::Renames::default(),
             sets_seen: HashMap::new(),
             network: None,

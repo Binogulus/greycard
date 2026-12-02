@@ -138,6 +138,9 @@ design note behind it.
 - A library folder whose drive dropped, as after the computer sleeps,
   is looked at again and its scan carried on without a restart (issue 329,
   [§787](https://github.com/jessolmstead/greycard/blob/master/docs/notes/787-a-local-root-looked-at-again.md)).
+- A library folder on a busy drive is no longer left marked "isn't reachable"
+  while its scan goes on behind (issue 329,
+  [§788](https://github.com/jessolmstead/greycard/blob/master/docs/notes/788-a-slow-root-is-not-an-unreachable-one.md)).
 - A generative removal just short of memory on an 8 GB card now
   borrows the window's own pictures off the card to run, and says so when greycard itself holds the rest (issue 310,
   [§786](https://github.com/jessolmstead/greycard/blob/master/docs/notes/786-the-window-lends-its-pictures-to-a-removal.md)).

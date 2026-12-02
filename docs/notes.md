@@ -799,3 +799,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§785. cargo-deny in CI](notes/785-cargo-deny-in-ci.md) (2026-12-01)
 - [§786. The window lends its pictures to a removal](notes/786-the-window-lends-its-pictures-to-a-removal.md) (2026-12-01)
 - [§787. A local root looked at again](notes/787-a-local-root-looked-at-again.md) (2026-12-02)
+- [§788. A slow root is not an unreachable one](notes/788-a-slow-root-is-not-an-unreachable-one.md) (2026-12-02)

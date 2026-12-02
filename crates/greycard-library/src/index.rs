@@ -97,6 +97,12 @@ pub struct Progress<'a> {
     /// what changes which files are where, and so a root's tree and its
     /// counts. A sidecar's refresh (a rating) is in `written` alone.
     pub placed: usize,
+    /// Files whose size and time the disk gave so far on this library's
+    /// connection, over every folder and pass, whatever came of them
+    /// after (a raw the decoder refused is counted): the files reached on
+    /// the disk, which a dead disk's failing reads are not. It only grows,
+    /// so a folder's last file shows in the next folder's first word.
+    pub read: usize,
 }
 
 /// What an index run did.
@@ -1078,6 +1084,7 @@ impl Library {
                 .collect()
         };
         let takes = self.lightroom;
+        let read = self.files_read.clone();
         let mut report = index_paths(
             self.conn_mut(),
             &dir,
@@ -1089,6 +1096,7 @@ impl Library {
             far,
             takes,
             given_up,
+            &read,
         )?;
         // One half of a rename: this folder gone with its files, or
         // files come live in it.
@@ -1521,6 +1529,7 @@ impl Library {
             Vec::new()
         };
         let takes = self.lightroom;
+        let read = self.files_read.clone();
         index_paths(
             self.conn_mut(),
             &folder,
@@ -1532,6 +1541,7 @@ impl Library {
             None,
             takes,
             &[],
+            &read,
         )
     }
 
@@ -2104,6 +2114,7 @@ fn index_paths(
     far: Option<&Far>,
     takes: Option<Placement>,
     given_up: &[PathBuf],
+    read: &std::sync::atomic::AtomicUsize,
 ) -> Result<Report> {
     let looks = takes.is_some();
     let mut report = Report::default();
@@ -2163,6 +2174,7 @@ fn index_paths(
                 + report.returned
                 + report.styled,
             placed: report.added + report.moved + report.returned + report.missing,
+            read: read.load(std::sync::atomic::Ordering::Relaxed),
         });
         let key = path_bytes(path);
         // Given up on by the walk: an error, its row as it was, and not
@@ -2206,6 +2218,7 @@ fn index_paths(
                 continue;
             }
         };
+        read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let hashed = |report: &mut Report, early: &mut Option<Ahead>| {
             let got = match early.as_mut().and_then(|a| a.hash.take()) {
                 Some(got) => got,
@@ -5755,6 +5768,7 @@ pub(crate) mod tests {
                 far.as_ref(),
                 None,
                 &[],
+                &Default::default(),
             )
             .unwrap();
             let took = started.elapsed();
@@ -5777,6 +5791,7 @@ pub(crate) mod tests {
                 far.as_ref(),
                 None,
                 &[],
+                &Default::default(),
             )
             .unwrap();
             let again = again.elapsed();
@@ -5917,6 +5932,28 @@ pub(crate) mod tests {
         let again = lib.index_tree(&dir, &mut quiet()).unwrap();
         assert!(again.sets.is_empty());
         assert_eq!(again.sets_stale, [old]);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file the decoder refuses was still reached on the disk: counted
+    /// read, though it adds an error.
+    #[test]
+    fn a_file_the_decoder_refuses_is_counted_read() {
+        let dir = scratch("read-refused");
+        for name in ["a.tif", "b.tif", "c.tif"] {
+            std::fs::write(dir.join(name), b"not a picture").unwrap();
+        }
+        let next = dir.join("next");
+        std::fs::create_dir_all(&next).unwrap();
+        std::fs::write(next.join("d.tif"), b"not a picture").unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        let mut read = Vec::new();
+        lib.index_folder(&dir, &mut |p| read.push(p.read)).unwrap();
+        assert_eq!(read, [0, 1, 2]);
+        // Carried over: the last file of the folder before shows here.
+        read.clear();
+        lib.index_folder(&next, &mut |p| read.push(p.read)).unwrap();
+        assert_eq!(read, [3]);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

@@ -2021,8 +2021,12 @@ clears or a tester asks for it.
       issue 328
 - [ ] A root looked at again (§787), what is left: a read that
       never returns, a root offline at launch, files failing one by
-      one, and a disk that drops while nothing reads it. Waits on
-      the log from issue 329
+      one, and a disk that drops while nothing reads it. The log
+      from issue 329 showed none of these (§788)
+- [ ] The window's status kept as the root it is for, not as text,
+      so two roots of one name do not take each other's words back;
+      and the window's own folder pass set aside told as a root's
+      is (§788)
 - [ ] **Read again**, in a root's menu, asks for a pass over it; a
       slow share said in softer words than "isn't reachable"; a
       second look before a root's tiles are dimmed (issue 231; the

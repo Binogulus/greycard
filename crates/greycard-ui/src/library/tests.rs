@@ -1631,9 +1631,10 @@ fn a_pass_over_a_root_that_does_not_answer_is_skipped_and_the_next_lands() {
             launch,
             generation,
             first,
+            slow,
         } => {
             assert_eq!((path, root), (a.clone(), a.clone()));
-            assert!(launch && first);
+            assert!(launch && first && !slow);
             assert_eq!(generation, None);
         }
         other => panic!("the root that did not answer comes first: {other:?}"),
@@ -1770,6 +1771,608 @@ fn a_root_that_hangs_mid_walk_never_stops_the_other_roots_reports() {
     drop(reader);
     indexer.stop(Duration::from_secs(20));
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// A pass set aside that speaks again (a first walk on a slow disk) has
+/// the window told its root answers while it is still out, and no second
+/// pass begins over the root meanwhile; back, its rows land (issue 329:
+/// a walk that came back 88 minutes later under words saying its root
+/// was not reachable read as a scan that had stopped).
+#[test]
+fn a_pass_set_aside_that_speaks_again_says_its_root_answers() {
+    let dir = scratch("aside-speaks");
+    let stage = Arc::new(AtomicUsize::new(0));
+    let at = stage.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let hang_under = dir.join("a");
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        // a's first file held until stage 1, the files after it until
+        // stage 2: each beats before it is held.
+        each_file: Some(Arc::new(move |file: &Path| {
+            if !file.starts_with(&hang_under) {
+                return;
+            }
+            let until = if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                1
+            } else {
+                2
+            };
+            while at.load(Ordering::SeqCst) < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })),
+    };
+    let (a, b, indexer, rx) = two_roots(&dir, guard);
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    indexer.roots(vec![a.clone(), b.clone()]);
+    let quiet = |t: &Told| assert!(!matches!(t, Told::Answers(_)), "{t:?}");
+    wait_for(&rx, &|t| {
+        quiet(t);
+        matches!(t, Told::Skipped { root, first: true, .. } if *root == a)
+    });
+    wait_for(&rx, &|t| {
+        quiet(t);
+        matches!(t, Told::Background { path, .. } if *path == b)
+    });
+    // It speaks: its root answers, though its pass is still out.
+    stage.store(1, Ordering::SeqCst);
+    let not_landed = |t: &Told| {
+        assert!(
+            !matches!(t, Told::Background { path, .. } if *path == a),
+            "{t:?}"
+        )
+    };
+    wait_for(&rx, &|t| {
+        not_landed(t);
+        matches!(t, Told::Answers(r) if *r == a)
+    });
+    // Still out: a's tick is skipped, with nothing said, and no second
+    // pass begins.
+    indexer.asker().poll(vec![a.clone()]);
+    match wait_for(&rx, &|t| {
+        not_landed(t);
+        matches!(t, Told::Skipped { .. })
+    }) {
+        Told::Skipped {
+            root, first, slow, ..
+        } => {
+            assert_eq!(root, a);
+            assert!(!first && slow, "skipped behind a pass that reads");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Back: its rows land.
+    stage.store(2, Ordering::SeqCst);
+    match wait_for(
+        &rx,
+        &|t| matches!(t, Told::Background { path, .. } if *path == a),
+    ) {
+        Told::Background { report, error, .. } => {
+            assert_eq!(error, None);
+            assert_eq!(report.added, 2, "{report:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let reader = Library::open_read_only(&dir.join("data").join("library.sqlite")).unwrap();
+    assert_eq!(reader.count_under(&a).unwrap(), 2);
+    drop(reader);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A pass set aside whose lane died with it (no report) keeps its root
+/// skipped while its thread lives; once that has left, the root has one
+/// walk put by, as a walk that could not read folders has, and as
+/// bounded (§787).
+#[test]
+fn a_lane_gone_with_its_pass_set_aside_has_its_root_walked_again() {
+    let root = PathBuf::from("/usb");
+    let mut walks = HashMap::new();
+    let mut background = VecDeque::new();
+    let mut parked = Vec::new();
+    let mut stalls = Stalls::default();
+    let mut hung = Hung::default();
+    let mut retries = Retries::default();
+    let share = PathBuf::from("/nas");
+    retries.local.insert(root.clone(), true);
+    retries.local.insert(share.clone(), false);
+    let mut put = Put {
+        walks: &mut walks,
+        background: &mut background,
+        parked: &mut parked,
+        stalls: &mut stalls,
+        hung: &mut hung,
+        removed: &[],
+        retries: &mut retries,
+        look_again: LOOK_AGAIN,
+    };
+    let said = RefCell::new(Vec::new());
+    let told = |t: Told| said.borrow_mut().push(t);
+    let working = AtomicBool::new(false);
+    let dead_under = |root: &Path, thread: Option<std::thread::JoinHandle<()>>| {
+        let (back, answers) = mpsc::channel::<Back<Passed>>();
+        drop(back);
+        AsideJob {
+            job: Background::Poll(root.to_path_buf()),
+            tree: Some(root.to_path_buf()),
+            key: root.to_path_buf(),
+            started: Instant::now(),
+            aside: Aside::new(answers, thread),
+            last_read: None,
+            wait: SET_ASIDE_WAIT,
+        }
+    };
+    let dead = |thread| dead_under(&root, thread);
+    // A share's lane gone: not walked again, its timer stands (§787).
+    put.hung.jobs.push(dead_under(&share, None));
+    put.hung.hear(&told, &working);
+    land_set_aside(&mut put, &told);
+    assert!(put.hung.jobs.is_empty());
+    assert!(put.parked.is_empty(), "a share is not walked again");
+    assert!(put.retries.walks.is_empty());
+    let (go, held) = mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        let _ = held.recv();
+    });
+    put.hung.first(&root);
+    put.hung.jobs.push(dead(Some(thread)));
+    put.hung.hear(&told, &working);
+    land_set_aside(&mut put, &told);
+    assert_eq!(put.hung.jobs.len(), 1, "kept while its thread lives");
+    assert!(put.hung.out(&root, true, &[]), "its root still skipped");
+    assert!(put.parked.is_empty(), "no second walk while it lives");
+    // Its thread leaves.
+    drop(go);
+    while !put.hung.jobs[0]
+        .aside
+        .thread
+        .as_ref()
+        .is_none_or(|t| t.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    put.hung.hear(&told, &working);
+    land_set_aside(&mut put, &told);
+    assert!(put.hung.jobs.is_empty());
+    assert_eq!(put.parked.len(), 1, "one walk put by");
+    assert_eq!(put.parked[0].job, Background::Poll(root.clone()));
+    let wait = put.parked[0].not_before.unwrap();
+    assert!(wait.saturating_duration_since(Instant::now()) <= LOOK_AGAIN);
+    assert_eq!(put.retries.walks.get(&root), Some(&1));
+    assert!(
+        said.borrow().is_empty(),
+        "nothing said: {:?}",
+        said.borrow()
+    );
+    // Bounded: the walks' count gives the root up as §787's does.
+    for _ in 1..=WALK_TRIES {
+        put.parked.clear();
+        put.hung.jobs.push(dead(None));
+        put.hung.hear(&told, &working);
+        land_set_aside(&mut put, &told);
+    }
+    assert!(put.retries.given_up.contains(&root));
+    assert!(put.parked.is_empty(), "given up");
+}
+
+/// A `Put` over the given parts, for the tests that land passes by hand.
+macro_rules! put_over {
+    ($hung:expr, $retries:expr, $walks:ident, $background:ident, $parked:ident, $stalls:ident) => {
+        Put {
+            walks: &mut $walks,
+            background: &mut $background,
+            parked: &mut $parked,
+            stalls: &mut $stalls,
+            hung: $hung,
+            removed: &[],
+            retries: $retries,
+            look_again: LOOK_AGAIN,
+        }
+    };
+}
+
+/// A pass set aside that only beats (a walk racing through a dead disk's
+/// errors beats at every check) takes nothing back; one that reads a file
+/// does. Back with its disk dropped, its root's words are said again.
+#[test]
+fn beats_alone_take_nothing_back_and_a_drop_says_the_words_again() {
+    let root = PathBuf::from("/usb");
+    let (mut walks, mut background, mut parked, mut stalls) = (
+        HashMap::new(),
+        VecDeque::new(),
+        Vec::new(),
+        Stalls::default(),
+    );
+    let mut hung = Hung::default();
+    let mut retries = Retries::default();
+    retries.local.insert(root.clone(), true);
+    let mut put = put_over!(&mut hung, &mut retries, walks, background, parked, stalls);
+    let said = RefCell::new(Vec::new());
+    let told = |t: Told| said.borrow_mut().push(t);
+    let working = AtomicBool::new(false);
+    let (back, answers) = mpsc::channel::<Back<Passed>>();
+    assert!(put.hung.first(&root));
+    put.hung.jobs.push(AsideJob {
+        job: Background::Poll(root.clone()),
+        tree: Some(root.clone()),
+        key: root.clone(),
+        started: Instant::now(),
+        aside: Aside::new(answers, None),
+        last_read: None,
+        wait: SET_ASIDE_WAIT,
+    });
+    let answers_said = |said: &RefCell<Vec<Told>>| {
+        said.borrow()
+            .iter()
+            .filter(|t| matches!(t, Told::Answers(r) if *r == root))
+            .count()
+    };
+    for _ in 0..10 {
+        back.send(Back::Word(Word::Beat)).unwrap();
+    }
+    put.hung.hear(&told, &working);
+    land_set_aside(&mut put, &told);
+    assert_eq!(answers_said(&said), 0, "beats alone");
+    back.send(Back::Word(Word::Read)).unwrap();
+    put.hung.hear(&told, &working);
+    assert_eq!(answers_said(&said), 1, "a file read");
+    assert!(!put.hung.first(&root), "skipped behind it, nothing said");
+    // Back, its disk dropped under it: said again, and not answered.
+    let dropped = Report {
+        unreadable: vec![root.join("day")],
+        disk_dropped: true,
+        ..Report::default()
+    };
+    back.send(Back::Done((Ok(dropped), None))).unwrap();
+    said.borrow_mut().clear();
+    put.hung.hear(&told, &working);
+    land_set_aside(&mut put, &told);
+    assert!(put.hung.jobs.is_empty());
+    assert_eq!(answers_said(&said), 0, "{:?}", said.borrow());
+    assert!(
+        said.borrow().iter().any(|t| matches!(
+            t,
+            Told::Skipped { root: r, first: true, .. } if *r == root
+        )),
+        "{:?}",
+        said.borrow()
+    );
+}
+
+/// A pass set aside that read a file and then went quiet for good (a
+/// flaky disk) has its root's words said again after its wait; a later
+/// read takes them back again, at most once a wait.
+#[test]
+fn a_pass_quiet_again_for_its_wait_has_its_words_said_again() {
+    let root = PathBuf::from("/usb");
+    let mut hung = Hung::default();
+    let said = RefCell::new(Vec::new());
+    let told = |t: Told| said.borrow_mut().push(t);
+    let working = AtomicBool::new(false);
+    let (back, answers) = mpsc::channel::<Back<Passed>>();
+    assert!(hung.first(&root));
+    hung.jobs.push(AsideJob {
+        job: Background::Poll(root.clone()),
+        tree: Some(root.clone()),
+        key: root.clone(),
+        started: Instant::now(),
+        aside: Aside::new(answers, None),
+        last_read: None,
+        wait: SET_ASIDE_WAIT,
+    });
+    let count = |said: &RefCell<Vec<Told>>| {
+        let said = said.borrow();
+        (
+            said.iter()
+                .filter(|t| matches!(t, Told::Answers(r) if *r == root))
+                .count(),
+            said.iter()
+                .filter(|t| matches!(t, Told::Skipped { root: r, first: true, .. } if *r == root))
+                .count(),
+        )
+    };
+    let t0 = Instant::now();
+    // Quiet before any read: nothing to say again.
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT * 3);
+    assert_eq!(count(&said), (0, 0));
+    back.send(Back::Word(Word::Read)).unwrap();
+    hung.hear_at(&told, &working, t0);
+    assert_eq!(count(&said), (1, 0), "taken back");
+    back.send(Back::Word(Word::Beat)).unwrap();
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT / 2);
+    assert_eq!(count(&said), (1, 0), "within its wait");
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT);
+    assert_eq!(count(&said), (1, 1), "quiet for its wait: said again");
+    assert!(!hung.first(&root), "said, and once");
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT * 4);
+    assert_eq!(count(&said), (1, 1), "once a wait at most");
+    // It reads again: taken back again.
+    back.send(Back::Word(Word::Read)).unwrap();
+    hung.hear_at(&told, &working, t0 + SET_ASIDE_WAIT * 5);
+    assert_eq!(count(&said), (2, 1));
+}
+
+/// A pass set aside that then streams a raw read whole, slower than its
+/// wait, is reading: its root's words stay taken back the whole way, not
+/// said again once a file.
+#[test]
+fn a_pass_set_aside_streaming_a_large_raw_stays_slow() {
+    let dir = scratch("aside-streams");
+    let stage = Arc::new(AtomicUsize::new(0));
+    let at = stage.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let hang_under = dir.join("a");
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        // a's first file held until let go, so the pass is set aside.
+        each_file: Some(Arc::new(move |file: &Path| {
+            if file.starts_with(&hang_under) && calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                while at.load(Ordering::SeqCst) < 1 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        })),
+    };
+    let (a, b, indexer, rx) = two_roots(&dir, guard);
+    // Junk under a raw's name, after x and y: read whole, twelve quarter
+    // megabytes 300 ms apart, 3.6 s against the wait's 2 s.
+    std::fs::write(a.join("day").join("zz.CR3"), vec![0x5a; 3 << 20]).unwrap();
+    let paced = greycard_core::decode::pace_whole_reads(&a, Duration::from_millis(300));
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    indexer.roots(vec![a.clone(), b.clone()]);
+    wait_for(
+        &rx,
+        &|t| matches!(t, Told::Skipped { root, first: true, .. } if *root == a),
+    );
+    wait_for(
+        &rx,
+        &|t| matches!(t, Told::Background { path, .. } if *path == b),
+    );
+    stage.store(1, Ordering::SeqCst);
+    wait_for(&rx, &|t| matches!(t, Told::Answers(r) if *r == a));
+    // Until it lands: never said again.
+    match wait_for(&rx, &|t| {
+        assert!(
+            !matches!(t, Told::Skipped { root, first: true, .. } if *root == a),
+            "said again while streaming: {t:?}"
+        );
+        matches!(t, Told::Background { path, .. } if *path == a)
+    }) {
+        Told::Background { report, .. } => assert_eq!(report.added, 3, "{report:?}"),
+        other => panic!("{other:?}"),
+    }
+    drop(paced);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A folder's pass below a root that failed for an error that may pass
+/// (its disk gone) does not take the root's words back.
+#[test]
+fn a_folder_pass_failing_as_a_disk_goes_is_not_an_answer() {
+    let root = PathBuf::from("/usb");
+    let (mut walks, mut background, mut parked, mut stalls) = (
+        HashMap::new(),
+        VecDeque::new(),
+        Vec::new(),
+        Stalls::default(),
+    );
+    let mut hung = Hung::default();
+    let mut retries = Retries::default();
+    retries.local.insert(root.clone(), true);
+    let mut put = put_over!(&mut hung, &mut retries, walks, background, parked, stalls);
+    let said = RefCell::new(Vec::new());
+    let told = |t: Told| said.borrow_mut().push(t);
+    put.hung.first(&root);
+    let day = root.join("day");
+    let handed = || Handed {
+        job: Background::Change(Change::Folder(day.clone())),
+        tree: None,
+        key: root.clone(),
+        started: Instant::now(),
+    };
+    let gone = greycard_library::Error::Io(std::io::Error::from_raw_os_error(5));
+    assert!(gone.may_pass());
+    assert!(!pass_back(handed(), (Err(gone), None), &mut put, &told));
+    assert!(
+        !said.borrow().iter().any(|t| matches!(t, Told::Answers(_))),
+        "{:?}",
+        said.borrow()
+    );
+    assert!(pass_back(
+        handed(),
+        (Ok(Report::default()), None),
+        &mut put,
+        &told
+    ));
+    assert!(said.borrow().iter().any(|t| matches!(t, Told::Answers(_))));
+}
+
+/// A pass set aside whose every file fails to read (a dead disk under a
+/// folder that listed) beats but reads nothing, through the pass's own
+/// progress: the root's words stay.
+#[test]
+fn a_folder_of_failing_reads_takes_nothing_back() {
+    let dir = scratch("aside-failing");
+    let stage = Arc::new(AtomicUsize::new(0));
+    let reached = Arc::new(AtomicBool::new(false));
+    let (at, seen) = (stage.clone(), reached.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let hang_under = dir.join("a");
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        wait: SET_ASIDE_WAIT,
+        local_wait: SET_ASIDE_WAIT,
+        look_again: LOOK_AGAIN,
+        // Each of a's files gone before it is read; the first held until
+        // stage 1 so the pass is set aside, the second until stage 2.
+        each_file: Some(Arc::new(move |file: &Path| {
+            if !file.starts_with(&hang_under) {
+                return;
+            }
+            let _ = std::fs::remove_file(file);
+            let until = if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                1
+            } else {
+                seen.store(true, Ordering::SeqCst);
+                2
+            };
+            while at.load(Ordering::SeqCst) < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })),
+    };
+    let (a, b, indexer, rx) = two_roots(&dir, guard);
+    wait_for(&rx, &|t| matches!(t, Told::Opened(_)));
+    indexer.roots(vec![a.clone(), b.clone()]);
+    let quiet = |t: &Told| assert!(!matches!(t, Told::Answers(_)), "{t:?}");
+    wait_for(&rx, &|t| {
+        quiet(t);
+        matches!(t, Told::Skipped { root, first: true, .. } if *root == a)
+    });
+    wait_for(&rx, &|t| {
+        quiet(t);
+        matches!(t, Told::Background { path, .. } if *path == b)
+    });
+    // The first file fails; the pass beats at the second.
+    stage.store(1, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(20);
+    while !reached.load(Ordering::SeqCst) {
+        assert!(Instant::now() < until, "a's second file reached");
+        std::thread::yield_now();
+    }
+    // A pass over b after it: the indexer has heard a's beat by then.
+    indexer.asker().poll(vec![b.clone()]);
+    wait_for(&rx, &|t| {
+        quiet(t);
+        matches!(t, Told::Background { path, .. } if *path == b)
+    });
+    stage.store(2, Ordering::SeqCst);
+    wait_for(
+        &rx,
+        &|t| matches!(t, Told::Background { path, .. } if *path == a),
+    );
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A walk whose disk dropped under it does not take its root's words
+/// back; one read to its end does.
+#[test]
+fn a_dropped_disk_is_not_a_root_that_answers() {
+    let root = PathBuf::from("/usb");
+    let (mut walks, mut background, mut parked, mut stalls) = (
+        HashMap::new(),
+        VecDeque::new(),
+        Vec::new(),
+        Stalls::default(),
+    );
+    let mut hung = Hung::default();
+    let mut retries = Retries::default();
+    retries.local.insert(root.clone(), true);
+    let mut put = put_over!(&mut hung, &mut retries, walks, background, parked, stalls);
+    let said = RefCell::new(Vec::new());
+    let told = |t: Told| said.borrow_mut().push(t);
+    put.hung.first(&root);
+    let handed = || Handed {
+        job: Background::Poll(root.clone()),
+        tree: Some(root.clone()),
+        key: root.clone(),
+        started: Instant::now(),
+    };
+    let dropped = Report {
+        unreadable: vec![root.join("day")],
+        disk_dropped: true,
+        ..Report::default()
+    };
+    assert!(!pass_back(handed(), (Ok(dropped), None), &mut put, &told));
+    // Folders it could not read for errors that may pass: no answer.
+    let failing = Report {
+        unreadable: vec![root.join("day")],
+        may_pass: vec![root.join("day")],
+        ..Report::default()
+    };
+    assert!(!pass_back(handed(), (Ok(failing), None), &mut put, &told));
+    assert!(
+        !said.borrow().iter().any(|t| matches!(t, Told::Answers(_))),
+        "{:?}",
+        said.borrow()
+    );
+    assert!(pass_back(
+        handed(),
+        (Ok(Report::default()), None),
+        &mut put,
+        &told
+    ));
+    assert!(
+        said.borrow()
+            .iter()
+            .any(|t| matches!(t, Told::Answers(r) if *r == root))
+    );
+}
+
+/// A root said not to answer has its words taken back when it answers,
+/// and only its own: other words in the status line stay.
+#[test]
+fn a_root_that_answers_takes_back_its_words() {
+    use crate::testing::{state_for, window};
+    let dir = scratch("answers-said");
+    let root = dir.join("usb");
+    std::fs::create_dir_all(&root).unwrap();
+    let app = window(0);
+    let (state, _worker) = state_for(&app, Vec::new());
+    let root = {
+        let mut st = state.borrow_mut();
+        st.views.library.roots.add(&root).unwrap();
+        let root = st.views.library.roots.list()[0].clone();
+        st.views.library.roots.set_name(&root, "Usb");
+        root
+    };
+    told(
+        &app,
+        Told::Skipped {
+            path: root.clone(),
+            root: root.clone(),
+            launch: false,
+            generation: None,
+            first: true,
+            slow: false,
+        },
+    );
+    assert!(app.get_status().starts_with("Usb isn't reachable"));
+    told(&app, Told::Answers(dir.join("other")));
+    assert!(app.get_status().starts_with("Usb isn't reachable"));
+    told(&app, Told::Answers(root.clone()));
+    assert_eq!(app.get_status(), "");
+    app.set_status("something else".into());
+    told(&app, Told::Answers(root.clone()));
+    assert_eq!(app.get_status(), "something else");
+    // The window's folder pass: its filter line agrees with the status.
+    let window_skipped = |first: bool, slow: bool| Told::Skipped {
+        path: root.clone(),
+        root: root.clone(),
+        launch: false,
+        generation: Some(7),
+        first,
+        slow,
+    };
+    state.borrow_mut().views.index_generation = 7;
+    told(&app, window_skipped(false, false));
+    assert!(state.borrow().views.index_error.is_some());
+    told(&app, Told::Answers(dir.join("other")));
+    assert!(state.borrow().views.index_error.is_some(), "not its words");
+    told(&app, Told::Answers(root.clone()));
+    assert_eq!(state.borrow().views.index_error, None, "taken back");
+    told(&app, window_skipped(false, true));
+    assert_eq!(state.borrow().views.index_error, None, "behind a slow pass");
+    crate::testing::remove_scratch(state, &dir);
 }
 
 /// The lane's beat, sent as a pass's busy handler sends it.
@@ -2039,6 +2642,7 @@ fn the_window_says_a_skipped_root_once_and_counts_its_launch_pass() {
         launch,
         generation,
         first,
+        slow: false,
     };
     told(&app, skipped(true, true, None));
     assert!(
@@ -3702,7 +4306,7 @@ fn walks_tried_again_are_bounded_and_back_off() {
     };
     let mut waits = Vec::new();
     for _ in 0..WALK_TRIES + 3 {
-        walk_again(&mut put, root.clone(), true, false);
+        walk_again(&mut put, root.clone(), true, false, None);
         waits.extend(
             put.parked
                 .drain(..)
@@ -3712,14 +4316,14 @@ fn walks_tried_again_are_bounded_and_back_off() {
     }
     assert_eq!(waits, [60, 120, 240, 480, 600], "bounded");
     // Given up until the root reads whole; then counted from none.
-    walk_again(&mut put, root.clone(), false, true);
-    walk_again(&mut put, root.clone(), true, false);
-    walk_again(&mut put, root.clone(), true, false);
+    walk_again(&mut put, root.clone(), false, true, None);
+    walk_again(&mut put, root.clone(), true, false, None);
+    walk_again(&mut put, root.clone(), true, false, None);
     assert_eq!(put.parked.len(), 1, "counted again");
     put.parked.clear();
     // A walk below the root read whole is not the root read whole.
-    walk_again(&mut put, root.clone(), false, false);
-    walk_again(&mut put, root.clone(), true, false);
+    walk_again(&mut put, root.clone(), false, false, None);
+    walk_again(&mut put, root.clone(), true, false, None);
     let wait = put.parked[0].not_before.unwrap();
     assert!(wait.saturating_duration_since(Instant::now()) > LOOK_AGAIN * 3);
 }

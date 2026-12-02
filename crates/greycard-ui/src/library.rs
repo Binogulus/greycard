@@ -224,12 +224,19 @@ pub(crate) enum Told {
         launch: bool,
         generation: Option<u64>,
         first: bool,
+        /// `root` answers, slowly: a pass set aside on it is reading, and
+        /// this one waits behind it. Nothing is said of it.
+        slow: bool,
     },
     /// A local root that stopped answering in the session, or whose walk
     /// could not read folders for errors that may pass, has been read
     /// whole again: its watches went with its disk, and are asked for
     /// again.
     Back(PathBuf),
+    /// A root said not to answer (`Skipped`, `first`) answers again: a
+    /// pass over it landed, or one set aside on it speaks again. What the
+    /// window said of it is taken back, if it is still said.
+    Answers(PathBuf),
 }
 
 impl Told {
@@ -837,6 +844,9 @@ fn queue_poll(background: &mut VecDeque<Background>, root: PathBuf) -> bool {
 /// the window, handed on by the indexer's thread.
 enum Word {
     Beat,
+    /// A file read, past the last word: a beat that is real progress,
+    /// which a walk racing through a dead disk's errors never sends.
+    Read,
     Told(Box<Told>),
 }
 
@@ -963,6 +973,10 @@ struct Aside<R> {
     /// Its end, once heard, kept for the indexer's loop to land: what it
     /// came back with, or `None` for a lane gone with it.
     end: Option<Option<Back<R>>>,
+    /// Its lane's thread, whose jobs' end was dropped as it was set
+    /// aside: a lane gone with the pass is its end only once this has
+    /// left, so no pass over its root begins while it may still write.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 /// The most words heard from one pass set aside at a time. A pass beats
@@ -973,36 +987,58 @@ struct Aside<R> {
 const ASIDE_HEARD: usize = 4096;
 
 impl<R> Aside<R> {
-    fn new(answers: mpsc::Receiver<Back<R>>) -> Aside<R> {
-        Aside { answers, end: None }
+    fn new(
+        answers: mpsc::Receiver<Back<R>>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    ) -> Aside<R> {
+        Aside {
+            answers,
+            end: None,
+            thread,
+        }
     }
 
     /// What it said since it was last heard, in order, up to
     /// [`ASIDE_HEARD`] words: each handed on as [`heard`] does, and its
     /// end kept, after which nothing more is read. Heard only between
     /// passes, one set aside ran up a backlog of beats without bound for
-    /// as long as the pass in hand ran.
-    fn hear(&mut self, told: &dyn Fn(Told), working: &AtomicBool) {
+    /// as long as the pass in hand ran. Whether it got further: read a
+    /// file ([`Word::Read`]), not a bare beat, which a pass beats at every
+    /// check even while each read fails. Its rows' words do not count: a
+    /// pass stopped by a read unanswered says its last batch as it stops.
+    fn hear(&mut self, told: &dyn Fn(Told), working: &AtomicBool) -> bool {
+        let mut said = false;
         for _ in 0..ASIDE_HEARD {
             if self.end.is_some() {
-                return;
+                break;
             }
             match self.answers.try_recv() {
                 Ok(Back::Word(word)) => {
                     // In hand again before it leaves the set aside.
                     working.store(true, Ordering::SeqCst);
+                    said |= matches!(word, Word::Read);
                     let _ = heard::<R>(Back::Word(word), told);
                 }
                 Ok(end) => {
                     working.store(true, Ordering::SeqCst);
                     self.end = Some(Some(end));
                 }
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) => break,
                 // The lane died with it (it panicked past its catch):
-                // nothing more will come, and the root is free again.
-                Err(mpsc::TryRecvError::Disconnected) => self.end = Some(None),
+                // nothing more will come, and the root is free again once
+                // its thread has left.
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
+                        if let Some(t) = self.thread.take() {
+                            let _ = t.join();
+                        }
+                        self.end = Some(None);
+                    }
+                    break;
+                }
             }
         }
+        said
     }
 }
 
@@ -1021,7 +1057,7 @@ enum Ran<R> {
 /// The result when it is done.
 fn heard<R>(back: Back<R>, told: &dyn Fn(Told)) -> Option<R> {
     match back {
-        Back::Word(Word::Beat) => None,
+        Back::Word(Word::Beat | Word::Read) => None,
         Back::Word(Word::Told(t)) => {
             told(*t);
             None
@@ -1075,9 +1111,11 @@ fn on_lane<R: Send + 'static>(
         // dead says nothing and is set aside after the share's 3 s.
         // Reads handed to other threads (a share's reads ahead, its
         // takes) do not beat; the share's read limit covers those (§769).
+        // Those bytes came off the disk: a read, not a bare beat, so a
+        // pass set aside that streams a large raw keeps its root slow.
         let reading = back.clone();
         let reads: Arc<dyn Fn()> = Arc::new(move || {
-            let _ = reading.send(Back::Word(Word::Beat));
+            let _ = reading.send(Back::Word(Word::Read));
         });
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             greycard_core::decode::beating_reads(reads, || job(lib, &word))
@@ -1105,8 +1143,9 @@ fn on_lane<R: Send + 'static>(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last.elapsed() >= wait || leaving() {
-                    *lane = None;
-                    return Ran::Aside(Aside::new(answers));
+                    // Its jobs' end dropped: the thread leaves after this.
+                    let thread = lane.take().map(|l| l.thread);
+                    return Ran::Aside(Aside::new(answers, thread));
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1142,6 +1181,12 @@ struct AsideJob {
     key: PathBuf,
     started: Instant,
     aside: Aside<Passed>,
+    /// When it last read a file since it was set aside, while its root is
+    /// taken for slow, not away ([`Hung::slow`]).
+    last_read: Option<Instant>,
+    /// Its root's wait ([`Guard::wait_for`]): read nothing for this
+    /// again, its root is said not to answer again.
+    wait: Duration,
 }
 
 /// A pass in the background put by until its root answers again, rather
@@ -1388,6 +1433,10 @@ struct Hung {
     jobs: Vec<AsideJob>,
     folders: Vec<AsideFolder>,
     said: HashSet<PathBuf>,
+    /// The roots whose words were taken back because a pass set aside on
+    /// them got further: skipped behind it with nothing said, and said
+    /// again if it comes back without its root answering.
+    slow: HashSet<PathBuf>,
 }
 
 impl Hung {
@@ -1403,20 +1452,70 @@ impl Hung {
         self.jobs.iter().any(|a| meets(&a.key)) || self.folders.iter().any(|a| meets(&a.key))
     }
 
-    /// `root` did not answer: true the first time since it last did.
+    /// `root` did not answer: true the first time since it last did. Not
+    /// for a root whose pass set aside is moving ([`Hung::slow`]).
     fn first(&mut self, root: &Path) -> bool {
-        self.said.insert(root.to_path_buf())
+        !self.slow.contains(root) && self.said.insert(root.to_path_buf())
     }
 
-    /// `root` answered: the next time it does not is said again.
-    fn answered(&mut self, root: &Path) {
-        self.said.remove(root);
+    /// `root` answered: the next time it does not is said again, and the
+    /// window, told it did not, is told it does.
+    fn answered(&mut self, root: &Path, told: &dyn Fn(Told)) {
+        if self.said.remove(root) {
+            told(Told::Answers(root.to_path_buf()));
+        }
     }
 
     /// What each pass set aside has said since ([`Aside::hear`]).
     fn hear(&mut self, told: &dyn Fn(Told), working: &AtomicBool) {
+        self.hear_at(told, working, Instant::now());
+    }
+
+    /// [`Hung::hear`] at `now`. A pass in the background that gets further
+    /// after it was set aside has a root that answers, slowly (a first
+    /// walk of 125,000 frames on a busy disk): its words are taken back,
+    /// and its root is still skipped until the pass is back, with nothing
+    /// said of it. Quiet again for its wait (a flaky disk that read a few
+    /// files and hung for good), they are said again; a later read takes
+    /// them back again, so they change at most once a wait.
+    fn hear_at(&mut self, told: &dyn Fn(Told), working: &AtomicBool, now: Instant) {
         for a in &mut self.jobs {
-            a.aside.hear(told, working);
+            if a.aside.hear(told, working) {
+                a.last_read = Some(now);
+                if self.slow.insert(a.key.clone()) {
+                    tracing::info!(
+                        "index: {}'s pass over {}, set aside, is moving again; {} skipped \
+                         until it is back",
+                        a.key.display(),
+                        a.job.path().display(),
+                        a.key.display()
+                    );
+                    if self.said.remove(&a.key) {
+                        told(Told::Answers(a.key.clone()));
+                    }
+                }
+            } else if let Some(read) = a.last_read
+                && now.saturating_duration_since(read) >= a.wait
+                && self.slow.remove(&a.key)
+            {
+                a.last_read = None;
+                tracing::warn!(
+                    "index: {}'s pass over {}, set aside, has read nothing for {:.0} s again",
+                    a.key.display(),
+                    a.job.path().display(),
+                    a.wait.as_secs_f64()
+                );
+                if self.said.insert(a.key.clone()) {
+                    told(Told::Skipped {
+                        path: a.job.path().to_path_buf(),
+                        root: a.key.clone(),
+                        launch: false,
+                        generation: None,
+                        first: true,
+                        slow: false,
+                    });
+                }
+            }
         }
         for a in &mut self.folders {
             a.aside.hear(told, working);
@@ -1501,41 +1600,19 @@ fn serve(
         // The passes set aside that have come back since, or said
         // something: landed as if they had never been set aside.
         hung.hear(told, &waits.busy.working);
-        let mut index = 0;
-        while index < hung.jobs.len() {
-            match hung.jobs[index].aside.end.take() {
-                None => index += 1,
-                Some(None) => {
-                    hung.jobs.remove(index);
-                }
-                Some(Some(back)) => {
-                    let a = hung.jobs.remove(index);
-                    if let Some(passed) = heard(back, told) {
-                        tracing::info!("index: the pass over {} came back", a.job.path().display());
-                        pass_back(
-                            Handed {
-                                job: a.job,
-                                tree: a.tree,
-                                key: a.key,
-                                started: a.started,
-                            },
-                            passed,
-                            &mut Put {
-                                walks: &mut walks,
-                                background: &mut background,
-                                parked: &mut parked,
-                                stalls: &mut stalls,
-                                hung: &mut hung,
-                                removed: &removed,
-                                retries: &mut retries,
-                                look_again: guard.look_again,
-                            },
-                            told,
-                        );
-                    }
-                }
-            }
-        }
+        land_set_aside(
+            &mut Put {
+                walks: &mut walks,
+                background: &mut background,
+                parked: &mut parked,
+                stalls: &mut stalls,
+                hung: &mut hung,
+                removed: &removed,
+                retries: &mut retries,
+                look_again: guard.look_again,
+            },
+            told,
+        );
         let mut index = 0;
         while index < hung.folders.len() {
             match hung.folders[index].aside.end.take() {
@@ -1559,10 +1636,10 @@ fn serve(
                                 if pending.is_none()
                                     && wanted.load(Ordering::SeqCst) == pass.generation =>
                             {
-                                hung.answered(&a.key);
+                                hung.answered(&a.key, told);
                                 pending = Some(pass);
                             }
-                            _ => hung.answered(&a.key),
+                            _ => hung.answered(&a.key, told),
                         }
                     }
                 }
@@ -1962,12 +2039,14 @@ fn serve(
                     key.display()
                 );
             }
+            let slow = hung.slow.contains(&key);
             told(Told::Skipped {
                 path: job.path().to_path_buf(),
                 root: key,
                 launch: matches!(job, Background::Root(_)),
                 generation: None,
                 first,
+                slow,
             });
             continue;
         }
@@ -2015,8 +2094,14 @@ fn serve(
                 let mut unsaid = (0, 0);
                 // What the words have said, refreshed and placed.
                 let mut said = (0, 0);
+                // The files read on the library's connection, which only
+                // grows across folders: one more is a word that the pass
+                // got further ([`Word::Read`]), not a bare beat.
+                let mut read: Option<usize> = None;
                 let mut progress = |p: greycard_library::Progress<'_>| {
-                    word(Word::Beat);
+                    let further = read.is_some_and(|r| p.read > r);
+                    read = Some(p.read);
+                    word(if further { Word::Read } else { Word::Beat });
                     #[cfg(test)]
                     if let Some(hold) = &each_file {
                         hold(p.path);
@@ -2119,6 +2204,7 @@ fn serve(
                     launch: matches!(job, Background::Root(_)),
                     generation: None,
                     first,
+                    slow: false,
                 });
                 // A launch pass is counted done by the word above: when it
                 // lands, or is taken up again after stopping for a save,
@@ -2131,6 +2217,8 @@ fn serve(
                     key,
                     started,
                     aside,
+                    last_read: None,
+                    wait,
                 });
                 continue;
             }
@@ -2195,13 +2283,85 @@ struct Put<'a> {
     look_again: Duration,
 }
 
+/// The passes in the background set aside that have come back since
+/// they were last heard: landed as if they had never been set aside, the
+/// window told their root answers ([`Hung::answered`]). One that got
+/// further while set aside had its root's words taken back; back without
+/// its root answering (its disk dropped, a read unanswered), they are
+/// said again. One whose lane died with it, once that thread has left,
+/// has a local root walked again ([`walk_again`]): it was dropped
+/// without a word, and a first walk of a root lost so was not taken up
+/// until the next launch. A share is not walked so (§787): its timer
+/// stands.
+fn land_set_aside(put: &mut Put<'_>, told: &dyn Fn(Told)) {
+    let mut index = 0;
+    while index < put.hung.jobs.len() {
+        match put.hung.jobs[index].aside.end.take() {
+            None => index += 1,
+            Some(None) => {
+                let a = put.hung.jobs.remove(index);
+                put.hung.slow.remove(&a.key);
+                if put.removed.iter().any(|r| a.job.path().starts_with(r)) {
+                    continue;
+                }
+                if put.retries.local(&a.key) {
+                    walk_again(put, a.key, true, false, Some(a.job.path()));
+                } else {
+                    tracing::warn!(
+                        "index: {}'s pass over {}, set aside, ended with its lane and no \
+                         report; left to the share's timer",
+                        a.key.display(),
+                        a.job.path().display()
+                    );
+                }
+            }
+            Some(Some(back)) => {
+                let a = put.hung.jobs.remove(index);
+                put.hung.slow.remove(&a.key);
+                if let Some(passed) = heard(back, told) {
+                    tracing::info!(
+                        "index: {}'s pass over {}, set aside, came back after {:.0} s",
+                        a.key.display(),
+                        a.job.path().display(),
+                        a.started.elapsed().as_secs_f64()
+                    );
+                    let (path, key) = (a.job.path().to_path_buf(), a.key.clone());
+                    let answered = pass_back(
+                        Handed {
+                            job: a.job,
+                            tree: a.tree,
+                            key: a.key,
+                            started: a.started,
+                        },
+                        passed,
+                        put,
+                        told,
+                    );
+                    // Said once more only if its words were taken back.
+                    if !answered && put.hung.first(&key) {
+                        told(Told::Skipped {
+                            path,
+                            root: key,
+                            launch: false,
+                            generation: None,
+                            first: true,
+                            slow: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A pass in the background back, on the lane or after being set aside:
 /// landed, taken up again, or put by. Its root counts as answering only
 /// when it was not stopped by a read that went unanswered, so a share
 /// that stalls and comes back again and again is said once. A tree
 /// walked to its end covers the passes put by over it (a tick behind a
-/// watcher's pass that took up the same walk).
-fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told)) {
+/// watcher's pass that took up the same walk). Whether its root answered:
+/// no read unanswered, and its disk did not drop under it.
+fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told)) -> bool {
     let Handed {
         job,
         tree,
@@ -2218,12 +2378,28 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
             "index: the pass over {} back after its root went; dropped",
             job.path().display()
         );
-        return;
+        return true;
     }
     let at = passed.0.as_ref().ok().and_then(|r| r.unanswered.clone());
     let finished = passed.0.as_ref().is_ok_and(|r| !r.stopped);
+    let own = tree.as_deref() == Some(key.as_path());
+    let dropped = match &passed.0 {
+        Ok(r) => r.disk_dropped,
+        Err(e) => own && e.may_pass(),
+    };
+    // A disk that dropped under the pass is not a root that answers, nor
+    // is one whose pass, its own or a folder's below it, failed or could
+    // not read folders for an error that may pass (a disk gone, a stale
+    // handle).
+    let answered = at.is_none()
+        && match &passed.0 {
+            Ok(r) => !r.disk_dropped && r.may_pass.is_empty(),
+            Err(e) => !e.may_pass(),
+        };
+    if answered {
+        put.hung.answered(&key, told);
+    }
     if at.is_none() {
-        put.hung.answered(&key);
         put.stalls.clear(job.path());
     }
     if finished {
@@ -2243,11 +2419,6 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
     // ([`Retries`]). An error from a pass below the root (a folder made
     // and removed before its pass) is not tried again.
     let local = put.retries.local(&key);
-    let own = tree.as_deref() == Some(key.as_path());
-    let dropped = match &passed.0 {
-        Ok(r) => r.disk_dropped,
-        Err(e) => own && e.may_pass(),
-    };
     let failed = dropped || passed.0.as_ref().is_ok_and(|r| !r.may_pass.is_empty());
     let whole = finished && !failed;
     if whole {
@@ -2274,21 +2445,21 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
     let walked = local && tree.is_some() && (finished || passed.0.is_err());
     let Some(job) = background_done(job, tree.clone(), started, passed, put.walks, told) else {
         if walked {
-            walk_again(put, key.clone(), failed, whole && own);
+            walk_again(put, key.clone(), failed, whole && own, None);
         }
         if back {
             tracing::info!("index: {} answers again", key.display());
             told(Told::Back(key));
         }
-        return;
+        return answered;
     };
     let Some(at) = at else {
         put.background.push_front(job);
-        return;
+        return answered;
     };
     // A walk gives up a file itself; a folder's pass gives one up here.
     if tree.is_none() && !put.stalls.stopped(&[job.path().to_path_buf()], &at) {
-        return;
+        return false;
     }
     let first = put.hung.first(&key);
     let launch = matches!(job, Background::Root(_));
@@ -2308,6 +2479,7 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
             launch,
             generation: None,
             first,
+            slow: false,
         });
     }
     park(
@@ -2319,14 +2491,19 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
             not_before: None,
         },
     );
+    false
 }
 
 /// A walk under local root `key` landed, whole or on an error; `failed`
 /// when it could not read folders for errors that may pass: a walk of
 /// the root put by after a wait, twice the last each time, up to
 /// [`WALK_TRIES`] walks running. `clean` for a walk of the root itself
-/// read whole, which counts again from none.
-fn walk_again(put: &mut Put<'_>, key: PathBuf, failed: bool, clean: bool) {
+/// read whole, which counts again from none. `lost`, the path of a pass
+/// set aside whose lane died with it: its root walked again the same
+/// way, and said for what it is. Lane deaths and folders that could not
+/// be read share the root's count, so a root failing both ways is still
+/// given up after [`WALK_TRIES`] walks running.
+fn walk_again(put: &mut Put<'_>, key: PathBuf, failed: bool, clean: bool, lost: Option<&Path>) {
     if !failed {
         if clean {
             put.retries.given_up.remove(&key);
@@ -2335,10 +2512,18 @@ fn walk_again(put: &mut Put<'_>, key: PathBuf, failed: bool, clean: bool) {
         return;
     }
     if put.retries.given_up.contains(&key) {
-        tracing::debug!(
-            "index: the walk of {} could not read folders again; left for the session",
-            key.display()
-        );
+        match lost {
+            Some(path) => tracing::warn!(
+                "index: {}'s pass over {}, set aside, ended with its lane and no report; its \
+                 walks were given up for the session",
+                key.display(),
+                path.display()
+            ),
+            None => tracing::debug!(
+                "index: the walk of {} could not read folders again; left for the session",
+                key.display()
+            ),
+        }
         return;
     }
     let tries = put.retries.walks.entry(key.clone()).or_insert(0);
@@ -2346,8 +2531,8 @@ fn walk_again(put: &mut Put<'_>, key: PathBuf, failed: bool, clean: bool) {
     let tries = *tries;
     if tries > WALK_TRIES {
         tracing::warn!(
-            "index: the walk of {} still could not read folders after {WALK_TRIES} walks; left \
-             as they are for the session",
+            "index: {} not read whole after {WALK_TRIES} walks running; left as it is for the \
+             session",
             key.display()
         );
         put.retries.walks.remove(&key);
@@ -2355,7 +2540,15 @@ fn walk_again(put: &mut Put<'_>, key: PathBuf, failed: bool, clean: bool) {
         return;
     }
     let wait = backoff(put.look_again, tries - 1);
-    if tries == 1 {
+    if let Some(path) = lost {
+        tracing::warn!(
+            "index: {}'s pass over {}, set aside, ended with its lane and no report; walked \
+             again in {:.0} s",
+            key.display(),
+            path.display(),
+            wait.as_secs_f64()
+        );
+    } else if tries == 1 {
         tracing::warn!(
             "index: the walk of {} could not read folders, for errors that may pass; walked \
              again in {:.0} s",
@@ -2437,12 +2630,14 @@ fn window_pass_guarded(
     let key = root_for(held.known, &first_dir).unwrap_or_else(|| first_dir.clone());
     let skipped = |hung: &mut Hung, key: PathBuf| {
         let first = hung.first(&key);
+        let slow = hung.slow.contains(&key);
         told(Told::Skipped {
             path: first_dir.clone(),
             root: key,
             launch: false,
             generation: Some(generation),
             first,
+            slow,
         });
     };
     // A folder's pass reads its folders alone, not the trees under them.
@@ -2490,7 +2685,7 @@ fn window_pass_guarded(
     match ran {
         Ran::Done(left) => {
             if !matches!(left, Some(Left::Unanswered(..))) {
-                held.hung.answered(&key);
+                held.hung.answered(&key, told);
             }
             // Landed: what its stops counted is cleared.
             if left.is_none() {
@@ -2625,6 +2820,7 @@ fn window_pass(
             launch: false,
             generation: Some(generation),
             first: false,
+            slow: false,
         });
     }
     stalled_at.map(|at| Left::Unanswered(pass, at))
@@ -3460,9 +3656,19 @@ pub(crate) fn told(app: &App, told: Told) {
             launch,
             generation,
             first,
+            slow,
         } => {
-            crate::panel::archive::rejects::heard_from(&mut state.borrow_mut(), app, &root, false);
-            crate::sync::heard_from(&mut state.borrow_mut(), app, &root, false);
+            // Behind a pass that is reading: the root answers, and the
+            // filter's line says nothing of it, as the status line does not.
+            if !slow {
+                crate::panel::archive::rejects::heard_from(
+                    &mut state.borrow_mut(),
+                    app,
+                    &root,
+                    false,
+                );
+                crate::sync::heard_from(&mut state.borrow_mut(), app, &root, false);
+            }
             let words = skipped_words(&state.borrow().views.library.roots, &root);
             if first {
                 app.set_status(words.clone().into());
@@ -3477,7 +3683,7 @@ pub(crate) fn told(app: &App, told: Told) {
                     }
                     st.views.index_progress = None;
                     st.launch.awaiting_index = false;
-                    st.views.index_error = Some(words);
+                    st.views.index_error = (!slow).then_some(words);
                     crate::panel::cull::show_filter(&st, app);
                 }
                 // A pass in the background: as one that found nothing,
@@ -3501,6 +3707,18 @@ pub(crate) fn told(app: &App, told: Told) {
             let mut st = state.borrow_mut();
             if !st.window.batch && st.views.library.roots.list().contains(&root) {
                 crate::roots::watch_again(&mut st, app);
+            }
+        }
+        Told::Answers(root) => {
+            let words = skipped_words(&state.borrow().views.library.roots, &root);
+            if app.get_status() == words.as_str() {
+                app.set_status("".into());
+            }
+            // The filter's line too, so the two agree.
+            let mut st = state.borrow_mut();
+            if st.views.index_error.as_ref() == Some(&words) {
+                st.views.index_error = None;
+                crate::panel::cull::show_filter(&st, app);
             }
         }
         Told::Failed { message, notice } => {

@@ -1756,6 +1756,7 @@ mod tests {
                 launch: false,
                 generation: None,
                 first: true,
+                slow: false,
             },
         );
         assert!(!c.state.borrow().archive.rejects.tried.contains(&c.nas));
