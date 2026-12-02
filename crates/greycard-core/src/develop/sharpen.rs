@@ -88,7 +88,10 @@ pub const MAX_RADIUS: f32 = 2.0;
 /// 125 and 200 frames), so a frame that cannot be measured is
 /// sharpened as a typical one is.
 pub const DEFAULT_RADIUS: f32 = 0.75;
-pub const DEFAULT_ITERATIONS: usize = 20;
+/// The Richardson–Lucy iterations by default: at twenty, fine random
+/// texture (wool, a knit, dry brush) is lifted four to five times and
+/// reads crunchy at 400% on either mosaic; at ten, about three times.
+pub const DEFAULT_ITERATIONS: usize = 10;
 
 /// The point spread's standard deviation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2105,7 +2108,9 @@ mod tests {
     /// under the floor, and more for a wider point spread.
     #[test]
     fn a_view_further_out_needs_fewer_iterations() {
-        let n = DEFAULT_ITERATIONS;
+        // Twenty, where the model was measured: at the default's ten a
+        // view needs all of them from about 0.4 in.
+        let n = 20;
         for zoom in [1.0, 2.0, 0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert_eq!(iterations_seen_at(zoom, 0.74, n), n, "{zoom}");
         }
@@ -2124,6 +2129,11 @@ mod tests {
         // Never more than the edit asks for.
         assert_eq!(iterations_seen_at(0.4, 0.74, 8), 8);
         assert_eq!(iterations_seen_at(0.2, 0.74, 3), 3);
+        let d = DEFAULT_ITERATIONS;
+        assert_eq!(
+            [0.1, 0.2, 0.3, 0.4, 0.5, 0.7].map(|z| iterations_seen_at(z, 0.74, d)),
+            [8, 8, 8, 10, 10, 10]
+        );
     }
     /// `scene` stored `stops` under itself, as a merge with that much
     /// headroom stores its samples.

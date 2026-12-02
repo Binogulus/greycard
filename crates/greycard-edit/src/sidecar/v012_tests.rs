@@ -134,12 +134,15 @@ fn holds_as_then(what: &str, line: &Line, then: &Value, default: &Value) {
     let want = then["states"].as_array().unwrap();
     if !line.recorded {
         // A line 0.12.0 wrote as its start alone holds no state now
-        // (§724), only where that start is this reader's.
+        // (§724), only where that start is this reader's: so at its
+        // sharpen's ten, as a frame nobody developed starts.
         assert_eq!(want.len(), 1, "{what}: a state lost");
         assert!(want[0]["label"].is_null(), "{what}");
         let now = serde_json::to_value(&line.current).unwrap();
-        let then = edit_then(default, &want[0]["edit"]);
-        assert_eq!(differs(&but_schema(&then), &now, what), None);
+        let mut then = but_schema(&edit_then(default, &want[0]["edit"]));
+        assert_eq!(then["sharpen"]["iterations"], 20, "{what}: its start then");
+        then["sharpen"]["iterations"] = 10.into();
+        assert_eq!(differs(&then, &now, what), None);
         return;
     }
     let have = states(line);
@@ -198,6 +201,7 @@ fn every_file_0_12_0_wrote_reads_as_it_read_then() {
     let files = all["files"].as_object().unwrap();
     assert_eq!(files.len(), FILES.len());
     let dir = scratch("v012-reads");
+    let mut nobody_developed = Vec::new();
     for (name, _) in FILES {
         let then = &files[*name];
         let s = opened(&dir, name);
@@ -209,6 +213,9 @@ fn every_file_0_12_0_wrote_reads_as_it_read_then() {
         let meta = serde_json::to_value(&s.meta).unwrap();
         assert_eq!(differs(&then["meta"], &meta, name), None);
         holds_as_then(name, &s.line, &then["line"], default);
+        if !s.line.recorded {
+            nobody_developed.push(*name);
+        }
         let versions = then["versions"].as_array().unwrap();
         assert_eq!(s.versions.len(), versions.len(), "{name}: versions");
         for (v, w) in s.versions.iter().zip(versions) {
@@ -218,6 +225,9 @@ fn every_file_0_12_0_wrote_reads_as_it_read_then() {
             holds_as_then(&format!("{name}: {}", v.name), &v.line, &w["line"], default);
         }
     }
+    // Only the frames 0.12.0 wrote at their start, nothing recorded:
+    // every other keeps its states, at the count they had.
+    assert_eq!(nobody_developed, ["untouched", "rated"]);
     greycard_core::testing::remove_dir_retry(&dir);
 }
 

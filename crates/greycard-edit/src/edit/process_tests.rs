@@ -171,7 +171,8 @@ fn a_join_never_restamps_a_state() {
 /// A field moved ahead of `process` fails here, not silently.
 #[test]
 fn the_process_changes_no_id_at_9_and_no_picture_key() {
-    let mut e = Edit::default();
+    // At the sharpen's twenty, where an edit started then.
+    let mut e = Edit::default().with_iterations_left_out();
     e.light.exposure = 2.0;
     e.process = 1;
     let whole = sync::whole_id(sync::ZERO_ID, &e, Some("x"));

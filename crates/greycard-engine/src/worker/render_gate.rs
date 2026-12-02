@@ -215,6 +215,12 @@ const CASES: &[Case] = &[
     full("dehaze"),
     full("haze-in"),
     full("capture-sharpen"),
+    // States as schema 10 writes them, defaults left out: one that
+    // leaves the sharpen out, at the twenty every edit had then, and
+    // one that says a new edit's ten. On the patches, where the two
+    // counts are 12 levels apart (on the chart they are the same).
+    flat("sharpen-left-out-at-10"),
+    flat("sharpen-ten-at-10"),
     full("capture-sharpen-off"),
     full("output-sharpen"),
     smaller("output-sharpen-smaller", Sharpen::Standard),
@@ -849,6 +855,22 @@ fn how_to_bless() -> String {
          A bless writes the pictures and then fails; run again without {BLESS}, and commit \
          the pictures with the change."
     )
+}
+
+/// A schema 10 state that leaves the sharpen's count out reads at
+/// twenty, and one that says ten at ten; their kept pictures are apart
+/// by more than the gate's tolerance, so the left-out one read at ten
+/// would fail the gate.
+#[test]
+fn a_sharpen_left_out_at_10_renders_at_twenty() {
+    let case = |n: &str| CASES.iter().find(|c| c.name == n).unwrap();
+    assert_eq!(edit(case("sharpen-left-out-at-10")).sharpen.iterations, 20);
+    assert_eq!(edit(case("sharpen-ten-at-10")).sharpen.iterations, 10);
+    let kept = |n: &str| Picture8::read(&dir().join("kept").join(format!("{n}.png"))).unwrap();
+    let apart = kept("sharpen-ten-at-10")
+        .moved_from(&kept("sharpen-left-out-at-10"))
+        .unwrap();
+    assert!(!apart.within(), "{apart}");
 }
 
 /// Every existing edit renders as it was kept: within the tolerance

@@ -5,7 +5,7 @@
 //!
 //! The develop is the engine's default without its sharpen, as the
 //! editor makes its base; the sharpen is the editor's default: the
-//! measured radius, the automatic threshold, twenty iterations unless
+//! measured radius, the automatic threshold, its default iterations unless
 //! `iterations` says otherwise. The sharpen is timed with its
 //! iterations in paced submissions, the default, and in one, as before
 //! the budget, and the two pictures are held to the bit. The

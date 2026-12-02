@@ -632,7 +632,8 @@ already been sharpened once.
 - **Auto radius** measures the right radius from the picture. Turn it
   off to set **Radius** (0.4 to 2) yourself. With it on, the reading
   shows the measured value.
-- **Iterations** (5 to 50, default 20): more passes sharpen harder.
+- **Iterations** (5 to 50, default 10): more passes sharpen harder. A
+  photo developed before 0.14.0 keeps the 20 it was developed with.
 - **Auto threshold** keeps flat areas, like sky and skin, from being
   sharpened. Turn it off to set **Threshold** (0 to 200%) yourself:
   higher leaves more alone, and past about 100% only strong edges

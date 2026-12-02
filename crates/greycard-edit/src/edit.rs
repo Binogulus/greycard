@@ -41,6 +41,9 @@ pub struct Edit {
     /// Local contrast, Texture, Clarity, and Structure, on the
     /// developed picture after the retouch and before the sharpen.
     pub detail: Detail,
+    /// Left out, its iterations are twenty
+    /// ([`Sharpen::ITERATIONS_LEFT_OUT`]).
+    #[serde(default = "Sharpen::left_out")]
     pub sharpen: Sharpen,
     /// The unsharp mask on the finished picture, after the tone curve,
     /// the curves, and the look table. Left out of a sidecar at its
@@ -320,16 +323,22 @@ impl Edit {
     /// corrections on, which is what `for_picture` was before they
     /// started off. A sidecar an older build wrote for a picture only
     /// rated holds the second; it develops as it says, but nobody
-    /// edited it. The one rule for the edited mark and the history's
-    /// Original row; the schema migration takes the second alone, the
-    /// only one a sidecar from before it can hold.
-    pub fn picture_defaults() -> [Self; 2] {
+    /// edited it. Each also at the sharpen's iterations a state that
+    /// leaves them out has ([`Edit::with_iterations_left_out`]), the
+    /// default an older build started from. The one rule for the edited
+    /// mark and the history's Original row; the schema migration takes
+    /// the fourth alone, the only one a sidecar from before it can hold.
+    pub fn picture_defaults() -> [Self; 4] {
+        let now = Self::for_picture();
+        let lens_on = Self {
+            lens: Lens::default(),
+            ..Self::for_picture()
+        };
         [
-            Self::for_picture(),
-            Self {
-                lens: Lens::default(),
-                ..Self::for_picture()
-            },
+            now.clone(),
+            lens_on.clone(),
+            now.with_iterations_left_out(),
+            lens_on.with_iterations_left_out(),
         ]
     }
 
@@ -338,9 +347,23 @@ impl Edit {
     /// starts from with lens corrections off for new edits (the
     /// editor's setting). The one rule for the edited mark, the
     /// history's Original row, and a learned blend still waiting for
-    /// its ISO, as [`Edit::picture_defaults`] is for a picture.
-    pub fn raw_defaults() -> [Self; 2] {
-        [Self::default(), Self::raw_without_lens()]
+    /// its ISO, as [`Edit::picture_defaults`] is for a picture. Each
+    /// also at the iterations a state that leaves them out has.
+    pub fn raw_defaults() -> [Self; 4] {
+        [
+            Self::default(),
+            Self::raw_without_lens(),
+            Self::default().with_iterations_left_out(),
+            Self::raw_without_lens().with_iterations_left_out(),
+        ]
+    }
+
+    /// `self` with the capture sharpen's iterations at what a state that
+    /// leaves them out reads as ([`Sharpen::ITERATIONS_LEFT_OUT`]): a
+    /// default as a build that started a new edit at that count had it.
+    pub fn with_iterations_left_out(mut self) -> Self {
+        self.sharpen.iterations = Sharpen::ITERATIONS_LEFT_OUT;
+        self
     }
 
     /// Whether this is `other` but for the process each was made under
@@ -800,6 +823,9 @@ pub fn overlay_changes(before: &Edit, touched: &Edit, onto: &Edit) -> Result<Edi
     overlay(&before, &touched, &mut result);
     Edit::from_json(&serde_json::to_string(&result)?)
 }
+
+#[cfg(test)]
+mod iterations_tests;
 
 #[cfg(test)]
 mod process_tests;
@@ -1401,12 +1427,13 @@ mod tests {
         assert!(json.contains("\"output_sharpen\""), "{json}");
         assert_eq!(Edit::from_json(&json).unwrap(), sharpened);
         // An empty document is the default edit, made under the first
-        // process; unknown fields are ignored.
+        // process, at the sharpen's twenty iterations an edit that
+        // leaves them out has; unknown fields are ignored.
         assert_eq!(
             Edit::from_json("{}").unwrap(),
             Edit {
                 process: 1,
-                ..Edit::default()
+                ..Edit::default().with_iterations_left_out()
             }
         );
         let partial = r#"{"light": {"exposure": -1}, "future_field": 3}"#;

@@ -136,7 +136,7 @@ pub fn path_for(raw: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `sidecar` holds no edit of ours: no history, snapshot, or
-/// version, and the edit a raw's default (either of
+/// version, and the edit a raw's default (any of
 /// `Edit::raw_defaults`) but for the learned blend an open seeds from
 /// the ISO. Its meta is not an edit.
 pub fn no_edit_of_ours(sidecar: &Sidecar) -> bool {

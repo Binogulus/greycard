@@ -403,10 +403,12 @@ fn develops_nothing(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
     // Where it was placed is no development (version 10's step has
     // put it in already when the frame was turned).
     edit.placed_under = 0;
-    // A picture's default as an edit from before the bodies held it:
-    // the one with its lens corrections on.
-    let [_, picture_then] = Edit::picture_defaults();
-    [Edit::default(), picture_then].into_iter().any(|d| {
+    // The defaults as an edit from before the bodies had them: the
+    // sharpen's iterations at twenty, and a picture's with its lens
+    // corrections on.
+    let [.., picture_then] = Edit::picture_defaults();
+    let raw_then = Edit::default().with_iterations_left_out();
+    [raw_then, picture_then].into_iter().any(|d| {
         edit.noise.learned_strength = d.noise.learned_strength;
         edit.develops_as(&d)
     })
@@ -896,6 +898,16 @@ mod baselines {
         assert_eq!(again, edit);
     }
 
+    /// Before 6, every edit started at the sharpen's twenty iterations:
+    /// one said at twenty is the default, and one at ten was set, so it
+    /// develops and keeps the old zero.
+    #[test]
+    fn a_sharpen_set_to_ten_before_6_is_a_develop() {
+        let at = |n: u32| written_before(&serde_json::json!({"sharpen": {"iterations": n}}));
+        assert_eq!(at(20).light.baseline, None);
+        assert_eq!(at(10).light.baseline, Some(baseline::BEFORE_BODIES));
+    }
+
     #[test]
     fn an_edit_written_before_that_develops_nothing_takes_its_body_s() {
         assert_eq!(written_before(&serde_json::json!({})).light.baseline, None);
@@ -904,7 +916,7 @@ mod baselines {
         assert_eq!(seeded.light.baseline, None);
         assert_eq!(seeded.noise.learned_strength, 0.6);
         // A picture's default then had its lens corrections on.
-        let picture = serde_json::to_value(&Edit::picture_defaults()[1]).unwrap();
+        let picture = serde_json::to_value(&Edit::picture_defaults()[3]).unwrap();
         assert_eq!(written_before(&picture).light.baseline, None);
     }
 

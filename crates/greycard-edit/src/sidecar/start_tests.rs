@@ -129,9 +129,9 @@ fn a_snapshot_or_a_step_records_the_start_first() {
 }
 
 /// A file a build before version 10 wrote with its one state, `edit`,
-/// and nothing else.
+/// and nothing else: at the sharpen's twenty, as every edit then was.
 fn version_nine(edit: &Edit) -> String {
-    let line = Line::of(edit.clone(), 0).unwrap();
+    let line = Line::of(edit.clone().with_iterations_left_out(), 0).unwrap();
     let s = Sidecar {
         line,
         ..Sidecar::default()
@@ -160,17 +160,20 @@ fn a_version_nine_line_untouched_at_its_start_holds_no_state_from_here() {
     // A raw's default on a picture is a picture the start does not give.
     let s = Sidecar::from_json(&version_nine(&Edit::default()), &picture).unwrap();
     assert!(s.line.recorded());
-    assert_eq!(*s.current(), Edit::default());
+    assert_eq!(*s.current(), Edit::default().with_iterations_left_out());
 
     // With steps, it was developed, though it is back at its start.
+    // At the sharpen's twenty, as that build made them, so the steps
+    // are what keep it.
+    let then = Edit::for_picture().with_iterations_left_out();
     let mut stepped = Sidecar {
-        line: Line::of(Edit::for_picture(), 0).unwrap(),
+        line: Line::of(then.clone(), 0).unwrap(),
         ..Sidecar::default()
     };
-    let mut e = Edit::for_picture();
+    let mut e = then.clone();
     e.light.exposure = 0.3;
     assert!(stepped.record(e));
-    assert!(stepped.record(Edit::for_picture()));
+    assert!(stepped.record(then));
     let mut file: serde_json::Value = serde_json::from_str(&stepped.to_json()).unwrap();
     file["current"]["version"] = 9.into();
     let s = Sidecar::from_json(&file.to_string(), &picture).unwrap();
@@ -193,8 +196,10 @@ fn a_version_nine_line_untouched_at_its_start_holds_no_state_from_here() {
 #[test]
 fn a_version_nine_line_with_words_stays_recorded() {
     let start = Edit::default();
+    // The start then, at the sharpen's twenty.
+    let then = start.clone().with_iterations_left_out();
     let mut s = Sidecar {
-        line: Line::of(start.clone(), 0).unwrap(),
+        line: Line::of(then.clone(), 0).unwrap(),
         ..Sidecar::default()
     };
     s.line.current_label = Some(crate::history::import_label("Lightroom"));
@@ -212,7 +217,7 @@ fn a_version_nine_line_with_words_stays_recorded() {
     assert_eq!(version.current_label, copy_label);
     // And an import's own line with its words.
     let mut lr = Sidecar {
-        line: Line::of(start.clone(), 0).unwrap(),
+        line: Line::of(then, 0).unwrap(),
         ..Sidecar::default()
     };
     lr.line.current_label = Some(crate::history::import_label("Lightroom"));
@@ -237,7 +242,7 @@ fn a_version_nine_raw_never_opened_takes_either_lens_as_the_start() {
     seeded.noise.learned_strength = 0.4;
     let s = Sidecar::from_json(&version_nine(&seeded), &Edit::default()).unwrap();
     assert!(s.line.recorded());
-    assert_eq!(*s.current(), seeded);
+    assert_eq!(*s.current(), seeded.with_iterations_left_out());
 }
 
 /// A rating-only sidecar another writer saved meanwhile is the same

@@ -611,6 +611,13 @@ pub struct Sharpen {
     pub auto_radius: bool,
     /// The width otherwise, pixels of standard deviation.
     pub radius: f32,
+    /// The deconvolution's iterations: a new edit's ten
+    /// (`sharpen::DEFAULT_ITERATIONS`), a state that leaves them out
+    /// [`Self::ITERATIONS_LEFT_OUT`]. So the count is on the frame: one
+    /// made since writes its ten, which every build reads as ten, and
+    /// one written before keeps its twenty here, its bytes and its id
+    /// the file's.
+    #[serde(default = "Sharpen::iterations_left_out")]
     pub iterations: u32,
     /// Set the contrast threshold from the picture's flattest patch.
     pub auto_threshold: bool,
@@ -635,6 +642,24 @@ impl Default for Sharpen {
 }
 
 impl Sharpen {
+    /// What a state that leaves the iterations out means: twenty, every
+    /// edit's count until a new one started at ten. Never to change: it
+    /// is the count of every state that left it out.
+    pub const ITERATIONS_LEFT_OUT: u32 = 20;
+
+    fn iterations_left_out() -> u32 {
+        Self::ITERATIONS_LEFT_OUT
+    }
+
+    /// The section as a state that leaves it out reads it: the default,
+    /// at [`Self::ITERATIONS_LEFT_OUT`].
+    pub(crate) fn left_out() -> Self {
+        Self {
+            iterations: Self::ITERATIONS_LEFT_OUT,
+            ..Self::default()
+        }
+    }
+
     /// The engine's options, or none when off.
     pub fn options(&self) -> Option<SharpenOptions> {
         self.enabled.then(|| self.settings())

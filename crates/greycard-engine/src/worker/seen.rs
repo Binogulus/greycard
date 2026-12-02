@@ -1,7 +1,7 @@
 //! What the window shows of the open frame, and a develop's first
 //! round sharpened only as far as that shows.
 //!
-//! The capture sharpen's twenty iterations over the whole frame are
+//! The capture sharpen's iterations over the whole frame are
 //! most of a Clarity or a Dehaze move on a large frame. The window's
 //! develop sharpens first only the tiles on screen, at the iterations
 //! its zoom can see (`greycard_core::develop::sharpen::Part` and
@@ -75,8 +75,10 @@ impl Quick {
     /// iterations (a pan, a zoom out): the settle covers it. Each such round runs
     /// more iterations than the last, never more than the edit's, so a
     /// move has no more of them than there are counts from the floor to
-    /// the edit's (`iterations_seen_at` gives eight to twenty at the
-    /// default), and in practice one or two.
+    /// the edit's (`iterations_seen_at` gives eight to the edit's
+    /// count), and in practice one or two. Such a round that would run
+    /// [`MOST_OF_THE_WORK`] or more is the whole sharpen instead
+    /// ([`quickened`] gives none), and no settle follows it.
     pub(super) fn wants_more(&self, seen: &Seen) -> bool {
         let (part, iterations) = self.needs(seen);
         part.is_some() && iterations > self.iterations
@@ -153,10 +155,48 @@ fn outside([x0, y0, x1, y1]: [u32; 4], (w, h): (u32, u32)) -> Vec<[u32; 4]> {
     .collect()
 }
 
+/// The share of the whole sharpen's work a first round may run: one
+/// that would run more is not made, and the develop sharpens the whole
+/// frame in one round. The settle runs the whole sharpen again after
+/// it, so such a round shows the first picture at most a fifth sooner
+/// and the picture at rest about four fifths later. At a fit view a
+/// sharpen of twenty iterations runs eight first (0.4), and is
+/// quickened; one of ten runs eight (0.8), and is not.
+const MOST_OF_THE_WORK: f64 = 0.8;
+
+impl Quick {
+    /// The share of the whole sharpen's work this round runs: its
+    /// iterations of the full count, over its share of the tiles.
+    fn share(&self) -> f64 {
+        let (w, h) = self.size;
+        let tile = sharpen::tile_for(h);
+        let tiles = |p: &Part| {
+            let (cols, bands) = p.tiles(w, h, tile);
+            (cols.len() * bands.len()) as f64
+        };
+        let whole = Part {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: h,
+        };
+        let area = self
+            .part
+            .map_or(1.0, |p| tiles(&p) / tiles(&whole).max(1.0));
+        // A sharpen of no iterations is never quickened: its round would
+        // be the whole of nothing.
+        if self.full == 0 {
+            return 1.0;
+        }
+        self.iterations as f64 / self.full as f64 * area
+    }
+}
+
 /// `steps` with its sharpen made the one `seen` needs of a picture of
 /// `size` whose point spread measured `measured`: the tiles on screen,
 /// at the iterations its zoom shows, and what that sharpens; none when
-/// that is the whole sharpen, or the list has none.
+/// that is the whole sharpen, [`MOST_OF_THE_WORK`] or more of it, or
+/// the list has none.
 pub(super) fn quickened(
     steps: &Steps,
     seen: &Seen,
@@ -183,11 +223,11 @@ pub(super) fn quickened(
             part: None,
             iterations: options.iterations,
         };
-        let (part, iterations) = q.needs(seen);
-        if part.is_none() && iterations == options.iterations {
+        (q.part, q.iterations) = q.needs(seen);
+        if q.share() >= MOST_OF_THE_WORK {
             continue;
         }
-        (q.part, q.iterations) = (part, iterations);
+        let (part, iterations) = (q.part, q.iterations);
         options.iterations = iterations;
         options.part = part;
         quick = Some(q);
@@ -235,6 +275,15 @@ mod tests {
         }
     }
 
+    /// The sharpen at twenty iterations, where a view's count moves
+    /// furthest (at the default's ten, a view runs eight to ten).
+    fn twenty() -> SharpenOptions {
+        SharpenOptions {
+            iterations: 20,
+            ..Default::default()
+        }
+    }
+
     fn sharpen_of(steps: &Steps) -> SharpenOptions {
         steps
             .ops()
@@ -252,7 +301,7 @@ mod tests {
     #[test]
     fn a_view_sharpens_what_it_shows() {
         let size = (8256, 5504);
-        let steps = list(SharpenOptions::default());
+        let steps = list(twenty());
         let close = Seen {
             rect: [0.25, 0.5, 0.5, 0.75],
             zoom: 1.0,
@@ -314,10 +363,10 @@ mod tests {
         };
         let wide = SharpenOptions {
             radius: Radius::Fixed(1.5),
-            ..Default::default()
+            ..twenty()
         };
-        assert_eq!(at(SharpenOptions::default(), Some(0.7)), 8);
-        assert_eq!(at(SharpenOptions::default(), None), 8);
+        assert_eq!(at(twenty(), Some(0.7)), 8);
+        assert_eq!(at(twenty(), None), 8);
         assert!(at(wide, Some(0.7)) > 8);
     }
 
@@ -330,7 +379,7 @@ mod tests {
     #[test]
     fn a_first_round_wants_more_only_for_more_iterations() {
         let size = (8256, 5504);
-        let steps = list(SharpenOptions::default());
+        let steps = list(twenty());
         let fit = Seen {
             rect: [0.0, 0.0, 1.0, 1.0],
             zoom: 0.26,
@@ -368,6 +417,45 @@ mod tests {
         };
         for seen in [close, panned, inside, fit] {
             assert!(!at_close.wants_more(&seen), "{seen:?}");
+        }
+    }
+
+    /// A first round that would run [`MOST_OF_THE_WORK`] or more of the
+    /// whole sharpen is not made, and one under it is: at a fit view
+    /// eight of ten iterations (0.8) is not, eight of eleven is; at 1:1,
+    /// every iteration over nine tenths of the frame's tiles is not, over
+    /// half of them is.
+    #[test]
+    fn a_first_round_of_most_of_the_work_is_not_made() {
+        let size = (8256, 5504);
+        let of = |iterations| {
+            list(SharpenOptions {
+                iterations,
+                ..Default::default()
+            })
+        };
+        let fit = Seen {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            zoom: 0.26,
+        };
+        assert!(quickened(&of(10), &fit, size, Some(0.74)).is_none());
+        let (_, q) = quickened(&of(11), &fit, size, Some(0.74)).expect("under");
+        assert_eq!((q.iterations, q.full), (8, 11));
+        let most = Seen {
+            rect: [0.0, 0.0, 0.9, 1.0],
+            zoom: 1.0,
+        };
+        assert!(quickened(&of(10), &most, size, Some(0.74)).is_none());
+        let half = Seen {
+            rect: [0.0, 0.0, 0.5, 1.0],
+            zoom: 1.0,
+        };
+        let (_, q) = quickened(&of(10), &half, size, Some(0.74)).expect("under");
+        assert_eq!(q.iterations, 10);
+        assert!(q.part.is_some() && q.share() < MOST_OF_THE_WORK);
+        // No iterations at all: nothing to quicken, at any view.
+        for seen in [fit, half] {
+            assert!(quickened(&of(0), &seen, size, Some(0.74)).is_none());
         }
     }
 

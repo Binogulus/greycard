@@ -1,8 +1,11 @@
 //! A state as the file writes it, and as its id is made from (§724):
 //! the edit's JSON with every field equal to its container's default
 //! left out. A reader fills what is left out with serde's defaults,
-//! which are the containers' own (the golden default holds them still:
-//! a default never changes within a schema version). The rules:
+//! which are the containers' own but for the capture sharpen's
+//! iterations, which a new edit starts at ten and a state leaving them
+//! out reads as twenty (`Sharpen::ITERATIONS_LEFT_OUT`); the golden
+//! default holds them still: a default never changes within a schema
+//! version. The rules:
 //!
 //! - `version` and `process` are always written: a missing one reads
 //!   as 1. A default that changes with the build is no default to
@@ -48,7 +51,9 @@ struct Defaults {
 }
 
 static DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| Defaults {
-    edit: full_value(&Edit::default()),
+    // What a reader fills, which is the default but for the sharpen's
+    // iterations: a new edit's ten is written, so every build reads it.
+    edit: full_value(&Edit::default().with_iterations_left_out()),
     adjustment: full_value(&Adjustment::default()),
     component: full_value(&mask::Component::default()),
     stroke: full_value(&brush::Stroke::default()),

@@ -108,7 +108,10 @@ fn a_sparse_sidecar_reads_back_as_written_and_as_a_whole_one() {
     assert_eq!(from_whole.to_json(), sparse);
 }
 
-/// Every state written says its version, the default edit's too.
+/// Every state written says its version, the default edit's too. A new
+/// edit says its sharpen's ten iterations too, so every build reads
+/// them as ten; one at twenty leaves them out, as a state made when
+/// twenty was the start did.
 #[test]
 fn a_state_always_says_its_version() {
     let mut s = Sidecar::default();
@@ -117,9 +120,17 @@ fn a_state_always_says_its_version() {
         assert!(edit.get("version").is_some(), "{edit}");
     }
     assert_eq!(
-        serde_json::to_string(&written_value(&Edit::default())).unwrap(),
+        serde_json::to_string(&written_value(&Edit::default().with_iterations_left_out())).unwrap(),
         format!(
             r#"{{"process":{},"version":{}}}"#,
+            crate::PROCESS,
+            crate::VERSION
+        )
+    );
+    assert_eq!(
+        serde_json::to_string(&written_value(&Edit::default())).unwrap(),
+        format!(
+            r#"{{"process":{},"sharpen":{{"iterations":10}},"version":{}}}"#,
             crate::PROCESS,
             crate::VERSION
         )
@@ -248,10 +259,12 @@ fn each_removable(
 /// Each is a state made under process 1, as the fixtures were written:
 /// a state keeps its process, so their texts and ids hold whatever
 /// process this build stamps (`process_written_is_the_states_own`).
+/// And at the sharpen's twenty iterations, where an edit started then.
 pub(crate) fn golden_edits() -> Vec<(&'static str, Edit)> {
     let mut out = golden_edits_now();
     for (_, e) in &mut out {
         e.process = 1;
+        e.sharpen.iterations = crate::Sharpen::ITERATIONS_LEFT_OUT;
     }
     out
 }
@@ -407,7 +420,8 @@ fn ids_now() -> String {
 /// their process-1 texts in the process alone.
 #[test]
 fn process_written_is_the_states_own() {
-    for ((name, at_one), (_, now)) in golden_edits().into_iter().zip(golden_edits_now()) {
+    for ((name, at_one), (_, mut now)) in golden_edits().into_iter().zip(golden_edits_now()) {
+        now.sharpen.iterations = at_one.sharpen.iterations;
         let (a, b) = (written_text(&at_one), written_text(&now));
         assert_eq!(
             a.replace(

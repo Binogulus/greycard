@@ -2987,6 +2987,8 @@ mod before_versions {
             }
             // Made before there was a process: the first.
             e.process = 1;
+            // Written whole at the sharpen's twenty, which it keeps.
+            e.sharpen.iterations = crate::Sharpen::ITERATIONS_LEFT_OUT;
             e
         };
         let made_states: Vec<_> = states(&made.line)

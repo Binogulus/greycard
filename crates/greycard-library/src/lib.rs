@@ -3185,6 +3185,29 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
 mod tests {
     use super::*;
 
+    /// A frame an earlier build recorded at its start (an export of it,
+    /// a snapshot) holds that start at the sharpen's twenty iterations,
+    /// which it keeps: no develop, so no edited mark, and the Original
+    /// that Reset and a section's reset put back.
+    #[test]
+    fn a_start_at_the_old_sharpen_count_is_no_develop() {
+        use greycard_edit::Edit;
+        let raw = Path::new("IMG_0001.CR3");
+        for file in [
+            r#"{"version": 10, "process": 4}"#,
+            r#"{"version": 10, "process": 4, "lens": {"enabled": false}}"#,
+        ] {
+            let old = Edit::from_json(file).unwrap();
+            assert_eq!(old.sharpen.iterations, 20);
+            assert!(is_default_edit(&old, raw, None), "{file}");
+        }
+        let picture = Edit::for_picture().with_iterations_left_out();
+        assert!(is_default_edit(&picture, Path::new("a.tif"), None));
+        let mut set = Edit::default();
+        set.sharpen.iterations = 30;
+        assert!(!is_default_edit(&set, raw, None));
+    }
+
     #[test]
     fn the_date_is_normalized_for_lexical_order() {
         assert_eq!(

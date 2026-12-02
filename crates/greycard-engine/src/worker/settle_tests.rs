@@ -213,11 +213,20 @@ impl Rig {
     }
 }
 
+/// The default edit at twenty sharpen iterations, whose first round
+/// at a fit view runs eight of them; at a new edit's ten there is no
+/// first round there (`seen::MOST_OF_THE_WORK`).
+fn twenty() -> Edit {
+    let mut edit = Edit::default();
+    edit.sharpen.iterations = 20;
+    edit
+}
+
 fn open(path: &std::path::Path, generation: u64) -> Job {
     Job::Open {
         path: path.to_path_buf(),
         version: None,
-        edit: Edit::default(),
+        edit: twenty(),
         generation,
         seed_blend: false,
         turn: 0,
@@ -227,7 +236,7 @@ fn open(path: &std::path::Path, generation: u64) -> Job {
 }
 
 fn clarity(amount: f32) -> Edit {
-    let mut edit = Edit::default();
+    let mut edit = twenty();
     edit.detail.clarity = amount;
     edit.sharpen.auto_radius = false;
     edit
@@ -282,6 +291,37 @@ fn a_develop_says_whether_a_settle_follows() {
     assert!(first.1 && first.2 < 20, "{first:?}");
     assert_eq!(rig.next().developed(), Some((2, false, 20)));
     rig.quiet();
+    // A new edit's ten: at a fit view a first round would run eight of
+    // them, most of the work, so the develop is one whole delivery.
+    let mut ten = Edit::default();
+    ten.detail.clarity = 0.4;
+    ten.sharpen.auto_radius = false;
+    assert_eq!(ten.sharpen.iterations, 10);
+    rig.worker.send(develop(&ten, 3));
+    assert_eq!(rig.next().developed(), Some((3, false, 10)));
+    rig.quiet();
+    rig.end();
+}
+
+/// A zoom in whose round would be most of the work (1:1 over 19 of the
+/// frame's 20 columns of tiles, after a fit view's eight of twenty) is
+/// the whole sharpen in one delivery, and nothing is left settling.
+#[test]
+fn a_zoom_in_over_most_of_the_frame_is_the_whole_sharpen() {
+    let Some(mut rig) = Rig::new(Some(FIT), "Cam", true) else {
+        skipped("a zoom in over most of the frame");
+        return;
+    };
+    rig.worker.send(develop(&clarity(0.4), 2));
+    let first = rig.next().developed().unwrap();
+    assert!(first.1 && first.2 < 20, "{first:?}");
+    rig.worker.set_seen(Some(Seen {
+        rect: [0.0, 0.0, 0.85, 1.0],
+        zoom: 1.0,
+    }));
+    rig.release();
+    assert_eq!(rig.next().developed(), Some((2, false, 20)));
+    rig.quiet();
     rig.end();
 }
 
@@ -296,7 +336,7 @@ fn an_aside_takes_the_settles_place() {
         return;
     };
     rig.worker.queue.0.lock().unwrap().develop_on_fill_ask = Some(Job::DevelopAside {
-        edit: Edit::default(),
+        edit: twenty(),
         generation: 3,
         turn: 0,
         of: None,
@@ -320,7 +360,7 @@ fn a_develop_of_another_file_leaves_the_settle() {
         return;
     };
     rig.worker.queue.0.lock().unwrap().develop_on_fill_ask = Some(Job::Develop {
-        edit: Edit::default(),
+        edit: twenty(),
         generation: 3,
         turn: 0,
         of: Some((rig.b.clone(), None)),
@@ -667,7 +707,7 @@ fn kept_on_leaving(leaving: Leaving, body: &str) -> Option<Vec<u8>> {
         }
         Leaving::Original => {
             rig.worker.send(Job::DevelopAside {
-                edit: Edit::default(),
+                edit: twenty(),
                 generation: 3,
                 turn: 0,
                 of: None,

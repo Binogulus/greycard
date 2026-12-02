@@ -62,11 +62,20 @@ fn touched(part: &Part, x: usize, y: usize) -> bool {
     cols.contains(&(x / tile)) && bands.contains(&(y / tile))
 }
 
+/// The default edit at twenty sharpen iterations, whose first round
+/// at a fit view runs eight of them; at a new edit's ten there is no
+/// first round there (`seen::MOST_OF_THE_WORK`).
+fn twenty() -> Edit {
+    let mut edit = Edit::default();
+    edit.sharpen.iterations = 20;
+    edit
+}
+
 /// Clarity at `amount`, the sharpen's point spread the editor's
 /// default: the synthetic frame measures one far wider, which a fit
 /// view would need every iteration of.
 fn clarity(amount: f32) -> Edit {
-    let mut edit = Edit::default();
+    let mut edit = twenty();
     edit.detail.clarity = amount;
     edit.sharpen.auto_radius = false;
     edit
@@ -107,14 +116,7 @@ fn the_first_round_sharpens_what_is_seen_and_the_settle_the_rest() {
     // The frame as the window has it, then the move seen close up.
     let mut base = None;
     let mut round = Round::first();
-    go(
-        &input,
-        &Edit::default(),
-        &mut base,
-        &mut gpu,
-        &mut round,
-        &NoHold,
-    );
+    go(&input, &twenty(), &mut base, &mut gpu, &mut round, &NoHold);
     assert!(round.quick.is_none(), "an open's develop is whole");
     let mut round = Round::first_seen(Some(CLOSE));
     let quick = go(
@@ -304,7 +306,7 @@ fn a_newer_develop_or_open_takes_the_settles_place() {
     let open = |path: &std::path::Path, generation| Job::Open {
         path: path.to_path_buf(),
         version: None,
-        edit: Edit::default(),
+        edit: twenty(),
         generation,
         seed_blend: false,
         turn: 0,
@@ -376,7 +378,7 @@ fn a_save_keeps_the_settled_picture() {
         worker.send(Job::Open {
             path: path.clone(),
             version: None,
-            edit: Edit::default(),
+            edit: twenty(),
             generation: 1,
             seed_blend: false,
             turn: 0,
@@ -468,7 +470,7 @@ fn a_detail_move_timed_at_45_and_102_megapixels() {
     for (w, h) in sizes {
         let input = Input::Raw(Arc::new(aberrated_frame(w, h)));
         let mut base = None;
-        let mut edit = Edit::default();
+        let mut edit = twenty();
         edit.sharpen.auto_radius = false;
         edit.detail.enabled = true;
         let started = Instant::now();

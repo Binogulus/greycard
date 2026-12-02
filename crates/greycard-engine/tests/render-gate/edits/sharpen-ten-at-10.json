@@ -1,0 +1,7 @@
+{
+  "process": 5,
+  "sharpen": {
+    "iterations": 10
+  },
+  "version": 10
+}

@@ -562,7 +562,7 @@ pub fn never_developed(sidecar: &Sidecar) -> bool {
 /// for its ISO on its own; one made from an edited version, or edited
 /// since, is not.
 ///
-/// A raw's default is either of [`Edit::raw_defaults`]: one with the
+/// A raw's default is any of [`Edit::raw_defaults`]: one with the
 /// lens section off is how a fresh edit starts with lens corrections
 /// off for new edits.
 pub fn line_never_developed(line: &Line) -> bool {

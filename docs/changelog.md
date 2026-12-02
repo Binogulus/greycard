@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- Capture sharpening starts at 10 iterations, not 20, so fine texture
+  such as wool or foliage is less crunchy; photos already developed keep 20
+  ([§784](https://github.com/jessolmstead/greycard/blob/master/docs/notes/784-the-sharpen-starts-at-ten.md)).
 - Paste and Sync can copy a crop: check **Crop** on the sheet, and it is fitted to each frame's own shape and orientation
   (issue 282,
   [§782](https://github.com/jessolmstead/greycard/blob/master/docs/notes/782-a-crop-on-the-paste-and-sync-sheets.md)).
