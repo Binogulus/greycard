@@ -1251,7 +1251,7 @@ fn an_older_failure_leaves_the_ask() {
 fn an_ask_follows_its_file_moved() {
     let (h, out) = pictured("ask-moved");
     let to = out.with_file_name("moved.tif");
-    std::fs::rename(&out, &to).unwrap();
+    greycard_core::testing::rename_retry(&out, &to);
     {
         let mut st = h.s.state.borrow_mut();
         let f = st.file_by_path(&out).unwrap();
