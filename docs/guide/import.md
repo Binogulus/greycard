@@ -228,7 +228,7 @@ frames, to your collections and to your library's roots.
 Quit Lightroom first: a catalog Lightroom has open is refused. If you
 import a copy of a catalog, copy the `-wal` file beside it too when
 there is one, since Lightroom keeps its newest changes there until it
-quits. greycard reads catalogs from Lightroom Classic 15.2 to 15.5,
+quits. greycard reads catalogs from Lightroom Classic 15.2 to 16.0,
 and says so when a catalog is from another version.
 
 ### What comes across

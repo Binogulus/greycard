@@ -6640,6 +6640,10 @@ msgid "the import failed: {}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/lightroom.rs
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
 msgstr ""
 

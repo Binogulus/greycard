@@ -161,6 +161,10 @@ design note behind it.
 
 ### Fixes
 
+- A Lightroom catalog import carries the crop of a frame that was only cropped, and a catalog
+  with no folders says so (issues 268 and 368).
+- After Lightroom has quit, importing its catalog in place no longer reads as refused: the
+  note says the import can go ahead (issue 368).
 - The library's background reads are capped in memory, and a share that drops for a moment no
   longer leaves frames marked unreadable
   ([§800](https://github.com/jessolmstead/greycard/blob/master/docs/notes/800-a-buffer-the-length-of-its-file.md), issue 251).

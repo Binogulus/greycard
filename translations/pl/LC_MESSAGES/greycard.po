@@ -7023,6 +7023,11 @@ msgid "the import failed: {}"
 msgstr "import nie powiódł się: {}"
 
 #: crates/greycard-ui/src/panel/lightroom.rs
+#, fuzzy
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr "Brak biblioteki do importu: ta instalacja nie ma folderu danych."
+
+#: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
 msgstr "{} w {at}"
 

@@ -6669,6 +6669,13 @@ msgid "the import failed: {}"
 msgstr "読み込みに失敗しました：{}"
 
 #: crates/greycard-ui/src/panel/lightroom.rs
+#, fuzzy
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr ""
+"読み込み先のライブラリがありません：このインストールにはデータフォルダーがあ"
+"りません。"
+
+#: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
 msgstr "{}（{at}）"
 

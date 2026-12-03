@@ -107,16 +107,27 @@ impl Report {
     /// The report as the sheet shows it.
     pub fn sheet(&self, path: &dyn Fn(&Path) -> String) -> Sheet {
         Sheet {
-            warning: (self.wal == Wal::Absent).then(|| {
-                (
+            warning: match self.wal {
+                Wal::Absent => Some((
                     "This catalog has no -wal file beside it, so Lightroom's newest changes \
                      may be missing."
                         .to_string(),
                     "If Lightroom was open when you copied it, quit Lightroom and copy the \
                      catalog again with its -wal."
                         .to_string(),
-                )
-            }),
+                )),
+                // Where Lightroom keeps it: most likely whole, and said so,
+                // so the warning does not read as a refusal.
+                Wal::InPlace => Some((
+                    "You can import this catalog. If Lightroom quit normally, nothing is \
+                     missing from it."
+                        .to_string(),
+                    "If this file was copied or restored here while Lightroom was open, \
+                     Lightroom's newest changes are not in it."
+                        .to_string(),
+                )),
+                Wal::Whole | Wal::Read => None,
+            },
             summary: self.summary(),
             done: self.done(),
             details: self.details(path),
@@ -587,7 +598,7 @@ mod tests {
         Report {
             catalog: "/x/Shoot.lrcat".into(),
             schema: 1_504_001,
-            written_by: "Lightroom Classic 15.4 and 15.5".into(),
+            written_by: "Lightroom Classic 15.4 to 16.0".into(),
             roots: vec![RootReport {
                 local: Some("/here/Shoots".into()),
                 how: Found::BesideCatalog,
@@ -661,7 +672,7 @@ mod tests {
         assert!(has("catalog", "/x/Shoot.lrcat"));
         assert!(has(
             "written by",
-            "Lightroom Classic 15.4 and 15.5, schema 1504001"
+            "Lightroom Classic 15.4 to 16.0, schema 1504001"
         ));
         assert!(has("not found", "42 frames"));
         assert!(has(

@@ -263,7 +263,16 @@ pub(crate) fn landed(
         app.set_lr_busy(false);
         match read {
             Ok(report) => {
-                app.set_lr_note("".into());
+                logged(&report);
+                // A catalog of no folders has no rows to show and nothing
+                // to check: we say so on the sheet rather than leave it
+                // empty.
+                let note = if report.roots.is_empty() {
+                    tr!("There is nothing to import: this catalog lists no folders.")
+                } else {
+                    String::new()
+                };
+                app.set_lr_note(note.into());
                 st.lightroom.report = Some(report);
             }
             Err(e) => {
@@ -281,6 +290,47 @@ pub(crate) fn landed(
         Then::Write => {
             app.set_lr_step(1);
             write(state, app);
+        }
+    }
+}
+
+/// What a dry run found, written to the log under `lightroom import:`,
+/// the words we ask a tester to look for. One line gives the catalog
+/// with how many of its folders and frames were found; a catalog with
+/// no folders gets a warning of its own; and each folder not found gets
+/// a line saying where we looked for it.
+fn logged(report: &Report) {
+    let taken = report.roots.iter().filter(|r| r.confirmed).count();
+    tracing::info!(
+        "lightroom import: {} ({}, schema {}): {} of {} folders found, {} of {} frames",
+        report.catalog.display(),
+        report.written_by,
+        report.schema,
+        taken,
+        report.roots.len(),
+        report.found,
+        report.images,
+    );
+    if report.roots.is_empty() {
+        tracing::warn!(
+            "lightroom import: {} lists no folders ({} images): nothing to import",
+            report.catalog.display(),
+            report.images
+        );
+    }
+    for root in report.roots.iter().filter(|r| !r.confirmed) {
+        match &root.local {
+            Some(local) => tracing::info!(
+                "lightroom import: folder {} not found: {} of {} files looked for in {}",
+                root.catalog,
+                root.checked_found,
+                root.checked,
+                local.display()
+            ),
+            None => tracing::info!(
+                "lightroom import: folder {} not found, there or by its name nearby",
+                root.catalog
+            ),
         }
     }
 }
@@ -509,6 +559,9 @@ pub(crate) fn wrote(
                             r.how = b.how.clone();
                         }
                     }
+                }
+                if let Some(done) = report.sheet(&tilde).done {
+                    tracing::info!("lightroom import: {}: {done}", report.catalog.display());
                 }
                 let line = match &report.written {
                     Some(w) => tr!(
@@ -1126,6 +1179,37 @@ mod tests {
         let stale = state.borrow().lightroom.generation - 1;
         landed(&state, &app, stale, Err("late".into()));
         assert_eq!(app.get_lr_note(), "");
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A catalog that lists no folders (one Lightroom made and nothing
+    /// was imported into) has no row to show and nothing to check: the
+    /// sheet says so, rather than stand empty with Check off.
+    #[test]
+    fn a_catalog_of_no_folders_says_there_is_nothing_to_import() {
+        let dir = crate::testing::scratch_dir("lightroom-no-folders");
+        let catalog = catalog(&dir);
+        rusqlite::Connection::open(&catalog)
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM AgLibraryRootFolder; DELETE FROM AgLibraryFolder;
+                 DELETE FROM AgLibraryFile; DELETE FROM Adobe_images;
+                 DELETE FROM AgLibraryCollectionImage;",
+            )
+            .unwrap();
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        state.borrow_mut().window.write_sidecars = true;
+        state.borrow_mut().views.index_path = Some(dir.join("library").join("library.sqlite"));
+        open(&mut state.borrow_mut(), &app, catalog);
+        land_now(&state, &app);
+        assert!(!app.get_lr_busy());
+        assert_eq!(app.get_lr_roots().row_count(), 0);
+        assert_eq!(
+            app.get_lr_note(),
+            "There is nothing to import: this catalog lists no folders."
+        );
+        assert!(!app.get_lr_ready());
         crate::testing::remove_scratch(state, &dir);
     }
 

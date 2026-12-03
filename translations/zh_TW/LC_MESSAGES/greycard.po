@@ -6567,6 +6567,11 @@ msgid "the import failed: {}"
 msgstr "匯入失敗：{}"
 
 #: crates/greycard-ui/src/panel/lightroom.rs
+#, fuzzy
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr "沒有可匯入的圖庫：此安裝沒有資料目錄。"
+
+#: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
 msgstr "{}，位於 {at}"
 

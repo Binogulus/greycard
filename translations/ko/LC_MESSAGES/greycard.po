@@ -6664,6 +6664,11 @@ msgid "the import failed: {}"
 msgstr "가져오기 실패: {}"
 
 #: crates/greycard-ui/src/panel/lightroom.rs
+#, fuzzy
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr "가져올 라이브러리가 없습니다: 이 설치에는 데이터 폴더가 없습니다."
+
+#: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
 msgstr "{}({at})"
 

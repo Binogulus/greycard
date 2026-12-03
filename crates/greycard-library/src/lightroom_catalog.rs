@@ -82,7 +82,7 @@ pub use sheet::Sheet;
 /// catalogs it was tested on.
 pub const KNOWN: [(i64, &str); 2] = [
     (1_500_000, "Lightroom Classic 15.2 and 15.3"),
-    (1_504_001, "Lightroom Classic 15.4 and 15.5"),
+    (1_504_001, "Lightroom Classic 15.4 to 16.0"),
 ];
 
 /// How many of a root's files are looked for to take a mapping.
@@ -609,6 +609,12 @@ pub enum Wal {
     /// In write-ahead mode with no log beside it: whole when Lightroom
     /// had quit before it was copied, else missing the newest changes.
     Absent,
+    /// [`Wal::Absent`] where Lightroom last had the catalog: most likely
+    /// whole, Lightroom having taken in its log and removed it as it
+    /// quit. Nothing in the file tells that clean close from a copy made
+    /// while Lightroom ran and put back at the same path, so it is still
+    /// said, as something the import can go ahead past.
+    InPlace,
     /// Its log beside it with changes in it, read with them.
     Read,
 }
@@ -798,10 +804,35 @@ fn import_on(
                 }
                 _ => report.unreadable_develop += 1,
             }
-            if crop_of(image).is_some() {
-                report.crops += 1;
-                report.crops_found += usize::from(found);
+        } else if let Some(settings) = image.develop.as_deref() {
+            // Only cropped ([`crop_of`]): counted as the write lays it
+            // ([`developed`]), the crop and the Transform it was drawn
+            // over, and named as an edit's are where not carried.
+            let words = crate::lightroom_exports::words(settings);
+            let unread = Crop::unreadable(&words);
+            if Crop::of(&words).is_some() || unread {
+                if unread {
+                    *report.not_carried.entry("crop".into()).or_default() += 1;
+                }
+                if would_carry(&words, &image.shape) == Transformed::Carried {
+                    report.transforms += 1;
+                    report.transforms_found += usize::from(found);
+                } else if let Ok(imported) = lightroom::read_table(settings, "") {
+                    for name in imported
+                        .unmapped
+                        .into_iter()
+                        .filter(|n| lightroom::transform::is_transform_key(n))
+                    {
+                        *report.not_carried.entry(name).or_default() += 1;
+                    }
+                }
             }
+        }
+        // A frame Lightroom counts as undeveloped may still be cropped
+        // ([`crop_of`]).
+        if crop_of(image).is_some() {
+            report.crops += 1;
+            report.crops_found += usize::from(found);
         }
         if let Some(code) = image.shape.orientation.as_deref().map(str::trim) {
             report.oriented += 1;
@@ -1324,11 +1355,11 @@ fn catalog_shift(catalog: &str, file: &str) -> Option<i64> {
 }
 
 /// The crop an image's develop settings hold, and whether Lightroom
-/// held it to its shape; none when they hold none.
+/// held it to its shape; none when they hold none. We take it developed
+/// or not: Lightroom does not count a crop as a develop adjustment, and a frame
+/// only cropped keeps `hasDevelopAdjustmentsEx` at -1 with the crop in
+/// its settings.
 fn crop_of(image: &Image) -> Option<(Crop, bool)> {
-    if !image.edited {
-        return None;
-    }
     crop_in(image.develop.as_deref()?)
 }
 
@@ -1428,8 +1459,9 @@ pub fn turn_onto(
 /// crop, its Transform and its turn in Lightroom with them, for the
 /// file standing as `stance` says turned `turn` over its tag; and what
 /// became of the crop, the Transform and the turn. An image never
-/// developed takes only its turn, when it has one; there is no edit
-/// when it has neither or the settings will not read.
+/// developed takes only its turn and its crop, when it has them (a
+/// crop is no develop adjustment to Lightroom: [`crop_of`]); there is
+/// no edit when it has neither or the settings will not read.
 fn developed(
     image: &Image,
     base: &Edit,
@@ -1440,8 +1472,33 @@ fn developed(
     let mut edit = base.clone();
     if !image.edited {
         let turned = turn_onto(&mut edit, stance, &image.shape, turn);
-        let carried = (turned == Turned::Turned).then_some(edit);
-        return (carried, Cropped::None, Transformed::None, turned);
+        let (cropped, transformed) = match image.develop.as_deref() {
+            Some(settings) => {
+                let words = crate::lightroom_exports::words(settings);
+                if Crop::of(&words).is_some() || Crop::unreadable(&words) {
+                    lightroom::crop::crop_and_transform_onto(
+                        &mut edit,
+                        stance,
+                        &words,
+                        image.shape.size,
+                        image
+                            .shape
+                            .orientation
+                            .as_deref()
+                            .and_then(lightroom::crop::orientation_of),
+                        image.shape.focal35,
+                        turn,
+                    )
+                } else {
+                    (Cropped::None, Transformed::None)
+                }
+            }
+            None => (Cropped::None, Transformed::None),
+        };
+        let laid = turned == Turned::Turned
+            || matches!(cropped, Cropped::Carried { .. })
+            || transformed == Transformed::Carried;
+        return (laid.then_some(edit), cropped, transformed, turned);
     }
     let Some(imported) = image
         .develop
@@ -2832,7 +2889,50 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, i64, &'static str, Wal), 
                 .join(", "),
         });
     };
+    // No log beside a catalog where Lightroom last had it, and no lock:
+    // most likely Lightroom closed it here, its log taken in and removed
+    // as it quit. We find nothing in the file that tells that from a copy
+    // made while Lightroom ran and put back here, so we still say it,
+    // in words that let the import go ahead.
+    let wal = if wal == Wal::Absent && in_its_place(&db, path) {
+        Wal::InPlace
+    } else {
+        wal
+    };
     Ok((db, schema, written_by, wal))
+}
+
+/// Whether the catalog at `path` is the file Lightroom last opened, as
+/// its `Adobe_lastScannedCatalogPath` names it (an absolute path on the
+/// machine Lightroom ran on): the same file, not a copy of it elsewhere
+/// or from another machine. Our own path is made canonical first and
+/// compared as text; the setting's path, when absolute, is touched only
+/// when the text differs, and then once, as the read already touches
+/// each root the catalog names.
+fn in_its_place(db: &Connection, path: &Path) -> bool {
+    let last: Option<String> = db
+        .query_row(
+            "SELECT value FROM Adobe_variablesTable WHERE name = 'Adobe_lastScannedCatalogPath'",
+            [],
+            |r| text(r, 0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(last) = last.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()) else {
+        return false;
+    };
+    let last = Path::new(&last);
+    if !last.is_absolute() {
+        return false;
+    }
+    let Ok(ours) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    if ours.as_path() == last {
+        return true;
+    }
+    std::fs::canonicalize(last).is_ok_and(|theirs| theirs == ours)
 }
 
 /// Open the catalog read-only and read what the import carries.
@@ -3615,6 +3715,16 @@ impl Report {
                      or the newest changes are not in it",
                 );
             }
+            Wal::InPlace => {
+                out.line(
+                    "log",
+                    "no -wal beside it, where Lightroom last had it: whole if Lightroom quit;",
+                );
+                out.more(
+                    "if this file was copied or restored here while Lightroom ran, \
+                     the newest changes are not in it",
+                );
+            }
         }
         for r in &self.roots {
             out.line("root", &format!("{} ({})", r.catalog, r.name));
@@ -4111,8 +4221,12 @@ pub(crate) mod tests {
                       hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', ?3)";
         db.execute(insert, rusqlite::params![100, DEVELOP, 1.0])
             .unwrap();
-        db.execute(insert, rusqlite::params![101, DEVELOP, -1.0])
-            .unwrap();
+        // Never developed, nor cropped: a crop would be carried alone.
+        db.execute(
+            insert,
+            rusqlite::params![101, DEVELOP.replace("CropLeft = 0.1,\n", ""), -1.0],
+        )
+        .unwrap();
         db.execute(insert, rusqlite::params![103, develop_at(-0.5), 1.0])
             .unwrap();
         db.execute(
@@ -4209,7 +4323,7 @@ pub(crate) mod tests {
         let report = import(&s.catalog, &s.options).unwrap();
         assert_eq!(tree(&s.dir), before, "a dry run writes nothing");
         assert_eq!(report.schema, 1_504_001);
-        assert_eq!(report.written_by, "Lightroom Classic 15.4 and 15.5");
+        assert_eq!(report.written_by, "Lightroom Classic 15.4 to 16.0");
         assert_eq!(
             (report.images, report.files, report.copies),
             (4, 3, 1),
@@ -5045,6 +5159,57 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 
+    /// A catalog with no log where Lightroom last had it is most likely
+    /// whole, but a copy made while Lightroom ran and put back there
+    /// looks the same: we still warn, in words that let the import go
+    /// ahead. A copy elsewhere keeps the copy's warning.
+    #[test]
+    fn a_write_ahead_catalog_where_lightroom_last_had_it_is_said_to_be_importable() {
+        let s = setup("wal-in-place");
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+        db.execute(
+            "INSERT INTO Adobe_variablesTable (name, value) \
+             VALUES ('Adobe_lastScannedCatalogPath', ?1)",
+            [s.catalog.to_string_lossy()],
+        )
+        .unwrap();
+        drop(db);
+        assert!(write_ahead(&s.catalog));
+        let mut log = s.catalog.as_os_str().to_owned();
+        log.push("-wal");
+        assert!(!Path::new(&log).exists());
+        let path = |p: &Path| p.display().to_string();
+        let report = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(report.wal, Wal::InPlace);
+        let (warning, remedy) = report.sheet(&path).warning.unwrap();
+        assert!(
+            warning.starts_with("You can import this catalog."),
+            "{warning}"
+        );
+        assert!(remedy.contains("copied or restored here"), "{remedy}");
+        assert!(report.to_string().contains("where Lightroom last had it"));
+
+        // The setting a relative path, or another file's: a copy.
+        let copy = s.dir.join("copied").join("Harbor.lrcat");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(&s.catalog, &copy).unwrap();
+        let report = import(&copy, &s.options).unwrap();
+        assert_eq!(report.wal, Wal::Absent, "a copy may lack the newest");
+        let (warning, _) = report.sheet(&path).warning.unwrap();
+        assert!(warning.contains("may be missing"), "{warning}");
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute(
+            "UPDATE Adobe_variablesTable SET value = 'Harbor.lrcat' \
+             WHERE name = 'Adobe_lastScannedCatalogPath'",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(import(&s.catalog, &s.options).unwrap().wal, Wal::Absent);
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
     #[test]
     fn a_new_sidecar_goes_where_the_folder_keeps_them_or_the_setting_says() {
         let s = setup("placement");
@@ -5312,6 +5477,163 @@ pub(crate) mod tests {
         let w = again.written.unwrap();
         assert_eq!((w.stacks, w.stacks_there), (0, 1));
         assert_eq!(stacks::read_folder(&dir, stacks::VERSION).list.len(), 1);
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A frame only cropped: Lightroom counts no develop adjustment on
+    /// it (`hasDevelopAdjustmentsEx` -1, the crop's steps in its history)
+    /// and keeps the crop in its settings. The crop is carried over the
+    /// frame's start, and nothing else of the settings with it.
+    #[test]
+    fn a_frame_only_cropped_carries_its_crop_and_nothing_else() {
+        let s = cropped_shoot("crop-only");
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute_batch(
+            "DELETE FROM Adobe_images WHERE id_local = 101;
+             DELETE FROM Adobe_imageDevelopSettings;
+             INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion,
+                 hasDevelopAdjustmentsEx) VALUES (100, 's = { Exposure2012 = 0,
+                 Temperature = 5800, CropLeft = 0.25, CropRight = 0.75,
+                 CropConstrainAspectRatio = true }', '15.4', -1.0);
+             INSERT INTO Adobe_libraryImageDevelopHistoryStep VALUES (1, 100, 'Import');
+             INSERT INTO Adobe_libraryImageDevelopHistoryStep VALUES (2, 100, 'Crop Rectangle');",
+        )
+        .unwrap();
+        drop(db);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(dry.with_edits, 0, "{dry}");
+        assert_eq!((dry.crops, dry.crops_found), (1, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.sidecars, w.crops), (1, 1), "{report}");
+        let frame = s.here.join("frame.tif");
+        let side = Sidecar::load_as_file(&frame).unwrap().unwrap();
+        let (start, _) = starting_edit(&frame);
+        let c = side.current().geometry.crop.unwrap();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(c.x, 0.25) && near(c.w, 0.5) && near(c.h, 1.0), "{c:?}");
+        let mut rest = side.current().clone();
+        rest.geometry = start.geometry.clone();
+        assert_eq!(rest, start, "the settings not mapped");
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// [`cropped_shoot`] with every frame only cropped as `settings` hold
+    /// (no develop adjustment to Lightroom), the master at `orientation`;
+    /// with `copy`, the copy cropped alone and the master not at all.
+    fn crop_only_shoot(what: &str, orientation: &str, settings: &str, copy: bool) -> Setup {
+        let s = cropped_shoot(what);
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute_batch("DELETE FROM Adobe_imageDevelopSettings;")
+            .unwrap();
+        db.execute(
+            "UPDATE Adobe_images SET orientation = ?1 WHERE id_local = 100",
+            [orientation],
+        )
+        .unwrap();
+        let insert = "INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion, \
+                      hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', -1.0)";
+        if copy {
+            db.execute(insert, rusqlite::params![100, "s = { Exposure2012 = 0 }"])
+                .unwrap();
+            db.execute(insert, rusqlite::params![101, settings])
+                .unwrap();
+        } else {
+            db.execute_batch("DELETE FROM Adobe_images WHERE id_local = 101;")
+                .unwrap();
+            db.execute(insert, rusqlite::params![100, settings])
+                .unwrap();
+        }
+        drop(db);
+        s
+    }
+
+    const HALF_ACROSS: &str = "s = { CropLeft = 0.25, CropRight = 0.75, \
+                               CropConstrainAspectRatio = false }";
+
+    /// A frame only cropped and turned in Lightroom: both carried.
+    #[test]
+    fn a_frame_only_cropped_and_turned_carries_both() {
+        let s = crop_only_shoot("crop-only-turned", "BC", HALF_ACROSS, false);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.with_edits, dry.crops), (0, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.turned), (1, 1), "{report}");
+        let side = Sidecar::load_as_file(&s.here.join("frame.tif"))
+            .unwrap()
+            .unwrap();
+        let g = &side.current().geometry;
+        assert!(g.crop.is_some());
+        assert_ne!(g.turns, 0);
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A frame only cropped and mirrored in Lightroom: no quarter turn
+    /// undoes a mirror, so the crop is not carried, and says why.
+    #[test]
+    fn a_frame_only_cropped_and_mirrored_is_not_carried_and_says_so() {
+        let s = crop_only_shoot("crop-only-mirrored", "BA", HALF_ACROSS, false);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.crops, dry.flipped), (1, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.flips), (0, 1), "{report}");
+        assert_eq!(
+            w.crops_not_carried
+                .get("Lightroom's orientation mirrors the frame"),
+            Some(&1),
+            "{report}"
+        );
+        let frame = s.here.join("frame.tif");
+        if let Some(side) = Sidecar::load_as_file(&frame).unwrap() {
+            assert!(side.current().geometry.crop.is_none());
+        }
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A virtual copy only cropped: its version carries the crop, the
+    /// master, uncropped, none.
+    #[test]
+    fn a_virtual_copy_only_cropped_carries_its_crop_on_its_version() {
+        let s = crop_only_shoot("crop-only-copy", "AB", HALF_ACROSS, true);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.with_edits, dry.crops), (0, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        assert_eq!(report.written.as_ref().unwrap().crops, 1, "{report}");
+        let side = Sidecar::load_as_file(&s.here.join("frame.tif"))
+            .unwrap()
+            .unwrap();
+        assert!(side.current().geometry.crop.is_none());
+        let c = side.versions[0].line.current().geometry.crop.unwrap();
+        assert!(
+            (c.x - 0.25).abs() < 1e-4 && (c.w - 0.5).abs() < 1e-4,
+            "{c:?}"
+        );
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A frame only cropped whose settings hold an Upright under the
+    /// crop: the write lays both, and the dry run counts both.
+    #[test]
+    fn a_frame_only_cropped_over_an_upright_is_counted_as_written() {
+        let settings = format!("s = {{ {GUIDED_AND_CROPPED} }}");
+        let s = crop_only_shoot("crop-only-upright", "AB", &settings, false);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(
+            (dry.crops, dry.transforms, dry.transforms_found),
+            (1, 1, 1),
+            "{dry}"
+        );
+        assert!(
+            !dry.not_carried
+                .keys()
+                .any(|k| lightroom::transform::is_transform_key(k)),
+            "{dry}"
+        );
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.transforms), (1, 1), "{report}");
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 

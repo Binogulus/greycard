@@ -1305,6 +1305,11 @@ clears or a tester asks for it.
       mask or cut from it, and an experienced tester could not find
       the way; the Masks tab wants the next shape's entry under the
       mask it joins, with the mode in view. Asked 2026-10-18
+- [ ] A Lightroom catalog macOS will not let us read says only
+      "unable to open database file": say that macOS refused and
+      where to allow it. And the in-place note of a catalog with no
+      -wal is drawn in the warning's red though it reassures; both
+      need words signed off (issue 368)
 - [ ] The left pane's width kept for Library and for the Loupe
       apart: narrow while editing, wide in the Library for long
       folder names, where today one width serves both (discussion 59,
