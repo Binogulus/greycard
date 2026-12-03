@@ -135,10 +135,11 @@ folder.
 ### Replacing looks you already have
 
 By default a run leaves an existing look alone when it would be worse
-to replace it: a look you added yourself under the same name, a body's
-own look that a borrow would replace, or a look fitted from more frames.
-The group's line says so. Turn on **Replace existing looks** to replace
-them anyway.
+to replace it: a look you put in the `fitted` folder under the same name
+([Where looks are kept](#where-looks-are-kept)), a body's own look that
+a borrow would replace, or a look fitted from more frames. The group's
+line says so. Turn on **Replace existing looks** to replace them
+anyway.
 
 ### How long it takes
 
@@ -229,9 +230,16 @@ look back.
 
 In a `greycard/looks` folder under your data folder: `~/.local/share`
 on Linux, `~/Library/Application Support` on a Mac, `%APPDATA%` on
-Windows. A fitted look is a `.cube` file, and a table for AgX sits
-beside it with `.agx` before the extension. Copy them along with the
-look to use it on another machine.
+Windows. New fitted looks go in the folder `fitted` inside it, apart
+from the LUTs you put there yourself. A fitted look is a `.cube` file,
+and a table for AgX sits beside it with `.agx` before the extension.
+Copy them along with the look, in the same folder, to use it on another
+machine.
+
+A look fitted by an earlier version is at the top of `looks`. It is
+still read there, and fitting it again replaces it in place. You can
+leave it where it is: moving it into `fitted` makes edits that use it
+show it as missing.
 
 ## Limits
 

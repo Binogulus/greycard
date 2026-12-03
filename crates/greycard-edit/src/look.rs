@@ -338,6 +338,10 @@ pub fn folder_part(name: &str) -> Option<&str> {
     name.rsplit_once('/').map(|(folder, _)| folder)
 }
 
+/// The folder of the look directory the camera match writes a new look
+/// in, apart from the tables the user put there.
+pub const FITTED_FOLDER: &str = "fitted";
+
 /// The name of the look called `file` in the folder of the look `name`:
 /// what a rename, which keeps the folder, makes of `name`.
 pub fn beside(name: &str, file: &str) -> String {

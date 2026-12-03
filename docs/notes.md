@@ -804,3 +804,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§790. Looks in subfolders](notes/790-looks-in-subfolders.md) (2026-12-02)
 - [§791. A look in a folder holds a level](notes/791-a-look-in-a-folder-holds-a-level.md) (2026-12-02)
 - [§792. Folders in an export's Name](notes/792-folders-in-an-exports-name.md) (2026-12-02)
+- [§793. The fitted looks in a folder of their own](notes/793-the-fitted-looks-in-a-folder-of-their-own.md) (2026-12-02)

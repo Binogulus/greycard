@@ -50,6 +50,10 @@ design note behind it.
 
 ### Camera match
 
+- **Fit this camera's look** keeps the looks it fits in a `fitted`
+  folder, apart from your own LUTs; ones fitted before stay where
+  they are and are refit in place. Thanks to @jcl4e (PR 333, issue 262,
+  [§793](https://github.com/jessolmstead/greycard/blob/master/docs/notes/793-the-fitted-looks-in-a-folder-of-their-own.md))!
 - **Fit this camera's look** no longer fails on JPEGs with in-camera grain or a strong film simulation: such pairs were scored as mismatches
   (discussion 247,
   [§783](https://github.com/jessolmstead/greycard/blob/master/docs/notes/783-a-camera-match-pair-under-the-cameras-grain.md)).
