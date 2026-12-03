@@ -418,10 +418,16 @@ pub fn named_as(
         .collect()
 }
 
-/// Whether two paths name one file: the same path in any case, or, when
-/// both are there, the same file by the file system's own account.
+/// Whether two paths name one file: the same path in any case and
+/// with either separator Windows takes, or, when both are there, the
+/// same file by the file system's own account.
 fn same_file(a: &Path, b: &Path) -> bool {
-    if a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() {
+    let folded = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    if folded(a) == folded(b) {
         return true;
     }
     match (a.canonicalize(), b.canonicalize()) {
@@ -1119,5 +1125,18 @@ mod tests {
             into_own[0].0,
             Path::new("/out/2026/Canon EOS R5/IMG_0001.greycard.jpg")
         );
+    }
+
+    /// One folder spelled two ways is one folder: in another case, with a
+    /// trailing separator, and on Windows with either separator.
+    #[test]
+    fn one_folder_spelled_two_ways_is_the_same() {
+        assert!(same_file(Path::new("/Out/2026/"), Path::new("/out/2026")));
+        assert!(!same_file(Path::new("/out/2026"), Path::new("/out/2027")));
+        #[cfg(windows)]
+        assert!(same_file(
+            Path::new("/out\\2026\\Canon"),
+            Path::new("/out/2026/Canon")
+        ));
     }
 }
