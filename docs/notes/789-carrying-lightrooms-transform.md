@@ -272,6 +272,32 @@ counts as carried with none of its stretch. And a stretch can be
 fitted as a tilt Lightroom never made: Aspect -50 under an offset of
 50 comes across as a horizontal tilt of 1.9 degrees.
 
+**A hundredth again (2026-12-02, at the merge).** We put the bound
+back to a hundredth, and what is said of three hundredths above is
+the record of why it was tried. A frame reported carried that sits a
+tenth longer one way than Lightroom's is carried wrong, and an import
+that refuses a frame and names it loses nothing: the user sees which
+to set by hand. Only the hundredth was checked against Lightroom's
+exports, and the photographs under an Upright miss by well under half
+of it. The charts under a Guided Upright wait for a stretch and a
+shear in our geometry (PR 336), which make the fit exact and the
+bound unneeded for them. At a hundredth the sliders carry to about 30
+with no focal length, 45 at 28 mm, 60 at 24 mm, 20 from 50 mm up, and
+an Aspect to 18. On a lens of 18 mm and wider the range is not
+steady: Lightroom's tilt there shortens the row less as it grows, so
+a strong tilt can be carried where a middling one is not.
+
+Two more things changed with it. Sliders that tilt nothing, a
+transform whose matrix has no perspective row, are fitted with both
+tilts held at zero: off center a tilt reads as a change of aspect, so
+the free fit gave Aspect -10 under an offset a tilt of 0.4 degrees
+that Lightroom never made and that lowered the miss by nothing. And
+the miss is measured in Lightroom's corrected picture, over its
+longer side, where the user sees it; in the source's pixels a strong
+tilt on a short lens read 0.99% for a true 1.10%. The dry run now
+passes Lightroom's orientation as the write does, so a frame it
+mirrors is counted the same by both.
+
 ## Against Lightroom's exports
 
 **The photographs.** The tester's catalog imported by this build onto

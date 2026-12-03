@@ -256,20 +256,26 @@ and says so when a catalog is from another version.
   what Lightroom worked out, with the crop you drew over it. It is
   close rather than exact: Lightroom also stretches the picture a
   little, which greycard does not.
-- Lightroom's Transform sliders, in the same way. Rotate, Scale, and
-  the X and Y offsets come across exactly. Vertical and Horizontal
-  come across closely when they are moderate: up to about 50 on
-  Lightroom's slider, and about 30 with a long lens. The picture can
-  sit a little differently than in Lightroom, since Lightroom also
-  stretches it and greycard does not.
+- Lightroom's Transform sliders, in the same way. Rotate and Scale
+  come across exactly, and so do the X and Y offsets under a crop, or
+  under a Scale that leaves no blank beside the picture. An offset
+  that leaves blank in Lightroom with no crop moves nothing here:
+  greycard frames the largest picture it can. Vertical and Horizontal come across closely
+  when they are moderate, how far depending on the lens as 35 mm film
+  would have it: up to about 30 on Lightroom's slider at 35 mm or when
+  the file records no focal length, about 45 at 28 mm, about 60 at
+  24 mm, and about 20 from 50 mm up. Near 18 mm it is not steady: a
+  strong tilt there can come across where a middling one does not. The picture can sit a little
+  differently than in Lightroom, since Lightroom also stretches it and
+  greycard does not.
 - Some Transforms do not come across, because Lightroom stretches the
   picture further than greycard's sliders can follow: a larger
   Vertical or Horizontal, and a strong Aspect. Such a frame gets none
   of its Transform.
   The report lists the sliders left out, and the frame's crop sits on
   the uncorrected picture, so it frames a little differently than in
-  Lightroom. A lighter Aspect is let through, but greycard has no
-  such stretch: the picture keeps its own shape.
+  Lightroom. A light Aspect, to about 18 either way, is let through,
+  but greycard has no such stretch: the picture keeps its own shape.
 - Vertical and Horizontal are also left out on a raw that records its
   lens's focal length but nothing to work out the 35 mm equivalent
   from. Lightroom's tilt depends on that equivalent and it looks the

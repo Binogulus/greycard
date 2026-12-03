@@ -1346,7 +1346,11 @@ fn crop_in(settings: &str) -> Option<(Crop, bool)> {
 /// catalog's `shape`, before the file is read: the fit asked of the
 /// catalog's own size, which the file's differs from by a border at
 /// most, and at 3:2 where the catalog keeps none (a tilt's fit is by
-/// the frame's shape, not its size).
+/// the frame's shape, not its size). The file is taken as untagged and
+/// stood as Lightroom's orientation says, as the write stands it: a
+/// frame Lightroom mirrors is refused here as it is there, a file's
+/// own tag being never a mirror, as the report's flipped count takes
+/// it.
 fn would_carry(words: &BTreeMap<String, String>, shape: &Shape) -> Transformed {
     let (w, h) = shape.size.unwrap_or((3000.0, 2000.0));
     let stance = greycard_core::decode::Stance {
@@ -1360,7 +1364,10 @@ fn would_carry(words: &BTreeMap<String, String>, shape: &Shape) -> Transformed {
         Some(&stance),
         words,
         Some((w, h)),
-        None,
+        shape
+            .orientation
+            .as_deref()
+            .and_then(lightroom::crop::orientation_of),
         shape.focal35,
         0,
     )
@@ -5382,6 +5389,37 @@ pub(crate) mod tests {
         assert!(
             near(c.x, 0.185894, 1e-4) && near(c.w, 0.617564, 1e-4),
             "{c:?}"
+        );
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    #[test]
+    fn a_frame_mirrored_in_lightroom_is_counted_alike_dry_and_written() {
+        let s = cropped_shoot("upright-mirrored");
+        // The same Upright on both; the copy mirrored in Lightroom,
+        // which no quarter turn of ours carries.
+        let db = Connection::open(&s.catalog).unwrap();
+        let set = "UPDATE Adobe_imageDevelopSettings SET text = ?2 WHERE image = ?1";
+        let settings = format!("s = {{ {GUIDED_AND_CROPPED} }}");
+        db.execute(set, rusqlite::params![100, settings]).unwrap();
+        db.execute(set, rusqlite::params![101, settings]).unwrap();
+        db.execute(
+            "UPDATE Adobe_images SET orientation = 'BA' WHERE id_local = 101",
+            [],
+        )
+        .unwrap();
+        drop(db);
+
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(dry.transforms, 1, "{dry}");
+        assert_eq!(dry.not_carried.get("PerspectiveUpright"), Some(&1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!(w.transforms, dry.transforms, "{report}");
+        assert_eq!(
+            w.transforms_not_carried,
+            BTreeMap::from([("Lightroom's orientation mirrors the frame".to_string(), 1)]),
+            "{report}"
         );
         greycard_core::testing::remove_dir_retry(&s.dir);
     }

@@ -542,19 +542,45 @@ fn fit_through(
     // land on the shown picture, about its center: along the
     // rectangle's own sides in Lightroom's corrected picture, back
     // through the matrix to the file, and the way the file is shown.
-    let target = |p: (f64, f64)| {
+    let corrected = |p: (f64, f64)| {
         let a = ((ax.0 * p.0 + ax.1 * p.1) / fw + 0.5) * rw;
         let b = ((ay.0 * p.0 + ay.1 * p.1) / fh + 0.5) * rh;
-        let corrected = (
+        (
             rect.left * cw + a * cos - b * sin,
             rect.top * ch + a * sin + b * cos,
-        );
-        let share = transform::through(&back, (corrected.0 / cw, corrected.1 / ch))?;
+        )
+    };
+    let target = |p: (f64, f64)| {
+        let c = corrected(p);
+        let share = transform::through(&back, (c.0 / cw, c.1 / ch))?;
         let at = shown_point(shown, (share.0 * w, share.1 * h), w, h);
         Some((at.0 - sw / 2.0, at.1 - sh / 2.0))
     };
-    let fit = transform::fit(size, &quarter, target).ok_or(NotPlaced::PoorFit)?;
-    if fit.miss > transform::MAX_MISS * fit.scale * size.0.max(size.1) {
+    // A transform with no perspective row tilts nothing, and neither
+    // does the fit.
+    let level = matrix[2][0] == 0.0 && matrix[2][1] == 0.0;
+    let fit = transform::fit(size, &quarter, level, target).ok_or(NotPlaced::PoorFit)?;
+    // The miss as one looking at Lightroom's picture sees it: each
+    // fitted point forward through the transform, against Lightroom's
+    // own, over the rectangle's longer side there. In the source it
+    // reads smaller where a strong tilt shrinks the picture.
+    let o = shown_point(shown, (0.0, 0.0), w, h);
+    let (ex, ey) = (
+        shown_point(shown, (1.0, 0.0), w, h),
+        shown_point(shown, (0.0, 1.0), w, h),
+    );
+    let (ex, ey) = ((ex.0 - o.0, ex.1 - o.1), (ey.0 - o.0, ey.1 - o.1));
+    let mut far = 0.0f64;
+    for q in transform::grid(size) {
+        let s = transform::landed(&fit, &quarter, q).ok_or(NotPlaced::PoorFit)?;
+        let d = (s.0 + sw / 2.0 - o.0, s.1 + sh / 2.0 - o.1);
+        let file = (d.0 * ex.0 + d.1 * ex.1, d.0 * ey.0 + d.1 * ey.1);
+        let share =
+            transform::through(matrix, (file.0 / w, file.1 / h)).ok_or(NotPlaced::PoorFit)?;
+        let want = corrected(q);
+        far = far.max((share.0 * cw - want.0).hypot(share.1 * ch - want.1));
+    }
+    if far.is_nan() || far > transform::MAX_MISS * rw.max(rh) {
         return Err(NotPlaced::PoorFit);
     }
     let (pw, ph) = if turns % 2 == 1 { (sh, sw) } else { (sw, sh) };
@@ -1590,15 +1616,67 @@ mod tests {
         let l = place_transform(&f, &both).unwrap();
         assert!(l.vertical.abs() > 1.0 && l.horizontal.abs() > 1.0, "{l:?}");
         // A strong one stretches the picture more than a turn and
-        // tilts come near, and so does a strong Aspect.
+        // tilts come near, and so does a strong Aspect. A Vertical of
+        // 40 at 41 mm and an Aspect of 25 were carried under a bound of
+        // three hundredths, the picture a tenth longer one way than
+        // Lightroom's; and an Aspect under an offset came across as a
+        // horizontal tilt of 1.9 degrees Lightroom never made.
         for set in [
             &[("Vertical", "60")][..],
+            &[("Vertical", "40")],
             &[("Horizontal", "-56"), ("Vertical", "16"), ("Scale", "114")],
             &[("Aspect", "100")],
+            &[("Aspect", "25")],
+            &[("Aspect", "-50"), ("X", "50")],
         ] {
             let m = sliders(set, size, Some(41.0));
             assert_eq!(place_transform(&f, &m), Err(NotPlaced::PoorFit), "{set:?}");
         }
+    }
+
+    #[test]
+    fn sliders_that_tilt_nothing_are_fitted_with_no_tilt() {
+        // Off center a tilt changes the aspect locally, so an Aspect
+        // under an offset was fitted as a tilt of 0.4 degrees that
+        // Lightroom never made. Carried or not, it is never a tilt.
+        let size = (6000.0, 4000.0);
+        let f = frame(size, Orientation::Normal);
+        let crop = Crop {
+            left: 0.1,
+            top: 0.1,
+            right: 0.9,
+            bottom: 0.9,
+            angle: 0.0,
+        };
+        for set in [
+            &[("Aspect", "-10"), ("X", "50")][..],
+            &[("Aspect", "-5"), ("X", "100")],
+            &[("Aspect", "10"), ("Y", "-40"), ("Rotate", "3")],
+        ] {
+            let m = sliders(set, size, None);
+            match place_transform(&f, &m) {
+                Ok(l) => assert_eq!((l.vertical, l.horizontal), (0.0, 0.0), "{set:?}"),
+                Err(e) => assert_eq!(e, NotPlaced::PoorFit, "{set:?}"),
+            }
+            match place_through(&crop, false, &f, &m) {
+                Ok(p) => assert_eq!(p.keystone, Some((0.0, 0.0)), "{set:?}"),
+                Err(e) => assert_eq!(e, NotPlaced::PoorFit, "{set:?}"),
+            }
+        }
+        // Aspect -10 under X 50 and a crop is near enough to carry.
+        let m = sliders(&[("Aspect", "-10"), ("X", "50")], size, None);
+        assert!(place_through(&crop, false, &f, &m).is_ok());
+    }
+
+    #[test]
+    fn the_miss_is_measured_in_lightrooms_picture() {
+        // At 18 mm a Vertical of 80 shrinks the picture's top, where a
+        // miss in the source reads under a hundredth of the frame and
+        // in Lightroom's picture over it.
+        let size = (6000.0, 4000.0);
+        let f = frame(size, Orientation::Normal);
+        let m = sliders(&[("Vertical", "80")], size, Some(18.0));
+        assert_eq!(place_transform(&f, &m), Err(NotPlaced::PoorFit));
     }
 
     #[test]
@@ -1701,7 +1779,7 @@ mod tests {
         let p = place_through(&crop, false, &f, &m).unwrap();
         assert!(near(p.keystone.unwrap().0, 39.5, 1e-3), "{p:?}");
         // One axis stretched by three tenths: no turn and tilts come
-        // within three hundredths of the crop's side.
+        // within a hundredth of the crop's side.
         let m = [[1.3, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         assert_eq!(place_through(&crop, false, &f, &m), Err(NotPlaced::PoorFit));
         assert_eq!(place_transform(&f, &m), Err(NotPlaced::PoorFit));

@@ -53,12 +53,16 @@ pub fn is_transform_key(name: &str) -> bool {
     name == "PerspectiveUpright" || SLIDERS.iter().any(|(key, _)| *key == name)
 }
 
-/// The farthest a fitted point may land from Lightroom's, as a share of
-/// the rectangle's longer side, for the fit to be carried. Most of a
+/// The farthest a fitted point may land from Lightroom's, in Lightroom's
+/// corrected picture and as a share of the rectangle's longer side
+/// there, for the fit to be carried. Most of a
 /// miss is Lightroom's stretch of one axis, which moves points and
-/// bends no line: at a hundredth, a Guided Upright our tilts
-/// straighten to a tenth of a degree was refused for it.
-pub const MAX_MISS: f64 = 0.03;
+/// bends no line, so a Guided Upright our tilts straighten to a tenth
+/// of a degree can be refused for it. We keep a hundredth all the
+/// same: at three, a frame could sit a tenth longer one way than
+/// Lightroom's, and an Aspect under an offset was fitted as a tilt
+/// Lightroom never made; real frames miss by well under half of one.
+pub const MAX_MISS: f64 = 0.01;
 
 /// The Transform a frame's settings hold: its Upright, its sliders, or
 /// the one over the other.
@@ -615,11 +619,15 @@ fn start(
 /// [`greycard_edit::geometry::Geometry::matrix`] has them with no fine
 /// turn, and `target` where a point of the rectangle about its center
 /// should land, about the source's center (none beyond the transform's
-/// horizon). None when a point of the rectangle has nowhere to land or
-/// no map of ours comes near.
+/// horizon). With `level` the tilts are held at none, for a transform
+/// that tilts nothing: off center a tilt changes the picture's aspect
+/// locally, and would be fitted to a stretch Lightroom made without
+/// one. None when a point of the rectangle has nowhere to land or no
+/// map of ours comes near.
 pub(crate) fn fit(
     size: (f64, f64),
     quarter: &[[f64; 2]; 2],
+    level: bool,
     target: impl Fn((f64, f64)) -> Option<(f64, f64)>,
 ) -> Option<Fit> {
     if !(size.0 > 0.0 && size.1 > 0.0 && size.0.is_finite() && size.1.is_finite()) {
@@ -648,7 +656,12 @@ pub(crate) fn fit(
         let (mut cost, mut far) = (0.0, 0.0f64);
         let (mut jtj, mut jtr) = ([[0.0; 6]; 6], [0.0; 6]);
         for (q, x) in &pairs {
-            let (y, j) = model(p, quarter, *q)?;
+            let (y, mut j) = model(p, quarter, *q)?;
+            if level {
+                for row in &mut j {
+                    (row[1], row[2]) = (0.0, 0.0);
+                }
+            }
             let r = [y.0 - x.0, y.1 - x.1];
             cost += r[0] * r[0] + r[1] * r[1];
             far = far.max(r[0].hypot(r[1]));
@@ -661,9 +674,16 @@ pub(crate) fn fit(
                 }
             }
         }
+        if level {
+            // The held tilts' rows: no step along them.
+            (jtj[1][1], jtj[2][2]) = (1.0, 1.0);
+        }
         cost.is_finite().then_some((cost, far, jtj, jtr))
     };
     let mut p = start(half, quarter, &target)?;
+    if level {
+        (p[1], p[2]) = (0.0, 0.0);
+    }
     let (mut cost, mut far, mut jtj, mut jtr) = weigh(&p)?;
     // Levenberg and Marquardt's steps: the damping let go while the
     // misses fall, pulled in when a step would raise them.
@@ -718,6 +738,27 @@ pub(crate) fn fit(
     .iter()
     .all(|v| v.is_finite())
     .then_some(fit)
+}
+
+/// Where `fit` takes the point `q` of the rectangle at a scale of one,
+/// about its center: the source point about the source's center.
+pub(crate) fn landed(fit: &Fit, quarter: &[[f64; 2]; 2], q: (f64, f64)) -> Option<(f64, f64)> {
+    let p = [
+        fit.angle.to_radians(),
+        fit.row[0],
+        fit.row[1],
+        fit.center.0,
+        fit.center.1,
+        fit.scale,
+    ];
+    model(&p, quarter, q).map(|m| m.0)
+}
+
+/// The fitted grid's points over a rectangle `size` across and down,
+/// about its center.
+pub(crate) fn grid(size: (f64, f64)) -> impl Iterator<Item = (f64, f64)> {
+    let at = |n: usize, side: f64| (n as f64 / (GRID - 1) as f64 - 0.5) * side;
+    (0..GRID).flat_map(move |i| (0..GRID).map(move |j| (at(j, size.0), at(i, size.1))))
 }
 
 #[cfg(test)]
@@ -1534,7 +1575,9 @@ pub(crate) mod tests {
                 ((-150.0, 90.0), 1.3),
             ] {
                 let (quarter, p) = of_geometry(&g, (w, h), center, scale);
-                let Some(fit) = fit(size, &quarter, |q| model(&p, &quarter, q).map(|m| m.0)) else {
+                let Some(fit) = fit(size, &quarter, false, |q| {
+                    model(&p, &quarter, q).map(|m| m.0)
+                }) else {
                     // A corner of the rectangle past the horizon: no
                     // picture there for either.
                     let corner = (size.0 / 2.0, size.1 / 2.0);
@@ -1566,7 +1609,10 @@ pub(crate) mod tests {
         // does: the fit splits the difference, and says by how much it
         // misses.
         let quarter = [[1.0, 0.0], [0.0, 1.0]];
-        let fit = fit((3000.0, 2000.0), &quarter, |q| Some((q.0 * 1.02, q.1))).unwrap();
+        let fit = fit((3000.0, 2000.0), &quarter, false, |q| {
+            Some((q.0 * 1.02, q.1))
+        })
+        .unwrap();
         assert!(fit.angle.abs() < 1e-6, "{fit:?}");
         assert!(
             fit.row[0].abs() < 1e-9 && fit.row[1].abs() < 1e-9,
@@ -1591,17 +1637,20 @@ pub(crate) mod tests {
     #[test]
     fn a_fit_with_nowhere_to_land_is_none() {
         let quarter = [[1.0, 0.0], [0.0, 1.0]];
-        assert_eq!(fit((0.0, 100.0), &quarter, Some), None);
-        assert_eq!(fit((f64::NAN, 100.0), &quarter, Some), None);
-        assert_eq!(fit((100.0, 100.0), &quarter, |_| None), None);
+        assert_eq!(fit((0.0, 100.0), &quarter, false, Some), None);
+        assert_eq!(fit((f64::NAN, 100.0), &quarter, false, Some), None);
+        assert_eq!(fit((100.0, 100.0), &quarter, false, |_| None), None);
         assert_eq!(
-            fit((100.0, 100.0), &quarter, |_| Some((f64::NAN, 0.0))),
+            fit((100.0, 100.0), &quarter, false, |_| Some((f64::NAN, 0.0))),
             None
         );
         // Every point to one place: no rectangle of ours is a point.
-        assert_eq!(fit((100.0, 100.0), &quarter, |_| Some((3.0, 4.0))), None);
+        assert_eq!(
+            fit((100.0, 100.0), &quarter, false, |_| Some((3.0, 4.0))),
+            None
+        );
         // The picture mirrored, which no turn undoes.
-        let mirrored = fit((100.0, 100.0), &quarter, |q| Some((-q.0, q.1)));
+        let mirrored = fit((100.0, 100.0), &quarter, false, |q| Some((-q.0, q.1)));
         assert!(mirrored.is_none_or(|f| f.miss > 50.0), "{mirrored:?}");
     }
 }
