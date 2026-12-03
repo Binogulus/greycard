@@ -1600,6 +1600,14 @@ clears or a tester asks for it.
       is listed rather than an hour. Try the Mac launch on the machine
       first: nobody has run PR 322 there, and an app already running
       gets none of the arguments (issue 208)
+- [ ] Edit in on the picture itself, for a TIFF, PSD, JPEG, or PNG:
+      a second entry an app, chosen at each send and never a
+      setting, that hands over the file and no copy, so layers stay
+      and a print makes no file (discussion 324, issues 345 and 346;
+      Lightroom's Edit Original). The other app writes, we never do;
+      its save shows through the watch Edit in has. Never for a raw.
+      Our edit is not in what the app sees and still lies over what
+      it saves, which the entry must say; the words are the user's
 - [ ] A DNG from a raw pre-processor that has corrected the lens,
       corrected again by our profile: PureRAW 6 warps for distortion
       (0.5% at the corners of six M11 frames) and says so nowhere in
