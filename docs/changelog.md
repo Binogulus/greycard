@@ -158,6 +158,8 @@ design note behind it.
 
 ### Fixes
 
+- On Linux under Wayland, `WGPU_BACKEND=gl` in the environment no longer stops the window
+  from starting: it is set aside for the run, and the log says so (issue 289).
 - The perspective guide's first line stays on the picture while the second is drawn;
   on Windows it vanished until the next press (issue 307).
 - A TIFF past about 89 megapixels at 16 bits opens: it was refused with a memory

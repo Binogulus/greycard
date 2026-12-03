@@ -42,6 +42,9 @@ pub(crate) use crate::preset_fit::preset_at_start;
 pub(crate) use greycard_engine::headless::Overrides;
 
 pub(crate) fn main() -> Result<std::process::ExitCode> {
+    // `WGPU_BACKEND` read, and on Wayland one leaving GL alone set aside,
+    // before any thread exists or anything reads it (`backend_env`).
+    let backend_env = crate::backend_env::take();
     // A start again after a lost device waits for the run before it to
     // end, first of all: before any thread, the claim, or the log.
     // So does one after a refused device, whose depth is read before
@@ -82,6 +85,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     if let Some(log) = log::start(cli.verbose, greycard_version::LABEL) {
         eprintln!("log: {}", log.display());
     }
+    // As soon as the log is there, ahead of the window's `adapter:`
+    // line: the runs with no window make instances of their own too.
+    backend_env.say();
     match waited {
         Some((took, true)) => tracing::info!(
             "started again {again}; the last run ended {:.1} s into its wait",

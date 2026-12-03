@@ -276,9 +276,6 @@ the reasoning lives in `docs/notes.md`.
       since nothing is remembered; a memory that cannot strand a
       healthy machine is the open design. A rung that kills the
       process outright still shows no window
-- [ ] `WGPU_BACKEND` said in the log at start, and a value naming GL
-      alone warned of or set aside on Linux: the select passes on
-      it and the window's surface then fails (issue 289, perhaps)
 - [ ] On a Mac, the first click in the export sheet opened from the
       picture's menu goes to the picture and zooms it (issue 281);
       the panel's Export button is right. Perhaps the same lost

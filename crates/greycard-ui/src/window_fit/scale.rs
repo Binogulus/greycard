@@ -153,7 +153,7 @@ pub(crate) fn decide(
 /// `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` set and not empty, unless
 /// `SLINT_BACKEND` names X11 or the system is WSL, where Slint takes
 /// X11 itself. A wrong answer costs a correction at the first event.
-fn wayland_in(var: &impl Fn(&str) -> Option<OsString>) -> bool {
+pub(crate) fn wayland_in(var: &impl Fn(&str) -> Option<OsString>) -> bool {
     if !cfg!(all(
         unix,
         not(any(
