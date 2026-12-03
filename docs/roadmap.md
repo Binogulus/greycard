@@ -464,10 +464,9 @@ licenses, never bundled; a `greycard-ai` crate that core never sees.
       hair alone
 - [ ] People: the solid fill Whole person has, for Top, Hair and the
       other whole-picture parts (§263)
-- [ ] Face recognition to find the same person across outfits and
-      days. Waits on a license search (the strong face-embedding
-      models are mostly non-commercial) and on whether a sidecar may
-      hold a face embedding, which is biometric data (§253)
+- [ ] A People mask's person found across outfits and days by face,
+      from the people confirmed in a shoot (issue 351's third step);
+      the embedding in the index, never a sidecar (§253)
 - [ ] The fill's level match past §447 and §448: the picture's own
       texture read past the window's 32 px margin so a pattern with a
       30 to 45 px period cannot move a correct fill; a contact shadow
@@ -900,13 +899,22 @@ the user.
       ranked against them
 - [ ] Suggested keywords from the same embeddings, kept apart from the
       user's own until accepted into the meta section
-- [ ] People: faces found and grouped by a clean-license model, a group
-      named once, a Person facet in the filter bar and a `person:`
-      term, the names written as keywords so other tools see them.
-      Waits on the face-recognition license search (AuraFace's
-      recognizer and SFace the candidates, their training data
-      unasked) and on whether the index may hold a face embedding,
-      which is biometric data; never a sidecar (§253)
+- [ ] People across a shoot (issue 351, a contributor's design and
+      prototype): faces and figures grouped, a review view (cards,
+      suggested duplicates, merge, split, "different", a name), a
+      confirmed name written as a keyword so other tools see it, a
+      Person facet and a `person:` term, and coverage: who has no
+      frame at or above N stars. A model suggests and nothing is
+      written until the user confirms. Face embeddings may be kept in
+      the library index and nowhere else, never a sidecar or XMP
+      (§253): off until turned on for a library, with a Forget faces
+      that deletes them. Merges, splits, and "different" marks are a
+      file a shoot beside the collections, keyed by content hash and
+      box, holding no embedding. First the review view and the
+      decisions on figures and the color signature, with AuraFace's
+      recognizer and SFace measured beside it, not after. The indexer
+      pass and the figure crops' embedding are shared with Search by
+      phrase
 - [ ] A status line and a cancel while Stack bursts reads a big
       root's previews, a minute a card and longer for Fuji
 
