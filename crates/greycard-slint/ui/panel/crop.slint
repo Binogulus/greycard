@@ -64,10 +64,10 @@ export component CropSection inherits Section {
     changed crop-overlay => { overlay-box.current-index = root.overlay-index(root.crop-overlay); }
     // The aspects by their names, which the edit keeps and the Rust
     // side compares; the box shows each in words, at the same index.
-    property <[string]> aspects: ["Free", "Original", "1:1", "3:2", "4:3", "5:4", "5:7", "16:9", "16:10", "65:24", "Custom"];
+    property <[string]> aspects: ["Free", "Original", "1:1", "3:2", "4:3", "5:4", "7:5", "16:9", "16:10", "65:24", "Custom"];
     pure function aspect-index(name: string) -> int {
         return name == "Free" ? 0 : name == "Original" ? 1 : name == "1:1" ? 2 : name == "3:2" ? 3
-            : name == "4:3" ? 4 : name == "5:4" ? 5 : name == "5:7" ? 6
+            : name == "4:3" ? 4 : name == "5:4" ? 5 : name == "7:5" ? 6
             : name == "16:9" ? 7 : name == "16:10" ? 8 : name == "65:24" ? 9
             : name == "Custom" ? 10 : -1;
     }
@@ -77,12 +77,12 @@ export component CropSection inherits Section {
     // no pair here, so they have no words in the tip.
     pure function wide-text(name: string) -> string {
         return name == "3:2" ? "3:2" : name == "4:3" ? "4:3" : name == "5:4" ? "5:4"
-            : name == "5:7" ? "7:5" : name == "16:9" ? "16:9" : name == "16:10" ? "16:10"
+            : name == "7:5" ? "7:5" : name == "16:9" ? "16:9" : name == "16:10" ? "16:10"
             : name == "65:24" ? "65:24" : "";
     }
     pure function tall-text(name: string) -> string {
         return name == "3:2" ? "2:3" : name == "4:3" ? "3:4" : name == "5:4" ? "4:5"
-            : name == "5:7" ? "5:7" : name == "16:9" ? "9:16" : name == "16:10" ? "10:16"
+            : name == "7:5" ? "5:7" : name == "16:9" ? "9:16" : name == "16:10" ? "10:16"
             : name == "65:24" ? "24:65" : "";
     }
     // The ratio the crop holds now, and the one the switch turns it
@@ -129,7 +129,7 @@ export component CropSection inherits Section {
             aspect-box := ComboBox {
                 accessible-label: aspect-words.text;
                 // Crop aspect choices
-                model: [@tr("Free"), @tr("aspect" => "Original"), "1:1", "3:2", "4:3", "5:4", "5:7", "16:9", "16:10", "65:24", @tr("Custom")];
+                model: [@tr("Free"), @tr("aspect" => "Original"), "1:1", "3:2", "4:3", "5:4", "7:5", "16:9", "16:10", "65:24", @tr("Custom")];
                 current-index: root.aspect-index(root.aspect-name);
                 selected(v) => {
                     root.aspect-name = root.aspects[self.current-index];
@@ -179,13 +179,19 @@ export component CropSection inherits Section {
             portrait-toggle := Toggle {
                 // Crop section: the toggle that stands the aspect upright
                 label: @tr("Portrait");
-                tip: root.aspect-name == "1:1" ? @tr("A square is the same either way up.")
-                    : !root.portrait-live ? @tr("Pick a ratio to turn it upright.")
-                    : root.flipped-text == "" ? @tr("Stands the crop up, or lays it down.")
+                tip: root.aspect-name == "1:1"
+                        // Crop section: the Portrait switch's hover text under 1:1
+                        ? @tr("A square is the same either way up.")
+                    : !root.portrait-live
+                        // Crop section: the Portrait switch's hover text under Free
+                        ? @tr("Pick a ratio to turn it upright.")
+                    : root.flipped-text == ""
+                        // Crop section: the Portrait switch's hover text, no ratio named
+                        ? @tr("Stands the crop up, or lays it down.")
                     : root.portrait-shown
-                        // Crop section: the Portrait switch's hover text while it is on; the first ratio is the tall one now, the second the wide one it goes back to
+                        // Crop section, Portrait on: tall ratio now, wide ratio after
                         ? @tr("Lays {} down as {}.", root.shown-text, root.flipped-text)
-                        // Crop section: the Portrait switch's hover text while it is off; the first ratio is the wide one now, the second the tall one it becomes
+                        // Crop section, Portrait off: wide ratio now, tall ratio after
                         : @tr("Stands {} up as {}.", root.shown-text, root.flipped-text);
                 checked: root.portrait-shown;
                 enabled: root.portrait-live;

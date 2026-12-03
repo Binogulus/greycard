@@ -131,6 +131,12 @@ impl Aspect {
         };
         (w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()).then_some(Aspect::Ratio { w, h })
     }
+
+    /// Whether this is a square ratio, which is the same either way
+    /// up and so holds no `portrait` flag.
+    pub fn is_square(self) -> bool {
+        matches!(self, Aspect::Ratio { w, h } if (w - h).abs() <= 1e-4 * w.max(h))
+    }
 }
 
 /// The presets the panel offers, by name; "Free", "Original" and a
@@ -140,7 +146,7 @@ pub const PRESETS: [(&str, Aspect); 8] = [
     ("3:2", Aspect::Ratio { w: 3.0, h: 2.0 }),
     ("4:3", Aspect::Ratio { w: 4.0, h: 3.0 }),
     ("5:4", Aspect::Ratio { w: 5.0, h: 4.0 }),
-    ("5:7", Aspect::Ratio { w: 5.0, h: 7.0 }),
+    ("7:5", Aspect::Ratio { w: 7.0, h: 5.0 }),
     ("16:9", Aspect::Ratio { w: 16.0, h: 9.0 }),
     ("16:10", Aspect::Ratio { w: 16.0, h: 10.0 }),
     ("65:24", Aspect::Ratio { w: 65.0, h: 24.0 }),
@@ -544,7 +550,8 @@ impl Geometry {
         // says so. `Original` needs no flip: the plane it is read
         // against turns too, and turning the flag as well would turn
         // it twice.
-        if q % 2 == 1 && matches!(self.aspect, Aspect::Ratio { .. }) {
+        // A square stands the same either way, so it is left be.
+        if q % 2 == 1 && matches!(self.aspect, Aspect::Ratio { .. }) && !self.aspect.is_square() {
             g.portrait = !self.portrait;
         }
         g
@@ -573,6 +580,13 @@ impl Geometry {
     /// it be. The same aspect picked again, and a source of no size,
     /// change nothing.
     ///
+    /// A square is the same either way up, so picking one clears the
+    /// flag, and a flag left on a square (saved before the switch was
+    /// greyed under it) is read as off when another ratio is picked
+    /// over it: the crop comes up wide, as the switch showed it. We
+    /// clear it here, at the pick, so it is one step with the aspect
+    /// and a sidecar is never rewritten just by being opened.
+    ///
     /// On a frame the camera framed (`camera`), the way up is its
     /// frame's: a 3:4 frame of a 4:3 sensor stands a ratio on end.
     pub fn with_aspect(&self, aspect: Aspect, w: f32, h: f32, camera: Option<Crop>) -> Self {
@@ -581,7 +595,11 @@ impl Geometry {
             return g;
         }
         g.aspect = aspect;
+        if self.aspect.is_square() {
+            g.portrait = false;
+        }
         match aspect {
+            Aspect::Ratio { .. } if aspect.is_square() => g.portrait = false,
             Aspect::Ratio { .. }
                 if !matches!(self.aspect, Aspect::Ratio { .. }) || self.crop.is_none() =>
             {
@@ -2927,12 +2945,22 @@ mod tests {
         assert_eq!(Aspect::Free.name(), ("Free", None));
         assert_eq!(Aspect::Original.name(), ("Original", None));
         assert_eq!(PRESETS[7].1.name(), ("65:24", None));
-        // 5:7 and 16:10 are named too, not shown as a custom ratio.
-        for name in ["5:7", "16:10"] {
+        // 7:5 and 16:10 are named too, not shown as a custom ratio.
+        for name in ["7:5", "16:10"] {
             let preset = Aspect::from_name(name, "");
             assert_ne!(preset, Aspect::Free, "{name}");
             assert_eq!(preset.name(), (name, None), "{name}");
         }
+        // A 5:7 typed in the Custom box before 7:5 was listed stays
+        // Custom 5:7, so reading the panel back gives the same ratio;
+        // read long side first, it frames the crop 7:5 does.
+        let typed = Aspect::Ratio { w: 5.0, h: 7.0 };
+        assert_eq!(typed.name(), ("Custom", Some("5:7".into())));
+        assert_eq!(Aspect::from_name("Custom", "5:7"), typed);
+        assert_eq!(
+            typed.ratio(6000.0, 4000.0, true),
+            Aspect::from_name("7:5", "").ratio(6000.0, 4000.0, true)
+        );
         assert_eq!(
             Aspect::Ratio { w: 7.0, h: 3.0 }.name(),
             ("Custom", Some("7:3".into()))
@@ -3064,6 +3092,42 @@ mod tests {
                 .with_aspect(three_two, 0.0, 0.0, None)
                 .portrait
         );
+    }
+
+    /// A square holds no way up: picked, it clears the flag, even on
+    /// a frame shot on end; a flag left on one reads as off when a
+    /// ratio is picked over it; and a quarter turn leaves it be.
+    #[test]
+    fn a_square_holds_no_way_up() {
+        let square = Aspect::from_name("1:1", "");
+        let three_two = Aspect::from_name("3:2", "");
+        assert!(square.is_square() && !three_two.is_square());
+        assert!(Aspect::Ratio { w: 2.0, h: 2.0 }.is_square());
+        assert!(!Aspect::Free.is_square() && !Aspect::Original.is_square());
+        let crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.5,
+        });
+        let tall = Geometry {
+            aspect: Aspect::from_name("5:4", ""),
+            portrait: true,
+            crop,
+            ..Default::default()
+        };
+        assert!(!tall.with_aspect(square, W, H, None).portrait);
+        assert!(!Geometry::default().with_aspect(square, H, W, None).portrait);
+        let saved = Geometry {
+            aspect: square,
+            portrait: true,
+            crop,
+            ..Default::default()
+        };
+        assert!(!saved.with_aspect(three_two, W, H, None).portrait);
+        // Read and left alone, it is as it was saved.
+        assert_eq!(saved.with_aspect(square, W, H, None), saved);
+        assert!(saved.turned(1).portrait);
     }
 
     #[test]

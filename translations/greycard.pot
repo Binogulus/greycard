@@ -829,17 +829,17 @@ msgstr ""
 msgid "Pick a ratio to turn it upright."
 msgstr ""
 
-#. Crop section: the Portrait switch's hover text for a ratio with no pair
+#. Crop section: the Portrait switch's hover text, no ratio named
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Stands the crop up, or lays it down."
 msgstr ""
 
-#. Crop section: the Portrait switch's hover text while it is on; the first ratio is the tall one now, the second the wide one it goes back to
+#. Crop section, Portrait on: tall ratio now, wide ratio after
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Lays {} down as {}."
 msgstr ""
 
-#. Crop section: the Portrait switch's hover text while it is off; the first ratio is the wide one now, the second the tall one it becomes
+#. Crop section, Portrait off: wide ratio now, tall ratio after
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Stands {} up as {}."
 msgstr ""

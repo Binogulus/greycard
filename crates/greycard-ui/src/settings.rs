@@ -269,7 +269,7 @@ pub struct Settings {
     /// "Original", "Last used" or "Free". Written as it is chosen.
     pub crop_start: String,
     /// The aspect last picked from the crop's list, as
-    /// `panel::crop::aspect_key` spells it ("3:2", "Custom 7:5"):
+    /// `panel::crop::aspect_key` spells it ("3:2", "Custom 7:3"):
     /// what "Last used" opens under. Written as it is picked.
     pub crop_last: String,
     /// The guide drawn inside the crop in crop mode, by
@@ -1528,7 +1528,7 @@ mod tests {
                 exposure: true,
             },
             crop_start: "Last used".into(),
-            crop_last: "Custom 7:5".into(),
+            crop_last: "Custom 7:3".into(),
             crop_overlay: "Golden spiral".into(),
             crop_overlay_turn: 3,
             fill_choice: "Fast".into(),

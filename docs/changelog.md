@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- The crop's **Aspect** list has 7:5 and 16:10, and the **Portrait** switch shows the ratio
+  it holds and says what a click makes it. Thanks to @christianheussy (PR 356, issue 280,
+  [§794](https://github.com/jessolmstead/greycard/blob/master/docs/notes/794-crop-aspects-7-5-and-16-10.md))!
 - Capture sharpening starts at 10 iterations, not 20, so fine texture
   such as wool or foliage is less crunchy; photos already developed keep 20
   ([§784](https://github.com/jessolmstead/greycard/blob/master/docs/notes/784-the-sharpen-starts-at-ten.md)).

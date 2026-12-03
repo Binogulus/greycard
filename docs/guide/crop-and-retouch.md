@@ -44,8 +44,8 @@ arrow in a section's header puts back that section alone.
 |---|---|
 | **Free** | Any shape. |
 | **Original** | The frame's own shape. |
-| **1:1**, **3:2**, **4:3**, **5:4**, **16:9**, **65:24** | That ratio. 65:24 is the XPan panorama. |
-| **Custom** | Type your own ratio as width:height, such as `7:5`. |
+| **1:1**, **3:2**, **4:3**, **5:4**, **7:5**, **16:9**, **16:10**, **65:24** | That ratio. 65:24 is the XPan panorama. |
+| **Custom** | Type your own ratio as width:height, such as `7:3`. |
 
 A frame with no crop of its own opens its crop at **Original**, so
 dragging a corner keeps the frame's shape; only opening the crop
@@ -60,6 +60,8 @@ frame back to no crop.
 the same way under **Original**, a ratio and **Custom**, so on a photo
 shot on end it is on for the frame's own shape. Under **Free** the
 crop can be any shape, so the switch is greyed and does nothing.
+A square is the same either way up, so picking **1:1** turns the
+switch off and greys it too.
 
 A ratio picked when the aspect was **Free** or **Original** starts the
 way the photo is: tall on a photo shot on end, wide otherwise. A ratio

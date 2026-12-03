@@ -764,7 +764,7 @@ fn a_ratio_picked_on_a_tall_frame_is_tall_with_the_switch_on() {
     // Reset puts the switch off and the aspect free.
     app.invoke_geometry_reset();
     assert!(!app.get_portrait() && app.get_aspect_name() == "Free");
-    pick(&app, "1:1");
+    pick(&app, "5:4");
     assert!(app.get_portrait(), "after a reset a ratio is a fresh pick");
 
     // A landscape frame takes the switch off.
@@ -1228,14 +1228,14 @@ fn the_crop_opens_under_the_starting_aspect() {
     assert_eq!(app.get_aspect_name(), "3:2");
     assert!(app.get_portrait(), "a tall frame's 3:2 is tall");
     // A custom ratio typed is a pick too.
-    app.set_aspect_custom("7:5".into());
+    app.set_aspect_custom("7:3".into());
     pick(&app, "Custom");
     press_done(&app);
     open_frame(&app, &state, 5, wide);
     press_crop(&app);
     assert_eq!(
         (app.get_aspect_name(), app.get_aspect_custom()),
-        ("Custom".into(), "7:5".into())
+        ("Custom".into(), "7:3".into())
     );
     press_done(&app);
     // And the cropped frame still keeps its own.
@@ -2605,10 +2605,122 @@ fn the_portrait_switch_says_what_it_does() {
     assert_eq!(tip(&app), "Stands 5:4 up as 4:5.");
     click_portrait(&app);
     assert_eq!(tip(&app), "Lays 4:5 down as 5:4.");
-    pick(&app, "5:7");
+    pick(&app, "7:5");
     assert_eq!(tip(&app), "Lays 5:7 down as 7:5.");
     click_portrait(&app);
     assert_eq!(tip(&app), "Stands 7:5 up as 5:7.");
     pick(&app, "Custom");
     assert_eq!(tip(&app), "Stands the crop up, or lays it down.");
+}
+
+/// Under 1:1 the switch is greyed, so a flag left on there said
+/// nothing and a ratio picked after it came up tall. Picking 1:1
+/// clears it, one step with the aspect: one undo gives back the
+/// tall 4:5.
+#[test]
+fn picking_a_square_clears_portrait() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let (sw, sh) = (6000.0, 4000.0);
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    app.set_panel_tab("Crop".into());
+    pick(&app, "5:4");
+    click_portrait(&app);
+    assert!(app.get_portrait(), "4:5");
+    rest();
+    pick(&app, "1:1");
+    assert!(!app.get_portrait(), "a square holds no way up");
+    rest();
+    app.invoke_undo();
+    assert_eq!(app.get_aspect_name(), "5:4");
+    assert!(app.get_portrait(), "one undo gives back 4:5");
+    let [_, _, w, h] = crop_px(&app, sw, sh);
+    assert!((h / w - 1.25).abs() < 1e-3, "{w} by {h} is not 4:5");
+
+    pick(&app, "1:1");
+    pick(&app, "3:2");
+    assert!(!app.get_portrait() && !app.get_portrait_shown());
+    let [_, _, w, h] = crop_px(&app, sw, sh);
+    assert!((w / h - 1.5).abs() < 1e-3, "{w} by {h} is not a wide 3:2");
+}
+
+/// A sidecar saved with 1:1 and the flag on, from before the switch
+/// was greyed under a square: opened and saved with nothing changed,
+/// its bytes are as they were; a ratio picked over it comes up wide.
+#[test]
+fn a_square_saved_with_portrait_on_reads_as_off() {
+    use greycard_edit::{Edit, Sidecar};
+    let dir = crate::testing::scratch_dir("crop-square-portrait");
+    let raw = dir.join("P1010001.ORF");
+    std::fs::write(&raw, b"not a raw").unwrap();
+    let mut edit = Edit::default();
+    edit.geometry.aspect = crate::Aspect::Ratio { w: 1.0, h: 1.0 };
+    edit.geometry.portrait = true;
+    edit.geometry.crop = Some(Crop {
+        x: 0.25,
+        y: 0.125,
+        w: 0.5,
+        h: 0.75,
+    });
+    let mut kept = Sidecar::default();
+    kept.record(edit);
+    kept.save(&raw).unwrap();
+    let bytes = std::fs::read(Sidecar::path_for(&raw)).unwrap();
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, vec![raw.clone()]);
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.sidecars[0] = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    }
+    app.set_panel_tab("Crop".into());
+    open_frame(&app, &state, 0, (6000, 4000));
+    assert_eq!(app.get_aspect_name(), "1:1");
+    assert!(!app.get_portrait_shown(), "the switch reads off");
+    rest();
+    {
+        let mut st = state.borrow_mut();
+        let edit = super::super::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+        super::super::edit::save_edit(&mut st, edit);
+    }
+    rest();
+    assert!(
+        std::fs::read(Sidecar::path_for(&raw)).unwrap() == bytes,
+        "rewritten by opening it"
+    );
+
+    pick(&app, "3:2");
+    assert!(!app.get_portrait() && !app.get_portrait_shown());
+    let [_, _, w, h] = crop_px(&app, 6000.0, 4000.0);
+    assert!((w / h - 1.5).abs() < 1e-3, "{w} by {h} is not a wide 3:2");
+    drop(app);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An edit that holds 5:7 (w 5, h 7), typed in the Custom box before
+/// 7:5 was listed: it shows as Custom 5:7 and reads back unchanged,
+/// so its crop and its sidecar stay as they were.
+#[test]
+fn a_typed_five_seven_stays_custom() {
+    let app = window(1);
+    let (_state, _worker) = retouch_state(&app);
+    let geometry = greycard_edit::Geometry {
+        aspect: crate::Aspect::Ratio { w: 5.0, h: 7.0 },
+        portrait: true,
+        crop: Some(Crop {
+            x: 0.2,
+            y: 0.0,
+            w: 0.4,
+            h: 1.0,
+        }),
+        ..Default::default()
+    };
+    show_geometry(&geometry, &app);
+    assert_eq!(
+        (app.get_aspect_name(), app.get_aspect_custom()),
+        ("Custom".into(), "5:7".into())
+    );
+    assert_eq!(super::read_geometry(&app), geometry);
 }
