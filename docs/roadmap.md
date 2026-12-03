@@ -1571,11 +1571,12 @@ clears or a tester asks for it.
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
       pool's naming-and-destination item. Waits on the XMP check (§195)
-- [ ] Edit in, the rest of it (§499, §577): a raw-first tool (PureRAW,
-      Photo AI) given the raw and its DNG offered in place; the edited
-      TIFF's watch kept while the file is listed rather than an hour.
-      Try the Mac and Windows launches on the machines first.
-      Asked for again with DxO PureRAW as the case (issue 208)
+- [ ] Edit in, the rest of it (§499, §577): a raw-first tool's DNG
+      taken back and offered in place (PR 323; the raw's hand-over
+      landed as PR 322); the edited TIFF's watch kept while the file
+      is listed rather than an hour. Try the Mac launch on the machine
+      first: nobody has run PR 322 there, and an app already running
+      gets none of the arguments (issue 208)
 - [ ] A DNG from a raw pre-processor that has corrected the lens,
       corrected again by our profile: PureRAW 6 warps for distortion
       (0.5% at the corners of six M11 frames) and says so nowhere in

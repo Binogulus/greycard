@@ -66,6 +66,13 @@ design note behind it.
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
   in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
   issue 223)!
+- **Edit in** can hand the raw itself to a raw-first tool such as DxO
+  PureRAW: choose **Raw** for the app in Settings. Thanks to @jcl4e
+  (PR 322, issue 208)!
+- An **Edit in** app can go by a name of your own and start with
+  arguments, `{file}` standing for the files (PR 322).
+- Settings written by this version lose raw apps and apps with a name
+  or arguments if 0.13.1 opens and saves them (PR 322).
 
 ### Install
 

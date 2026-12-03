@@ -353,6 +353,23 @@ stack. Saving to a file of its own instead, such as Affinity Photo's
 it. In a folder under a watched root, the TIFF is listed as soon as
 it is written and joins the stack at the app's first save.
 
+### A raw-first tool
+
+A tool that develops raws itself, such as DxO PureRAW, wants the raw
+and not a TIFF. On its row under **Settings > Editing > Export > Edit
+in**, choose **Raw** in place of **TIFF**. **Edit in** then exports
+nothing: it starts the app with the raw's own path, and the frame's
+**HISTORY** gets a line, "Sent to" and the app's name, once the app
+has started. A raw app is greyed in the menu for a JPEG, a TIFF, or a
+DNG that is no camera raw.
+
+Each row also takes a name, shown in the menu in place of the
+program's own, and arguments to start it with. Arguments are words as
+typed, with a pair of double quotes around one that holds spaces;
+`{file}` stands for the files, and without it they come last. No
+shell reads them. A desktop entry on Linux takes none. On a Mac, an
+app that is already running gets the files but none of the arguments.
+
 ## An export in History
 
 Each export adds a line to the frame's **HISTORY**, such as
