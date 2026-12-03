@@ -103,7 +103,7 @@ use greycard_core::profile_folder::{BOUNDS, Bounds, Kind};
 fn walk(root: &Path, bounds: Bounds, folders: &mut Vec<Folder>) -> Vec<(String, PathBuf)> {
     WALKS.with(|w| w.set(w.get() + 1));
     let kind = Kind {
-        extension: EXTENSION,
+        extensions: &[EXTENSION],
         what: "camera profiles",
         named_with_extension: false,
     };

@@ -1490,8 +1490,12 @@ pub(crate) fn warm_profiles(app: &App) -> bool {
     let spawned = std::thread::Builder::new()
         .name("profiles".into())
         .spawn(move || {
-            let _over = over;
-            greycard_edit_io::profiles::warm();
+            {
+                let _over = over;
+                greycard_edit_io::profiles::warm();
+            }
+            // And the looks' headers, for the panel's first listing.
+            greycard_edit_io::looks::warm();
         });
     if let Err(e) = spawned {
         tracing::warn!("camera profiles not read ahead: {e}");
@@ -1586,6 +1590,7 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
                 count,
                 folded,
                 own,
+                depth,
                 ..
             } => LookRow {
                 heading: true,
@@ -1595,14 +1600,14 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
                 off: false,
                 folded,
                 own,
-                indented: false,
+                depth: depth_of(depth),
             },
             greycard_edit::look::Row::Look {
                 name,
                 label,
                 curves,
                 off,
-                indented,
+                depth,
             } => LookRow {
                 heading: false,
                 off: off
@@ -1621,7 +1626,7 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
                 note: curves.into(),
                 folded: false,
                 own: false,
-                indented,
+                depth: depth_of(depth),
             },
         })
         .collect();
@@ -1682,6 +1687,11 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
     app.set_look_note(note.into());
     app.set_look_warning(greycard_edit::look::warning(&st.develop.looks, chosen_name).into());
     app.set_look_fitted(fitted_note(st, shown).into());
+}
+
+/// A row's depth in the look list as the panel draws it.
+fn depth_of(depth: usize) -> i32 {
+    i32::try_from(depth).unwrap_or(i32::MAX)
 }
 
 /// "fitted on" a body when the chosen look was fitted by the camera

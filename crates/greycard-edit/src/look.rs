@@ -22,8 +22,8 @@
 //! `look_lut`. The sidecar's key is `look`, which is what the roadmap
 //! and the panel call it.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
 use greycard_core::lut::{self, Encoding, Kind, Primaries};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -39,8 +39,10 @@ pub enum LutChoice {
     /// The picture as the pipeline leaves it.
     #[default]
     None,
-    /// A table in the look directory, by file name without the
-    /// extension.
+    /// A table in the look directory, by its path under the directory
+    /// without the extension, folders joined by `/` on every system: a
+    /// table at the top by its bare file name, as before the directory
+    /// was read with its subfolders.
     Named(String),
 }
 
@@ -317,12 +319,32 @@ pub fn fitted_declarations(
     out
 }
 
-/// Whether a name is a name in the directory, not a path.
+/// Whether a name is a look's name in the directory: folders and a
+/// file under it, joined by `/`, each one plain part of a path
+/// (`profile_folder::is_name`), and no two dots in a row anywhere.
+/// Nothing that could reach out of the directory.
 pub fn is_a_name(name: &str) -> bool {
-    !(name.is_empty()
-        || name.contains(['/', '\\'])
-        || name.contains("..")
-        || Path::new(name).is_absolute())
+    greycard_core::profile_folder::is_name(name) && !name.contains("..")
+}
+
+/// A look's name without its folders.
+pub fn file_part(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// The folder a look's name puts it in, folders joined by `/`; None
+/// for a look at the top of the directory.
+pub fn folder_part(name: &str) -> Option<&str> {
+    name.rsplit_once('/').map(|(folder, _)| folder)
+}
+
+/// The name of the look called `file` in the folder of the look `name`:
+/// what a rename, which keeps the folder, makes of `name`.
+pub fn beside(name: &str, file: &str) -> String {
+    match folder_part(name) {
+        Some(folder) => format!("{folder}/{file}"),
+        None => file.to_string(),
+    }
 }
 
 /// The longest a look's name may be, in bytes: a file name is at most
@@ -480,18 +502,24 @@ impl Entry {
     /// that only says what its name already does, the body it was
     /// fitted on being the one it is named for, is the name.
     pub fn label(&self) -> &str {
+        let file = self.file_name();
         match &self.title {
-            Some(title) if !title.is_empty() && title != &self.name => match parse_fitted(title) {
+            Some(title) if !title.is_empty() && title != file => match parse_fitted(title) {
                 Some((camera, frames))
-                    if self.name.starts_with(camera)
-                        && *title == fitted_title(&self.name, camera, frames) =>
+                    if file.starts_with(camera) && *title == fitted_title(file, camera, frames) =>
                 {
-                    &self.name
+                    file
                 }
                 _ => title,
             },
-            _ => &self.name,
+            _ => file,
         }
+    }
+
+    /// The look's name without its folders: the file's name less its
+    /// extension (and its curve, for a variant).
+    pub fn file_name(&self) -> &str {
+        file_part(&self.name)
     }
 
     /// The body a fitted look was fitted on: what its header
@@ -555,7 +583,7 @@ impl Entry {
         // more of a model's name: "Canon EOS R6 Mark III Faithful" does
         // not start with the body "Canon EOS R6".
         let starts = |body: &str| {
-            let (n, b) = (self.name.to_lowercase(), body.trim().to_lowercase());
+            let (n, b) = (self.file_name().to_lowercase(), body.trim().to_lowercase());
             if b.is_empty() {
                 return false;
             }
@@ -583,7 +611,7 @@ impl Entry {
     /// applies either way; this only says so.
     pub fn fitted_note(&self, camera: &str) -> Option<String> {
         let on = self.fitted_on()?;
-        if on.eq_ignore_ascii_case(camera.trim()) || self.label() != self.name {
+        if on.eq_ignore_ascii_case(camera.trim()) || self.label() != self.file_name() {
             return None;
         }
         Some(format!("fitted on {on}"))
@@ -653,7 +681,7 @@ pub fn entry_of(stem: &str, path: PathBuf, info: lut::Info) -> Entry {
     let variant = stem.rsplit_once('.').and_then(|(name, word)| {
         DisplayCurve::ALL
             .into_iter()
-            .find(|c| c.key() == word && made == MadeFor::Curve(*c) && !name.is_empty())
+            .find(|c| c.key() == word && made == MadeFor::Curve(*c) && !file_part(name).is_empty())
             .map(|c| (name.to_string(), c))
     });
     let (name, variant) = match variant {
@@ -684,7 +712,11 @@ pub fn tables_of<'a>(looks: &'a [Entry], name: &str) -> Vec<&'a Entry> {
 /// [`LookLut::look_under`] resolves it: the variant for the curve, else
 /// the look's own file when it applies under the curve.
 pub fn table_for<'a>(looks: &'a [Entry], name: &str, curve: DisplayCurve) -> Option<&'a Entry> {
-    let tables = tables_of(looks, name);
+    table_among(&tables_of(looks, name), curve)
+}
+
+/// [`table_for`] among the look's own tables.
+fn table_among<'a>(tables: &[&'a Entry], curve: DisplayCurve) -> Option<&'a Entry> {
     tables
         .iter()
         .find(|e| e.variant == Some(curve))
@@ -699,25 +731,30 @@ pub fn table_for<'a>(looks: &'a [Entry], name: &str, curve: DisplayCurve) -> Opt
 /// The display curves the look named has a table for, when it is a
 /// look made per curve; empty for one that applies under any.
 pub fn curves_of(looks: &[Entry], name: &str) -> Vec<DisplayCurve> {
-    let tables = tables_of(looks, name);
+    curves_among(&tables_of(looks, name))
+}
+
+/// [`curves_of`] of the look whose own tables these are.
+fn curves_among(tables: &[&Entry]) -> Vec<DisplayCurve> {
     if tables.iter().all(|e| e.made_for() == MadeFor::Any) {
         return Vec::new();
     }
     DisplayCurve::ALL
         .into_iter()
-        .filter(|c| table_for(looks, name, *c).is_some())
+        .filter(|c| table_among(tables, *c).is_some())
         .collect()
 }
 
 /// One row of the grouped look list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
-    /// A group's heading: a body, or the general looks.
+    /// A group's heading: a body, the general looks, or a folder of the
+    /// look directory.
     Heading {
         /// The group's key, which a click opens or folds.
         key: String,
         label: String,
-        /// The looks under it.
+        /// The looks under it, those in its folders included.
         count: usize,
         folded: bool,
         /// The open frame's own body.
@@ -725,6 +762,8 @@ pub enum Row {
         /// The group holds the chosen look and is open whatever it was
         /// set to, so a click on it would change nothing shown.
         locked: bool,
+        /// How many headings it is under.
+        depth: usize,
     },
     /// A look, or None, or the chosen one the directory has not got.
     Look {
@@ -736,14 +775,21 @@ pub enum Row {
         curves: String,
         /// The look has no table for the picture's curve and is off.
         off: bool,
-        /// Under a heading.
-        indented: bool,
+        /// How many headings it is under: 0 at the top of the list.
+        depth: usize,
     },
 }
 
 /// The key of the general looks' group: no body's name can be it,
 /// since a body's key is its name and this is not a camera.
 pub const GENERAL: &str = "";
+
+/// The key of a folder's group: its path under the look directory
+/// after a `/`, which no body's name (the other groups' keys) starts
+/// with.
+pub fn folder_key(folder: &str) -> String {
+    format!("/{folder}")
+}
 
 /// What the grouped list is drawn for.
 #[derive(Debug, Clone, Copy)]
@@ -778,12 +824,89 @@ pub fn known_bodies(looks: &[Entry], camera: &str) -> Vec<String> {
     out
 }
 
+/// The general looks as the folders of the look directory hold them:
+/// the looks at this level, and each folder under it by its name.
+#[derive(Default)]
+struct Tree<'a> {
+    looks: Vec<&'a str>,
+    /// By the folder's name, case aside, then as written: two folders
+    /// whose names differ only in case stay two, side by side.
+    folders: BTreeMap<(String, &'a str), Tree<'a>>,
+}
+
+impl<'a> Tree<'a> {
+    fn of(names: &[&'a str]) -> Self {
+        let mut root = Tree::default();
+        for name in names {
+            let mut node = &mut root;
+            let mut rest: &'a str = name;
+            while let Some((folder, tail)) = rest.split_once('/') {
+                node = node
+                    .folders
+                    .entry((folder.to_lowercase(), folder))
+                    .or_default();
+                rest = tail;
+            }
+            node.looks.push(name);
+        }
+        root
+    }
+
+    fn count(&self) -> usize {
+        self.looks.len() + self.folders.values().map(Tree::count).sum::<usize>()
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        self.looks.contains(&name) || self.folders.values().any(|t| t.holds(name))
+    }
+
+    /// The rows of this level at `depth`: each folder's heading, folded
+    /// unless the user opened it or it holds the chosen look, with its
+    /// rows under it when open; then the looks of this level.
+    fn rows(
+        &self,
+        under: &str,
+        depth: usize,
+        at: &Listing,
+        look_row: &dyn Fn(&str, usize) -> Row,
+        out: &mut Vec<Row>,
+    ) {
+        for ((_, folder), tree) in &self.folders {
+            let path = match under {
+                "" => (*folder).to_string(),
+                under => format!("{under}/{folder}"),
+            };
+            let key = folder_key(&path);
+            let locked = tree.holds(at.chosen);
+            let folded = at.open.get(&key).is_none_or(|open| !open) && !locked;
+            out.push(Row::Heading {
+                key,
+                label: (*folder).to_string(),
+                count: tree.count(),
+                folded,
+                own: false,
+                locked,
+                depth,
+            });
+            if !folded {
+                tree.rows(&path, depth + 1, at, look_row, out);
+            }
+        }
+        out.extend(self.looks.iter().map(|n| look_row(n, depth)));
+    }
+}
+
 /// The look list grouped by body, one row a look whatever tables it
 /// has: None first; then the open frame's own body, marked and open;
 /// then every other body by name, folded with its count; then the
 /// general looks (film presets, anyone's `.cube`, a fitted table whose
 /// body cannot be read), open; then the chosen look when the directory
 /// has not got it.
+///
+/// The general looks are laid out as the look directory's folders hold
+/// them: each folder a heading, folded until the user opens it, over
+/// its own folders and looks, at any depth; the looks at the top of
+/// the directory after the folders.
 ///
 /// A group the user opened or folded stays so ([`Listing::open`]),
 /// whichever frame is open; a group holding the chosen look is open
@@ -792,24 +915,41 @@ pub fn known_bodies(looks: &[Entry], camera: &str) -> Vec<String> {
 /// with the curves it has, not hidden: the list is where the user
 /// finds a look to refit.
 ///
-/// With no fitted table to group, there are no headings: the list is
-/// the plain one it was before any look was fitted.
+/// With no fitted table to group, there is no General heading: the
+/// list is the directory's folders and looks, as it was before any
+/// look was fitted.
 pub fn grouped(looks: &[Entry], at: Listing) -> Vec<Row> {
     let curve = at.curve;
     let known = known_bodies(looks, at.camera);
-    let look_row = |name: &str, indented: bool| {
-        let tables = tables_of(looks, name);
-        let label = tables.first().map_or(name, |e| e.label()).to_string();
+    // Each look's tables, its own file first, once: the list asks for
+    // them by name for every look, and a directory of some thousands
+    // would otherwise be read through for each.
+    let mut names: Vec<&str> = Vec::new();
+    let mut tables: HashMap<&str, Vec<&Entry>> = HashMap::new();
+    for e in looks {
+        tables
+            .entry(e.name.as_str())
+            .or_insert_with(|| {
+                names.push(&e.name);
+                Vec::new()
+            })
+            .push(e);
+    }
+    for list in tables.values_mut() {
+        list.sort_by_key(|e| e.variant.is_some());
+    }
+    let look_row = |name: &str, depth: usize| {
+        let of = tables.get(name).map_or(&[][..], Vec::as_slice);
         Row::Look {
             name: name.to_string(),
-            label,
-            curves: curves_of(looks, name)
+            label: of.first().map_or(name, |e| e.label()).to_string(),
+            curves: curves_among(of)
                 .iter()
                 .map(|c| c.phrase())
                 .collect::<Vec<_>>()
                 .join(" · "),
-            off: table_for(looks, name, curve).is_none(),
-            indented,
+            off: table_among(of, curve).is_none(),
+            depth,
         }
     };
     let mut rows = vec![Row::Look {
@@ -817,25 +957,19 @@ pub fn grouped(looks: &[Entry], at: Listing) -> Vec<Row> {
         label: "None".to_string(),
         curves: String::new(),
         off: false,
-        indented: false,
+        depth: 0,
     }];
     // The looks by name, in the directory's order; then by body, case
     // aside, the body read from whichever of a look's tables says it,
     // its own file first; the general looks apart.
-    let mut names: Vec<&str> = Vec::new();
-    for e in looks {
-        if !names.contains(&e.name.as_str()) {
-            names.push(&e.name);
-        }
-    }
     let mut bodies: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
     let mut general: Vec<&str> = Vec::new();
     for name in names {
-        let tables = tables_of(looks, name);
-        let body = tables
+        let of = &tables[name];
+        let body = of
             .iter()
             .find_map(|e| e.declared_body())
-            .or_else(|| tables.iter().find_map(|e| e.body(&known)));
+            .or_else(|| of.iter().find_map(|e| e.body(&known)));
         match body {
             Some(body) => bodies
                 .entry(body.to_lowercase())
@@ -845,8 +979,9 @@ pub fn grouped(looks: &[Entry], at: Listing) -> Vec<Row> {
             None => general.push(name),
         }
     }
+    let tree = Tree::of(&general);
     if bodies.is_empty() {
-        rows.extend(general.into_iter().map(|n| look_row(n, false)));
+        tree.rows("", 0, &at, &look_row, &mut rows);
     } else {
         let own_key = at.camera.trim().to_lowercase();
         let mut order: Vec<(String, Vec<&str>, bool)> = Vec::new();
@@ -854,32 +989,47 @@ pub fn grouped(looks: &[Entry], at: Listing) -> Vec<Row> {
             order.push((label, members, true));
         }
         order.extend(bodies.into_values().map(|(l, m)| (l, m, false)));
-        let groups = order
-            .into_iter()
-            .map(|(label, members, own)| (label.clone(), label, members, own, !own))
-            .chain((!general.is_empty()).then(|| {
-                (
-                    GENERAL.to_string(),
-                    "General".to_string(),
-                    general,
-                    false,
-                    false,
-                )
-            }));
-        for (key, label, members, own, folded_by_default) in groups {
-            let locked = members.contains(&at.chosen);
+        let heading = |key: String,
+                       label: String,
+                       count: usize,
+                       own: bool,
+                       locked: bool,
+                       folded_by_default: bool| {
             let set = at.open.get(&key).map(|open| !open);
             let folded = set.unwrap_or(folded_by_default) && !locked;
-            rows.push(Row::Heading {
+            let row = Row::Heading {
                 key,
                 label,
-                count: members.len(),
+                count,
                 folded,
                 own,
                 locked,
-            });
+                depth: 0,
+            };
+            (row, folded)
+        };
+        for (label, members, own) in order {
+            let locked = members.contains(&at.chosen);
+            let (row, folded) = heading(label.clone(), label, members.len(), own, locked, !own);
+            rows.push(row);
             if !folded {
-                rows.extend(members.into_iter().map(|n| look_row(n, true)));
+                rows.extend(members.into_iter().map(|n| look_row(n, 1)));
+            }
+        }
+        if !general.is_empty() {
+            let locked = general.contains(&at.chosen);
+            let label = "General".to_string();
+            let (row, folded) = heading(
+                GENERAL.to_string(),
+                label,
+                general.len(),
+                false,
+                locked,
+                false,
+            );
+            rows.push(row);
+            if !folded {
+                tree.rows("", 1, &at, &look_row, &mut rows);
             }
         }
     }
@@ -889,7 +1039,7 @@ pub fn grouped(looks: &[Entry], at: Listing) -> Vec<Row> {
             label: format!("{} (missing)", at.chosen),
             curves: String::new(),
             off: false,
-            indented: false,
+            depth: 0,
         });
     }
     rows
@@ -1336,9 +1486,11 @@ mod tests {
                     folded,
                     own,
                     locked,
+                    depth,
                     ..
                 } => format!(
-                    "# {label} {count}{}{}{}",
+                    "{}# {label} {count}{}{}{}",
+                    "  ".repeat(*depth),
                     if *folded { " folded" } else { "" },
                     if *own { " own" } else { "" },
                     if *locked { " locked" } else { "" }
@@ -1347,11 +1499,11 @@ mod tests {
                     name,
                     curves,
                     off,
-                    indented,
+                    depth,
                     ..
                 } => format!(
                     "{}{name}{}{}",
-                    if *indented { "  " } else { "" },
+                    "  ".repeat(*depth),
                     if curves.is_empty() {
                         String::new()
                     } else {
@@ -1807,5 +1959,140 @@ mod tests {
         // A table that is not the usual sRGB says so.
         entry.encoding = Encoding::Linear;
         assert_eq!(entry.described(), "3D .cube, 33 nodes, linear in sRGB");
+    }
+
+    /// A look's name may hold folders under the directory, never
+    /// anything that reaches out of it; the rename sheet still takes a
+    /// bare name only, a look being renamed in its own folder.
+    #[test]
+    fn a_name_may_hold_folders_and_nothing_that_climbs_out() {
+        for fine in ["Film/Kodak/Portra 400", "Cobalt Canon R5II/Clear", "Top"] {
+            assert!(is_a_name(fine), "{fine}");
+        }
+        for bad in [
+            "",
+            "/etc/passwd",
+            "../x",
+            "Film/../../x",
+            "Film//x",
+            "Film/./x",
+            "Film/",
+            "Film\\x",
+            "a..b",
+        ] {
+            assert!(!is_a_name(bad), "{bad}");
+        }
+        assert!(name_refusal("Film/Portra").is_some());
+        assert_eq!(file_part("Film/Kodak/Portra"), "Portra");
+        assert_eq!(folder_part("Film/Kodak/Portra"), Some("Film/Kodak"));
+        assert_eq!(folder_part("Portra"), None);
+        assert_eq!(beside("Film/Kodak/Portra", "Gold"), "Film/Kodak/Gold");
+        assert_eq!(beside("Portra", "Gold"), "Gold");
+        assert_eq!(entry("Film/slide-warm", None).label(), "slide-warm");
+        assert_eq!(entry("Film/slide-warm", Some("Slide")).label(), "Slide");
+    }
+
+    /// A variant is one of a look in the same folder; a file that is
+    /// nothing but a curve's word is no variant of anything, at the top
+    /// or in a folder, and neither is a folder's name with a dot in it.
+    #[test]
+    fn a_variant_in_a_folder_is_its_looks() {
+        let made = |stem: &str| {
+            let info = lut::Info {
+                title: None,
+                size: 2,
+                encoding: Encoding::default(),
+                primaries: Primaries::default(),
+                kind: Kind::Cube3d,
+                comments: vec!["display_curve: agx".into()],
+            };
+            let e = entry_of(stem, PathBuf::new(), info);
+            (e.name, e.variant)
+        };
+        let agx = Some(DisplayCurve::Agx);
+        assert_eq!(made("Film/Neon.agx"), ("Film/Neon".into(), agx));
+        assert_eq!(made("Film v1.2/Neon.agx"), ("Film v1.2/Neon".into(), agx));
+        assert_eq!(made("Film.agx/Neon"), ("Film.agx/Neon".into(), None));
+        assert_eq!(made("Film/.agx"), ("Film/.agx".into(), None));
+        assert_eq!(made(".agx"), (".agx".into(), None));
+    }
+
+    /// A row costs its own look's tables, not the directory's: five
+    /// thousand looks at one level are listed in well under a second,
+    /// in a debug build too.
+    #[test]
+    fn a_long_list_is_one_pass() {
+        let looks: Vec<Entry> = (0..5_000)
+            .map(|i| entry(&format!("Look {i:05}"), None))
+            .collect();
+        let open = BTreeMap::new();
+        let t = std::time::Instant::now();
+        let rows = grouped(&looks, listing("none", "", DisplayCurve::Channels, &open));
+        assert_eq!(rows.len(), 5_001);
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// The general looks as the directory's folders hold them: each
+    /// folder a heading over its own, folded until opened, the folders
+    /// before the looks of their level; a folder holding the chosen
+    /// look is open, and every folder over it.
+    #[test]
+    fn the_general_looks_follow_the_directorys_folders() {
+        use DisplayCurve::*;
+        let looks = vec![
+            entry("Film/Kodak/Portra", None),
+            entry("Film/Kodak/Gold", None),
+            entry("Film/Velvia", None),
+            entry("Top", None),
+        ];
+        let none = BTreeMap::new();
+        let listed = grouped(&looks, listing("none", "", Channels, &none));
+        assert_eq!(shape(&listed), ["none", "# Film 3 folded", "Top"]);
+        let open = BTreeMap::from([(folder_key("Film"), true)]);
+        let listed = grouped(&looks, listing("none", "", Channels, &open));
+        assert_eq!(
+            shape(&listed),
+            [
+                "none",
+                "# Film 3",
+                "  # Kodak 2 folded",
+                "  Film/Velvia",
+                "Top"
+            ]
+        );
+        let listed = grouped(&looks, listing("Film/Kodak/Gold", "", Channels, &none));
+        assert_eq!(
+            shape(&listed),
+            [
+                "none",
+                "# Film 3 locked",
+                "  # Kodak 2 locked",
+                "    Film/Kodak/Portra",
+                "    Film/Kodak/Gold",
+                "  Film/Velvia",
+                "Top"
+            ]
+        );
+        // A folder's key is its path: Kodak is "/Film/Kodak".
+        let heading_keys: Vec<String> = listed
+            .iter()
+            .filter_map(|r| match r {
+                Row::Heading { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heading_keys, ["/Film", "/Film/Kodak"]);
+        // Beside a fitted body's group, the folders are under General.
+        let mut with_fitted = looks.clone();
+        with_fitted.push(fitted(
+            "Canon EOS R6m2 Faithful",
+            Agx,
+            "Canon",
+            "Canon EOS R6m2",
+        ));
+        let listed = grouped(&with_fitted, listing("none", "Canon EOS R6m2", Agx, &none));
+        let shown = shape(&listed);
+        let general = shown.iter().position(|r| r == "# General 4").unwrap();
+        assert_eq!(&shown[general + 1..], ["  # Film 3 folded", "  Top"]);
     }
 }

@@ -136,8 +136,15 @@ curve, the section says so and offers a button such as **Refit under
 AgX…**.
 
 To add your own, put `.cube` files or HaldCLUT `.png` files in the
-`greycard/looks` folder in your data directory. If you have no looks
-yet, the section names the folder.
+`greycard/looks` folder in your data directory, at the top or in
+folders of your own, up to eight deep. The list shows the folders as a
+tree, folded until you open them; the folder of the chosen look is
+always open. If you have no looks yet, the section names the folder.
+
+A look is known by its place: moving its file to another folder makes
+edits that use it show it as missing until it is moved back. **Rename…**
+and **Remove this look…** work in a folder as they do at the top, but
+not in a folder that is a link to somewhere else.
 
 ## White balance
 

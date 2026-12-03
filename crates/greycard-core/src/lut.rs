@@ -250,6 +250,29 @@ const FROM_1D_SIZE: usize = 64;
 /// rather than guessed at.
 const HEADER_BYTES: usize = 64 * 1024;
 
+/// The largest `.cube` read whole: a table of [`MAX_SIZE`] nodes an
+/// axis is some 110 MB with every number written out to nine digits.
+/// `.cube` is other programs' extension too, and a listing that came on
+/// one of theirs, gigabytes with no size line, would read it all.
+const MOST_CUBE: u64 = 256 * 1024 * 1024;
+
+/// A `.cube` file's whole text, none past [`MOST_CUBE`].
+fn read_whole(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > MOST_CUBE {
+        return Err(lut_err(format!(
+            "the file is more than {} MB, larger than any table this build reads",
+            MOST_CUBE / (1024 * 1024)
+        )));
+    }
+    let mut text = String::new();
+    // No further than that should the file grow meanwhile.
+    file.take(MOST_CUBE).read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// The first [`HEADER_BYTES`] of a file as text, and whether that cut
 /// it short.
 ///
@@ -411,10 +434,7 @@ impl Lut3d {
     /// `.png`.
     pub fn load(path: &Path) -> Result<Self> {
         match extension(path).as_deref() {
-            Some("cube") => {
-                let text = std::fs::read_to_string(path)?;
-                Self::from_cube(&text)
-            }
+            Some("cube") => Self::from_cube(&read_whole(path)?),
             Some("png") => Self::from_hald(&std::fs::read(path)?),
             Some(other) => Err(lut_err(format!(
                 "{other:?} is not a LUT this build reads; it reads .cube and HaldCLUT .png"
@@ -438,7 +458,7 @@ impl Lut3d {
                             "look {}: {e} in the first chunk; reading it whole",
                             path.display()
                         );
-                        cube_header(&std::fs::read_to_string(path)?)
+                        cube_header(&read_whole(path)?)
                     }
                     other => other,
                 }
@@ -1561,6 +1581,27 @@ mod tests {
         // And something that is neither is not listed at all.
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
         assert_eq!(list_dir(&dir).len(), 2);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A `.cube` larger than any table (another program's, gigabytes with
+    /// no size line) is refused unread, by a listing and a load alike.
+    #[test]
+    fn a_cube_larger_than_any_table_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("greycard-lut-large-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Density.cube");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MOST_CUBE + 1)
+            .unwrap();
+        for said in [
+            Lut3d::info(&path).map(|_| ()).unwrap_err().to_string(),
+            Lut3d::load(&path).map(|_| ()).unwrap_err().to_string(),
+        ] {
+            assert!(said.contains("more than 256 MB"), "{said}");
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 

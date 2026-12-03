@@ -584,9 +584,11 @@ pub enum Existing {
     Own,
 }
 
-/// The tables in the store by file stem, as the match would find them:
-/// a look's per-channel table under its name, another curve's under
-/// [`greycard_edit::look::variant_stem`].
+/// The tables in the store and its subfolders by path without the
+/// extension, as the match would find them: a look's per-channel table
+/// under its name, another curve's under
+/// [`greycard_edit::look::variant_stem`]. One that will not read is the
+/// user's, and left alone as theirs is.
 ///
 /// A table the match wrote carries its line, and says the body it was
 /// fitted on and its frames in its header; one from before the header
@@ -596,10 +598,12 @@ pub enum Existing {
 pub fn existing_in(store: &Path) -> HashMap<String, Existing> {
     use greycard_core::lut::declared;
     use greycard_edit::look::key;
-    greycard_core::lut::list_dir(store)
+    greycard_edit_io::looks::files_in(store)
         .into_iter()
-        .map(|(name, _, info)| {
-            let (title, comments) = info.map(|i| (i.title, i.comments)).unwrap_or_default();
+        .map(|(name, path)| {
+            let (title, comments) = greycard_edit_io::looks::info(&path)
+                .map(|i| (i.title, i.comments))
+                .unwrap_or_default();
             let from_title = title.as_deref().and_then(greycard_edit::look::parse_fitted);
             let marked = greycard_edit::look::is_fitted(&comments);
             let on = declared(&comments, key::FITTED_ON)
@@ -798,7 +802,7 @@ fn makes(g: &Group, name: &str, tables: &[&Entry]) -> bool {
     use greycard_core::lut::declared;
     use greycard_edit::look::key;
     let own = g.name();
-    own == name
+    own == greycard_edit::look::file_part(name)
         || tables.iter().any(|e| {
             let titled = e
                 .title
@@ -1455,8 +1459,8 @@ fn radial_lines(model: &Model, kept: &[Kept]) -> Vec<RadialLine> {
         .collect()
 }
 
-/// Write `model` into `dir` as `<name>.cube` for the body of `group`:
-/// its title naming the body it was fitted on and the frames the fit
+/// Write `model` into `dir` as `<name>.cube` for the body of `group`, in
+/// the folder the name says: its title naming the body it was fitted on and the frames the fit
 /// used, as before, and its header declaring the display curve the run
 /// developed under, the body and style it is for, and again the body
 /// and frames, so nothing has to be read back out of the title. Written
@@ -1471,9 +1475,9 @@ pub(crate) fn write_look(
     model: &Model,
 ) -> std::io::Result<PathBuf> {
     use std::io::Write as _;
-    std::fs::create_dir_all(dir)?;
     let name = group.name();
-    let title = greycard_edit::look::fitted_title(&name, fitted_on, Some(frames));
+    let file_name = greycard_edit::look::file_part(&name);
+    let title = greycard_edit::look::fitted_title(file_name, fitted_on, Some(frames));
     let declared = greycard_edit::look::fitted_declarations(
         curve,
         &group.make,
@@ -1485,9 +1489,15 @@ pub(crate) fn write_look(
     );
     let declared: Vec<(&str, &str)> = declared.iter().map(|(k, v)| (*k, v.as_str())).collect();
     // The look's table for this curve, beside any other curve's.
-    let stem = variant_stem(&name, curve);
-    let path = dir.join(format!("{stem}.cube"));
-    let part = dir.join(format!("{stem}.cube.part"));
+    let stem = variant_stem(file_name, curve);
+    let folder = match greycard_edit::look::folder_part(&name) {
+        Some(under) => greycard_core::profile_folder::join(dir, under)
+            .ok_or_else(|| std::io::Error::other(format!("{name:?} is not a look's name")))?,
+        None => dir.to_path_buf(),
+    };
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(format!("{stem}.cube"));
+    let part = folder.join(format!("{stem}.cube.part"));
     let mut file = std::fs::File::create(&part)?;
     file.write_all(greycard_match::cube::cube_text(model, &title, &declared).as_bytes())?;
     file.sync_all()?;
@@ -3390,6 +3400,54 @@ mod tests {
             title_in(&store, "My R6").as_deref(),
             Some("Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 22 frames)")
         );
+        crate::testing::remove_dir_retry(&store);
+    }
+
+    /// The same for a look in a folder of the store: its tables there
+    /// are read by the plan, the new one is written beside them titled
+    /// without the folder, and a table there the match did not write is
+    /// left alone.
+    #[test]
+    fn a_refit_of_a_look_in_a_folder_writes_in_it() {
+        let store = scratch_store("in-folder");
+        std::fs::create_dir_all(store.join("Mine")).unwrap();
+        put_fitted(
+            &store,
+            "Mine/My R6",
+            "Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 22 frames)",
+        );
+        let tables = greycard_edit_io::looks::list_in(&store);
+        let tables: Vec<&Entry> = tables.iter().collect();
+        assert_eq!(tables[0].name, "Mine/My R6");
+        let all = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 22)];
+        let groups = refit_groups(&all, "Mine/My R6", &tables).unwrap();
+        let agx = DisplayCurve::Agx;
+        let (results, _) = run_synthetic_under(&groups, &store, agx, false, &[]);
+        assert!(
+            matches!(results[0].outcome, Outcome::Fitted { .. }),
+            "{results:?}"
+        );
+        assert!(store.join("Mine").join("My R6.agx.cube").is_file());
+        assert_eq!(
+            title_in(&store, "Mine/My R6.agx").as_deref(),
+            Some("My R6 (fitted on Canon EOS R6m2, 22 frames)")
+        );
+        // The user's own table where it would go, then one that will
+        // not read.
+        put_table(&store, "Mine/My R6.agx", "Mine");
+        for text in [None, Some("not a table")] {
+            let path = store.join("Mine").join("My R6.agx.cube");
+            if let Some(text) = text {
+                std::fs::write(&path, text).unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            let (results, _) = run_synthetic_under(&groups, &store, agx, false, &[]);
+            assert!(
+                matches!(&results[0].outcome, Outcome::Skipped(why) if why.contains("left alone")),
+                "{results:?}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
         crate::testing::remove_dir_retry(&store);
     }
 

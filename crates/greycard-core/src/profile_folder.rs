@@ -1,6 +1,7 @@
 //! A profile folder read with its subfolders, as Adobe keeps its own:
 //! camera profiles (`.dcp`) by camera, lens profiles (`.lcp`) by
-//! maker. A profile is named by its path under the folder, folders
+//! maker; and the look folder, in whatever folders the user sorts it
+//! into. A profile is named by its path under the folder, folders
 //! joined by `/` on every system; a file at the top by its bare file
 //! name. The bounds and the rules are §662's.
 
@@ -35,8 +36,9 @@ pub const BOUNDS: Bounds = Bounds {
 /// What kind of profile a walk looks for.
 #[derive(Clone, Copy, Debug)]
 pub struct Kind<'a> {
-    /// The files' extension, matched in any case.
-    pub extension: &'a str,
+    /// The files' extensions, matched in any case: one for a profile,
+    /// the `.cube` and the HaldCLUT `.png` for a look.
+    pub extensions: &'a [&'a str],
     /// What the log calls them: "camera profiles".
     pub what: &'a str,
     /// Whether a profile's name ends in its file's extension, as a
@@ -111,7 +113,7 @@ pub fn walk(
             examined += 1;
             if examined > bounds.examined {
                 log::warn!(
-                    "{what}: stopped after {} files and folders under {}; {} profiles listed",
+                    "{what}: stopped after {} files and folders under {}; {} listed",
                     bounds.examined,
                     root.display(),
                     out.len()
@@ -175,7 +177,8 @@ pub fn walk(
             }
             let is_profile = path
                 .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case(kind.extension));
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| kind.extensions.iter().any(|e| x.eq_ignore_ascii_case(e)));
             // A device, a pipe, or a broken link named like a profile
             // is never opened: reading one may never end or start.
             if is_profile && !is_file {
@@ -206,7 +209,7 @@ pub fn walk(
             }
             if out.len() >= bounds.kept {
                 log::warn!(
-                    "{what}: {} profiles listed under {}; the rest are not",
+                    "{what}: {} listed under {}; the rest are not",
                     bounds.kept,
                     root.display()
                 );

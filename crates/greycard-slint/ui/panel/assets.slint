@@ -264,7 +264,9 @@ export component LookSection inherits Section {
                 // A heading: the fold's triangle, the body, a mark
                 // for the open frame's own, and the count.
                 if row.heading: HorizontalLayout {
-                    padding-left: 2px;
+                    // A folder in a folder is set in by a triangle's
+                    // room and the spacing a level.
+                    padding-left: 2px + row.depth * (14px + Theme.space-1);
                     padding-right: Theme.space-2;
                     spacing: Theme.space-1;
                     Rectangle {
@@ -310,7 +312,7 @@ export component LookSection inherits Section {
                 if !row.heading: HorizontalLayout {
                     // The heading's own padding, its triangle's room
                     // and its spacing, so the names line up with it.
-                    padding-left: row.indented ? 2px + 14px + Theme.space-1 : Theme.space-2;
+                    padding-left: row.depth > 0 ? 2px + row.depth * (14px + Theme.space-1) : Theme.space-2;
                     padding-right: Theme.space-2;
                     spacing: Theme.space-2;
                     Text {

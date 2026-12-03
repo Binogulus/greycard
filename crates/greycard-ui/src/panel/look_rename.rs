@@ -49,7 +49,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::panel::assets::{refresh_presets, show_looks};
 use crate::panel::browser::show_badges_of_file;
 use crate::panel::history::show_history;
-use crate::panel::look_remove::{files_of, list_in, store};
+use crate::panel::look_remove::{files_of, folder_of, list_in, store};
 use crate::{App, Shared, State, tr};
 
 /// The sheet's question while it is up.
@@ -138,9 +138,10 @@ pub(crate) struct Renaming {
     reported: bool,
 }
 
-/// The names in the look folder, lower-cased, since the file systems
-/// of Windows and macOS take two names that differ only in case for
-/// one: the looks it lists and every file it holds.
+/// The names in one folder of the look directory, lower-cased, since
+/// the file systems of Windows and macOS take two names that differ
+/// only in case for one: the looks listed there, without the folder,
+/// and every file it holds.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Folder {
     looks: Vec<String>,
@@ -148,8 +149,10 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    pub(crate) fn read(store: &Path, looks: &[Entry]) -> Self {
-        let files = std::fs::read_dir(store)
+    /// The folder the look `name` is in.
+    pub(crate) fn read(store: &Path, looks: &[Entry], name: &str) -> Self {
+        let folder = folder_of(name, store).unwrap_or_else(|| store.to_path_buf());
+        let files = std::fs::read_dir(folder)
             .map(|dir| {
                 dir.filter_map(|e| e.ok())
                     .map(|e| e.file_name().to_string_lossy().to_lowercase())
@@ -157,7 +160,11 @@ impl Folder {
             })
             .unwrap_or_default();
         Self {
-            looks: looks.iter().map(|e| e.name.to_lowercase()).collect(),
+            looks: looks
+                .iter()
+                .filter(|e| look::folder_part(&e.name) == look::folder_part(name))
+                .map(|e| e.file_name().to_lowercase())
+                .collect(),
             files,
         }
     }
@@ -178,8 +185,9 @@ fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-/// Each file of the look named `old` and the file it becomes under
-/// `new`: the same folder, the same ending (`.agx.cube`, `.png`).
+/// Each file of the look whose file name is `old` and the file it
+/// becomes under `new`: the same folder, the same ending (`.agx.cube`,
+/// `.png`).
 pub(crate) fn pairs(files: &[PathBuf], old: &str, new: &str) -> Vec<(PathBuf, PathBuf)> {
     files
         .iter()
@@ -191,8 +199,8 @@ pub(crate) fn pairs(files: &[PathBuf], old: &str, new: &str) -> Vec<(PathBuf, Pa
         .collect()
 }
 
-/// Why the look `old` cannot be called `new` in this folder, or none
-/// when it can (or when `new` is its name already, which renames
+/// Why the look whose file name is `old` cannot be called `new` in this
+/// folder, or none when it can (or when `new` is its name already, which renames
 /// nothing and is not refused).
 pub(crate) fn refusal(folder: &Folder, old: &str, files: &[PathBuf], new: &str) -> Option<String> {
     if let Some(why) = look::name_refusal(new) {
@@ -452,7 +460,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     let generation = st.sheets.look_rename_generation;
     let asked = Asked {
         name: name.clone(),
-        folder: Folder::read(&dir, &st.develop.looks),
+        folder: Folder::read(&dir, &st.develop.looks, &name),
         files,
         store: dir,
         own,
@@ -464,7 +472,8 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         generation,
     };
     app.set_look_rename_title(tr!("Rename the look {shown}", shown = shown).into());
-    app.set_look_rename_name(name.as_str().into());
+    // The name without its folder, which a rename keeps.
+    app.set_look_rename_name(look::file_part(&name).into());
     app.set_look_rename_working(false);
     st.sheets.look_rename = Some(asked);
     show_sheet(st, app);
@@ -479,11 +488,12 @@ fn show_sheet(st: &State, app: &App) {
     let Some(asked) = &st.sheets.look_rename else {
         return;
     };
+    let old = look::file_part(&asked.name);
     let new = app.get_look_rename_name().trim().to_string();
-    let why = refusal(&asked.folder, &asked.name, &asked.files, &new);
-    let fine = why.is_none() && new != asked.name;
+    let why = refusal(&asked.folder, old, &asked.files, &new);
+    let fine = why.is_none() && new != old;
     let lines: Vec<slint::SharedString> = if fine {
-        pairs(&asked.files, &asked.name, &new)
+        pairs(&asked.files, old, &new)
             .iter()
             .map(|(from, to)| {
                 format!(
@@ -514,14 +524,14 @@ fn show_sheet(st: &State, app: &App) {
     app.set_look_rename_refusal(why.clone().unwrap_or_default().into());
     app.set_look_rename_uses(uses_line(named, pending, presets, &asked.place).into());
     let taken = if fine {
-        let (pictures, presets) = asked.naming(&new);
+        let (pictures, presets) = asked.naming(&look::beside(&asked.name, &new));
         taken_line(&new, pictures, presets, &asked.place)
     } else {
         String::new()
     };
     app.set_look_rename_warning(taken.into());
-    let shown_new = if fine { &new } else { &asked.name };
-    app.set_look_rename_note(note(&asked.name, shown_new, asked.own.as_ref()).into());
+    let shown_new = if fine { &new } else { old };
+    app.set_look_rename_note(note(old, shown_new, asked.own.as_ref()).into());
     app.set_look_rename_ready(fine && counted);
 }
 
@@ -879,6 +889,10 @@ pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) -> Resu
     // still being saved lands first.
     crate::panel::saves::finish(st, None);
     let old = asked.name.as_str();
+    // The name typed, and the look's whole name: the same folder.
+    let (old_file, new_file) = (look::file_part(old), new);
+    let whole = look::beside(old, new);
+    let new = whole.as_str();
     let looks = list_in(Some(asked.store.clone()));
     let files = files_of(&looks, old, &asked.store);
     if files.is_empty() {
@@ -890,8 +904,8 @@ pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) -> Resu
     if new == old {
         return Err(tr!("{old} is its name already", old = old));
     }
-    let folder = Folder::read(&asked.store, &looks);
-    if let Some(why) = refusal(&folder, old, &files, new) {
+    let folder = Folder::read(&asked.store, &looks, old);
+    if let Some(why) = refusal(&folder, old_file, &files, new_file) {
         return Err(tr!("{old} was not renamed: {why}", old = old, why = why));
     }
     if let Some(link) = files.iter().find(|f| is_link(f)) {
@@ -901,7 +915,7 @@ pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) -> Resu
             old = old
         ));
     }
-    let pairs = pairs(&files, old, new);
+    let pairs = pairs(&files, old_file, new_file);
     if let Err(why) = link_all(&pairs) {
         return Err(tr!(
             "{old} was not renamed: {why}; nothing changed",

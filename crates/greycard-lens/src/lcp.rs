@@ -990,7 +990,7 @@ pub fn row_in(dir: &Path, file: &str) -> Option<Listed> {
 
 fn list_within(dir: &Path, folders: &mut Vec<Folder>) -> Vec<Listed> {
     let kind = greycard_core::profile_folder::Kind {
-        extension: EXTENSION,
+        extensions: &[EXTENSION],
         what: "lens profiles",
         named_with_extension: true,
     };

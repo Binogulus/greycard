@@ -150,7 +150,7 @@ fn a_name_the_folder_has_already_is_refused() {
     // whose file a rename to Glow would need for its AgX table.
     table(&store, "Glow.agx.cube", &[]);
     let looks = list_in(Some(store.clone()));
-    let folder = Folder::read(&store, &looks);
+    let folder = Folder::read(&store, &looks, "Neon");
     let files = files_of(&looks, "Neon", &store);
     let why = |new: &str| refusal(&folder, "Neon", &files, new);
     assert_eq!(
@@ -171,6 +171,58 @@ fn a_name_the_folder_has_already_is_refused() {
     assert!(why("").unwrap().contains("needs a name"));
     assert_eq!(why("Neon"), None);
     assert_eq!(why("Neon Glow"), None);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// In a folder of the look directory: only that folder's names are in
+/// the way, the sheet's name is the file's, and the rename keeps the
+/// folder in the files and in every edit.
+#[test]
+fn a_look_in_a_folder_is_renamed_within_it() {
+    let dir = scratch("in-folder");
+    let store = store_of(&dir);
+    let film = store.join("Film");
+    std::fs::create_dir_all(&film).unwrap();
+    table(&film, "Neon.cube", &[]);
+    table(&film, "Neon.agx.cube", &["display_curve: agx"]);
+    table(&film, "Gold.cube", &[]);
+    let app = window(1);
+    let (state, _worker, files) = renaming(&app, &dir, &store, 1);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.develop.edit.look_lut = named("Film/Neon");
+        let open = st.develop.edit.clone();
+        st.sidecars[0].record(open);
+        st.sidecars[0].save(&files[0]).unwrap();
+        show_looks(&st, &st.develop.edit.look_lut, &app);
+        let looks = &st.develop.looks;
+        let folder = Folder::read(&store, looks, "Film/Neon");
+        let of = files_of(looks, "Film/Neon", &store);
+        let why = |new: &str| refusal(&folder, "Neon", &of, new);
+        assert!(why("gold").unwrap().contains("already"));
+        // Mono is at the top, not in this folder; a path is no name.
+        assert_eq!(why("Mono"), None);
+        assert!(why("Other/Mono").is_some());
+    }
+    assert!(app.get_look_renamable());
+    ask(&mut state.borrow_mut(), &app);
+    assert!(app.get_look_rename_open());
+    assert_eq!(app.get_look_rename_name(), "Neon");
+    app.set_look_rename_name("Mono".into());
+    let asked = state.borrow_mut().sheets.look_rename.take().unwrap();
+    start(&mut state.borrow_mut(), &app, &asked, "Mono").unwrap();
+    {
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.look_lut.lut.name(), "Film/Mono");
+        assert_eq!(st.sidecars[0].current().look_lut.lut.name(), "Film/Mono");
+        let pairs = &st.sheets.look_renaming.as_ref().unwrap().pairs;
+        let to: Vec<PathBuf> = pairs.iter().map(|(_, to)| to.clone()).collect();
+        assert_eq!(to, [film.join("Mono.cube"), film.join("Mono.agx.cube")]);
+        assert!(to.iter().all(|p| p.is_file()));
+    }
+    // The top's Mono is untouched.
+    assert!(store.join("Mono.cube").is_file());
     crate::testing::remove_dir_retry(&dir);
 }
 

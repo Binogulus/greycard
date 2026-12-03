@@ -1,12 +1,19 @@
 //! The look directory: where it is, what it holds, and the tables
 //! read from it and kept. What a look is, how the list groups, and
 //! what the panel says are `greycard_edit::look`'s.
+//!
+//! The directory is read with its subfolders, as the profile directory
+//! is (`greycard_core::profile_folder`, within the same bounds), and a
+//! look is named by its path under it: a file at the top by its bare
+//! file name, as before there were subfolders.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
-use greycard_core::lut::{self, Lut3d};
+use greycard_core::lut::{self, Info, Lut3d};
+use greycard_core::profile_folder::{self, BOUNDS, Bounds};
 use greycard_edit::DisplayCurve;
 use greycard_edit::look::{Entry, LookLut, LutChoice, MadeFor, entry_of, gate, is_a_name};
 
@@ -41,7 +48,23 @@ pub fn path_for(name: &str) -> Option<PathBuf> {
 /// `<name>.<curve>.cube`, whichever curve, so a per-channel variant
 /// written by hand is read too.
 fn variant_in(dir: &Path, name: &str, curve: DisplayCurve) -> PathBuf {
-    dir.join(format!("{name}.{}.cube", curve.key()))
+    file_in(dir, name, &format!(".{}.cube", curve.key()))
+}
+
+/// The file `<name><ending>` under `dir`, the name's folders joined as
+/// the system joins them. The name is the caller's to have checked
+/// ([`is_a_name`]): this only builds the path.
+fn file_in(dir: &Path, name: &str, ending: &str) -> PathBuf {
+    let mut path = dir.to_path_buf();
+    let mut parts = name.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_some() {
+            path.push(part);
+        } else {
+            path.push(format!("{part}{ending}"));
+        }
+    }
+    path
 }
 
 /// Every table of the look `name` in `dir` that a picture under
@@ -59,7 +82,7 @@ pub(crate) fn tables_in(dir: &Path, name: &str, curve: DisplayCurve) -> Vec<Path
 fn path_in(dir: &Path, name: &str) -> PathBuf {
     let mut first = None;
     for extension in lut::EXTENSIONS {
-        let path = dir.join(format!("{name}.{extension}"));
+        let path = file_in(dir, name, &format!(".{extension}"));
         if path.is_file() {
             return path;
         }
@@ -137,14 +160,17 @@ pub fn is_there_in(dir: &Path, look: &LookLut) -> bool {
         })
 }
 
-/// Every look table in the directory, by name.
+/// Every look table in the directory and its subfolders, by name, in
+/// the order of their names, case aside.
 ///
 /// Only each file's header is read — its size and what it says it is —
 /// not its table: a directory of film stocks at 64 nodes an axis is
 /// megabytes of floats nobody has asked for yet, and this runs on the
-/// thread that draws the panel. The table that is chosen is read in
-/// full by [`load`], once. A file that will not read is passed over
-/// with a word in the log.
+/// thread that draws the panel. A header is read once and kept while
+/// the file's length and clock stand, so a listing after the first is
+/// the walk and a look at each file's clock. The table that is chosen
+/// is read in full by [`load`], once. A file that will not read is
+/// passed over with a word in the log, said once until it changes.
 pub fn list() -> Vec<Entry> {
     // Nothing is forgotten here. [`load`] reads a file again when its
     // size or its clock moved, so a table replaced in place is picked
@@ -154,16 +180,112 @@ pub fn list() -> Vec<Entry> {
     let Some(dir) = store_dir() else {
         return Vec::new();
     };
-    lut::list_dir(&dir)
-        .into_iter()
-        .filter_map(|(stem, path, info)| match info {
-            Ok(info) => Some(entry_of(&stem, path, info)),
-            Err(e) => {
-                log::warn!("look {}: {e}", path.display());
-                None
-            }
-        })
-        .collect()
+    list_in(&dir)
+}
+
+/// [`list`] in the look directory `dir`.
+pub fn list_in(dir: &Path) -> Vec<Entry> {
+    let found = files_in(dir);
+    let mut out: Vec<Entry> = found
+        .iter()
+        .filter_map(|(name, path)| Some(entry_of(name, path.clone(), info(path)?)))
+        .collect();
+    // The headers of files that have gone are let go, so what is kept
+    // is never more than one listing's worth.
+    if let Ok(mut headers) = HEADERS.lock() {
+        let listed: HashSet<&Path> = found.iter().map(|(_, path)| path.as_path()).collect();
+        headers.retain(|path, _| !path.starts_with(dir) || listed.contains(path.as_path()));
+    }
+    out.sort_by_cached_key(|e| e.name.to_lowercase());
+    out
+}
+
+/// Every look file under `dir`, those that will not read included, by
+/// its path under it without the extension (so a variant's with its
+/// curve): `profile_folder::walk`, within its bounds. A file whose path
+/// no edit may name ([`is_a_name`]) is passed over with a word in the
+/// log.
+pub fn files_in(dir: &Path) -> Vec<(String, PathBuf)> {
+    files_within(dir, BOUNDS)
+}
+
+fn files_within(dir: &Path, bounds: Bounds) -> Vec<(String, PathBuf)> {
+    let kind = profile_folder::Kind {
+        extensions: &lut::EXTENSIONS,
+        what: "looks",
+        named_with_extension: false,
+    };
+    let mut found = profile_folder::walk(dir, kind, bounds, &mut |_| {});
+    found.retain(|(name, path)| {
+        let fine = is_a_name(name);
+        if !fine {
+            log::warn!("look {}: an edit cannot name it", path.display());
+        }
+        fine
+    });
+    found
+}
+
+/// Read every look's header ahead of the panel's first listing, for a
+/// thread at the start.
+pub fn warm() {
+    let t = std::time::Instant::now();
+    let n = list().len();
+    log::info!("looks: {n} read in {:.0?}", t.elapsed());
+}
+
+/// A look file's header as last read, with the length and the clock it
+/// was read at.
+struct Header {
+    len: u64,
+    stamp: Option<SystemTime>,
+    /// `None` for a file that would not read, said once in the log.
+    info: Option<Info>,
+}
+
+static HEADERS: LazyLock<Mutex<HashMap<PathBuf, Header>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// How old a file's clock must be for its header to be taken as kept: a
+/// refit of the same length landing within one tick of the file
+/// system's time would otherwise keep the old one, as the develop key's
+/// hash has it.
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// What the look file at `path` says it is: the header kept while the
+/// file's length and clock are those it was read at, else read again.
+/// `None` for a file that will not read, and for what is no file.
+pub fn info(path: &Path) -> Option<Info> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let (len, stamp) = (meta.len(), meta.modified().ok());
+    let settled = stamp
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age >= SETTLED);
+    if settled
+        && let Ok(headers) = HEADERS.lock()
+        && let Some(h) = headers.get(path)
+        && (h.len, h.stamp) == (len, stamp)
+    {
+        return h.info.clone();
+    }
+    let info = match Lut3d::info(path) {
+        Ok(info) => Some(info),
+        Err(e) => {
+            log::warn!("look {}: {e}", path.display());
+            None
+        }
+    };
+    if let Ok(mut headers) = HEADERS.lock() {
+        headers.insert(
+            path.to_path_buf(),
+            Header {
+                len,
+                stamp,
+                info: info.clone(),
+            },
+        );
+    }
+    info
 }
 
 /// What a path read to last time.
@@ -192,8 +314,10 @@ static CACHE: LazyLock<Mutex<HashMap<PathBuf, Cached>>> =
 /// such, so the warning is said once rather than on every develop.
 pub fn load(path: &Path) -> Option<Arc<Lut3d>> {
     let stamped = match std::fs::metadata(path) {
-        Ok(m) => Some((m.modified().ok(), m.len())),
-        Err(_) => None,
+        // A pipe or a device an edit names is no table, and is never
+        // opened: reading one may never end.
+        Ok(m) if m.is_file() => Some((m.modified().ok(), m.len())),
+        _ => None,
     };
     let mut cache = CACHE.lock().ok()?;
     match (cache.get(path), &stamped) {
@@ -254,11 +378,186 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_a_path_is_refused() {
-        assert!(path_for("../../etc/passwd").is_none());
-        assert!(path_for("sub/dir").is_none());
-        assert!(path_for("/etc/passwd").is_none());
-        assert!(path_for("").is_none());
+    fn a_name_that_climbs_out_is_refused() {
+        for bad in [
+            "../../etc/passwd",
+            "/etc/passwd",
+            "",
+            "sub/../../x",
+            "sub//x",
+            "sub/./x",
+            "sub\\x",
+        ] {
+            assert!(path_for(bad).is_none(), "{bad}");
+            assert!(tables_in(Path::new("/looks"), bad, DisplayCurve::Agx).is_empty());
+        }
+        // A folder under the directory is part of a name.
+        let dir = Path::new("/looks");
+        assert_eq!(
+            tables_in(dir, "Film/Kodak/Portra", DisplayCurve::Agx),
+            [
+                dir.join("Film").join("Kodak").join("Portra.cube"),
+                dir.join("Film").join("Kodak").join("Portra.agx.cube"),
+            ]
+        );
+    }
+
+    /// The directory read with its subfolders: a look in a folder named
+    /// by its path, its variant beside it, a hidden folder and a file
+    /// that is no table passed over; the look resolves from its folder.
+    #[test]
+    fn the_directory_is_read_with_its_subfolders() {
+        let _turn = ONE_AT_A_TIME.lock();
+        let dir = scratch("tree");
+        let put = |file: &str, text: String| {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put("Top.cube", flat_cube([0.5; 3]));
+        put("Film/Kodak/Portra.cube", flat_cube([1.0, 0.0, 0.0]));
+        put(
+            "Film/Kodak/Portra.agx.cube",
+            flat_cube([0.0, 1.0, 0.0]).replacen(
+                "LUT_3D_SIZE",
+                "# display_curve: agx\nLUT_3D_SIZE",
+                1,
+            ),
+        );
+        put(".trash/Old.cube", flat_cube([0.0; 3]));
+        put("Film/notes.txt", "not a look".into());
+        let mut listed: Vec<(String, Option<DisplayCurve>)> = list_in(&dir)
+            .into_iter()
+            .map(|e| (e.name, e.variant))
+            .collect();
+        listed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.is_some().cmp(&b.1.is_some())));
+        assert_eq!(
+            listed,
+            [
+                ("Film/Kodak/Portra".to_string(), None),
+                ("Film/Kodak/Portra".to_string(), Some(DisplayCurve::Agx)),
+                ("Top".to_string(), None),
+            ]
+        );
+        let under = |curve| {
+            let look = LookLut {
+                lut: LutChoice::Named("Film/Kodak/Portra".into()),
+                strength: 1.0,
+            };
+            look_under_in(&dir, &look, curve).map(|l| l.lut.data[0])
+        };
+        assert_eq!(under(DisplayCurve::Channels), Some([1.0, 0.0, 0.0]));
+        assert_eq!(under(DisplayCurve::Agx), Some([0.0, 1.0, 0.0]));
+        let look = LookLut {
+            lut: LutChoice::Named("Film/Kodak/Portra".into()),
+            strength: 1.0,
+        };
+        assert!(is_there_in(&dir, &look));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A header is read once and kept while the file stands; a file
+    /// rewritten is read again, and one taken away is let go.
+    #[test]
+    fn a_listing_reads_a_header_again_only_when_its_file_moved() {
+        let _turn = ONE_AT_A_TIME.lock();
+        let dir = scratch("headers");
+        let path = dir.join("Sub").join("Look.cube");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Written with a clock `ago` seconds back.
+        let write = |text: &str, ago: u64| {
+            std::fs::write(&path, text).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - ago))
+                .unwrap();
+        };
+        let title = || list_in(&dir).first().and_then(|e| e.title.clone());
+        write(&flat_cube([0.5; 3]), 10);
+        assert_eq!(title().as_deref(), Some("Flat"));
+        // The same length and clock: the kept header is taken, so the
+        // other title is not seen.
+        write(&flat_cube([0.5; 3]).replace("Flat", "Fort"), 10);
+        assert_eq!(title().as_deref(), Some("Flat"));
+        // Another clock, then another length.
+        write(&flat_cube([0.5; 3]).replace("Flat", "Fort"), 9);
+        assert_eq!(title().as_deref(), Some("Fort"));
+        write(&flat_cube([0.5; 3]).replace("Flat", "Flatter"), 9);
+        assert_eq!(title().as_deref(), Some("Flatter"));
+        // A file written just now is read whatever is kept.
+        std::fs::write(&path, flat_cube([0.5; 3])).unwrap();
+        let now = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(title().as_deref(), Some("Flat"));
+        std::fs::write(&path, flat_cube([0.5; 3]).replace("Flat", "Fort")).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(now).unwrap();
+        drop(file);
+        assert_eq!(title().as_deref(), Some("Fort"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(list_in(&dir).is_empty());
+        assert!(!HEADERS.lock().unwrap().contains_key(&path));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The walk's bounds hold for looks: no deeper, and no more kept.
+    #[test]
+    fn the_listing_keeps_to_the_bounds() {
+        let dir = scratch("bounds");
+        for file in ["A.cube", "B.cube", "One/C.cube", "One/Two/D.cube"] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, flat_cube([0.5; 3])).unwrap();
+        }
+        let names = |bounds| -> Vec<String> {
+            let found = files_within(&dir, bounds);
+            found.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(BOUNDS), ["A", "B", "One/C", "One/Two/D"]);
+        assert_eq!(names(Bounds { depth: 1, ..BOUNDS }), ["A", "B", "One/C"]);
+        assert_eq!(names(Bounds { kept: 1, ..BOUNDS }), ["A"]);
+        assert!(
+            names(Bounds {
+                examined: 2,
+                ..BOUNDS
+            })
+            .is_empty()
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A name no edit may hold is not listed, at the top or in a folder.
+    #[test]
+    fn a_file_no_edit_may_name_is_passed_over() {
+        let dir = scratch("unnamable");
+        for file in ["a..b.cube", "v1..2/C.cube", "v1.2/D.cube"] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, flat_cube([0.5; 3])).unwrap();
+        }
+        let names: Vec<String> = list_in(&dir).into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["v1.2/D"]);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pipe named like a table is never opened: reading one would
+    /// wait for a writer that never comes.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_a_table_is_passed_over() {
+        let _turn = ONE_AT_A_TIME.lock();
+        let dir = scratch("pipe");
+        std::fs::write(dir.join("Real.cube"), flat_cube([0.5; 3])).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join("Pipe.cube"))
+            .status()
+            .is_ok_and(|s| s.success());
+        if made {
+            let names: Vec<String> = list_in(&dir).into_iter().map(|e| e.name).collect();
+            assert_eq!(names, ["Real"]);
+            // Nor when an edit names it.
+            assert!(load(&dir.join("Pipe.cube")).is_none());
+            assert!(info(&dir.join("Pipe.cube")).is_none());
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The cache is one static for the whole process, and these tests

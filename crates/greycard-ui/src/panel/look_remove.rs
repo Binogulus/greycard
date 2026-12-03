@@ -16,6 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use greycard_core::profile_folder;
 use greycard_edit::look::{self, Entry};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -29,8 +30,8 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     /// The files to remove, the look's own first.
     pub(crate) files: Vec<PathBuf>,
-    /// The look folder, the only place a file may go from.
-    pub(crate) store: PathBuf,
+    /// The look's folder, the only place a file may go from.
+    pub(crate) folder: PathBuf,
     /// What the sheet offered; an answer it did not offer is a no.
     pub(crate) offer: Offer,
     /// Counts the questions, so a count of pictures that lands after
@@ -68,13 +69,30 @@ pub(crate) fn store() -> Option<PathBuf> {
     greycard_edit_io::looks::store_dir()
 }
 
+/// The folder the look named is kept in: `store`, or the folder under
+/// it its name says. None when a link is on the way, so what is there
+/// is not the look folder's to rename or remove.
+pub(crate) fn folder_of(name: &str, store: &Path) -> Option<PathBuf> {
+    let Some(folder) = look::folder_part(name) else {
+        return Some(store.to_path_buf());
+    };
+    let dir = profile_folder::join(store, folder)?;
+    let real = dunce::canonicalize(&dir).ok()?;
+    let plain = profile_folder::join(&dunce::canonicalize(store).ok()?, folder)?;
+    (real == plain).then_some(dir)
+}
+
 /// The files of the look named, as `looks` lists them: its own file
-/// and each curve's table, those in `store` and nothing else.
+/// and each curve's table, those in its folder ([`folder_of`]) of
+/// `store` and nothing else.
 pub(crate) fn files_of(looks: &[Entry], name: &str, store: &Path) -> Vec<PathBuf> {
+    let Some(folder) = folder_of(name, store) else {
+        return Vec::new();
+    };
     look::tables_of(looks, name)
         .into_iter()
         .map(|e| e.path.clone())
-        .filter(|p| p.parent() == Some(store))
+        .filter(|p| p.parent() == Some(folder.as_path()))
         .collect()
 }
 
@@ -250,7 +268,8 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         );
         return;
     }
-    let canonical = dunce::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+    let folder = folder_of(&name, &dir).unwrap_or_else(|| dir.clone());
+    let canonical = dunce::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
     let offer = delete::offer(
         TRASH_SUPPORTED,
         st.sheets.trash_refused.contains(&canonical),
@@ -309,7 +328,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     st.sheets.look_remove = Some(Asked {
         name: name.clone(),
         files,
-        store: dir,
+        folder,
         offer,
         generation,
     });
@@ -438,7 +457,7 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
         name: asked.name,
         files: asked.files,
         how,
-        allowed: delete::allowed(&[asked.store]),
+        allowed: delete::allowed(&[asked.folder]),
     };
     if !send_off(app, job) {
         st.sheets.look_removing = false;
@@ -572,10 +591,7 @@ pub(crate) fn list_in(dir: Option<PathBuf>) -> Vec<Entry> {
     let Some(dir) = dir else {
         return Vec::new();
     };
-    greycard_core::lut::list_dir(&dir)
-        .into_iter()
-        .filter_map(|(stem, path, info)| info.ok().map(|i| look::entry_of(&stem, path, i)))
-        .collect()
+    greycard_edit_io::looks::list_in(&dir)
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>) {
@@ -695,6 +711,81 @@ mod tests {
         let looks = list_in(Some(elsewhere.clone()));
         assert!(files_of(&looks, "Stray", &store).is_empty());
         assert_eq!(files_of(&looks, "Stray", &elsewhere), [stray]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A look in a folder goes from its folder: its tables there, not
+    /// those of a look of the same file name elsewhere, and the list
+    /// read again still has the other folders' looks.
+    #[test]
+    fn a_look_in_a_folder_is_removed_from_it() {
+        let dir = scratch("folder");
+        let store = store_of(&dir);
+        let film = store.join("Film").join("Kodak");
+        std::fs::create_dir_all(&film).unwrap();
+        table(&film, "Neon.cube", &[]);
+        table(&film, "Neon.agx.cube", &["display_curve: agx"]);
+        table(&film, "Gold.cube", &[]);
+        LOOK_STORE.with(|s| *s.borrow_mut() = Some(store.clone()));
+        let app = window(2);
+        let (state, _worker) = state_for(&app, crate::testing::folder(2));
+        state.borrow_mut().window.deletes_allowed = true;
+        app.set_look_name("Film/Kodak/Neon".into());
+        ask(&mut state.borrow_mut(), &app);
+        assert!(app.get_look_remove_open());
+        assert_eq!(app.get_look_remove_title(), "Remove the look Neon?");
+        answered(&mut state.borrow_mut(), &app, 1);
+        let job = SENT.with(|s| s.borrow_mut().pop()).unwrap();
+        let done = job.run_with(|paths| {
+            for p in paths {
+                std::fs::remove_file(p).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        });
+        land(&mut state.borrow_mut(), &app, done);
+        assert_eq!(there(&film), ["Gold.cube"]);
+        assert!(there(&store).contains(&"Neon.cube".to_string()));
+        let left: Vec<String> = state
+            .borrow()
+            .develop
+            .looks
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
+        assert!(left.contains(&"Film/Kodak/Gold".to_string()), "{left:?}");
+        LOOK_STORE.with(|s| *s.borrow_mut() = None);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder linked into the look folder is listed and is not the
+    /// look folder's: nothing in it can be removed or renamed, however
+    /// deep the link is.
+    #[cfg(unix)]
+    #[test]
+    fn a_look_behind_a_linked_folder_is_left_alone() {
+        let dir = scratch("linked");
+        let store = store_of(&dir);
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("Sub")).unwrap();
+        table(&elsewhere, "Far.cube", &[]);
+        table(&elsewhere.join("Sub"), "Deep.cube", &[]);
+        std::fs::create_dir_all(store.join("Film")).unwrap();
+        table(&store.join("Film"), "Near.cube", &[]);
+        std::os::unix::fs::symlink(&elsewhere, store.join("Film").join("Linked")).unwrap();
+        let looks = list_in(Some(store.clone()));
+        for name in ["Film/Linked/Far", "Film/Linked/Sub/Deep"] {
+            assert!(looks.iter().any(|e| e.name == name), "{name}");
+            assert!(files_of(&looks, name, &store).is_empty(), "{name}");
+            assert_eq!(folder_of(name, &store), None);
+        }
+        assert_eq!(names_of(&store, "Film/Near"), ["Near.cube"]);
+        for climbs in ["../x", "Film/../../x", "/etc/x", "Film//x"] {
+            assert_eq!(folder_of(climbs, &store), None, "{climbs}");
+        }
+        // The look folder itself may be a link: it is the user's.
+        let link = dir.join("looks-link");
+        std::os::unix::fs::symlink(&store, &link).unwrap();
+        assert_eq!(names_of(&link, "Film/Near"), ["Near.cube"]);
         crate::testing::remove_dir_retry(&dir);
     }
 

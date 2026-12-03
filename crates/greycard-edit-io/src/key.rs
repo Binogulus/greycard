@@ -125,7 +125,8 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// ([`greycard_core::decode::DNG_DECODE`]), the lens
 /// database's name as the caller gives
 /// it, and the look and profile directories as they stand (each file's
-/// name, length and modification time; not their contents, which only
+/// name, length and modification time, the looks' subfolders included;
+/// not their contents, which only
 /// the files an edit names are read for). A store of keys made under
 /// another (the index's) holds keys that may no longer be the edits'
 /// own: a recipe or a mask's stages raised, a lens database fetched or
@@ -156,16 +157,8 @@ pub fn keys_made_under_in(
             .flatten()
             .filter_map(|e| {
                 let meta = e.metadata().ok().filter(|m| m.is_file())?;
-                let when = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                Some((
-                    e.file_name().to_string_lossy().into_owned(),
-                    meta.len(),
-                    when,
-                ))
+                let (len, when) = standing(&meta);
+                Some((e.file_name().to_string_lossy().into_owned(), len, when))
             })
             .collect();
         files.sort();
@@ -175,6 +168,30 @@ pub fn keys_made_under_in(
             hasher.update(&len.to_le_bytes());
             hasher.update(&when.to_le_bytes());
         }
+    }
+    // The looks in the look directory's subfolders. With none there the
+    // answer is what it was before subfolders were read, so an index
+    // made then is not settled again for nothing.
+    let mut under: Vec<(String, u64, u128)> = looks
+        .map(crate::looks::files_in)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(name, _)| name.contains('/'))
+        .filter_map(|(name, path)| {
+            let (len, when) = standing(&std::fs::metadata(&path).ok()?);
+            let ending = path.extension().unwrap_or_default().to_string_lossy();
+            Some((format!("{name}.{ending}"), len, when))
+        })
+        .collect();
+    under.sort();
+    if !under.is_empty() {
+        hasher.update(b"\0under\0");
+    }
+    for (name, len, when) in under {
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update(&len.to_le_bytes());
+        hasher.update(&when.to_le_bytes());
     }
     let files = hasher.finalize();
     format!(
@@ -186,6 +203,17 @@ pub fn keys_made_under_in(
         greycard_core::decode::DNG_DECODE,
         &files.to_hex()[..16]
     )
+}
+
+/// A file's length, and its modification time in nanoseconds (0 for
+/// none).
+fn standing(meta: &std::fs::Metadata) -> (u64, u128) {
+    let when = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    (meta.len(), when)
 }
 
 #[cfg(test)]
@@ -326,7 +354,22 @@ mod tests {
         let refit = under(Some("lensfun 1"));
         assert_ne!(refit, first, "a refit");
         std::fs::write(profiles.join("Body.dcp"), b"one").unwrap();
-        assert_ne!(under(Some("lensfun 1")), refit, "a profile added");
+        let profiled = under(Some("lensfun 1"));
+        assert_ne!(profiled, refit, "a profile added");
+        // A look in a subfolder is one of them, added and refitted; a
+        // folder with none in it changes nothing.
+        std::fs::create_dir_all(looks.join("Film").join("Empty")).unwrap();
+        std::fs::write(looks.join("Film").join("notes.txt"), "x").unwrap();
+        assert_eq!(under(Some("lensfun 1")), profiled, "no look added");
+        let table = looks.join("Film").join("Fitted.cube");
+        std::fs::write(&table, "LUT_3D_SIZE 2\n").unwrap();
+        let added = under(Some("lensfun 1"));
+        assert_ne!(added, profiled, "a look added in a folder");
+        let file = std::fs::File::options().write(true).open(&table).unwrap();
+        file.set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        drop(file);
+        assert_ne!(under(Some("lensfun 1")), added, "a refit in a folder");
         assert_ne!(
             keys_made_under_in(None, None, None),
             keys_made_under_in(Some(&looks), None, None),

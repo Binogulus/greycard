@@ -576,8 +576,9 @@ export struct LookRow {
     folded: bool,
     /// A heading for the open frame's own body.
     own: bool,
-    /// A look under a heading, set in under its text.
-    indented: bool,
+    /// How many headings the row is under: a look under one is set in
+    /// under its text, a folder's heading under its folder's.
+    depth: int,
 }
 
 /// A row of the CAMERA PROFILE list: a profile, or, with every camera
