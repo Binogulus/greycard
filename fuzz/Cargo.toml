@@ -136,3 +136,10 @@ path = "fuzz_targets/camera_rating.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "maker_note_lens"
+path = "fuzz_targets/maker_note_lens.rs"
+test = false
+doc = false
+bench = false

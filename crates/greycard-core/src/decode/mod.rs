@@ -471,6 +471,13 @@ pub fn focus_point_bytes(bytes: &[u8]) -> Result<Option<(crate::raw::FocusPoint,
     focus::focus_head(std::io::Cursor::new(bytes))
 }
 
+/// The lens a Panasonic's or an Olympus's maker note names, read from
+/// a raw's bytes in memory, unguarded: what a decode puts into the
+/// metadata as `LensModel` where the EXIF and rawler name none.
+pub fn maker_note_lens_bytes(bytes: &[u8]) -> Result<Option<String>> {
+    style::maker_note_lens_stream(std::io::Cursor::new(bytes))
+}
+
 /// The extensions of the raws [`focus_point_path`] can find a point
 /// in.
 const FOCUS_EXTENSIONS: [&str; 8] = ["cr3", "cr2", "nef", "arw", "raf", "rw2", "orf", "ori"];

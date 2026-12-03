@@ -1515,6 +1515,75 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// A Panasonic frame whose lens is named only in its maker note,
+    /// under a sidecar written before the note was read, its Lens
+    /// section at its default: the lens is now the file's, matched,
+    /// corrected, and named for an export, where before the frame had
+    /// none; and the edit's develop key is not the one it had, so no
+    /// picture, preview, raster, or fill kept under the old key, all
+    /// made without the correction, is read back for it.
+    #[test]
+    fn a_maker_note_lens_under_an_old_sidecar_corrects_under_a_new_key() {
+        // The mount defined, as lensfun defines an interchangeable
+        // one, so a frame with no lens named is not taken for a
+        // compact's.
+        let mft = |maker: &str, model: &str, focal: &str| {
+            db_lens(maker, model, "Micro 4/3 System")
+                .replace("<cropfactor>1</cropfactor>", "<cropfactor>2</cropfactor>")
+                .replace("focal=\"50\"", &format!("focal=\"{focal}\""))
+        };
+        let mut db = Database::default();
+        db.read_xml(&format!(
+            "<lensdatabase version=\"2\"><mount><name>Micro 4/3 System</name></mount>\
+             <camera><maker>Panasonic</maker>\
+             <model>DMC-GM5</model><mount>Micro 4/3 System</mount>\
+             <cropfactor>2</cropfactor></camera>{}{}</lensdatabase>",
+            mft(
+                "Olympus",
+                "Olympus M.Zuiko Digital 17mm f/2.8 Pancake",
+                "17"
+            ),
+            mft("Panasonic", "Lumix G 20mm f/1.7 II Asph.", "20"),
+        ))
+        .unwrap();
+        // The sidecar as a build before the note was read wrote it.
+        let sidecar = serde_json::to_string(&greycard_edit::Edit::default()).unwrap();
+        let edit: greycard_edit::Edit = serde_json::from_str(&sidecar).unwrap();
+        assert_eq!(edit.lens.chosen, LensChoice::FromFile);
+        let head = greycard_core::testing::panasonic_lens_head("OLYMPUS M.17mm F2.8");
+        let before = Shot {
+            focal_length: Some(17.0),
+            ..Default::default()
+        };
+        let now = greycard_core::testing::shot_of_head("Panasonic", 17, &head);
+        assert_eq!(now.lens_model.as_deref(), Some("OLYMPUS M.17mm F2.8"));
+        let correction = |shot: &Shot| {
+            profile_correction_in(
+                (4592, 3448),
+                Orientation::Normal,
+                ("Panasonic", "DMC-GM5", shot, true),
+                &edit.lens,
+                Some(&db),
+                None,
+            )
+        };
+        assert!(correction(&before).is_none());
+        assert!(correction(&now).is_some(), "corrected by default");
+        let identity = ("Panasonic", "DMC-GM5", &now, true);
+        assert_eq!(
+            named_in(identity, &edit.lens, Some(&db), None).map(|n| n.model),
+            Some("OLYMPUS M.17mm F2.8".to_string())
+        );
+        // The key the old sidecar's pictures were kept under, by
+        // `DEVELOP_RECIPE` 7, the lens database named.
+        const UNDER_RECIPE_7: u64 = 0x83e8_772e_ddd5_caba;
+        assert_ne!(
+            edit.develop_key_with(&[], Some("lensfun")),
+            UNDER_RECIPE_7,
+            "a new key"
+        );
+    }
+
     /// The picker's list over a tree of Adobe profiles, timed: the
     /// first open and later ones. Run by hand against a tree made by a
     /// script, `GREYCARD_LCP_TREE` naming it.

@@ -161,6 +161,9 @@ design note behind it.
 
 ### Fixes
 
+- A Panasonic or Olympus raw naming its lens only in the maker note now gets its correction
+  and its export's lens; existing edits of such frames gain the correction
+  ([§798](https://github.com/jessolmstead/greycard/blob/master/docs/notes/798-a-lens-named-only-in-the-maker-note.md), issue 343).
 - A dropper left on (Curves, White balance, the mixer) no longer takes the click meant for a
   brush, a mask shape, or a repair tool; taking up any tool puts the last one down (issue 363).
 - **Defringe**'s Radius and a fixed capture sharpen radius reach as far on an OM System or

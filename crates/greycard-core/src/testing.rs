@@ -237,3 +237,84 @@ pub fn olympus_head(orientation: u16, area: [u32; 4], frame: [u16; 4]) -> Vec<u8
     out.extend_from_slice(&note);
     out
 }
+
+/// The head of a Panasonic raw whose lens is named only in its maker
+/// note's LensType, `name`, and nothing else: a little-endian TIFF
+/// whose IFD0 holds the Make and whose Exif IFD holds the note. No
+/// image data: a file the maker-note reader takes, and the decoder
+/// will not open.
+pub fn panasonic_lens_head(name: &str) -> Vec<u8> {
+    fn entry(out: &mut Vec<u8>, tag: u16, typ: u16, count: u32, value: [u8; 4]) {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&typ.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&value);
+    }
+    let make = b"Panasonic\0";
+    let mut text = name.as_bytes().to_vec();
+    text.push(0);
+    // IFD0 at 8: two entries; the Make after it, the Exif IFD after
+    // that, the note after the Exif IFD. The note's offsets count from
+    // the file's start.
+    let make_at = 8 + 2 + 2 * 12 + 4;
+    let exif_at = make_at + make.len();
+    let note_at = exif_at + 2 + 12 + 4;
+    let text_at = note_at + 12 + 2 + 12 + 4;
+    let mut note = b"Panasonic\0\0\0".to_vec();
+    note.extend_from_slice(&1u16.to_le_bytes());
+    let value = if text.len() <= 4 {
+        let mut v = [0u8; 4];
+        v[..text.len()].copy_from_slice(&text);
+        v
+    } else {
+        (text_at as u32).to_le_bytes()
+    };
+    entry(&mut note, 0x0051, 2, text.len() as u32, value);
+    note.extend_from_slice(&0u32.to_le_bytes());
+    if text.len() > 4 {
+        note.extend_from_slice(&text);
+    }
+    let mut out = b"II*\0".to_vec();
+    out.extend_from_slice(&8u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    entry(
+        &mut out,
+        0x010f,
+        2,
+        make.len() as u32,
+        (make_at as u32).to_le_bytes(),
+    );
+    entry(&mut out, 0x8769, 4, 1, (exif_at as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(make);
+    assert_eq!(out.len(), exif_at);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    entry(
+        &mut out,
+        0x927c,
+        7,
+        note.len() as u32,
+        (note_at as u32).to_le_bytes(),
+    );
+    out.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(out.len(), note_at);
+    out.extend_from_slice(&note);
+    out
+}
+
+/// The shot a decode gives a raw of `make` whose bytes are `bytes`
+/// and whose EXIF names no lens, shot at `focal` millimeters: rawler's
+/// metadata with nothing else in it, read for a lens its maker note
+/// names, as a decode reads it.
+pub fn shot_of_head(make: &str, focal: u32, bytes: &[u8]) -> crate::raw::Shot {
+    let mut metadata = crate::decode::RawMetadata {
+        make: make.into(),
+        exif: ::rawler::exif::Exif {
+            focal_length: Some(::rawler::formats::tiff::Rational::new(focal, 1)),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    crate::decode::rawler_backend::with_maker_note_lens_name(&mut metadata, bytes);
+    crate::decode::rawler_backend::shot_of(&metadata)
+}

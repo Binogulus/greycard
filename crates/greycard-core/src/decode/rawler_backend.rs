@@ -1534,7 +1534,8 @@ fn exposure_lift_of(source: &RawSource) -> Option<f32> {
 }
 
 /// The decoder's metadata for `source`, with the lens a Pentax DNG
-/// names only in its maker note ([`with_maker_note_lens`]).
+/// names only in its maker note ([`with_maker_note_lens`]), and a
+/// Panasonic's or an Olympus's ([`with_maker_note_lens_name`]).
 fn metadata_of(
     decoder: &dyn ::rawler::decoders::Decoder,
     source: &RawSource,
@@ -1542,8 +1543,45 @@ fn metadata_of(
 ) -> ::rawler::Result<RawMetadata> {
     let mut metadata = decoder.raw_metadata(source, params)?;
     with_maker_note_lens(decoder, source, &mut metadata);
+    with_maker_note_lens_name(&mut metadata, source.buf());
     with_maker_note_zone(&mut metadata, source.buf());
     Ok(metadata)
+}
+
+/// The lens of a Panasonic, Olympus, or OM System raw that names it
+/// only in its maker note ([`super::style::maker_note_lens_stream`]),
+/// put into the metadata as `LensModel`: rawler reads a Panasonic's
+/// lens only from the ids in an RW2's Camera IFD, which the bodies
+/// before it do not write, and an Olympus's only from its own table of
+/// ids, so a lens the table lacks goes unnamed. Put there, such a frame
+/// is what one with the tag is: matched in the lens database with the
+/// Lens section at its default, and named in its exports' EXIF. A
+/// file whose EXIF names a lens, or whose lens rawler found by its id,
+/// keeps that word: the standard tag is what every other reader of the
+/// file sees, and an id looked up is surer than a name. The maker is
+/// left unsaid, since the name alone does not tell it (an Olympus lens
+/// on a Panasonic body is named "OLYMPUS M.17mm F2.8", a Sigma's
+/// "24-70mm F2.8 DG DN | Art 019").
+pub(crate) fn with_maker_note_lens_name(metadata: &mut RawMetadata, buf: &[u8]) {
+    use super::style::Maker;
+    let named = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if metadata.lens.is_some()
+        || named(&metadata.exif.lens_model)
+        || !matches!(
+            Maker::from_make(&metadata.make),
+            Maker::Panasonic | Maker::Olympus | Maker::OmDigital
+        )
+    {
+        return;
+    }
+    match super::style::maker_note_lens_stream(std::io::Cursor::new(buf)) {
+        Ok(Some(name)) => {
+            log::debug!("lens {name} from the maker note");
+            metadata.exif.lens_model = Some(name);
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("the maker note's lens: {e}"),
+    }
 }
 
 /// The capture's zone of a Nikon that keeps it only in its maker
@@ -2812,6 +2850,141 @@ mod tests {
         };
         with_maker_note_zone(&mut m, nef);
         m
+    }
+
+    /// A body's metadata as rawler gives it, its EXIF naming the lens
+    /// `exif` or none, after ours have read the raw `file`.
+    fn lensed(make: &str, file: &[u8], exif: Option<&str>) -> RawMetadata {
+        let mut m = RawMetadata {
+            exif: ::rawler::exif::Exif {
+                lens_model: exif.map(str::to_string),
+                focal_length: Some(::rawler::formats::tiff::Rational::new(17, 1)),
+                ..Default::default()
+            },
+            make: make.into(),
+            model: "a body".into(),
+            ..Default::default()
+        };
+        with_maker_note_lens_name(&mut m, file);
+        m
+    }
+
+    /// A Panasonic, Olympus, or OM System raw that names its lens only
+    /// in the maker note has it as `LensModel`, and so in its shot,
+    /// whatever the lens; the maker is not guessed.
+    #[test]
+    fn a_lens_named_only_in_the_maker_note_is_the_frames_lens() {
+        use crate::decode::style::tests::{orf_lensed, rw2_lensed};
+        let name = "OLYMPUS M.17mm F2.8";
+        for (make, file) in [
+            ("Panasonic", rw2_lensed(name.as_bytes())),
+            (
+                "OM Digital Solutions",
+                orf_lensed("OM Digital Solutions", name.as_bytes()),
+            ),
+            (
+                "Olympus",
+                orf_lensed("OLYMPUS CORPORATION", name.as_bytes()),
+            ),
+        ] {
+            let m = lensed(make, &file, None);
+            assert_eq!(m.exif.lens_model.as_deref(), Some(name), "{make}");
+            let shot = shot_of(&m);
+            assert_eq!(shot.lens_model.as_deref(), Some(name), "{make}");
+            assert_eq!(shot.lens_make, None, "{make}");
+            // An EXIF that names it in spaces only names nothing.
+            let m = lensed(make, &file, Some("  "));
+            assert_eq!(m.exif.lens_model.as_deref(), Some(name), "{make}");
+        }
+        let leica = rw2_lensed(b"LEICA DG SUMMILUX 15/F1.7");
+        assert_eq!(
+            shot_of(&lensed("Panasonic", &leica, None))
+                .lens_model
+                .as_deref(),
+            Some("LEICA DG SUMMILUX 15/F1.7")
+        );
+    }
+
+    /// Where the EXIF and the maker note name different lenses, the
+    /// EXIF's `LensModel` stands: it is the standard tag every other
+    /// reader of the file sees, and an export never writes over it.
+    /// A lens rawler found by its id stands too. A note that names no
+    /// lens, or names one in junk, adds nothing, and another maker's
+    /// file is not read for one.
+    #[test]
+    fn a_maker_notes_lens_yields_to_the_exif_and_names_nothing_from_junk() {
+        use crate::decode::style::tests::rw2_lensed;
+        let note = rw2_lensed(b"OLYMPUS M.17mm F2.8");
+        let m = lensed("Panasonic", &note, Some("LUMIX G 20/F1.7 II"));
+        assert_eq!(m.exif.lens_model.as_deref(), Some("LUMIX G 20/F1.7 II"));
+        let mut m = lensed("Panasonic", &[], None);
+        m.lens = ::rawler::lens::get_lenses().first().cloned();
+        assert!(m.lens.is_some());
+        with_maker_note_lens_name(&mut m, &note);
+        assert_eq!(m.exif.lens_model, None, "rawler's lens is left as it is");
+        for junk in [&b""[..], b"   ", b"None", b"\x01\x02\xff9"] {
+            let m = lensed("Panasonic", &rw2_lensed(junk), None);
+            assert_eq!(m.exif.lens_model, None, "{junk:?}");
+        }
+        assert_eq!(lensed("Canon", &note, None).exif.lens_model, None);
+        assert_eq!(
+            lensed("Panasonic", &note[..note.len() / 3], None)
+                .exif
+                .lens_model,
+            None
+        );
+        assert_eq!(lensed("Panasonic", b"", None).exif.lens_model, None);
+    }
+
+    /// An export of a frame whose lens came from the maker note names
+    /// it as `LensModel` in its EXIF, as a frame whose own EXIF names
+    /// it does, with no `LensMake`.
+    #[test]
+    fn an_export_of_a_maker_note_lens_names_it() {
+        use crate::decode::style::tests::rw2_lensed;
+        use crate::exif::{NO_RIGHTS, Provenance, Tags};
+        use ::rawler::formats::tiff::GenericTiffReader;
+        use ::rawler::formats::tiff::reader::TiffReader;
+        use ::rawler::tags::{ExifTag, TiffCommonTag};
+
+        let m = lensed("Panasonic", &rw2_lensed(b"OLYMPUS M.17mm F2.8"), None);
+        let provenance = Provenance {
+            metadata: &m,
+            software: "greycard test",
+            width: 2,
+            height: 1,
+            srgb: true,
+            written: None,
+            source_name: None,
+            output: None,
+            edit: None,
+            rights: &NO_RIGHTS,
+        };
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        crate::exif::write_rgb8_tiff_tagged(
+            &mut tiff,
+            2,
+            1,
+            &[0; 6],
+            None,
+            Tags::Provenance(&provenance),
+        )
+        .unwrap();
+        let reader = GenericTiffReader::new_with_buffer(tiff.get_ref(), 0, 0, None).unwrap();
+        let exif = reader
+            .root_ifd()
+            .get_sub_ifd(TiffCommonTag::ExifIFDPointer)
+            .expect("an EXIF directory")
+            .clone();
+        let text = |tag: ExifTag| {
+            exif.get_entry(tag)
+                .and_then(|e| e.value.as_string().cloned())
+        };
+        assert_eq!(
+            text(ExifTag::LensModel).as_deref(),
+            Some("OLYMPUS M.17mm F2.8")
+        );
+        assert_eq!(text(ExifTag::LensMake), None);
     }
 
     fn zones(m: &RawMetadata) -> (Option<&str>, Option<&str>) {

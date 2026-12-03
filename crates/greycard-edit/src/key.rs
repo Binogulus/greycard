@@ -57,7 +57,10 @@ use crate::mask::{LandscapeGroup, Shape};
 /// 7: a channel whose noise line shows no slope, or under half the
 /// others', is raised to half the sensor's, which the hot-pixel
 /// repair, the dual threshold, and both denoisers read, 2026-11-30.
-pub const DEVELOP_RECIPE: u32 = 7;
+/// 8: a Panasonic's or an Olympus's lens read from its maker note,
+/// which a Lens section at its default ("From the file") now matches
+/// and corrects, 2026-12-03.
+pub const DEVELOP_RECIPE: u32 = 8;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
 /// process is not in the key while one exists; a new one renders
