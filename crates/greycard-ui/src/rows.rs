@@ -971,7 +971,7 @@ pub(crate) fn after_mosaics(
     let paths = if HOLD_MOSAICS.with(|h| h.get()) {
         paths
     } else {
-        let read = read_mosaics(paths);
+        let read = read_mosaics_here(paths);
         let mut st = state.borrow_mut();
         learn(&mut st, app, read);
         Vec::new()
@@ -1050,10 +1050,16 @@ pub(crate) fn after_mosaics(
                 ) else {
                     return;
                 };
-                mosaics_landed(&state, &app, &worker, id, read_mosaics(kept));
+                mosaics_landed(&state, &app, &worker, id, read_mosaics_here(kept));
             });
         }
     }
+}
+
+/// [`read_mosaics`] on the window's thread, which must never wait at
+/// the gate on the buffers a file's length.
+fn read_mosaics_here(paths: Vec<Wanted>) -> Vec<Found> {
+    greycard_core::decode::foreground(|| read_mosaics(paths))
 }
 
 /// Each of `paths` read: a mosaic from its image description
@@ -3135,5 +3141,29 @@ mod camera_frames {
         drop(st);
         crate::edited_pictures::forget_camera(&raw);
         crate::testing::remove_scratch(state, &dir);
+    }
+}
+
+#[cfg(test)]
+mod gate {
+    use super::*;
+
+    /// The mosaics read on the window's thread go through a full gate
+    /// on the buffers a file's length: the window never waits there.
+    #[test]
+    fn the_window_s_mosaics_go_through_a_full_gate() {
+        let dir = crate::testing::scratch_dir("mosaics-full-gate");
+        let raw = dir.join("A.CR3");
+        std::fs::write(&raw, b"no mosaic in here").unwrap();
+        let held = greycard_core::decode::hold_budget();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let found = read_mosaics_here(vec![Wanted::Mosaic(raw)]);
+            let _ = tx.send(found.len());
+        });
+        let through = rx.recv_timeout(Duration::from_secs(5));
+        drop(held);
+        assert_eq!(through.ok(), Some(1), "waited at the gate");
+        crate::testing::remove_dir_retry(&dir);
     }
 }

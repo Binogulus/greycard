@@ -1312,6 +1312,125 @@ fn a_raw_takes_its_companion_out_and_back() {
     greycard_render::testing::remove_dir_retry(&dir);
 }
 
+/// The loupe's frame on screen is read with the gate on the buffers a
+/// file's length full: it never waits behind the reads ahead.
+#[test]
+fn the_loupe_s_frame_on_screen_goes_through_a_full_gate() {
+    let dir = greycard_engine::testing::scratch_dir("cull-full-gate");
+    let raw = dir.join("A.CR3");
+    std::fs::write(&raw, b"no preview in here").unwrap();
+    let want = Want::for_loupe(0, raw.clone(), 1000).shown(true);
+    assert!(want.on_screen());
+    assert!(
+        !Want::for_loupe(0, raw.clone(), 1000).on_screen(),
+        "a read ahead"
+    );
+    let held = greycard_core::decode::hold_budget();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        fetch_in_turn(&want, None, &|_| {});
+        let _ = tx.send(());
+    });
+    let through = rx.recv_timeout(std::time::Duration::from_secs(5));
+    drop(held);
+    assert!(through.is_ok(), "waited at the gate");
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
+/// A frame on screen asked for while every cull thread has a read
+/// ahead that the full gate would hold: the reads ahead step aside and
+/// the frame on screen is read, the gate never opening.
+#[test]
+fn a_frame_on_screen_is_read_while_reads_ahead_meet_a_full_gate() {
+    let dir = greycard_engine::testing::scratch_dir("cull-step-aside");
+    let held = greycard_core::decode::hold_budget();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let prefetch = Prefetcher::new(move |l| {
+        let _ = tx.send(l);
+    });
+    let ahead: Vec<Want> = (0..8)
+        .map(|i| {
+            let raw = dir.join(format!("{i}.CR3"));
+            std::fs::write(&raw, b"no preview in here").unwrap();
+            Want::for_loupe(i, raw, 1000)
+        })
+        .collect();
+    prefetch.want(ahead);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let shown = dir.join("shown.CR3");
+    std::fs::write(&shown, b"no preview in here").unwrap();
+    prefetch.push_front(Want::for_loupe(99, shown, 1000).shown(true));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut got = false;
+    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(
+                Loaded::Ok { file: 99, .. }
+                | Loaded::Failed { file: 99, .. }
+                | Loaded::NoPreview { file: 99, .. },
+            ) => {
+                got = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    drop(held);
+    drop(prefetch);
+    assert!(got, "the frame on screen waited");
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
+/// A library pass holds the gate full but a little room, with a reader
+/// of its own in the line behind: the frame shown and its two
+/// neighbors are delivered, and so is a farther read ahead that fits
+/// the room, none of it waiting on the gate opening.
+#[test]
+fn culling_keeps_its_pace_behind_a_busy_pass() {
+    const MIB: u64 = 1 << 20;
+    let dir = greycard_engine::testing::scratch_dir("cull-busy-pass");
+    let held = greycard_core::decode::hold_all_but(40 * MIB);
+    let line = std::thread::spawn(|| drop(greycard_core::decode::take_in_line(200 << 20)));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let prefetch = Prefetcher::new(move |l| {
+        let _ = tx.send(l);
+    });
+    let want = |i: usize, shown: bool| {
+        let raw = dir.join(format!("{i}.CR3"));
+        std::fs::write(&raw, b"no preview in here").unwrap();
+        Want::for_loupe(i, raw, 1000).shown(shown)
+    };
+    prefetch.want(vec![
+        want(0, true),
+        want(1, true),
+        want(2, true),
+        want(3, false),
+    ]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut got = std::collections::BTreeSet::new();
+    while got.len() < 4
+        && let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
+    {
+        match rx.recv_timeout(left) {
+            Ok(
+                Loaded::Ok { file, .. }
+                | Loaded::Failed { file, .. }
+                | Loaded::NoPreview { file, .. },
+            ) => {
+                got.insert(file);
+            }
+            Err(_) => break,
+        }
+    }
+    drop(prefetch);
+    drop(held);
+    line.join().unwrap();
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
 /// A want with the camera's JPEG beside the raw decodes that file,
 /// whole, and says so: the loupe's line names it.
 #[test]

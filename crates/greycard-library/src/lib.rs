@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 23;
+pub const SCHEMA_VERSION: i32 = 24;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -228,7 +228,17 @@ macro_rules! taken_at {
 /// stars the raw's own head gives, 0 for none, apart from the frame's
 /// rating (a `.gcd`'s or an XMP's may stand over them); NULL until
 /// read, so every row before it is, and a later pass over its folder
-/// reads the raw's head once for a frame nothing else rates.
+/// reads the raw's head once for a frame nothing else rates. Schema 24
+/// adds `style_failed`: the version of the build whose read of the
+/// maker's tags completed and found none it could take (NULL for none),
+/// so a row it names is not read again until the file changes (which
+/// clears it) or a build of another version reads it, once. Every row
+/// before it comes up NULL, and nothing is read for the step. It adds
+/// `exif_unread` too: 1 for a row whose EXIF is to be read again with
+/// the file unchanged, a new file's probe an I/O error cut short (the
+/// row is written all the same, so the frame shows), NULL otherwise.
+/// The step marks the Panasonic and Olympus or OM rows with no lens,
+/// whose lens names a later reader finds, so each is read once.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -337,6 +347,15 @@ const MIGRATIONS: &[(i32, &str)] = &[
     // NULL (`COLUMNS_ADDED`), so each is read once more by a later pass
     // over its folder that needs them, and no row is written here.
     (22, ""),
+    // `style_failed` comes in NULL (`COLUMNS_ADDED`): no row failed
+    // yet. The Panasonic and Olympus or OM rows with no lens are marked
+    // to have their EXIF read once more, for the lens names their
+    // makers' tags give, nothing else of them touched.
+    (
+        23,
+        "UPDATE files SET exif_unread = 1 WHERE (lens IS NULL OR lens = '')
+             AND (make LIKE 'Panasonic%' OR make LIKE 'OLYMPUS%' OR make LIKE 'OM Digital%');",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -348,6 +367,8 @@ const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
     (16, "camera_frame", "TEXT"),
     (21, "lift", "REAL"),
     (22, "camera_stars", "INTEGER"),
+    (23, "style_failed", "TEXT"),
+    (23, "exif_unread", "INTEGER"),
 ];
 
 /// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
@@ -510,7 +531,9 @@ CREATE TABLE IF NOT EXISTS files (
     focus         REAL,
     camera_frame  TEXT,
     lift          REAL,
-    camera_stars  INTEGER
+    camera_stars  INTEGER,
+    style_failed  TEXT,
+    exif_unread   INTEGER
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -2631,9 +2654,16 @@ impl Library {
 
     /// How many raws, under `roots` or in the whole library, have not
     /// had their maker's tags read yet: rows from before the tags were
-    /// indexed, which the next pass over their folders fills.
+    /// indexed, which the next pass over their folders fills. A row
+    /// whose read this build made and found wanting is not one.
     pub fn styles_unread(&self, roots: Option<&[PathBuf]>) -> Result<usize> {
-        self.count_raws("style_read = 0", roots)
+        self.count_raws(
+            &format!(
+                "style_read = 0 AND style_failed IS NOT '{}'",
+                env!("CARGO_PKG_VERSION")
+            ),
+            roots,
+        )
     }
 
     /// How many raws, under `roots` or in the whole library, had their

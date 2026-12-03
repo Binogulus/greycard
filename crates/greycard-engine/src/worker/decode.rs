@@ -20,7 +20,11 @@ pub(super) fn open_told(
         let spawned = std::thread::Builder::new()
             .name("greycard stance".into())
             .spawn(move || {
-                if let Ok(mosaic) = greycard_core::decode::mosaic_path(&path) {
+                // Beside the open of the frame shown: never waits at the
+                // gate behind the library's reads.
+                let read =
+                    greycard_core::decode::foreground(|| greycard_core::decode::mosaic_path(&path));
+                if let Ok(mosaic) = read {
                     deliver(Outcome::Mosaic { path, mosaic });
                 }
             });

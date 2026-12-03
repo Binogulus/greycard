@@ -811,3 +811,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§797. A bound that scales with the fit](notes/797-a-bound-that-scales-with-the-fit.md) (2026-12-03)
 - [§798. A lens named only in the maker note](notes/798-a-lens-named-only-in-the-maker-note.md) (2026-12-03)
 - [§799. A stroke's region in the stroke's own time](notes/799-a-strokes-region-in-the-strokes-own-time.md) (2026-12-03)
+- [§800. A buffer the length of its file](notes/800-a-buffer-the-length-of-its-file.md) (2026-12-04)

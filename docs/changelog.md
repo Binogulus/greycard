@@ -161,6 +161,9 @@ design note behind it.
 
 ### Fixes
 
+- The library's background reads are capped in memory, and a share that drops for a moment no
+  longer leaves frames marked unreadable
+  ([§800](https://github.com/jessolmstead/greycard/blob/master/docs/notes/800-a-buffer-the-length-of-its-file.md), issue 251).
 - A long brush stroke for heal, clone, or fill develops in a fraction of a second, not minutes, and a
   fill too large for the card is refused at once
   ([§799](https://github.com/jessolmstead/greycard/blob/master/docs/notes/799-a-strokes-region-in-the-strokes-own-time.md), issue 310).

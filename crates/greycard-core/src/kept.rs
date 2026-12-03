@@ -28,7 +28,7 @@ pub struct Kept {
     bytes: HashMap<PathBuf, Vec<u8>>,
     /// A raw's pieces as its metadata reader brought them in, the gaps
     /// zeroed, and its path.
-    raw: Option<(PathBuf, Arc<Vec<u8>>)>,
+    raw: Option<(PathBuf, Arc<crate::decode::Filled>)>,
 }
 
 thread_local! {
@@ -50,6 +50,16 @@ impl Drop for Restore<'_> {
 }
 
 impl Kept {
+    /// The raw's pieces kept here no longer counted at the gate on the
+    /// buffers a file's length (`decode::buffers`): these reads are
+    /// held for a later look while the reader that took them goes on,
+    /// and one waiting at the gate must not wait behind them.
+    pub fn set_aside(&self) {
+        if let Some((_, pieces)) = &self.raw {
+            pieces.set_aside();
+        }
+    }
+
     /// `f` with these reads in place on this thread: what it reads
     /// that was read already is answered from them, and what it reads
     /// first is added to them.
@@ -115,12 +125,12 @@ pub fn forget(path: &Path) {
 
 /// The pieces of the raw at `path` its metadata reader brought in,
 /// kept when a [`Kept`] is in place.
-pub(crate) fn keep_raw(path: &Path, pieces: &Arc<Vec<u8>>) {
+pub(crate) fn keep_raw(path: &Path, pieces: &Arc<crate::decode::Filled>) {
     with_kept(|k| k.raw = Some((path.to_path_buf(), pieces.clone())));
 }
 
 /// The pieces kept of the raw at `path`, if any.
-pub(crate) fn kept_raw(path: &Path) -> Option<Arc<Vec<u8>>> {
+pub(crate) fn kept_raw(path: &Path) -> Option<Arc<crate::decode::Filled>> {
     with_kept(|k| {
         k.raw
             .as_ref()

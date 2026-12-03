@@ -4,7 +4,9 @@
 //! of mosaic, and maker's style, which sit in a few hundred KB at most
 //! of a file of tens of MB. rawler reads from one buffer the file's
 //! length, so the index gives it one: zeros, with the pieces the
-//! format's own structure says the metadata is in read into place. A
+//! format's own structure says the metadata is in read into place, in
+//! a buffer from the pool (`decode::buffers`) the gaps of which are
+//! never written. A
 //! [`Sparse`] is that buffer and the file behind it; read through as a
 //! stream, it fetches what is asked of it, so a reader that walks the
 //! file itself (the maker's style, the CR3's boxes) is given the file's
@@ -29,6 +31,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 use ::rawler::formats::bmff::FileBox;
 
+use super::buffers::{Buffers, Filled, Taken};
+
 /// The blocks a [`Sparse`] reads in, so neighboring small reads (an
 /// IFD and the values just past it) cost the file one read.
 const BLOCK: u64 = 4096;
@@ -51,7 +55,7 @@ const MAX_VALUE: u64 = 16 << 20;
 pub(crate) struct Sparse<R> {
     file: R,
     len: u64,
-    buf: Vec<u8>,
+    buf: Taken,
     /// Which [`BLOCK`]s are in `buf`.
     have: Vec<bool>,
     pos: u64,
@@ -62,15 +66,21 @@ pub(crate) struct Sparse<R> {
 impl<R: Read + Seek> Sparse<R> {
     /// A sparse copy of `file`, `len` bytes long, nothing read yet.
     /// None for a file too long to hold as one buffer.
+    /// Waits at the gate for its buffer ([`super::buffers`]).
     pub(crate) fn new(file: R, len: u64) -> Option<Self> {
+        Self::new_in(file, len, super::buffers::global())
+    }
+
+    /// [`Sparse::new`] with its buffer from `buffers`.
+    pub(crate) fn new_in(file: R, len: u64, buffers: &'static Buffers) -> Option<Self> {
         let size = usize::try_from(len).ok()?;
         let blocks = usize::try_from(len.div_ceil(BLOCK)).ok()?;
         Some(Sparse {
             file,
             len,
-            // Zeroed by the allocator: pages never read are never
-            // touched.
-            buf: vec![0; size],
+            // From the pool, all zeros: pages never read are never
+            // written.
+            buf: buffers.take(size),
             have: vec![false; blocks],
             pos: 0,
             read: 0,
@@ -99,7 +109,7 @@ impl<R: Read + Seek> Sparse<R> {
             let to = (block * BLOCK).min(self.len);
             self.file.seek(SeekFrom::Start(from))?;
             self.file
-                .read_exact(&mut self.buf[from as usize..to as usize])?;
+                .read_exact(self.buf.write(from as usize..to as usize))?;
             self.read += to - from;
             self.have[run as usize..block as usize].fill(true);
         }
@@ -123,15 +133,15 @@ impl<R: Read + Seek> Sparse<R> {
     }
 
     /// The buffer and the bytes read from the file into it.
-    pub(crate) fn into_parts(self) -> (Vec<u8>, u64) {
-        (self.buf, self.read)
+    pub(crate) fn into_parts(self) -> (Filled, u64) {
+        (self.buf.into_filled(), self.read)
     }
 
     /// The buffer with every block not read set to `byte`: a reader
     /// whose answer changes with it looked at bytes never read.
     #[cfg(test)]
     pub(crate) fn filled(&self, byte: u8) -> Vec<u8> {
-        let mut buf = self.buf.clone();
+        let mut buf = self.buf.to_vec();
         for (block, have) in self.have.iter().enumerate() {
             if !have {
                 let from = block * BLOCK as usize;
@@ -145,7 +155,7 @@ impl<R: Read + Seek> Sparse<R> {
     /// The buffer, to change what was read in a test.
     #[cfg(test)]
     pub(crate) fn buf_mut(&mut self) -> &mut [u8] {
-        &mut self.buf
+        self.buf.write(0..self.len as usize)
     }
 }
 

@@ -1456,6 +1456,18 @@ fn file_after_a_tick() -> crate::settings::Settings {
     crate::settings::Settings::load()
 }
 
+/// The keeping timer's tick lets go a buffer a raw's length pooled
+/// past its idle time, with no reader calling in.
+#[test]
+fn the_tick_lets_an_idle_pooled_buffer_go() {
+    let (_app, _state, _worker, _timer, dir) = kept_window();
+    greycard_core::decode::pool_idle_buffer();
+    file_after_a_tick();
+    assert_eq!(greycard_core::decode::idle_pooled(), 0);
+    crate::settings::use_file(None);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A Mac's Quit ends the process inside the event loop, before the
 /// close's write: the canvas, the monitor, and the soft proof are
 /// in the file as soon as they are chosen.

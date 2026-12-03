@@ -72,9 +72,12 @@ the reasoning lives in `docs/notes.md`.
       sharpen, and making the working set, each one submission still;
       and the shown picture held through a settle after the window let
       it go (about 0.8 GB at 102 MP)
-- [ ] A library's rows of Panasonic and Olympus bodies read again for
-      their lens (§798): a column to mark them, set by maker in the
-      migration, read as the lift is
+- [ ] The background readers' memory measured on a Mac (§800): the
+      log's buffer line beside the footprint, on 100 MP raws
+- [ ] A preset or a sync reading a whole raw on the window's thread
+      for its mosaic (§800)
+- [ ] A rawler source built from a caller's own map (§800), so a
+      sparse read needs no buffer at all; upstream
 - [ ] The maker note's lens name upstream to rawler (§798), then our
       reader removed
 - [ ] The CA measure on Metal and AMD: which operation parts from the

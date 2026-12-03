@@ -16,6 +16,7 @@ use ::rawler::{CFA, Orientation as RawlerOrientation, RawImage, RawImageData};
 pub use ::rawler::decoders::RawMetadata;
 
 use super::Decoder;
+use super::buffers::{Filled, Permit, Taken};
 use crate::error::{Error, Result};
 use crate::raw::{
     BlackDeltas, Calibration, CfaColor, CfaPattern, DngTags, LevelPattern, Levels, Mosaic,
@@ -596,7 +597,7 @@ fn preview_counted(path: &Path, want: PreviewSize) -> Result<(Preview, u64)> {
     let mut tried = 0;
     match read_preview_ends(path) {
         Ok(Some((buf, read))) => {
-            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            let source = buf.source().with_path(path);
             match guarded(|| None, || preview_source(&source, false, want)) {
                 Ok(Some(found)) => return Ok((Some(found), read)),
                 Ok(None) => log::debug!("{}: no preview from its ends; read whole", path.display()),
@@ -950,7 +951,7 @@ fn dng_preview_of(
 /// them and the preview's sample, a RAF's its head through its JPEG,
 /// a 3FR's its directories ([`super::sparse::fetch_metadata`]) and the
 /// JPEG in IFD0's strip: 3 MB of a 100-megapixel body's 213 MB.
-fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Vec<u8>, u64)>> {
+fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Filled, u64)>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -965,7 +966,7 @@ fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Vec<u8>, u64)>> {
             let Some((mut buf, read)) = read_ends_of(&mut file, len, head, CR3_TAIL)? else {
                 return Ok(None);
             };
-            let Some((at, size)) = cr3_preview_at(&buf) else {
+            let Some((at, size)) = cr3_preview_at(buf.as_slice()) else {
                 return Ok(None);
             };
             if at.checked_add(size).is_none_or(|end| end > len) {
@@ -978,15 +979,15 @@ fn read_preview_ends(path: &Path) -> std::io::Result<Option<(Vec<u8>, u64)>> {
             if from < to {
                 use std::io::{Read, Seek, SeekFrom};
                 file.seek(SeekFrom::Start(from))?;
-                file.read_exact(&mut buf[from as usize..to as usize])?;
+                file.read_exact(buf.write(from as usize..to as usize))?;
             }
-            Ok(Some((buf, read + to.saturating_sub(from))))
+            Ok(Some((buf.into_filled(), read + to.saturating_sub(from))))
         }
         Some("raf") => {
             let Some(end) = raf_jpeg_end(&mut file, len)? else {
                 return Ok(None);
             };
-            read_ends_of(&mut file, len, end, 0)
+            Ok(read_ends_of(&mut file, len, end, 0)?.map(|(buf, read)| (buf.into_filled(), read)))
         }
         Some("3fr") => {
             let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
@@ -5856,7 +5857,7 @@ fn probe_and_mosaic_with(path: &Path, ends: Ends) -> Result<(Probe, MosaicRead, 
     let mut tried = 0;
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {
-            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            let source = buf.source().with_path(path);
             match guarded(|| None, || probe_and_mosaic_source(&source, path)) {
                 Ok((probe, Ok(m))) => return Ok((probe, m, read)),
                 Ok((_, Err(e))) => {
@@ -5966,7 +5967,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
     let rating = super::rating::read(&mut sparse);
     let (buf, tried) = sparse.into_parts();
     let buf = std::sync::Arc::new(buf);
-    let source = RawSource::new_from_shared_vec(buf.clone()).with_path(path);
+    let source = buf.source().with_path(path);
     // As the decode takes the frame: not where the decoder says it
     // develops another size than the note's valid area
     // (`decode::camera_frame_path` says why).
@@ -6010,8 +6011,18 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
         || {
             let (source, read) = if whole {
                 crate::kept::keep_raw(path, &buf);
-                (source, 0)
+                (
+                    Whole {
+                        source,
+                        _permit: Permit::none(),
+                    },
+                    0,
+                )
             } else {
+                // The pieces' buffer let go before the whole is read,
+                // so this thread holds one buffer at a time.
+                drop(source);
+                drop(buf);
                 read_whole(path)?
             };
             let (probe, described) = probe_and_mosaic_source(&source, path)?;
@@ -6183,7 +6194,7 @@ fn mosaic_with(path: &Path, ends: Ends) -> Result<(Option<Mosaic>, u64)> {
     let mut tried = 0;
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {
-            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            let source = buf.source().with_path(path);
             match guarded(|| None, || mosaic_source(&source, path)) {
                 Ok(Some(m)) => return Ok((Some(m), read)),
                 Ok(None) => log::debug!("{}: no mosaic from its ends; read whole", path.display()),
@@ -6264,13 +6275,30 @@ pub fn maps_under(dir: &Path) -> u64 {
 /// source, and its length: a volume that goes away under it is an
 /// error from `read`, not a SIGBUS. Under [`super::beating_reads`], a
 /// quarter megabyte a read with a beat after each.
-fn read_whole(path: &Path) -> Result<(RawSource, u64)> {
-    let buf = super::read_file(path)?;
+fn read_whole(path: &Path) -> Result<(Whole, u64)> {
+    let (buf, permit) = super::read_file_counted(path)?;
     let len = buf.len() as u64;
     Ok((
-        RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path),
+        Whole {
+            source: RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path),
+            _permit: permit,
+        },
         len,
     ))
+}
+
+/// A file read whole as rawler's source, and its place at the gate
+/// (`decode::buffers`), given back after the source is dropped.
+struct Whole {
+    source: RawSource,
+    _permit: Permit,
+}
+
+impl std::ops::Deref for Whole {
+    type Target = RawSource;
+    fn deref(&self) -> &RawSource {
+        &self.source
+    }
 }
 
 pub fn probe_path(path: &Path) -> Result<Probe> {
@@ -6336,7 +6364,7 @@ fn probe_ends_counted(path: &Path) -> Result<(Probe, u64)> {
 fn probe_ends_with(path: &Path, ends: Ends) -> Result<(Probe, u64)> {
     not_raw(path)?;
     if let Some(pieces) = crate::kept::kept_raw(path) {
-        let source = RawSource::new_from_shared_vec(pieces).with_path(path);
+        let source = pieces.source().with_path(path);
         match guarded(|| None, || probe_source(&source)) {
             Ok(probe) => return Ok((probe, 0)),
             Err(e) => log::debug!("{}: from its pieces kept: {e}; read again", path.display()),
@@ -6346,7 +6374,7 @@ fn probe_ends_with(path: &Path, ends: Ends) -> Result<(Probe, u64)> {
     let mut tried = 0;
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {
-            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            let source = buf.source().with_path(path);
             match guarded(|| None, || probe_source(&source)) {
                 Ok(probe) => return Ok((probe, read)),
                 Err(e) => log::debug!("{}: from its ends: {e}; read whole", path.display()),
@@ -6390,13 +6418,13 @@ type Ends = fn(&Path, &mut std::fs::File, u64) -> std::io::Result<Option<(u64, u
 /// The head and the tail of `path` in a buffer of its length, the gap
 /// zeroed, and the bytes read; `None` for a format read whole, or a
 /// file whose ends would be the whole of it anyway.
-fn read_ends(path: &Path, ends: Ends) -> std::io::Result<Option<(Vec<u8>, u64)>> {
+fn read_ends(path: &Path, ends: Ends) -> std::io::Result<Option<(Filled, u64)>> {
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     let Some((head, tail)) = ends(path, &mut file, len)? else {
         return Ok(None);
     };
-    read_ends_of(&mut file, len, head, tail)
+    Ok(read_ends_of(&mut file, len, head, tail)?.map(|(buf, read)| (buf.into_filled(), read)))
 }
 
 /// [`probe_path`] and [`stance_path`] in one read of the file, from its
@@ -6461,7 +6489,7 @@ fn probe_and_stance_with(
     // file ([`crate::kept`]): the metadata and the image's description
     // are in them, so they give what the ends or the whole file give.
     if let Some(pieces) = crate::kept::kept_raw(path) {
-        let source = RawSource::new_from_shared_vec(pieces).with_path(path);
+        let source = pieces.source().with_path(path);
         match guarded(|| None, || probe_and_stance_source(&source, path)) {
             Ok((probe, stance)) if stance.1.is_some() => return Ok((probe, stance, 0, None)),
             Ok(_) => log::debug!(
@@ -6480,7 +6508,7 @@ fn probe_and_stance_with(
     match read_pieces(path, pieces) {
         Ok(Some((buf, read))) => {
             let head = head_of(&buf);
-            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            let source = buf.source().with_path(path);
             match guarded(|| None, || probe_and_stance_said(&source, path)) {
                 Ok((probe, stance, _)) if stance.1.is_some() => {
                     return Ok((probe, stance, read, Some(head)));
@@ -6504,7 +6532,7 @@ fn probe_and_stance_with(
     }
     match read_ends(path, ends) {
         Ok(Some((buf, read))) => {
-            let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
+            let source = buf.source().with_path(path);
             match guarded(|| None, || probe_and_stance_source(&source, path)) {
                 Ok((probe, stance)) if stance.1.is_some() => {
                     return Ok((probe, stance, tried + read, None));
@@ -6520,7 +6548,7 @@ fn probe_and_stance_with(
     guarded(
         || half_copy_at(path),
         || {
-            let buf = super::read_file(path)?;
+            let (buf, _permit) = super::read_file_counted(path)?;
             let (whole, head) = (buf.len() as u64, head_of(&buf));
             let source = RawSource::new_from_shared_vec(std::sync::Arc::new(buf)).with_path(path);
             probe_and_stance_source(&source, path)
@@ -6532,7 +6560,7 @@ fn probe_and_stance_with(
 /// The file at `path` in a buffer of its length, zeros but for the
 /// pieces `pieces` reads into place, and the bytes read; none for a
 /// format with no pieces known.
-fn read_pieces(path: &Path, pieces: Pieces) -> std::io::Result<Option<(Vec<u8>, u64)>> {
+fn read_pieces(path: &Path, pieces: Pieces) -> std::io::Result<Option<(Filled, u64)>> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     let Some(mut sparse) = super::sparse::Sparse::new(file, len) else {
@@ -6633,7 +6661,7 @@ fn read_ends_of(
     len: u64,
     head: u64,
     tail: u64,
-) -> std::io::Result<Option<(Vec<u8>, u64)>> {
+) -> std::io::Result<Option<(Taken, u64)>> {
     use std::io::SeekFrom;
     if head.saturating_add(tail) >= len {
         return Ok(None);
@@ -6641,11 +6669,12 @@ fn read_ends_of(
     let Ok(size) = usize::try_from(len) else {
         return Ok(None);
     };
-    let mut buf = vec![0u8; size];
+    // From the pool, all zeros: the gap is never written.
+    let mut buf = super::buffers::global().take(size);
     file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut buf[..head as usize])?;
+    file.read_exact(buf.write(0..head as usize))?;
     file.seek(SeekFrom::Start(len - tail))?;
-    file.read_exact(&mut buf[(len - tail) as usize..])?;
+    file.read_exact(buf.write((len - tail) as usize..size))?;
     Ok(Some((buf, head + tail)))
 }
 

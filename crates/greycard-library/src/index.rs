@@ -426,6 +426,14 @@ struct Row {
     missing: bool,
     /// Whether the maker's tags have been read into the row.
     style_read: bool,
+    /// Whether a read of the maker's tags completed and found none it
+    /// could take, under this build's readers ([`READERS`]), for the
+    /// row's size and mtime: not read again until either changes.
+    style_failed: bool,
+    /// Whether the row's EXIF is to be read again with the file as it
+    /// was: a new file's probe an I/O error cut short, or a step of the
+    /// schema that marked it.
+    exif_unread: bool,
     /// Whether the file's kind of mosaic has been read into the row.
     mosaic_read: bool,
     /// Whether the lift the file's capture gives a new edit has been
@@ -1568,6 +1576,8 @@ fn row_from(r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Row> {
         sidecar_hash: r.get(from + 4)?,
         missing: r.get::<_, Option<i64>>(from + 5)?.is_some(),
         style_read: r.get::<_, i64>(from + 6)? != 0,
+        style_failed: r.get::<_, Option<String>>(from + 13)?.as_deref() == Some(READERS),
+        exif_unread: r.get::<_, Option<i64>>(from + 14)?.is_some_and(|v| v != 0),
         edited: r.get::<_, i64>(from + 7)? != 0,
         develop_key: r.get(from + 8)?,
         hash: r.get(from + 9)?,
@@ -1582,8 +1592,8 @@ fn row_from(r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Row> {
 fn rows_in_folder(conn: &Connection, folder: &[u8]) -> Result<HashMap<Vec<u8>, Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT path, id, size, mtime, sidecar, sidecar_hash, missing_since, style_read, \
-         edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL, camera_stars \
-         FROM files WHERE folder = ?",
+         edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL, camera_stars, \
+         style_failed, exif_unread FROM files WHERE folder = ?",
     )?;
     let rows = stmt.query_map(params![folder], |r| {
         Ok((r.get::<_, Vec<u8>>(0)?, row_from(r, 1)?))
@@ -1596,8 +1606,8 @@ fn row_at(conn: &Connection, path: &[u8]) -> Result<Option<Row>> {
     Ok(conn
         .prepare_cached(
             "SELECT id, size, mtime, sidecar, sidecar_hash, missing_since, style_read, \
-             edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL, camera_stars \
-             FROM files WHERE path = ?",
+             edited, develop_key, hash, mosaic IS NOT NULL, lift IS NOT NULL, camera_stars, \
+             style_failed, exif_unread FROM files WHERE path = ?",
         )?
         .query_row(params![path], |r| row_from(r, 0))
         .optional()?)
@@ -1772,8 +1782,22 @@ const LOOKED: &[u8] = b"an XMP looked at for a Lightroom develop";
 const SHARED: &[u8] = b"a culling tool's XMP shared with a JPEG";
 
 /// What a probe read of a file: its EXIF, and the stars its camera
-/// wrote into it, none for none ([`CameraRead`]).
-type Probed = (Exif, CameraRead);
+/// wrote into it, none for none ([`CameraRead`]); and how the read went
+/// ([`Probe`]).
+type Probed = (Exif, CameraRead, Probe);
+
+/// How a probe went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    /// The EXIF is the file's.
+    Read,
+    /// The file would not read: the EXIF is empty, and a new file's row
+    /// is written with it all the same.
+    Failed,
+    /// An I/O error cut the read short: the EXIF is empty, and the file
+    /// is read again after a wait rather than taken to say nothing.
+    Cut,
+}
 
 /// The stars a camera wrote into a file, none for none; none at all for
 /// a raw that could not be read for them (no permission), which says
@@ -1925,22 +1949,30 @@ fn begin(conn: &mut Connection) -> Result<Transaction<'_>> {
 /// What the first phase found out about a file, for the second to
 /// write.
 enum Plan {
-    /// The row's size and mtime match the file's; with the maker's
-    /// tags when the row had not had them read, and its kind of mosaic
-    /// when the row had not had that read (the inner `None`: the file
-    /// would not say), and the lift when the row had not had that read.
+    /// The row's size and mtime match the file's; with the read of the
+    /// maker's tags when the row had not had them read, and of its kind
+    /// of mosaic when the row had not had that read, and the lift when
+    /// the row had not had that read, and its EXIF probed again when
+    /// the row was marked unread: none when the file refused it, the
+    /// row's EXIF then kept.
     Same(
         Row,
-        Option<StyleTags>,
-        Option<Option<FileMosaic>>,
+        Option<Read<StyleTags>>,
+        Option<Read<FileMosaic>>,
         Option<Option<f32>>,
+        Option<Option<Exif>>,
     ),
     /// The file changed on disk: hashed and probed again.
     Changed { row: Row, hash: String, exif: Exif },
     /// No row at this path when the folder's rows were read: hashed,
     /// and probed unless a move looked likely, since a move keeps
-    /// its EXIF.
-    Fresh { hash: String, exif: Option<Exif> },
+    /// its EXIF. `unread` when an I/O error cut its probe short: the
+    /// row is written, marked for its EXIF to be read again.
+    Fresh {
+        hash: String,
+        exif: Option<Exif>,
+        unread: bool,
+    },
 }
 
 /// One file looked at, with everything the disk had to say of it:
@@ -2000,6 +2032,24 @@ fn disk_call() {
     }
 }
 
+/// How often a running pass says in the log what the buffers a raw's
+/// length hold (`greycard_core::decode::file_buffers_said`).
+const BUFFERS_EVERY: Duration = Duration::from_secs(2);
+
+/// The line on the buffers a raw's length, at most once every
+/// [`BUFFERS_EVERY`] whatever passes are running, and the first at a
+/// pass's first file.
+fn said_buffers() {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_none_or(|t| t.elapsed() >= BUFFERS_EVERY) {
+        *last = Some(Instant::now());
+        drop(last);
+        log::info!("index: {}", greycard_core::decode::file_buffers_said());
+        greycard_core::decode::expire_pooled();
+    }
+}
+
 /// A file's first phase read ahead on a thread of its own: whatever
 /// the pass would read of it, given what its row says. A fresh file is
 /// probed with its hash, though a move would not need it: a probe
@@ -2010,10 +2060,10 @@ struct Ahead {
     hash: Option<std::result::Result<String, String>>,
     /// The probe and its lines for the report.
     exif: Option<(Probed, Vec<(PathBuf, String)>)>,
-    /// The maker's tags read ahead, when they were: `Some(None)` for a
-    /// read that failed, which the pass does not make again.
-    style: Option<Option<StyleTags>>,
-    mosaic: Option<Option<FileMosaic>>,
+    /// The maker's tags read ahead, when they were, and how the read
+    /// went; one that failed the pass does not make again.
+    style: Option<Read<StyleTags>>,
+    mosaic: Option<Read<FileMosaic>>,
     /// The lift read ahead, for a row that had not had it read.
     lift: Option<Option<f32>>,
     sidecar: Option<SidecarNow>,
@@ -2032,6 +2082,10 @@ fn read_ahead(path: &Path, hint: Option<Row>, looks: bool) -> Ahead {
     let mut kept = greycard_core::kept::Kept::default();
     let mut ahead = kept.keep(|| read_ahead_kept(path, hint, looks));
     if looks && ahead.sidecar.as_ref().is_some_and(|s| s.xmp.is_some()) {
+        // Held until the pass takes this file, behind the reads before
+        // it: not counted at the gate on the buffers a raw's length, or
+        // the read the pass waits on could wait behind it.
+        kept.set_aside();
         ahead.kept = Some(kept);
     }
     ahead
@@ -2060,9 +2114,14 @@ fn read_ahead_kept(path: &Path, hint: Option<Row>, looks: bool) -> Ahead {
     let same = hint.filter(|h| h.size == size && h.mtime == mtime);
     match &same {
         Some(h) => {
-            ahead.style = (!h.style_read).then(|| read_style(path));
-            ahead.mosaic = (!h.mosaic_read).then(|| read_mosaic(path));
+            ahead.style = h.style_wanted(path).then(|| read_style(path));
+            ahead.mosaic = h.mosaic_wanted(path).then(|| read_mosaic(path));
             ahead.lift = (!h.lift_read).then(|| read_lift(path));
+            if h.exif_wanted(path) {
+                let mut report = Report::default();
+                let probed = probe(path, &mut report);
+                ahead.exif = Some((probed, report.errors));
+            }
         }
         None => {
             let hash = hash::hash_file(path).map_err(|e| e.to_string());
@@ -2076,6 +2135,7 @@ fn read_ahead_kept(path: &Path, hint: Option<Row>, looks: bool) -> Ahead {
     }
     ahead.sidecar = sidecar_of(path, looks);
     let stars = match (same, &ahead.exif) {
+        (Some(row), Some((probed, _))) if probed.2 != Probe::Read => Stars::Unchanged(row),
         (_, Some((probed, _))) => Stars::Probed(probed.1),
         (Some(row), None) => Stars::Unchanged(row),
         // Not hashed: the pass goes no further with it.
@@ -2159,6 +2219,7 @@ fn index_paths(
     // share the share's few reads at once.
     let mut takes_out = far.map(TakesOut::new);
     for (done, path) in files.iter().enumerate() {
+        said_buffers();
         let before = Before {
             errors: report.errors.len(),
             carried: report.carried,
@@ -2255,25 +2316,49 @@ fn index_paths(
                 // A read ahead that failed is not made again here: on
                 // a share that would be a second read for nothing.
                 let style = match early.as_mut().and_then(|a| a.style.take()) {
-                    Some(read) => read,
-                    None => (!row.style_read).then(|| read_style(path)).flatten(),
+                    Some(read) => Some(read),
+                    None => row.style_wanted(path).then(|| read_style(path)),
                 };
                 let mosaic = match early.as_mut().and_then(|a| a.mosaic.take()) {
                     Some(mosaic) => Some(mosaic),
-                    None => (!row.mosaic_read).then(|| read_mosaic(path)),
+                    None => row.mosaic_wanted(path).then(|| read_mosaic(path)),
                 };
                 let lift = match early.as_mut().and_then(|a| a.lift.take()) {
                     Some(lift) => Some(lift),
                     None => (!row.lift_read).then(|| read_lift(path)),
                 };
+                // A row marked unread probed again; one an I/O error
+                // cuts short again waits longer before the next, and one
+                // the file will not give keeps the EXIF it has.
+                let exif = match early.as_mut().and_then(|a| a.exif.take()) {
+                    Some((probed, errors)) => {
+                        report.errors.extend(errors);
+                        Some(probed)
+                    }
+                    None => row.exif_wanted(path).then(|| probe(path, &mut report)),
+                };
                 stars = Stars::Unchanged(row.clone());
-                Plan::Same(row, style, mosaic, lift)
+                let exif = exif.and_then(|(exif, camera, how)| match how {
+                    Probe::Read => {
+                        stars = Stars::Probed(camera);
+                        Some(Some(exif))
+                    }
+                    Probe::Failed => Some(None),
+                    Probe::Cut => {
+                        io_failed(path);
+                        None
+                    }
+                });
+                Plan::Same(row, style, mosaic, lift, exif)
             }
             Some(row) => {
                 let Some(hash) = hashed(&mut report, &mut early) else {
                     continue;
                 };
-                let (exif, camera) = probed(&mut report, &mut early);
+                let (exif, camera, how) = probed(&mut report, &mut early);
+                if how == Probe::Cut {
+                    continue;
+                }
                 stars = Stars::Probed(camera);
                 Plan::Changed { row, hash, exif }
             }
@@ -2287,11 +2372,20 @@ fn index_paths(
                 // anyway, and that is kept, so a move that turns out
                 // not to be one under the lock asks the share nothing
                 // there.
+                // A probe an I/O error cut short still writes the row,
+                // so the frame shows, marked for its EXIF to be read
+                // again once the wait after the error is out.
+                let mut unread = false;
                 let exif = if found.is_some() && early.is_none() {
                     None
                 } else {
-                    let (exif, camera) = probed(&mut report, &mut early);
-                    stars = Stars::Probed(camera);
+                    let (exif, camera, how) = probed(&mut report, &mut early);
+                    if how == Probe::Cut {
+                        io_failed(path);
+                        unread = true;
+                    } else {
+                        stars = Stars::Probed(camera);
+                    }
                     Some(exif)
                 };
                 // A read that did not answer decides nothing: taken for a
@@ -2343,7 +2437,7 @@ fn index_paths(
                     }
                 }
                 moved = found;
-                Plan::Fresh { hash, exif }
+                Plan::Fresh { hash, exif, unread }
             }
         };
         // The sidecar as it is now: read ahead, unless one was carried
@@ -2709,15 +2803,49 @@ fn write_looked(
             summary: &summary,
         };
         match plan {
-            Plan::Same(row, style, mosaic, lift) => {
+            Plan::Same(row, style, mosaic, lift, exif) => {
                 let snapshot = row.clone();
                 let row = current(tx, &key, row)?;
                 let mut reframed = false;
-                if let Some(style) = style.filter(|_| !row.style_read) {
-                    reframed = write_style(tx, row.id, &style)?;
-                    report.styled += 1;
+                // EXIF read again: every column the probe fills, and
+                // nothing of the hash, the focus, or the whole file's
+                // hash, which the file being as it was keeps.
+                // One the file would not give: the EXIF the row has
+                // stays, and the mark goes, so it is not read for ever.
+                match exif.filter(|_| row.exif_unread) {
+                    Some(Some(exif)) => {
+                        reframed = camera_frame_now(tx, row.id)? != exif.style.camera_frame_text();
+                        write_exif(tx, row.id, &exif)?;
+                        report.styled += 1;
+                    }
+                    Some(None) => {
+                        tx.prepare_cached("UPDATE files SET exif_unread = NULL WHERE id = ?")?
+                            .execute(params![row.id])?;
+                    }
+                    None => {}
                 }
-                if let Some(mosaic) = mosaic.filter(|_| !row.mosaic_read) {
+                match style.filter(|_| !row.style_read) {
+                    Some(Read::Got(style)) => {
+                        reframed |= write_style(tx, row.id, &style)?;
+                        report.styled += 1;
+                    }
+                    // Not read again until the file changes or the
+                    // readers do.
+                    Some(Read::Nothing) => {
+                        tx.prepare_cached("UPDATE files SET style_failed = ? WHERE id = ?")?
+                            .execute(params![READERS, row.id])?;
+                    }
+                    Some(Read::Io) | None => {}
+                }
+                // A read that completed and found nothing is `unknown`,
+                // not read again until the file changes; one an I/O
+                // error cut short leaves the row unread.
+                let mosaic = match mosaic.filter(|_| !row.mosaic_read) {
+                    Some(Read::Got(m)) => Some(Some(m)),
+                    Some(Read::Nothing) => Some(None),
+                    Some(Read::Io) | None => None,
+                };
+                if let Some(mosaic) = mosaic {
                     tx.prepare_cached("UPDATE files SET mosaic = ? WHERE id = ?")?
                         .execute(params![FileMosaic::text(mosaic), row.id])?;
                 }
@@ -2760,7 +2888,7 @@ fn write_looked(
                 report.changed += 1;
                 report.changed_files.push(path.to_path_buf());
             }
-            Plan::Fresh { hash, exif } => {
+            Plan::Fresh { hash, exif, unread } => {
                 if let Some(row) = row_at(tx, &key)? {
                     // Added by another writer since the folder's rows
                     // were read: its row is current, its meta included,
@@ -2775,8 +2903,12 @@ fn write_looked(
                         }
                         report.unchanged += 1;
                     } else {
-                        let exif = exif.unwrap_or_else(|| probe(path, report).0);
+                        let (exif, unread) = match exif {
+                            Some(exif) => (exif, unread),
+                            None => probed_here(path, report),
+                        };
                         update_file(tx, row.id, size, mtime, &hash, &exif)?;
+                        mark_exif_unread(tx, row.id, unread)?;
                         rehashed(report, path, &row.hash, &hash);
                         report.changed += 1;
                         report.changed_files.push(path.to_path_buf());
@@ -2811,13 +2943,16 @@ fn write_looked(
                         .moved_files
                         .push((path_from_bytes(&old_path), path_from_bytes(&key)));
                 } else {
-                    let exif = exif.unwrap_or_else(|| probe(path, report).0);
+                    let (exif, unread) = match exif {
+                        Some(exif) => (exif, unread),
+                        None => probed_here(path, report),
+                    };
                     tx.prepare_cached(
                         "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash, \
                          make, model, camera, lens, iso, focal, aperture, shutter, taken, \
                          maker, style, style_fixed, peripheral, style_read, mosaic, \
-                         camera_frame, lift) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                         camera_frame, lift, exif_unread) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
                     )?
                     .execute(params![
                         key,
@@ -2843,6 +2978,7 @@ fn write_looked(
                         FileMosaic::text(exif.mosaic),
                         exif.style.camera_frame_text(),
                         lift_column(exif.lift),
+                        unread.then_some(1),
                     ])?;
                     let id = tx.last_insert_rowid();
                     write_meta(tx, id, seen)?;
@@ -2930,13 +3066,64 @@ fn update_file(
         "UPDATE files SET size = ?, mtime = ?, hash = ?, make = ?, model = ?, \
          camera = ?, lens = ?, iso = ?, focal = ?, aperture = ?, shutter = ?, \
          taken = ?, maker = ?, style = ?, style_fixed = ?, peripheral = ?, style_read = 1, \
-         camera_frame = ?, mosaic = ?, lift = ?, focus = NULL, missing_since = NULL, \
-         whole_hash = NULL WHERE id = ?",
+         style_failed = NULL, camera_frame = ?, mosaic = ?, lift = ?, focus = NULL, missing_since = NULL, \
+         whole_hash = NULL, exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
         size as i64,
         mtime,
         hash,
+        exif.make,
+        exif.model,
+        exif.camera,
+        exif.lens,
+        exif.iso,
+        exif.focal,
+        exif.aperture,
+        exif.shutter,
+        exif.taken,
+        exif.style.maker,
+        exif.style.style,
+        exif.style.fixed,
+        exif.style.peripheral,
+        exif.style.camera_frame_text(),
+        FileMosaic::text(exif.mosaic),
+        lift_column(exif.lift),
+        id
+    ])?;
+    Ok(())
+}
+
+/// A file's probe made in the writer, for a row the first phase did
+/// not probe; whether an I/O error cut it short, the row then marked
+/// to be read again.
+fn probed_here(path: &Path, report: &mut Report) -> (Exif, bool) {
+    let (exif, _, how) = probe(path, report);
+    if how == Probe::Cut {
+        io_failed(path);
+    }
+    (exif, how == Probe::Cut)
+}
+
+/// The row marked for its EXIF to be read again, when `unread`.
+fn mark_exif_unread(tx: &Transaction<'_>, id: i64, unread: bool) -> Result<()> {
+    if unread {
+        tx.prepare_cached("UPDATE files SET exif_unread = 1 WHERE id = ?")?
+            .execute(params![id])?;
+    }
+    Ok(())
+}
+
+/// An unchanged file's EXIF read again into its row: what the probe
+/// fills, the mark cleared, its hash, focus, and whole file's hash kept.
+fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
+    tx.prepare_cached(
+        "UPDATE files SET make = ?, model = ?, camera = ?, lens = ?, iso = ?, focal = ?, \
+         aperture = ?, shutter = ?, taken = ?, maker = ?, style = ?, style_fixed = ?, \
+         peripheral = ?, style_read = 1, style_failed = NULL, camera_frame = ?, mosaic = ?, \
+         lift = ?, exif_unread = NULL WHERE id = ?",
+    )?
+    .execute(params![
         exif.make,
         exif.model,
         exif.camera,
@@ -2971,7 +3158,7 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
     let reframed = camera_frame_now(tx, id)? != style.camera_frame_text();
     tx.prepare_cached(
         "UPDATE files SET maker = ?, style = ?, style_fixed = ?, peripheral = ?, \
-         camera_frame = ?, style_read = 1 WHERE id = ?",
+         camera_frame = ?, style_read = 1, style_failed = NULL WHERE id = ?",
     )?
     .execute(params![
         style.maker,
@@ -3385,9 +3572,27 @@ fn probe(path: &Path, report: &mut Report) -> Probed {
     probed
 }
 
+/// The files whose probe a test fails: cut short by an I/O error when
+/// true, refused by the decoder when false.
+#[cfg(test)]
+static PROBE_CUT: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, bool>>> =
+    std::sync::LazyLock::new(Default::default);
+
 fn probe_now(path: &Path, report: &mut Report) -> Probed {
     disk_call();
+    #[cfg(test)]
+    let cut_here = PROBE_CUT.lock().unwrap().get(path).copied();
     let probed = std::panic::catch_unwind(|| {
+        #[cfg(test)]
+        {
+            match cut_here {
+                Some(true) => {
+                    return Err(greycard_core::Error::Io(std::io::Error::other("cut short")));
+                }
+                Some(false) => return Err(greycard_core::Error::Decode("refused".into())),
+                None => {}
+            }
+        }
         if greycard_core::picture::is_picture_path(path) {
             greycard_core::picture::probe_path(path).map(|p| {
                 let rating = greycard_core::decode::CameraRating::default();
@@ -3409,7 +3614,7 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
                 };
                 // A new row with tags that will not read has none, and
                 // the frame if that read.
-                let style = style_tags(path, style, frame).unwrap_or(StyleTags {
+                let style = style_tags(path, style, frame).got().unwrap_or(StyleTags {
                     camera_frame: frame,
                     ..StyleTags::default()
                 });
@@ -3417,6 +3622,7 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
             })
         }
     });
+    let mut cut = false;
     let failed = match probed {
         Ok(Ok((p, mosaic, style, rating))) => {
             let exif = Exif {
@@ -3424,9 +3630,16 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
                 mosaic,
                 ..Exif::from_probe(&p)
             };
-            return (exif, Some(greycard_edit_io::xmp::camera_stars(&rating)));
+            return (
+                exif,
+                Some(greycard_edit_io::xmp::camera_stars(&rating)),
+                Probe::Read,
+            );
         }
-        Ok(Err(e)) => e.to_string(),
+        Ok(Err(e)) => {
+            cut = matches!(e, greycard_core::Error::Io(_));
+            e.to_string()
+        }
         Err(panic) => {
             let what = panic
                 .downcast_ref::<String>()
@@ -3440,7 +3653,10 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
     report.errors.push((path.to_path_buf(), failed));
     // A raw the decoder will not read is a frame all the same, and its
     // camera's stars are read on their own.
-    (Exif::default(), camera_read(path))
+    if cut {
+        return (Exif::default(), None, Probe::Cut);
+    }
+    (Exif::default(), camera_read(path), Probe::Failed)
 }
 
 /// A raw's maker tags, as the index keeps them, for a row whose tags
@@ -3450,24 +3666,32 @@ fn probe_now(path: &Path, report: &mut Report) -> Probed {
 /// held and stays unread, and the next pass over its folder reads its
 /// head again. The log says so once a session for each file
 /// ([`tags_unread`]), and at debug after.
-fn read_style(path: &Path) -> Option<StyleTags> {
+fn read_style(path: &Path) -> Read<StyleTags> {
     disk_call();
+    #[cfg(test)]
+    {
+        *STYLE_READS
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_default() += 1;
+    }
     if !greycard_core::decode::is_raw_path(path) {
-        return Some(StyleTags::default());
+        return Read::Got(StyleTags::default());
     }
     let frame = match greycard_core::decode::camera_frame_path(path) {
         Ok(frame) => frame,
         Err(e) => {
             tags_unread(path, &format!("the camera's frame: {e}"));
-            return None;
+            return Read::failed(path, &e);
         }
     };
     style_tags(path, greycard_core::decode::CameraStyle::read(path), frame)
 }
 
 /// A file's maker's tags would not read: a warning the first time this
-/// session, and at debug after, since a row left unread is read again
-/// at every pass over its folder.
+/// session, and at debug after, since a row an I/O error left unread is
+/// read again at a later pass.
 fn tags_unread(path: &Path, why: &str) {
     static SAID: std::sync::LazyLock<std::sync::Mutex<HashSet<PathBuf>>> =
         std::sync::LazyLock::new(Default::default);
@@ -3476,7 +3700,7 @@ fn tags_unread(path: &Path, why: &str) {
         .unwrap_or_else(|e| e.into_inner())
         .insert(path.to_path_buf());
     if first {
-        log::warn!("{}: {why}; read again at the next pass", path.display());
+        log::warn!("{}: {why}", path.display());
     } else {
         log::debug!("{}: {why}", path.display());
     }
@@ -3489,16 +3713,16 @@ fn style_tags(
     path: &Path,
     read: greycard_core::Result<Option<greycard_core::decode::CameraStyle>>,
     frame: Option<greycard_core::raw::CameraFrame>,
-) -> Option<StyleTags> {
+) -> Read<StyleTags> {
     match read {
-        Ok(Some(style)) => Some(StyleTags::from_style(&style, frame)),
-        Ok(None) => Some(StyleTags {
+        Ok(Some(style)) => Read::Got(StyleTags::from_style(&style, frame)),
+        Ok(None) => Read::Got(StyleTags {
             camera_frame: frame,
             ..StyleTags::default()
         }),
         Err(e) => {
             tags_unread(path, &format!("the maker's tags: {e}"));
-            None
+            Read::failed(path, &e)
         }
     }
 }
@@ -3525,6 +3749,11 @@ fn lift_column(lift: Option<f32>) -> f64 {
     lift.map_or(0.0, f64::from)
 }
 
+/// How many times a pass read each file for its maker's tags alone.
+#[cfg(test)]
+static STYLE_READS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, usize>>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// How many times a pass read a file's head for its lift alone.
 #[cfg(test)]
 pub(crate) static LIFT_READS: std::sync::atomic::AtomicUsize =
@@ -3535,21 +3764,124 @@ pub(crate) static LIFT_READS: std::sync::atomic::AtomicUsize =
 /// description, read without a sample; `None`, said in the log, for
 /// one that would not say. Not an error in the report, as the style's
 /// is not.
-fn read_mosaic(path: &Path) -> Option<FileMosaic> {
+fn read_mosaic(path: &Path) -> Read<FileMosaic> {
     disk_call();
     if greycard_core::picture::is_picture_path(path) {
-        return Some(FileMosaic::NotMosaic);
+        return Read::Got(FileMosaic::NotMosaic);
     }
     match std::panic::catch_unwind(|| greycard_core::decode::mosaic_path(path)) {
-        Ok(Ok(m)) => Some(m.map_or(FileMosaic::NotMosaic, FileMosaic::Mosaic)),
+        Ok(Ok(m)) => {
+            io_read(path);
+            Read::Got(m.map_or(FileMosaic::NotMosaic, FileMosaic::Mosaic))
+        }
         Ok(Err(e)) => {
             log::warn!("{}: its mosaic: {e}", path.display());
-            None
+            Read::failed(path, &e)
         }
         Err(_) => {
             log::warn!("{}: its mosaic: the decoder panicked", path.display());
-            None
+            Read::Nothing
         }
+    }
+}
+
+/// How a read of one thing of a file went.
+#[derive(Debug, Clone, PartialEq)]
+enum Read<T> {
+    Got(T),
+    /// The read completed, and the file did not say (a decoder that
+    /// does not know it, a damaged maker note): remembered against the
+    /// row's size and mtime, and not made again until the file or the
+    /// readers change.
+    Nothing,
+    /// Cut short by an I/O error: nothing remembered in the row, and
+    /// made again at a later pass, after a wait ([`io_wanted`]).
+    Io,
+}
+
+impl<T> Read<T> {
+    /// A failed read of `path` by its error: an I/O error is the
+    /// disk's, any other the file's.
+    fn failed(path: &Path, e: &greycard_core::Error) -> Self {
+        if matches!(e, greycard_core::Error::Io(_)) {
+            io_failed(path);
+            Read::Io
+        } else {
+            io_read(path);
+            Read::Nothing
+        }
+    }
+
+    fn got(self) -> Option<T> {
+        match self {
+            Read::Got(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// The version of the readers a failed read of the maker's tags is
+/// remembered under (`style_failed`): this build's, so a release whose
+/// readers learned a file reads it again, once.
+const READERS: &str = env!("CARGO_PKG_VERSION");
+
+/// The files whose reads an I/O error cut short this session: how many
+/// times running, and when the last was. Asked again after a wait that
+/// doubles with each, from [`IO_FIRST_WAIT`] to [`IO_LONGEST_WAIT`], so
+/// a file that will not read is not asked at every pass a sync client's
+/// touches start. A share that stops answering does not come here: its
+/// reads go unanswered, and the pass gives the share up until it is
+/// back (`far`).
+static IO_FAILED: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, (u32, Instant)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+const IO_FIRST_WAIT: Duration = Duration::from_secs(60);
+const IO_LONGEST_WAIT: Duration = Duration::from_secs(3600);
+
+fn io_failed(path: &Path) {
+    let mut failed = IO_FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = failed
+        .entry(path.to_path_buf())
+        .or_insert((0, Instant::now()));
+    *entry = (entry.0.saturating_add(1), Instant::now());
+}
+
+fn io_read(path: &Path) {
+    IO_FAILED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(path);
+}
+
+/// Whether `path` may be read again: never cut short by an I/O error
+/// this session, or waited for long enough since.
+fn io_wanted(path: &Path) -> bool {
+    let failed = IO_FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    failed.get(path).is_none_or(|(times, last)| {
+        let wait = IO_FIRST_WAIT
+            .saturating_mul(1u32 << times.saturating_sub(1).min(6))
+            .min(IO_LONGEST_WAIT);
+        last.elapsed() >= wait
+    })
+}
+
+impl Row {
+    /// Whether a pass reads the file's maker's tags into the row: not
+    /// read yet, not found wanting under these readers, and not waiting
+    /// out an I/O error.
+    fn style_wanted(&self, path: &Path) -> bool {
+        !self.style_read && !self.style_failed && io_wanted(path)
+    }
+
+    /// Whether a pass reads the file's kind of mosaic into the row.
+    fn mosaic_wanted(&self, path: &Path) -> bool {
+        !self.mosaic_read && io_wanted(path)
+    }
+
+    /// Whether a pass reads the file's EXIF into the row again, the
+    /// file unchanged: marked unread, and not waiting out an I/O error.
+    fn exif_wanted(&self, path: &Path) -> bool {
+        self.exif_unread && io_wanted(path)
     }
 }
 
@@ -7069,7 +7401,9 @@ pub(crate) mod tests {
             // As a schema 21 build left them: neither column.
             lib.conn
                 .execute_batch(
-                    "ALTER TABLE files DROP COLUMN camera_stars; ALTER TABLE files DROP COLUMN lift; \
+                    "ALTER TABLE files DROP COLUMN exif_unread; \
+                     ALTER TABLE files DROP COLUMN style_failed; \
+                     ALTER TABLE files DROP COLUMN camera_stars; ALTER TABLE files DROP COLUMN lift; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -7287,7 +7621,7 @@ pub(crate) mod tests {
         let mut bytes = b"II*\0\x00\x00\x00\x7f".to_vec();
         bytes.resize(4096, 0);
         std::fs::write(&broken, &bytes).unwrap();
-        assert!(read_style(&broken).is_none(), "the read fails");
+        assert_eq!(read_style(&broken), Read::Nothing, "the read fails");
         // Read ahead (a share's pass), the failure is carried as a read
         // made, so the pass does not read the share a second time.
         let m = std::fs::metadata(&broken).unwrap();
@@ -7299,6 +7633,8 @@ pub(crate) mod tests {
             sidecar_hash: None,
             missing: false,
             style_read: false,
+            style_failed: false,
+            exif_unread: false,
             mosaic_read: true,
             lift_read: true,
             camera_stars: Some(0),
@@ -7308,7 +7644,7 @@ pub(crate) mod tests {
         };
         assert!(matches!(
             read_ahead(&broken, Some(hint), false).style,
-            Some(None)
+            Some(Read::Nothing)
         ));
         let held = "8 8 5184 3888 8 224 5184 3456 1";
         let mut lib = Library::open(&db).unwrap();
@@ -7338,6 +7674,333 @@ pub(crate) mod tests {
                 0
             )
         );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A row whose maker's tags were read and found wanting is not read
+    /// again at the next pass while the file and the readers are as they
+    /// were; a change of the file's mtime, or a build of another version,
+    /// reads it again.
+    #[test]
+    fn a_failed_read_of_an_unchanged_file_is_not_made_again() {
+        let dir = scratch("style-failed");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let broken = shoot_dir.join("P.ORF");
+        let mut bytes = b"II*\0\x00\x00\x00\x7f".to_vec();
+        bytes.resize(4096, 0);
+        std::fs::write(&broken, &bytes).unwrap();
+        let reads = || {
+            STYLE_READS
+                .lock()
+                .unwrap()
+                .get(&broken)
+                .copied()
+                .unwrap_or(0)
+        };
+        let failed = |lib: &Library| -> Option<String> {
+            lib.conn
+                .query_row(
+                    "SELECT style_failed FROM files WHERE path = ?",
+                    params![path_bytes(&broken)],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        let unread = |lib: &Library| {
+            lib.conn
+                .execute(
+                    "UPDATE files SET style_read = 0 WHERE path = ?",
+                    params![path_bytes(&broken)],
+                )
+                .unwrap();
+        };
+        unread(&lib);
+        assert_eq!(lib.styles_unread(None).unwrap(), 1);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(reads(), 1);
+        assert_eq!(failed(&lib).as_deref(), Some(READERS));
+        assert_eq!(lib.styles_unread(None).unwrap(), 0);
+        // The same file, the same build: not read.
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(reads(), 1);
+        // Another build's failure: read again, once.
+        lib.conn
+            .execute(
+                "UPDATE files SET style_failed = '0.0.0' WHERE path = ?",
+                params![path_bytes(&broken)],
+            )
+            .unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(reads(), 2);
+        // The file changed: probed again, the failure gone, and read
+        // again when its tags are next wanted.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&broken)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(failed(&lib), None);
+        unread(&lib);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(reads(), 3);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A read an I/O error cut short is the disk's, not the file's: an
+    /// I/O error, and asked again only after a wait; one that completed
+    /// and found nothing is the file's.
+    #[test]
+    fn an_io_error_is_not_taken_for_a_file_that_says_nothing() {
+        let dir = scratch("io-read");
+        let gone = dir.join("gone.ORF");
+        assert_eq!(read_mosaic(&gone), Read::Io);
+        assert_eq!(read_style(&gone), Read::Io);
+        assert!(!io_wanted(&gone), "waits before it is asked again");
+        let broken = dir.join("P.ORF");
+        let mut bytes = b"II*\0\x00\x00\x00\x7f".to_vec();
+        bytes.resize(4096, 0);
+        std::fs::write(&broken, &bytes).unwrap();
+        assert_eq!(read_mosaic(&broken), Read::Nothing);
+        assert!(io_wanted(&broken));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A row whose mosaic a read cut short by an I/O error left unread
+    /// is not written `unknown`: it stays unread for a later pass, which
+    /// reads it once the file reads; one that completed with nothing is
+    /// `unknown` and not read again.
+    #[cfg(unix)]
+    #[test]
+    fn a_mosaic_an_io_error_cut_short_stays_unread() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("io-mosaic");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let broken = shoot_dir.join("P.ORF");
+        let mut bytes = b"II*\0\x00\x00\x00\x7f".to_vec();
+        bytes.resize(4096, 0);
+        std::fs::write(&broken, &bytes).unwrap();
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        let mosaic = |lib: &Library| -> Option<String> {
+            lib.conn
+                .query_row(
+                    "SELECT mosaic FROM files WHERE path = ?",
+                    params![path_bytes(&broken)],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let set = |mode| {
+            std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        lib.conn
+            .execute(
+                "UPDATE files SET mosaic = NULL WHERE path = ?",
+                params![path_bytes(&broken)],
+            )
+            .unwrap();
+        set(0o000);
+        if std::fs::read(&broken).is_ok() {
+            // Run with the power to read anything: nothing to test.
+            set(0o644);
+            drop(lib);
+            greycard_core::testing::remove_dir_retry(&dir);
+            return;
+        }
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(mosaic(&lib), None, "left unread");
+        assert!(!io_wanted(&broken));
+        set(0o644);
+        // The wait over, the file reads: completed, and said nothing.
+        IO_FAILED.lock().unwrap().remove(&broken);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(mosaic(&lib).as_deref(), Some("unknown"));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A new file whose probe an I/O error cuts short is listed all the
+    /// same, marked for its EXIF to be read again; the pass after the
+    /// wait reads it and clears the mark, and none before it does.
+    #[test]
+    fn a_new_file_whose_probe_is_cut_short_is_listed_and_read_again() {
+        let dir = scratch("io-probe");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let tif = shoot_dir.join("a.tif");
+        image::RgbImage::new(2, 2).save(&tif).unwrap();
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let row = |lib: &Library| -> Option<(Option<i64>, Option<String>)> {
+            use rusqlite::OptionalExtension;
+            lib.conn
+                .query_row(
+                    "SELECT exif_unread, mosaic FROM files WHERE path = ?",
+                    params![path_bytes(&tif)],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .unwrap()
+        };
+        PROBE_CUT.lock().unwrap().insert(tif.clone(), true);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        PROBE_CUT.lock().unwrap().remove(&tif);
+        let (unread, cut_mosaic) = row(&lib).expect("listed");
+        assert_eq!(unread, Some(1));
+        assert!(!io_wanted(&tif));
+        // Inside the wait: not read again.
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(row(&lib).unwrap(), (Some(1), cut_mosaic.clone()));
+        // The wait over: read, and the mark gone.
+        IO_FAILED.lock().unwrap().remove(&tif);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        let (unread, mosaic) = row(&lib).unwrap();
+        assert_eq!(unread, None);
+        assert_eq!(
+            mosaic.as_deref(),
+            Some(FileMosaic::text(Some(FileMosaic::NotMosaic)))
+        );
+        assert_ne!(mosaic, cut_mosaic);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A row marked unread whose probe the file refuses keeps the EXIF
+    /// it has, its make, model, and date, and loses the mark, so it is
+    /// not probed again.
+    #[test]
+    fn a_marked_row_the_file_will_not_probe_keeps_its_exif() {
+        let dir = scratch("refused-probe");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let tif = shoot_dir.join("a.tif");
+        image::RgbImage::new(2, 2).save(&tif).unwrap();
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        lib.conn
+            .execute(
+                "UPDATE files SET make = 'Panasonic', model = 'DC-G9', \
+                 taken = '2024-05-01T10:00:00', exif_unread = 1 WHERE path = ?",
+                params![path_bytes(&tif)],
+            )
+            .unwrap();
+        PROBE_CUT.lock().unwrap().insert(tif.clone(), false);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        PROBE_CUT.lock().unwrap().remove(&tif);
+        let got: (Option<String>, Option<String>, Option<String>, Option<i64>) = lib
+            .conn
+            .query_row(
+                "SELECT make, model, taken, exif_unread FROM files WHERE path = ?",
+                params![path_bytes(&tif)],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            got,
+            (
+                Some("Panasonic".into()),
+                Some("DC-G9".into()),
+                Some("2024-05-01T10:00:00".into()),
+                None
+            )
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 23 library's Panasonic and Olympus or OM rows with no
+    /// lens are marked for their EXIF to be read again, the others not;
+    /// the next pass reads each once, keeping its hash and focus, and
+    /// the one after reads none.
+    #[test]
+    fn a_schema_23_library_reads_the_lens_of_its_panasonic_and_om_rows_again() {
+        let dir = scratch("migrate-23");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let names = ["a.tif", "b.tif", "c.tif", "d.tif", "e.tif"];
+        for n in names {
+            image::RgbImage::new(2, 2).save(shoot_dir.join(n)).unwrap();
+        }
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(
+                    "UPDATE files SET make = 'Panasonic', lens = NULL, focus = 0.5 WHERE name = 'a.tif';
+                     UPDATE files SET make = 'OLYMPUS IMAGING CORP.', lens = '' WHERE name = 'b.tif';
+                     UPDATE files SET make = 'OM Digital Solutions', lens = NULL WHERE name = 'c.tif';
+                     UPDATE files SET make = 'Panasonic', lens = 'LUMIX G 20/F1.7' WHERE name = 'd.tif';
+                     UPDATE files SET make = 'Canon', lens = NULL WHERE name = 'e.tif';
+                     ALTER TABLE files DROP COLUMN exif_unread;
+                     PRAGMA user_version = 23;",
+                )
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let marked = |lib: &Library| -> Vec<(String, Option<i64>, Option<String>)> {
+            lib.conn
+                .prepare("SELECT name, exif_unread, make FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let got = marked(&lib);
+        let unread: Vec<_> = got.iter().map(|(n, u, _)| (n.as_str(), *u)).collect();
+        assert_eq!(
+            unread,
+            [
+                ("a.tif", Some(1)),
+                ("b.tif", Some(1)),
+                ("c.tif", Some(1)),
+                ("d.tif", None),
+                ("e.tif", None)
+            ]
+        );
+        let hash_a: String = lib
+            .conn
+            .query_row("SELECT hash FROM files WHERE name = 'a.tif'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        let got = marked(&lib);
+        // Read again: the picture's own (no make), the mark gone; the
+        // others as they were.
+        assert!(got.iter().all(|(_, u, _)| u.is_none()), "{got:?}");
+        assert_eq!(got[0].2.as_deref().unwrap_or_default(), "");
+        assert_eq!(got[3].2.as_deref(), Some("Panasonic"));
+        assert_eq!(got[4].2.as_deref(), Some("Canon"));
+        let (hash, focus): (String, Option<f64>) = lib
+            .conn
+            .query_row(
+                "SELECT hash, focus FROM files WHERE name = 'a.tif'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((hash, focus), (hash_a, Some(0.5)));
+        // Once: a second pass reads none, the make set back staying.
+        lib.conn
+            .execute(
+                "UPDATE files SET make = 'Panasonic' WHERE name = 'a.tif'",
+                [],
+            )
+            .unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(marked(&lib)[0].2.as_deref(), Some("Panasonic"));
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }

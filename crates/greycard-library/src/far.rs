@@ -266,7 +266,11 @@ impl Far {
         std::thread::Builder::new()
             .name("greycard index read".into())
             .spawn(move || {
-                let _ = tell.send(read());
+                // Never waiting at the gate on the buffers a raw's length:
+                // these reads are few at once already, and a wait there
+                // would be taken for the share not answering. Counted
+                // apart in the log line.
+                let _ = tell.send(greycard_core::decode::aside(read));
                 if mine
                     .compare_exchange(RUNNING, DONE, Ordering::SeqCst, Ordering::SeqCst)
                     .is_err()
@@ -516,6 +520,16 @@ mod tests {
             },
             Path::new(folder),
         )
+    }
+
+    /// A read over the share is set aside from the gate on the buffers
+    /// a raw's length: it never waits there, so a wait is never taken
+    /// for the share not answering.
+    #[test]
+    fn a_read_over_a_share_is_set_aside_from_the_gate() {
+        let f = far(10_000, 1, "/far-tests/aside");
+        assert!(f.one(greycard_core::decode::reads_aside).unwrap());
+        assert!(!greycard_core::decode::reads_aside());
     }
 
     /// A read past the limit is an error, the reads after it are not

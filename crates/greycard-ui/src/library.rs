@@ -2184,6 +2184,9 @@ fn serve(
                 passed
             },
         );
+        // The buffers the pass's reads kept pooled go with it; a pass
+        // after it fills the pool again.
+        greycard_core::decode::release_pooled();
         let passed = match ran {
             Ran::Done(passed) => passed,
             Ran::Aside(aside) => {

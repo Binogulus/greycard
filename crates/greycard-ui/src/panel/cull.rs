@@ -832,6 +832,15 @@ pub(crate) fn cull_refresh(st: &mut State) {
     let picture_of = |c: usize| companion_picture(&st.views.companions, &files[cells[c].file]);
     let version_of = |c: usize| cells[c].version.clone();
     let frames: Vec<usize> = order.iter().map(|&r| st.views.shown[r]).collect();
+    // The frames an arrow shows next, one each side: read as the frame
+    // shown is, never waiting at the gate, so the next arrow is quick
+    // however busy a library pass keeps it.
+    let next: Vec<usize> = [row.checked_sub(1), row.checked_add(1)]
+        .into_iter()
+        .flatten()
+        .filter(|&r| r < st.views.shown.len())
+        .map(|r| st.views.shown[r])
+        .collect();
     let mut wants = Vec::new();
     // At 1:1, the full JPEG of each frame shown before anything, the
     // chosen one's first, where its file can be read.
@@ -841,7 +850,8 @@ pub(crate) fn cull_refresh(st: &mut State) {
                 wants.push(
                     cull::Want::for_loupe(f, path_of(f), 0)
                         .of_version(version_of(f))
-                        .with_picture(picture_of(f)),
+                        .with_picture(picture_of(f))
+                        .shown(true),
                 );
             }
         }
@@ -895,7 +905,8 @@ pub(crate) fn cull_refresh(st: &mut State) {
             cull::Want::for_loupe(f, path_of(f), size)
                 .of_version(version_of(f))
                 .with_picture(picture_of(f))
-                .camera_only(camera),
+                .camera_only(camera)
+                .shown(whole.contains(&f) || next.contains(&f)),
         );
     }
     // The full asks of this list are the ones outstanding, and one it
@@ -1968,7 +1979,8 @@ pub(crate) fn ask_whole(st: &mut State) {
             asks.push(
                 cull::Want::for_loupe(f, path.clone(), 0)
                     .of_version(st.cells[f].version.clone())
-                    .with_picture(companion_picture(&st.views.companions, &path)),
+                    .with_picture(companion_picture(&st.views.companions, &path))
+                    .shown(true),
             );
         }
     }

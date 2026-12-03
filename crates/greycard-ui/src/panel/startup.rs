@@ -80,6 +80,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The off-card record keys on the build, its commit too
     // (`greycard_ai::runtime::set_build_label`).
     greycard_ai::runtime::set_build_label(greycard_version::KEY);
+    // The budget on the buffers a raw's length the library's readers
+    // hold at once, from the machine's memory, before any reads.
+    if let Some(ram) = greycard_ai::ram::physical() {
+        greycard_core::decode::set_physical_memory(ram);
+    }
     // Before anything is said. The line is for the person at the
     // terminal, not the log, which knows where it is.
     if let Some(log) = log::start(cli.verbose, greycard_version::LABEL) {
@@ -2791,6 +2796,9 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
     let (app_weak, state, choices) = (app.as_weak(), state.clone(), choices.clone());
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, CHOICES_EVERY, move || {
+        // The buffers a raw's length pooled and unused past their idle
+        // time let go, whether or not a reader calls in.
+        greycard_core::decode::expire_pooled();
         // The stall watch's look, whoever holds the state.
         if let Some(app) = app_weak.upgrade() {
             crate::panel::stall::tick(&app);

@@ -1203,9 +1203,12 @@ pub(crate) fn mosaic_of(st: &mut State, c: usize) -> Option<greycard_core::raw::
         OpenMosaic::NotMosaic | OpenMosaic::Unreadable => None,
         OpenMosaic::Unknown => {
             let path = st.path_at(c)?.clone();
-            let read = greycard_core::decode::mosaic_path(&path)
-                .inspect_err(|e| tracing::warn!("{}: its mosaic: {e}", file_name(&path)))
-                .ok()?;
+            // On this thread, for the user's own sync: it never waits
+            // at the gate behind the library's reads.
+            let read =
+                greycard_core::decode::foreground(|| greycard_core::decode::mosaic_path(&path))
+                    .inspect_err(|e| tracing::warn!("{}: its mosaic: {e}", file_name(&path)))
+                    .ok()?;
             st.develop
                 .mosaics
                 .insert(path, read.map_or(OpenMosaic::NotMosaic, OpenMosaic::Known));

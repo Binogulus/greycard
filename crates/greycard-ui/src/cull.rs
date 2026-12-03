@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use greycard_core::raw::Orientation;
 
@@ -501,6 +501,11 @@ pub struct Want {
     /// frame's edit stores a crop of its own, made on the whole sensor,
     /// which the picture standing in for its develop must show.
     pub whole: bool,
+    /// Of a frame on screen now, the loupe's chosen one or a compare's,
+    /// or of one next to it, the next an arrow shows: its reads never
+    /// wait at the gate on the buffers a file's length
+    /// ([`Want::on_screen`]). The loupe's farther reads ahead are not.
+    pub shown: bool,
 }
 
 impl Want {
@@ -518,6 +523,7 @@ impl Want {
             picture: None,
             develop: false,
             whole: false,
+            shown: false,
         }
     }
 
@@ -536,6 +542,21 @@ impl Want {
     /// ([`Want::whole`]).
     pub fn whole(self, whole: bool) -> Self {
         Self { whole, ..self }
+    }
+
+    /// The same want, of a frame on screen now when `shown`.
+    pub fn shown(self, shown: bool) -> Self {
+        Self { shown, ..self }
+    }
+
+    /// Whether the want is of the frame the user is looking at: the
+    /// loupe's frames on screen, the develop view's stand-in for the
+    /// frame shown, and a compare's tiles. Its reads never wait at the
+    /// gate on the buffers a file's length
+    /// (`greycard_core::decode::foreground`); the loupe's reads ahead
+    /// of the arrows and the lightbox's may.
+    pub fn on_screen(&self) -> bool {
+        self.shown || (!self.make_preview && !self.lightbox)
     }
 
     /// The same want, of version `version` of the file.
@@ -640,6 +661,9 @@ pub const NO_LOCAL_PREVIEW: &str =
 #[derive(Default)]
 struct Queue {
     wanted: VecDeque<Want>,
+    /// Bumped by each list wanted whole: a read ahead stepped aside is
+    /// put back only into the list it came from.
+    list: u64,
     /// The decodes a thread has taken and not yet delivered: a list
     /// that names one again does not start it twice.
     in_flight: Vec<Want>,
@@ -753,6 +777,7 @@ impl Prefetcher {
             .into_iter()
             .filter(|w| !q.in_flight.iter().any(|f| w.covered_by(f)))
             .collect();
+        q.list += 1;
         cv.notify_all();
     }
 
@@ -788,26 +813,71 @@ impl Drop for Prefetcher {
     }
 }
 
+/// [`fetch`], its reads never waiting at the gate when the want is of a
+/// frame on screen ([`Want::on_screen`]).
+pub(crate) fn fetch_in_turn(
+    want: &Want,
+    previews: Option<&Arc<crate::previews::Previews>>,
+    deliver: &dyn Fn(Loaded),
+) {
+    let go = || fetch(want, previews, deliver);
+    if want.on_screen() {
+        greycard_core::decode::foreground(go)
+    } else {
+        go()
+    }
+}
+
+/// How long a read ahead stepped aside from a full gate waits before it
+/// asks again, unless a want comes first.
+const STEP_ASIDE: Duration = Duration::from_millis(100);
+
+/// The place at the gate on the buffers a file's length for a read
+/// ahead's file, taken now or not at all: a read ahead never waits
+/// there, so a cull thread is never held from a frame on screen.
+/// `Some(None)` for a want of a frame on screen, which never waits.
+fn place_for(want: &Want) -> Option<Option<impl Drop>> {
+    if want.on_screen() {
+        return Some(None);
+    }
+    let size = std::fs::metadata(&want.path).map_or(0, |m| m.len());
+    greycard_core::decode::reserve(size).map(Some)
+}
+
 fn run(queue: Arc<(Mutex<Queue>, Condvar)>, deliver: Deliver, previews: Previewed) {
     let (lock, cv) = &*queue;
     loop {
-        let want = {
+        let (want, list) = {
             let mut q = lock.lock().expect("cull queue");
             loop {
                 if q.closed {
                     return;
                 }
-                if let Some(w) = q.wanted.pop_front() {
+                // A frame on screen first, wherever it is in the list.
+                let at = q.wanted.iter().position(Want::on_screen).unwrap_or(0);
+                if let Some(w) = q.wanted.remove(at) {
                     q.in_flight.push(w.clone());
-                    break w;
+                    break (w, q.list);
                 }
                 q = cv.wait(q).expect("cull queue");
             }
         };
+        // A read ahead that would wait at the gate steps aside: back at
+        // the head of its list, asked again once a want comes or a
+        // moment has passed, the thread free for a frame on screen.
+        let Some(_place) = place_for(&want) else {
+            let mut q = lock.lock().expect("cull queue");
+            q.in_flight.retain(|w| !w.same(&want));
+            if q.list == list && !q.wanted.iter().any(|w| w.same(&want)) {
+                q.wanted.push_front(want);
+            }
+            let _ = cv.wait_timeout(q, STEP_ASIDE).expect("cull queue");
+            continue;
+        };
         let previews = previews.lock().expect("cull previews").clone();
         let delivered = std::cell::Cell::new(false);
         let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            fetch(&want, previews.as_ref(), &|loaded| {
+            fetch_in_turn(&want, previews.as_ref(), &|loaded| {
                 delivered.set(true);
                 deliver(loaded)
             })

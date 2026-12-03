@@ -1069,6 +1069,42 @@ fn a_raw_with_a_companion_is_culled_on_the_jpeg_beside_it() {
     assert_eq!(full.picture.as_ref(), Some(&jpeg));
 }
 
+/// The loupe's want of the frame on screen is marked so, and so never
+/// waits at the gate on the buffers a file's length, and so are its two
+/// neighbors', the next an arrow shows; farther reads ahead are not.
+#[test]
+fn the_loupe_marks_the_frame_on_screen() {
+    let app = window(4);
+    let (state, _worker) = state_for(&app, folder(4));
+    let mut st = state.borrow_mut();
+    st.current = Some(1);
+    enter_cull(&mut st, &app, 1);
+    let asked = st.culling.prefetch.asked();
+    let files: Vec<_> = asked
+        .iter()
+        .filter(|w| w.from == crate::cull::Source::File)
+        .collect();
+    for f in [0, 1, 2] {
+        assert!(
+            files.iter().any(|w| w.file == f && w.on_screen()),
+            "{f}: {asked:?}"
+        );
+    }
+    assert!(files.iter().any(|w| w.file == 3), "{asked:?}");
+    assert!(
+        files.iter().all(|w| w.file != 3 || !w.on_screen()),
+        "{asked:?}"
+    );
+    st.develop.zoom = 1.0;
+    cull_refresh(&mut st);
+    let asked = st.culling.prefetch.asked();
+    let full = asked
+        .iter()
+        .find(|w| w.file == 1 && w.size == 0)
+        .expect("the full copy");
+    assert!(full.on_screen());
+}
+
 /// Two frames compared at 1:1: each is asked for at its full size,
 /// the chosen one first, each is held whole once delivered, and a
 /// frame that leaves the set lets its copy go. A full copy of a
