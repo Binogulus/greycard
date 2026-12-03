@@ -369,6 +369,14 @@ pub struct FillReport {
     /// held, not another program's nor the card's size: the window says
     /// so rather than blame another program.
     pub short_ours: Vec<String>,
+    /// Of those, the names of the ones too large for this card at any
+    /// size they may run at, refused from the window alone before the
+    /// walk ([`crate::ai::NoFill::TooLarge`]): the window says the fill
+    /// is too large, with no free figure, since freeing would not help.
+    pub too_large: Vec<String>,
+    /// The regions slow to work out this develop (past a tenth of a
+    /// second), by patch name, and the seconds: the develop's line.
+    pub regions: Vec<(String, f64)>,
     /// Fill patches left as they were for now, by id: the picture is
     /// delivered first, and the worker makes these after it, one a
     /// develop of the same generation.
@@ -553,12 +561,15 @@ pub enum Outcome {
     },
     /// The fill model is at work on the patch named, for a develop
     /// still on its way: `made` of the `of` fills the develop had to
-    /// make are done.
+    /// make are done. `lesser` where it is a removal LaMa makes
+    /// instead, its window past the remove's largest ([`crate::ai::engine_for`]),
+    /// so the window says so rather than fall back quietly.
     Filling {
         generation: u64,
         name: String,
         made: usize,
         of: usize,
+        lesser: bool,
     },
     /// The fill at work for develop `generation` has made `step` of
     /// its `of` steps: the generative remove's UNet calls.

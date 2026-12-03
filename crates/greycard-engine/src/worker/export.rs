@@ -392,6 +392,9 @@ pub(super) fn walk_for_export(
             if models.fills.short_ours.contains(name) {
                 return Err(crate::ai::editor_holds_words(*need, *have));
             }
+            if models.fills.too_large.contains(name) {
+                return Err(crate::ai::too_large_words(*need, *have));
+            }
             return Err(crate::ai::FillNotHere::Card {
                 need: *need,
                 have: *have,

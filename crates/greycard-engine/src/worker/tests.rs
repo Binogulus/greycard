@@ -6298,6 +6298,74 @@ fn at(image: &WorkingImage, u: f32) -> f32 {
     image.data[(y * image.width + x) * 3]
 }
 
+/// A removal whose window is past the remove's largest is made by LaMa,
+/// as before, and its start says so (issue 310): `lesser` on its
+/// `Filling`, and not on a removal the remove makes, nor on a Patch.
+#[test]
+fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
+    use greycard_edit::retouch::{Method, Patch};
+    let mut image = WorkingImage::new(4400, 300);
+    image.data.fill(0.4);
+    let fill = |id, points: Vec<[f32; 2]>, remove| Patch {
+        id,
+        method: Method::Fill,
+        points,
+        radius: 0.004,
+        remove,
+        ..Default::default()
+    };
+    let edit = Edit {
+        retouch: Retouch {
+            enabled: true,
+            patches: vec![
+                // Across the frame: a window past 4096.
+                fill(1, vec![[0.02, 0.034], [0.98, 0.034]], true),
+                fill(2, vec![[0.5, 0.034]], true),
+                fill(3, vec![[0.3, 0.034]], false),
+            ],
+        },
+        ..Default::default()
+    };
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    ai.fill_by_test = Some(0.9);
+    let input = picture_input(&Arc::new(image));
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let deliver: Deliver = {
+        let said = said.clone();
+        Arc::new(move |o| {
+            if let Outcome::Filling { name, lesser, .. } = o {
+                said.lock().unwrap().push((name, lesser));
+            }
+        })
+    };
+    let mut base = None;
+    let mut round = Round::first();
+    for _ in 0..4 {
+        develop_round(
+            &input,
+            &edit,
+            0,
+            1,
+            &mut base,
+            &mut ai,
+            (None, None),
+            &mut None,
+            &deliver,
+            &mut round,
+            &crate::walk::NoHold,
+        );
+        round = Round::next(round.ahead);
+    }
+    assert_eq!(
+        *said.lock().unwrap(),
+        [
+            ("Fill 1".to_string(), true),
+            ("Fill 2".to_string(), false),
+            ("Fill 3".to_string(), false)
+        ]
+    );
+}
+
 /// The window's develop delivers its picture before its fills, with
 /// each left as it was; each round after makes the next, says where
 /// the develop's count is, and delivers the picture with it in; the

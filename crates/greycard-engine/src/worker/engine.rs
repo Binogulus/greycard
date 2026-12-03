@@ -1284,6 +1284,9 @@ pub(super) fn run(
         // holds about a gigabyte, and two with a picture's crops.
         if matches!(job, Job::Open { .. }) {
             picking = false;
+            // The frame left: its patches' regions go, up to 256 MiB of
+            // them, as the frame's own pictures do.
+            greycard_edit::retouch::forget_regions();
         }
         // Nor while a run of "use this person on all" still has frames
         // queued: it borrows the model between them, and would load it
@@ -1936,6 +1939,10 @@ pub(super) fn run(
                     && due.generation == generation
                 {
                     turn = due.turn;
+                    tracing::info!(
+                        "the fill round begins: {} fill(s) ahead, generation {generation}",
+                        due.left
+                    );
                     // The remove keeps its UNet for the fill after this.
                     ai.fills_queued(due.left > 1);
                     let mut round = Round::next(due.round.ahead);

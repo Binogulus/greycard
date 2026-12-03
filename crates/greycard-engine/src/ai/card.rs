@@ -1316,6 +1316,46 @@ impl Ai {
         }
     }
 
+    /// The cold need and the card's memory where `patch`, a removal the
+    /// remove would make in `window`, is too large for this card at
+    /// any size it may run at, judged from the window alone before any
+    /// develop (issue 310): its size the window's ([`run_size`]), or 512
+    /// where [`Ai::room_for_remove`] may take it down to that, against
+    /// the least of the card's whole and the most it has offered this
+    /// process ([`Ai::never_holds`], which reads the free figure first
+    /// so that most is the card's best yet), never the free figure of
+    /// the moment. Freeing memory cannot help such a fill. When in doubt
+    /// it may fit, and the card's ask decides: None where the card's
+    /// offer is not known (unified memory, or no free figure read yet),
+    /// or where [`Ai::never_on_card`] says it first.
+    ///
+    /// [`run_size`]: greycard_ai::remove::run_size
+    pub(super) fn too_large_for_card(
+        &self,
+        patch: &Patch,
+        window: Window,
+    ) -> Option<(u64, u64, usize)> {
+        use greycard_ai::remove::FACTOR;
+        const SMALL: usize = 512;
+        if !patch.remove || self.never_on_card(patch, window).is_some() {
+            return None;
+        }
+        let size = greycard_ai::remove::run_size(window.width, window.height)?;
+        let least = if size <= SMALL || window.width.max(window.height) > FACTOR * SMALL {
+            size
+        } else {
+            SMALL
+        };
+        // With no budget read yet it may fit: the card's ask decides. Else
+        // the free figure is read now, so the most offered is as high as
+        // the card has ever offered: a first reading taken while another
+        // program held some of it does not refuse for good.
+        self.card_offer()?;
+        let need = remove_needs(least, false);
+        let card = self.never_holds(need)?;
+        Some((need, card, least))
+    }
+
     /// What a develop says of `retouch`'s removals the card keeps from
     /// being made, worked out afresh from now: by name, the need and the
     /// card's memory. Only a Fill the picture shown left as it was
@@ -1325,15 +1365,17 @@ impl Ai {
     /// while that refusal holds ([`Ai::still_refused`]'s rule) and it is
     /// not still to be made this round (`pending`) unless this round's
     /// own ask was the refusal (`failed`, by name). A fill held,
-    /// deleted, made Patch, or being made says nothing. Last, whether
-    /// the rest of the card was greycard's own ([`Holder::Editor`]).
+    /// deleted, made Patch, or being made says nothing. Then whether
+    /// the rest of the card was greycard's own ([`Holder::Editor`]); last,
+    /// whether it is too large for this card at any size, said from its
+    /// window with the card's memory ([`Ai::too_large_for_card`]).
     pub fn card_shorts(
         &self,
         retouch: &Retouch,
         unmade: Option<&[u64]>,
         pending: &[u64],
         failed: &[String],
-    ) -> Vec<(String, u64, u64, bool)> {
+    ) -> Vec<(String, u64, u64, bool, bool)> {
         let Some(unmade) = unmade else {
             return Vec::new();
         };
@@ -1358,7 +1400,10 @@ impl Ai {
                         |(_, _, w, _)| *w,
                     );
                 if let Some((need, have)) = self.never_on_card(p, window) {
-                    return Some((p.name(), need, have, false));
+                    return Some((p.name(), need, have, false, false));
+                }
+                if let Some((need, card, _)) = self.too_large_for_card(p, window) {
+                    return Some((p.name(), need, card, false, true));
                 }
                 let (kept, _, at, need, _, ours) = self.refused.get(&p.id)?;
                 if !same_fill(kept, p) {
@@ -1367,11 +1412,11 @@ impl Ai {
                 // Refused by this round's own ask: its figure is the one
                 // to say, whatever the card frees after it.
                 if failed.contains(&p.name()) {
-                    return Some((p.name(), *need, *at, *ours));
+                    return Some((p.name(), *need, *at, *ours, false));
                 }
                 // Else while the refusal holds and it is not asked again.
                 let holds = self.free_restored().is_none_or(|f| f <= *at);
-                (holds && !pending.contains(&p.id)).then(|| (p.name(), *need, *at, *ours))
+                (holds && !pending.contains(&p.id)).then(|| (p.name(), *need, *at, *ours, false))
             })
             .collect()
     }

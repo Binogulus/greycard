@@ -2,6 +2,8 @@
 //! the picture, applied to the developed picture before its look.
 //! Positions are in units of the picture's width, as the masks' are.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::mask::Pos;
@@ -349,7 +351,16 @@ impl Patch {
     /// has no points or lies wholly outside. A patch of several strokes
     /// is their union: each pixel's cover the most any stroke gives it,
     /// and its ring outside every stroke and within some stroke's.
-    pub fn region(&self, w: usize, h: usize) -> Option<Region> {
+    ///
+    /// Worked out once for the patch's shape and the size, and shared
+    /// ([`Regions`]): a develop asks for it in several places, and a
+    /// Generate walks twice.
+    pub fn region(&self, w: usize, h: usize) -> Option<Arc<Region>> {
+        REGIONS.region(self, w, h)
+    }
+
+    /// [`Self::region`] worked out now, nothing kept.
+    fn region_now(&self, w: usize, h: usize) -> Option<Region> {
         if self.points.is_empty() || w == 0 || h == 0 {
             return None;
         }
@@ -428,20 +439,16 @@ impl Patch {
         let mut near = vec![false; rw * rh];
         for s in &kept {
             let (sx0, sy0, sx1, sy1) = s.window;
-            #[cfg(test)]
-            MEASURED.with(|m| {
-                let span = |a: usize, b: usize| b.saturating_sub(a);
-                m.set(m.get() + span(sx0.max(x0), sx1.min(x1)) * span(sy0.max(y0), sy1.min(y1)));
-            });
-            for y in sy0.max(y0)..sy1.min(y1) {
-                for x in sx0.max(x0)..sx1.min(x1) {
-                    let i = (y - y0) * rw + (x - x0);
-                    let d = distance_to_polyline((x as f32 + 0.5, y as f32 + 0.5), &s.pts);
-                    cover[i] = cover[i].max(1.0 - smoothstep(s.inner, s.r, d));
-                    inside[i] |= d <= s.r;
-                    near[i] |= d <= s.r * RING;
-                }
+            let (sx0, sy0, sx1, sy1) = (sx0.max(x0), sy0.max(y0), sx1.min(x1), sy1.min(y1));
+            if sx0 >= sx1 || sy0 >= sy1 {
+                continue;
             }
+            measure_stroke(&s.pts, s.r * RING, (sx0, sy0, sx1, sy1), |x, y, d| {
+                let i = (y - y0) * rw + (x - x0);
+                cover[i] = cover[i].max(1.0 - smoothstep(s.inner, s.r, d));
+                inside[i] |= d <= s.r;
+                near[i] |= d <= s.r * RING;
+            });
         }
         let ring = inside
             .iter()
@@ -461,9 +468,303 @@ impl Patch {
 
 #[cfg(test)]
 thread_local! {
-    /// The pixels [`Patch::region`] has measured a stroke at, on this
+    /// The pixels [`Patch::region`] has measured a segment at, on this
     /// thread: the tests' count of its cost.
     static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The rows [`measure_stroke`] measures together: its buffer is a band
+/// of them as wide as the segments reaching the band, not the stroke's
+/// whole window.
+const BAND: usize = 64;
+
+/// Each pixel of `window` (x0, y0, x1, y1, in pixels) within `ring` of
+/// the polyline `pts` given to `each` with its distance, which is
+/// [`distance_to_polyline`]'s to the bit; a pixel no segment comes near
+/// is not given, and a pixel given may be given a distance past `ring`.
+/// A region reads a pixel past `ring` as no cover and no ring, so those
+/// left out change nothing.
+///
+/// Each segment is measured only over its own capsule's box, the
+/// segment grown by `ring` and a margin, so the cost is the sum of the
+/// segments' boxes, not the stroke's box times its points. The least of
+/// the squared distances is kept and its root taken last: the root is
+/// correctly rounded and never decreasing, so the root of the least is
+/// the least of the roots, bit for bit, and a least over any order is
+/// the same least. Rows are taken a band at a time, the buffer the
+/// width the band's segments reach.
+fn measure_stroke(
+    pts: &[(f32, f32)],
+    ring: f32,
+    (x0, y0, x1, y1): (usize, usize, usize, usize),
+    mut each: impl FnMut(usize, usize, f32),
+) {
+    // A pixel past a segment's box is further from the segment than
+    // `ring` by the margin: two pixels, and the rounding of points far
+    // off the picture, so no rounding brings a skipped segment within
+    // `ring` (notes, "A stroke's region in the stroke's own time").
+    let far = pts
+        .iter()
+        .fold(0.0f32, |m, &(x, y)| m.max(x.abs()).max(y.abs()));
+    let reach = ring + 2.0 + far * f32::EPSILON * 64.0;
+    let span = |lo: f32, hi: f32, a: usize, b: usize| {
+        // Pixel centers at n + 0.5 within [lo, hi].
+        let first = (lo - 0.5).floor().max(a as f32).min(b as f32);
+        let last = ((hi - 0.5).ceil() + 1.0).max(a as f32).min(b as f32);
+        (first as usize, last as usize)
+    };
+    // Each segment, as [`distance_to_polyline`] walks them (the last
+    // point one of no length), and its box on the window.
+    struct Segment {
+        a: (f32, f32),
+        e: (f32, f32),
+        len2: f32,
+        xs: (usize, usize),
+        ys: (usize, usize),
+    }
+    let segments: Vec<Segment> = pts
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            let b = pts.get(i + 1).copied().unwrap_or(a);
+            let e = (b.0 - a.0, b.1 - a.1);
+            Segment {
+                a,
+                e,
+                len2: e.0 * e.0 + e.1 * e.1,
+                xs: span(a.0.min(b.0) - reach, a.0.max(b.0) + reach, x0, x1),
+                ys: span(a.1.min(b.1) - reach, a.1.max(b.1) + reach, y0, y1),
+            }
+        })
+        .filter(|s| s.xs.0 < s.xs.1 && s.ys.0 < s.ys.1)
+        .collect();
+    let mut least: Vec<f32> = Vec::new();
+    let mut band = y0;
+    while band < y1 {
+        let end = (band + BAND).min(y1);
+        let here = || {
+            segments
+                .iter()
+                .filter(move |s| s.ys.0 < end && s.ys.1 > band)
+        };
+        let (bx0, bx1) = here().fold((usize::MAX, 0), |(lo, hi), s| {
+            (lo.min(s.xs.0), hi.max(s.xs.1))
+        });
+        if bx0 >= bx1 {
+            band = end;
+            continue;
+        }
+        let w = bx1 - bx0;
+        least.clear();
+        least.resize(w * (end - band), f32::MAX);
+        for s in here() {
+            let (ys0, ys1) = (s.ys.0.max(band), s.ys.1.min(end));
+            #[cfg(test)]
+            MEASURED.with(|m| m.set(m.get() + (s.xs.1 - s.xs.0) * (ys1 - ys0)));
+            let (a, (ex, ey), len2) = (s.a, s.e, s.len2);
+            for y in ys0..ys1 {
+                let row = (y - band) * w;
+                let py = y as f32 + 0.5;
+                for x in s.xs.0..s.xs.1 {
+                    let p = (x as f32 + 0.5, py);
+                    // As [`distance_to_polyline`] has it, short of the root.
+                    let t = if len2 > 0.0 {
+                        (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / len2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let (qx, qy) = (a.0 + ex * t, a.1 + ey * t);
+                    let d2 = (p.0 - qx).powi(2) + (p.1 - qy).powi(2);
+                    let at = &mut least[row + x - bx0];
+                    *at = at.min(d2);
+                }
+            }
+        }
+        for y in band..end {
+            for x in bx0..bx1 {
+                let d2 = least[(y - band) * w + x - bx0];
+                if d2 != f32::MAX {
+                    each(x, y, d2.sqrt());
+                }
+            }
+        }
+        band = end;
+    }
+}
+
+/// What a patch's region is worked out from: the picture's size, its
+/// feather, and each stroke's radius and points, as bits, so two
+/// patches of one shape share theirs whatever their ids, seeds, or
+/// methods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RegionKey {
+    size: (usize, usize),
+    bits: Vec<u32>,
+}
+
+impl RegionKey {
+    fn of(patch: &Patch, w: usize, h: usize) -> Self {
+        Self {
+            size: (w, h),
+            bits: Self::shape(patch),
+        }
+    }
+
+    fn shape(patch: &Patch) -> Vec<u32> {
+        let mut bits = vec![patch.feather.to_bits()];
+        for (points, radius) in patch.strokes() {
+            bits.push(radius.to_bits());
+            bits.push(points.len() as u32);
+            bits.extend(points.iter().flat_map(|p| [p[0].to_bits(), p[1].to_bits()]));
+        }
+        bits
+    }
+}
+
+/// The most the kept regions hold, their coverage and ring: a stroke
+/// over a tall object on a 45 MP frame is some 64 MB. One past it is not
+/// kept, and is worked out again at each ask.
+const REGION_BYTES: usize = 256 << 20;
+/// The most kept, whatever their size: a key holds every point.
+const REGION_COUNT: usize = 64;
+/// A region slower than this to work out is named in the develop's line.
+const REGION_SLOW: f64 = 0.1;
+
+/// What is kept of a region: it (none for a patch wholly off the
+/// picture), or only its time, for one past [`REGION_BYTES`]. Not a
+/// state's (`sparse`'s shapes).
+enum Held {
+    Region(Option<Arc<Region>>),
+    Over,
+}
+
+/// A region kept: its key, what is held, its bytes, the seconds it took
+/// to work out, and whether the develop's line has said them.
+struct Kept(RegionKey, Held, usize, f64, bool);
+
+/// The regions worked out last, shared across a develop's asks, the
+/// walks after it, and every thread ([`Patch::region`]), the least
+/// recently asked first; with the seconds each took, for the develop's
+/// line ([`Regions::take_slow`]). Bounded by [`REGION_BYTES`] and
+/// [`REGION_COUNT`], and let go when the frame is left
+/// ([`forget_regions`]). One is shared by the process
+/// ([`Regions::shared`]); a test may make its own.
+pub struct Regions {
+    kept: std::sync::Mutex<Vec<Kept>>,
+    /// The seconds past which a region is said slow.
+    slow: f64,
+    #[cfg(test)]
+    worked_out: std::sync::atomic::AtomicUsize,
+}
+
+static REGIONS: Regions = Regions::new();
+
+impl Default for Regions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Regions {
+    /// None kept, a region said slow past a tenth of a second.
+    pub const fn new() -> Self {
+        Self::with_slow(REGION_SLOW)
+    }
+
+    /// None kept, a region said slow past `slow` seconds: a test's,
+    /// which says every region slow, or none, whatever the machine.
+    pub const fn with_slow(slow: f64) -> Self {
+        Self {
+            kept: std::sync::Mutex::new(Vec::new()),
+            slow,
+            #[cfg(test)]
+            worked_out: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<Kept>> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The process's own, which [`Patch::region`] keeps its regions in.
+    pub fn shared() -> &'static Self {
+        &REGIONS
+    }
+
+    /// [`Patch::region`]: kept, or worked out and kept.
+    pub fn region(&self, patch: &Patch, w: usize, h: usize) -> Option<Arc<Region>> {
+        if patch.points.is_empty() || w == 0 || h == 0 {
+            return None;
+        }
+        let key = RegionKey::of(patch, w, h);
+        {
+            let mut kept = self.kept();
+            if let Some(at) = kept.iter().position(|k| k.0 == key) {
+                let hit = kept.remove(at);
+                if let Held::Region(region) = &hit.1 {
+                    let region = region.clone();
+                    kept.push(hit);
+                    return region;
+                }
+            }
+        }
+        let started = std::time::Instant::now();
+        let region = patch.region_now(w, h).map(Arc::new);
+        let seconds = started.elapsed().as_secs_f64();
+        #[cfg(test)]
+        self.worked_out
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let bytes = region
+            .as_ref()
+            .map_or(0, |r| (r.cover.len() + r.ring.len()) * 4);
+        let (held, bytes) = if bytes > REGION_BYTES {
+            (Held::Over, 0)
+        } else {
+            (Held::Region(region.clone()), bytes)
+        };
+        let mut kept = self.kept();
+        kept.retain(|k| k.0 != key);
+        kept.push(Kept(key, held, bytes, seconds, false));
+        while kept.len() > REGION_COUNT || kept.iter().map(|k| k.2).sum::<usize>() > REGION_BYTES {
+            kept.remove(0);
+        }
+        region
+    }
+
+    /// The regions of `retouch`'s patches kept here, at any size and
+    /// worked out on any thread, that took past the slow mark and have
+    /// not been said: each patch's id and the seconds, for the develop's
+    /// line, each said once a time it is worked out.
+    pub fn take_slow(&self, retouch: &Retouch) -> Vec<(u64, f64)> {
+        let mut kept = self.kept();
+        let mut out = Vec::new();
+        for patch in &retouch.patches {
+            let shape = RegionKey::shape(patch);
+            for k in kept.iter_mut().filter(|k| k.0.bits == shape) {
+                if k.3 > self.slow && !k.4 {
+                    k.4 = true;
+                    out.push((patch.id, k.3));
+                }
+            }
+        }
+        out
+    }
+
+    fn forget(&self) {
+        self.kept().clear();
+    }
+
+    /// The bytes the kept regions hold.
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.kept().iter().map(|k| k.2).sum()
+    }
+}
+
+/// Every region kept let go: the frame they were for is left, and a
+/// region is worked out again in a fraction of a second.
+pub fn forget_regions() {
+    REGIONS.forget();
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -997,7 +1298,7 @@ mod tests {
     fn many_strokes_measure_only_their_own_areas() {
         let measured = |p: &Patch| {
             super::MEASURED.with(|m| m.set(0));
-            let r = p.region(1500, 1000).unwrap();
+            let r = p.region_now(1500, 1000).unwrap();
             (
                 super::MEASURED.with(std::cell::Cell::get),
                 r.width * r.height,
@@ -1015,7 +1316,71 @@ mod tests {
             .sum();
         let (union, area) = measured(&patch);
         assert_eq!(union, alone);
-        assert!(union < area * 30 / 4, "{union} measured, the window {area}");
+        // The algorithm's own bound: each segment over its capsule's
+        // box, the segment's extent grown by the ring's reach and the
+        // margin (two pixels, and two more for the box's rounding out to
+        // whole pixels), clipped to the window. The old area x 30 / 4 no
+        // longer holds: the points here are 1.5 to 3 px apart and the
+        // reach some 33, so every pixel lies in about twenty segments'
+        // boxes; a return to every pixel of a stroke's window against
+        // every segment would be the window times twenty points, which
+        // the second bound catches.
+        let scale = 1500.0f32;
+        let mut boxes = 0usize;
+        let mut windows_times_points = 0usize;
+        for s in patch.stroke_list() {
+            let r = (s.radius * scale).max(0.5);
+            let reach = r * RING + 2.0 + 2.0;
+            let pts: Vec<(f32, f32)> = s
+                .points
+                .iter()
+                .map(|p| (p[0] * scale, p[1] * scale))
+                .collect();
+            for (i, &a) in pts.iter().enumerate() {
+                let b = pts.get(i + 1).copied().unwrap_or(a);
+                let side = |lo: f32, hi: f32| (hi - lo + 2.0 * reach).ceil() as usize;
+                boxes += side(a.0.min(b.0), a.0.max(b.0)) * side(a.1.min(b.1), a.1.max(b.1));
+            }
+            let mut one = patch.clone();
+            one.set_strokes(vec![s.clone()]);
+            let r = one.region_now(1500, 1000).unwrap();
+            windows_times_points += r.width * r.height * s.points.len();
+        }
+        assert!(union <= boxes, "{union} measured, the boxes {boxes}");
+        assert!(
+            union * 2 < windows_times_points,
+            "{union} measured, the windows times the points {windows_times_points}, the window {area}"
+        );
+    }
+
+    /// A long thin stroke across the picture measures each segment over
+    /// its own box (issue 310): the pixels measured are about its
+    /// segments times its width squared, not its whole window, the
+    /// picture's diagonal square, times its points, as before.
+    #[test]
+    fn a_long_thin_stroke_measures_only_along_itself() {
+        let points: Vec<Pos> = (0..200)
+            .map(|i| [0.05 + 0.0045 * i as f32, 0.05 + 0.0045 * i as f32])
+            .collect();
+        let patch = Patch {
+            id: 1,
+            method: Method::Fill,
+            points,
+            radius: 0.004,
+            ..Default::default()
+        };
+        super::MEASURED.with(|m| m.set(0));
+        let r = patch.region_now(1000, 1000).unwrap();
+        let measured = super::MEASURED.with(std::cell::Cell::get);
+        // 4 px of radius, a ring to 6.8 and the margin: boxes of some 24
+        // by 24 a segment of 4.5 by 4.5.
+        let segments = patch.points.len();
+        assert!(measured < segments * 32 * 32, "{measured}");
+        assert!(
+            measured * 100 < r.width * r.height * segments,
+            "{measured} against {} a point",
+            r.width * r.height
+        );
     }
 
     /// [`many_strokes_measure_only_their_own_areas`] in time: thirty
@@ -1045,11 +1410,11 @@ mod tests {
                 .unwrap()
         };
         let union = best(&|| {
-            patch.region(1500, 1000).unwrap();
+            patch.region_now(1500, 1000).unwrap();
         });
         let separate = best(&|| {
             for p in &alone {
-                p.region(1500, 1000).unwrap();
+                p.region_now(1500, 1000).unwrap();
             }
         });
         // Measured every pixel against every stroke, the union took
@@ -1067,7 +1432,7 @@ mod tests {
         for w in [1500, 6000] {
             let patch = long_fill(30);
             let t = std::time::Instant::now();
-            let r = patch.region(w, w * 2 / 3).unwrap();
+            let r = patch.region_now(w, w * 2 / 3).unwrap();
             eprintln!(
                 "30 strokes of 20 points at {w} wide: {:?}, a window {}x{}",
                 t.elapsed(),
@@ -1186,5 +1551,350 @@ mod tests {
         let back = crate::Edit::from_json(&json).unwrap();
         assert_eq!(back, edit);
         assert_eq!(back.retouch.patches[0].more[0].radius, 0.1);
+    }
+
+    /// `Patch::region` as it was before each segment was measured over
+    /// its own box (issue 310): every pixel of a stroke's window against
+    /// every segment of it. Kept as the reference the faster one is
+    /// held to, bit for bit.
+    fn reference_region(patch: &Patch, w: usize, h: usize) -> Option<Region> {
+        if patch.points.is_empty() || w == 0 || h == 0 {
+            return None;
+        }
+        let scale = w as f32;
+        let feather = patch.feather.clamp(0.0, 1.0);
+        // Each stroke in pixels: its line, its radius, where its
+        // feather begins, and the window of the picture it reaches
+        // (its ring's, as one stroke's region has always been), with
+        // whether that window is on the picture at all.
+        struct InPixels {
+            pts: Vec<(f32, f32)>,
+            r: f32,
+            inner: f32,
+            window: (usize, usize, usize, usize),
+            on: bool,
+        }
+        let strokes: Vec<InPixels> = patch
+            .strokes()
+            .filter(|(points, _)| !points.is_empty())
+            .map(|(points, radius)| {
+                let r = (radius * scale).max(0.5);
+                let pts: Vec<(f32, f32)> = points
+                    .iter()
+                    .map(|p| (p[0] * scale, p[1] * scale))
+                    .collect();
+                let reach = r * RING + 1.0;
+                let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+                for &(x, y) in &pts {
+                    lo = (lo.0.min(x), lo.1.min(y));
+                    hi = (hi.0.max(x), hi.1.max(y));
+                }
+                let window = (
+                    (lo.0 - reach).floor().max(0.0) as usize,
+                    (lo.1 - reach).floor().max(0.0) as usize,
+                    ((hi.0 + reach).ceil() as usize + 1).min(w),
+                    ((hi.1 + reach).ceil() as usize + 1).min(h),
+                );
+                let on = hi.0 + reach >= 0.0
+                    && hi.1 + reach >= 0.0
+                    && lo.0 - reach < w as f32
+                    && lo.1 - reach < h as f32;
+                InPixels {
+                    pts,
+                    r,
+                    inner: r * (1.0 - feather).max(0.02),
+                    window,
+                    on,
+                }
+            })
+            .collect();
+        // A stroke off the picture reaches none of it and does not
+        // widen the window; when none is on it, the first stroke's
+        // window stands, as it always did.
+        let mut kept: Vec<&InPixels> = strokes.iter().filter(|s| s.on).collect();
+        if kept.is_empty() {
+            kept.extend(strokes.first());
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for s in &kept {
+            x0 = x0.min(s.window.0);
+            y0 = y0.min(s.window.1);
+            x1 = x1.max(s.window.2);
+            y1 = y1.max(s.window.3);
+        }
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let (rw, rh) = (x1 - x0, y1 - y0);
+        // Each stroke measured over its own window only, and merged:
+        // past its ring a stroke gives a pixel no cover and no ring,
+        // so this is the union over the whole window, at a cost of
+        // each stroke's own area rather than every stroke's on every
+        // pixel.
+        let mut cover = vec![0.0f32; rw * rh];
+        let mut inside = vec![false; rw * rh];
+        let mut near = vec![false; rw * rh];
+        for s in &kept {
+            let (sx0, sy0, sx1, sy1) = s.window;
+            for y in sy0.max(y0)..sy1.min(y1) {
+                for x in sx0.max(x0)..sx1.min(x1) {
+                    let i = (y - y0) * rw + (x - x0);
+                    let d = distance_to_polyline((x as f32 + 0.5, y as f32 + 0.5), &s.pts);
+                    cover[i] = cover[i].max(1.0 - smoothstep(s.inner, s.r, d));
+                    inside[i] |= d <= s.r;
+                    near[i] |= d <= s.r * RING;
+                }
+            }
+        }
+        let ring = inside
+            .iter()
+            .zip(&near)
+            .map(|(&inside, &near)| if !inside && near { 1.0 } else { 0.0 })
+            .collect();
+        Some(Region {
+            x: x0,
+            y: y0,
+            width: rw,
+            height: rh,
+            cover,
+            ring,
+        })
+    }
+
+    /// A small random number source, the same each run.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> f32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 40) as f32 / (1u64 << 24) as f32
+        }
+    }
+
+    /// A random patch: one to three strokes of one to forty points,
+    /// wandering, crossing themselves, standing still (points repeated,
+    /// segments of no length), and leaving the picture; radii from a
+    /// pixel to a third of the width; any feather.
+    fn random_patch(rng: &mut Lcg) -> Patch {
+        let stroke = |rng: &mut Lcg| {
+            let n = 1 + (rng.next() * 40.0) as usize;
+            let mut at = [rng.next() * 1.6 - 0.3, rng.next() * 1.2 - 0.3];
+            let step = rng.next() * 0.2;
+            let mut points = Vec::with_capacity(n);
+            for _ in 0..n {
+                points.push(at);
+                // Now and then a point again where it was.
+                if rng.next() < 0.15 {
+                    continue;
+                }
+                at = [
+                    at[0] + (rng.next() - 0.5) * step,
+                    at[1] + (rng.next() - 0.5) * step,
+                ];
+            }
+            Stroke {
+                points,
+                radius: 0.002 + rng.next() * rng.next() * 0.3,
+            }
+        };
+        let count = 1 + (rng.next() * 3.0) as usize;
+        let feather = [0.0, 1.0, rng.next()][(rng.next() * 3.0) as usize % 3];
+        let mut patch = Patch {
+            id: 1,
+            method: Method::Fill,
+            feather,
+            ..Default::default()
+        };
+        patch.set_strokes((0..count).map(|_| stroke(rng)).collect());
+        patch
+    }
+
+    /// The region measured segment by segment is the reference's to the
+    /// bit, its window and every pixel's cover and ring, over strokes
+    /// of every shape: random ones, a zigzag crossing itself, a lone
+    /// point, a point repeated, and strokes far off the picture.
+    #[test]
+    fn the_region_is_the_reference_s_to_the_bit() {
+        let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+        let same = |p: &Patch, w: usize, h: usize, what: &str| {
+            let new = p.region_now(w, h);
+            let old = reference_region(p, w, h);
+            match (new, old) {
+                (None, None) => {}
+                (Some(n), Some(o)) => {
+                    assert_eq!(
+                        (n.x, n.y, n.width, n.height),
+                        (o.x, o.y, o.width, o.height),
+                        "{what}: {p:?}"
+                    );
+                    assert!(bits(&n.cover) == bits(&o.cover), "{what}: cover, {p:?}");
+                    assert!(bits(&n.ring) == bits(&o.ring), "{what}: ring, {p:?}");
+                }
+                (n, o) => panic!("{what}: {:?} against {:?}", n.is_some(), o.is_some()),
+            }
+        };
+        let mut rng = Lcg(310);
+        for k in 0..400 {
+            let p = random_patch(&mut rng);
+            let w = 16 + (rng.next() * 200.0) as usize;
+            let h = 16 + (rng.next() * 200.0) as usize;
+            same(&p, w, h, &format!("random {k} at {w}x{h}"));
+        }
+        let one = |points: Vec<Pos>, radius: f32, feather: f32| Patch {
+            id: 1,
+            method: Method::Fill,
+            points,
+            radius,
+            feather,
+            ..Default::default()
+        };
+        let zigzag: Vec<Pos> = (0..60)
+            .map(|i| [0.2 + 0.5 * (i % 2) as f32, 0.1 + 0.012 * i as f32])
+            .collect();
+        same(&one(zigzag.clone(), 0.03, 0.3), 160, 120, "a zigzag");
+        let mut crossing = zigzag.clone();
+        crossing.extend(zigzag.iter().rev().map(|p| [p[0] + 0.05, p[1]]));
+        same(&one(crossing, 0.05, 0.6), 160, 120, "crossing itself");
+        same(&one(vec![[0.5, 0.5]], 0.04, 0.3), 100, 100, "a point");
+        same(
+            &one(vec![[0.5, 0.5]; 5], 0.04, 0.0),
+            100,
+            100,
+            "a point again",
+        );
+        same(
+            &one(vec![[0.3, 0.3], [0.3, 0.3], [0.6, 0.4]], 0.02, 1.0),
+            100,
+            100,
+            "a segment of no length",
+        );
+        same(
+            &one(vec![[-0.5, 0.5], [1.6, 0.5]], 0.05, 0.3),
+            100,
+            100,
+            "across",
+        );
+        same(
+            &one(vec![[-40.0, 3.0], [-39.0, 2.0]], 0.05, 0.3),
+            100,
+            100,
+            "far off",
+        );
+        same(
+            &one(vec![[-2000.0, 0.5], [2000.0, 0.52]], 0.05, 0.3),
+            100,
+            100,
+            "far ends",
+        );
+    }
+
+    /// A region worked out once is shared: asked again for the patch at
+    /// the size, under another id or seed, it is the same one, not a
+    /// copy, and not worked out again; another size or another shape is
+    /// its own; what is kept stays under its bound in bytes, and is let
+    /// go when the frame is left. On a cache of the test's own, so other
+    /// tests do not let its regions go.
+    #[test]
+    fn a_region_is_worked_out_once_and_shared() {
+        let regions = Regions::new();
+        let worked = || {
+            regions
+                .worked_out
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let patch = Patch {
+            id: 7,
+            method: Method::Fill,
+            points: vec![[0.31, 0.47], [0.4, 0.52]],
+            radius: 0.037,
+            ..Default::default()
+        };
+        let a = regions.region(&patch, 300, 200).unwrap();
+        let again = Patch {
+            id: 8,
+            seed: 3,
+            ..patch.clone()
+        };
+        assert!(Arc::ptr_eq(&a, &regions.region(&again, 300, 200).unwrap()));
+        assert_eq!(worked(), 1);
+        assert!(!Arc::ptr_eq(&a, &regions.region(&patch, 301, 200).unwrap()));
+        let mut moved = patch.clone();
+        moved.points[1][0] += 0.01;
+        assert!(!Arc::ptr_eq(&a, &regions.region(&moved, 300, 200).unwrap()));
+        assert_eq!(worked(), 3);
+        assert!(regions.held() <= REGION_BYTES);
+        // Past the bound in count, the least recently asked goes first.
+        for k in 0..REGION_COUNT {
+            let p = Patch {
+                points: vec![[0.1 + 0.001 * k as f32, 0.5]],
+                ..patch.clone()
+            };
+            regions.region(&p, 100, 100);
+        }
+        assert_eq!(regions.kept().len(), REGION_COUNT);
+        regions.region(&patch, 300, 200);
+        assert_eq!(worked(), 4 + REGION_COUNT, "let go, worked out again");
+        regions.forget();
+        assert_eq!(regions.held(), 0);
+    }
+
+    /// A stroke like the issue's: a zigzag scribbled down a tall object
+    /// on a 45 MP frame, its box some 2000 by 6000 pixels, a point every
+    /// sixteen pixels, about four thousand segments; timed segment by
+    /// segment and, on a fifth of its segments, as it was.
+    #[test]
+    #[ignore = "a measurement, run with --release --ignored --nocapture"]
+    fn a_tall_scribble_timed() {
+        // A 45 MP frame turned upright, so the object's 6000 fit.
+        let (w, h) = (5504usize, 8256usize);
+        let mut points = Vec::new();
+        // Across and back over 2000 px, stepping down 1.5 px a point.
+        let (mut x, mut y, mut dir) = (1500.0f32, 1000.0f32, 1.0f32);
+        while points.len() < 4000 {
+            points.push([x / w as f32, y / w as f32]);
+            x += 16.0 * dir;
+            y += 1.5;
+            if !(1500.0..=3500.0).contains(&x) {
+                dir = -dir;
+                x += 32.0 * dir;
+            }
+        }
+        let patch = Patch {
+            id: 1,
+            method: Method::Fill,
+            points: points.clone(),
+            radius: 0.012,
+            feather: 0.3,
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        let r = patch.region_now(w, h).unwrap();
+        let new = t.elapsed();
+        eprintln!(
+            "a window of {}x{}, {} segments, a radius of {:.0} px: {new:?} segment by segment",
+            r.width,
+            r.height,
+            points.len(),
+            patch.radius * w as f32
+        );
+        // The reference on a fifth of the segments, scaled by the pixels
+        // and the segments to the whole.
+        let fifth = Patch {
+            points: points[..800].to_vec(),
+            ..patch.clone()
+        };
+        let t = std::time::Instant::now();
+        let f = reference_region(&fifth, w, h).unwrap();
+        let old = t.elapsed();
+        let scale = (r.width * r.height) as f64 / (f.width * f.height) as f64 * 5.0;
+        eprintln!(
+            "as it was: {old:?} for 800 segments on a window of {}x{}, so about {:.0} s for the whole",
+            f.width,
+            f.height,
+            old.as_secs_f64() * scale
+        );
     }
 }

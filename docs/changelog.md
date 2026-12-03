@@ -161,6 +161,9 @@ design note behind it.
 
 ### Fixes
 
+- A long brush stroke for heal, clone, or fill develops in a fraction of a second, not minutes, and a
+  fill too large for the card is refused at once
+  ([§799](https://github.com/jessolmstead/greycard/blob/master/docs/notes/799-a-strokes-region-in-the-strokes-own-time.md), issue 310).
 - A Panasonic or Olympus raw naming its lens only in the maker note now gets its correction
   and its export's lens; existing edits of such frames gain the correction
   ([§798](https://github.com/jessolmstead/greycard/blob/master/docs/notes/798-a-lens-named-only-in-the-maker-note.md), issue 343).

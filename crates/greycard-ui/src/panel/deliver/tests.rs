@@ -512,6 +512,185 @@ fn a_card_short_by_greycards_own_memory_says_so() {
     );
 }
 
+/// A removal too large for this card at any size it may run at is
+/// said so, with no free figure that would have freeing memory help,
+/// and Patch offered (issue 310).
+#[test]
+fn a_fill_too_large_for_the_card_says_so_without_a_free_figure() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    let gib = 1u64 << 30;
+    let status = land_develop(
+        &app,
+        &state,
+        LearnedReport::Off,
+        FillReport {
+            failed: vec![("Fill 1".into(), "too large".into())],
+            short: vec![("Fill 1".into(), 71 * gib / 10, 7 * gib)],
+            too_large: vec!["Fill 1".into()],
+            never: vec!["Fill 1".into()],
+            ..FillReport::default()
+        },
+    );
+    assert_eq!(status, "The fill is too large for this card. Use Patch.");
+}
+
+/// A develop that leaves Fills for the worker's round says the first
+/// of them is being made from its landing on, not an empty line under
+/// the fill's bar while the round's walk comes to it (issue 310).
+#[test]
+fn fills_left_for_the_round_are_said_from_the_landing() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    use greycard_edit::retouch::{Method, Patch};
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    for id in [7, 8] {
+        state.borrow_mut().develop.edit.retouch.patches.push(Patch {
+            id,
+            method: Method::Fill,
+            points: vec![[0.5, 0.5]],
+            remove: true,
+            ..Default::default()
+        });
+    }
+    let status = land_develop(
+        &app,
+        &state,
+        LearnedReport::Off,
+        FillReport {
+            pending: vec![7],
+            ..FillReport::default()
+        },
+    );
+    assert_eq!(status, "developing... the fill model is at work on Fill 7");
+    let status = land_develop(
+        &app,
+        &state,
+        LearnedReport::Off,
+        FillReport {
+            pending: vec![7, 8],
+            ..FillReport::default()
+        },
+    );
+    assert_eq!(
+        status,
+        "developing... the fill model is at work on Fill 7, 1 of 2"
+    );
+    // None left: the line says nothing of a fill.
+    let status = land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    assert_eq!(status, "");
+}
+
+/// The fill's words leave the line on every end of the round: the fill
+/// made, refused for the card's memory, refused as too large, a newer
+/// develop landing (the round canceled, the stroke deleted, the frame
+/// left and another's develop landed), and a develop that failed; and a
+/// late word from the round left behind does not bring them back.
+#[test]
+fn the_fills_words_leave_on_every_end_of_the_round() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    use greycard_edit::retouch::{Method, Patch};
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    state.borrow_mut().develop.edit.retouch.patches.push(Patch {
+        id: 7,
+        method: Method::Fill,
+        points: vec![[0.5, 0.5]],
+        remove: true,
+        ..Default::default()
+    });
+    let gib = 1u64 << 30;
+    let pending = || FillReport {
+        pending: vec![7],
+        ..FillReport::default()
+    };
+    let at_work = "developing... the fill model is at work on Fill 7";
+    let ends = [
+        (
+            "made",
+            FillReport {
+                made: vec!["Fill 7".into()],
+                ..FillReport::default()
+            },
+            "",
+        ),
+        (
+            "refused for the card's memory",
+            FillReport {
+                failed: vec![("Fill 7".into(), "short".into())],
+                short: vec![("Fill 7".into(), 63 * gib / 10, 4 * gib)],
+                ..FillReport::default()
+            },
+            "Needs 6.3 GiB VRAM, 4.0 available. Use Patch.",
+        ),
+        (
+            "refused as too large",
+            FillReport {
+                failed: vec![("Fill 7".into(), "too large".into())],
+                short: vec![("Fill 7".into(), 71 * gib / 10, 7 * gib)],
+                too_large: vec!["Fill 7".into()],
+                never: vec!["Fill 7".into()],
+                ..FillReport::default()
+            },
+            "The fill is too large for this card. Use Patch.",
+        ),
+    ];
+    for (end, report, said) in ends {
+        assert_eq!(
+            land_develop(&app, &state, LearnedReport::Off, pending()),
+            at_work
+        );
+        assert_eq!(
+            land_develop(&app, &state, LearnedReport::Off, report),
+            said,
+            "{end}"
+        );
+    }
+    // A newer develop lands with nothing pending: canceled, deleted, or
+    // another frame's; the old round's late word is not said.
+    assert_eq!(
+        land_develop(&app, &state, LearnedReport::Off, pending()),
+        at_work
+    );
+    let old = state.borrow().develop.generation;
+    state.borrow_mut().develop.generation += 1;
+    assert_eq!(
+        land_develop(&app, &state, LearnedReport::Off, FillReport::default()),
+        ""
+    );
+    deliver(
+        &app,
+        Outcome::Filling {
+            generation: old,
+            name: "Fill 7".into(),
+            made: 0,
+            of: 1,
+            lesser: false,
+        },
+    );
+    assert_eq!(app.get_status(), "");
+    // A develop that failed says so in their place.
+    assert_eq!(
+        land_develop(&app, &state, LearnedReport::Off, pending()),
+        at_work
+    );
+    let generation = state.borrow().develop.generation;
+    deliver(
+        &app,
+        Outcome::Failed {
+            generation,
+            message: "gone".into(),
+        },
+    );
+    assert_eq!(app.get_status(), "failed: gone");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
 /// An action's own words left for the develop come first, and what
 /// the edit went without after them.
 #[test]
@@ -566,7 +745,7 @@ fn the_fill_models_word_counts_what_is_ahead() {
     let (state, _worker) = crate::testing::retouch_state(&app);
     let generation = state.borrow().develop.generation;
     crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
-    let filling = |name: &str, made: usize, of: usize, generation: u64| {
+    let said = |name: &str, made: usize, of: usize, generation: u64, lesser: bool| {
         deliver(
             &app,
             Outcome::Filling {
@@ -574,8 +753,12 @@ fn the_fill_models_word_counts_what_is_ahead() {
                 name: name.into(),
                 made,
                 of,
+                lesser,
             },
         );
+    };
+    let filling = |name: &str, made: usize, of: usize, generation: u64| {
+        said(name, made, of, generation, false)
     };
     filling("Fill 3", 0, 1, generation);
     assert_eq!(
@@ -591,6 +774,13 @@ fn the_fill_models_word_counts_what_is_ahead() {
     assert_eq!(
         app.get_status(),
         "developing... the fill model is at work on Fill 5, 4 of 15"
+    );
+    // A removal LaMa makes, its window past the remove's largest, is
+    // said so as it starts (issue 310).
+    said("Fill 4", 0, 1, generation, true);
+    assert_eq!(
+        app.get_status(),
+        "developing... Fill 4 is too large for the remove, so Patch is at work on it"
     );
     crate::STATE.with(|s| *s.borrow_mut() = None);
 }

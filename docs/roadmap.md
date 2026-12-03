@@ -1712,6 +1712,10 @@ clears or a tester asks for it.
       both parity floors; 4-bit fails them. A CPU branch in `Remove`
       with a RAM check, and the file in the registry (issue 153;
       asked for again on a 4 GB card, issue 316)
+- [ ] A fill too large for the card, refused before the card's budget
+      is first read (§799): today that one waits for the walk
+- [ ] The two fill words of §799 (too large for this card; Patch at
+      work on it) signed off
 - [ ] The window's loan (§786), what is left: an export from the
       window lending as a removal does; the loan kept over a slider
       move or a stroke where it now goes back and out again; and the

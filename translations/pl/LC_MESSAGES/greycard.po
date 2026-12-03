@@ -6355,6 +6355,22 @@ msgstr "tworzenie obrazów..."
 msgid "{first} and {last}"
 msgstr "{first} i {last}"
 
+#. Status line: a Best or Fast fill whose window is past the
+#. remove's largest, made by Patch's model instead.
+#. WORDING PENDING the user's approval.
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid ""
+"developing... {name} is too large for the remove, so Patch is at work on it"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}, {at} of {of}"
+msgstr "wywoływanie... model wypełnienia pracuje nad {name}, {at} z {of}"
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}"
+msgstr "wywoływanie... model wypełnienia pracuje nad {name}"
+
 #. Status line: the highlight fill's picture to come
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "developing... the highlight fill is at work"
@@ -6408,14 +6424,6 @@ msgstr "{name}: bez zmian, usuwanie wymaga GPU"
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
 msgstr "{name}: bez zmian, model wypełnienia zawiódł ({why})"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}, {at} of {of}"
-msgstr "wywoływanie... model wypełnienia pracuje nad {name}, {at} z {of}"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}"
-msgstr "wywoływanie... model wypełnienia pracuje nad {name}"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "failed: {message}"
@@ -8023,6 +8031,12 @@ msgstr "Wymaga {need} GiB VRAM, dostępne {have}. Użyj trybu Łatka."
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr "Wymaga {need} GiB VRAM, dostępne {have}. Użyj trybu Łatka."
+
+#. A removal too large for the card whatever is closed or freed;
+#. Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+msgid "The fill is too large for this card. Use Patch."
+msgstr ""
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

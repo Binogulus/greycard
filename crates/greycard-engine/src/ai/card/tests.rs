@@ -1407,7 +1407,13 @@ fn a_refusal_just_met_is_said_whatever_the_card_frees_after() {
     ai.free_memory_by_test = Some(2 * GIB + (10 << 20));
     let retouch = retouch_of(&patch);
     let ids = [patch.id];
-    let said = vec![(patch.name(), remove_needs(512, false), 2 * GIB, false)];
+    let said = vec![(
+        patch.name(),
+        remove_needs(512, false),
+        2 * GIB,
+        false,
+        false,
+    )];
     assert_eq!(
         ai.card_shorts(&retouch, Some(&ids), &ids, &[patch.name()]),
         said
@@ -1977,4 +1983,80 @@ fn the_give_back_is_said_in_one_line() {
         given_back_said("x", need, &given, (Some(5 * GIB), None), (None, None), true)
             .ends_with("not known free after; budget not known of the card's not known: begun")
     );
+}
+
+/// A removal whose window is past 2048, so it runs at 1024 alone, on a
+/// card whose most offered (7.01 GiB of an 8 GB card's) is under
+/// 1024's cold need (7.1) is refused from its window before any walk
+/// asks the card (issue 310): too large for this card, the need and the
+/// card's memory, not the free figure; nothing asked of the card,
+/// nothing run, the fill not counted ahead, and the develop told it
+/// with the card's figure. A window 512 may take down runs as before;
+/// with no offer read yet, nothing is judged early.
+#[test]
+fn a_removal_too_large_for_the_card_is_refused_from_its_window() {
+    let image = WorkingImage::new(6000, 4000);
+    let big = Patch {
+        radius: 0.12,
+        ..remove_patch(81)
+    };
+    let region = big.region(image.width, image.height).unwrap();
+    let offer = 701 * GIB / 100;
+    let mut ai = cold_on(62 * GIB / 10);
+    ai.card_by_test = Some(Some(8 * GIB));
+    ai.offer_by_test = Some(offer);
+    // The start's probe reads the card's budget once.
+    ai.free_memory();
+    let (window, _) = ai.window_of(&big, &region, &image);
+    let long = window.width.max(window.height);
+    assert!(long > 2048 && long <= 4096, "{window:?}");
+    let need = remove_needs(1024, false);
+    assert!(need > offer);
+    let got = ai.fill_or_run(
+        &big,
+        &region,
+        &image,
+        |_| panic!("not begun"),
+        &mut |_, _| {},
+    );
+    assert!(
+        matches!(got, Err(NoFill::TooLarge { need: n, card }) if n == need && card == offer),
+        "{got:?}"
+    );
+    assert!(!ai.take_fill_short() && ai.short_figures.is_none());
+    assert!(ai.ran_at_by_test.is_empty() && ai.refused.is_empty());
+    let retouch = retouch_of(&big);
+    assert!(ai.fills_unmade_ids(&retouch, &image).is_empty());
+    assert!(matches!(
+        ai.why_unmade(&big, &region, &image),
+        Some(NoFill::TooLarge { .. })
+    ));
+    let ids = [big.id];
+    assert_eq!(
+        ai.card_shorts(&retouch, Some(&ids), &[], &[]),
+        [(big.name(), need, offer, false, true)]
+    );
+    // A window 512 may take it down to: judged by 512's need, which fits.
+    let small = Window {
+        x: 0,
+        y: 0,
+        width: 2000,
+        height: 1500,
+    };
+    assert_eq!(ai.too_large_for_card(&big, small), None);
+    // A first reading low, another program holding some of the card,
+    // refuses nothing for good: the next judgment reads the card again,
+    // and with the most offered now past the need it may fit.
+    let mut low_first = cold_on(62 * GIB / 10);
+    low_first.card_by_test = Some(Some(8 * GIB));
+    low_first.offer_by_test = Some(69 * GIB / 10);
+    low_first.free_memory();
+    assert!(low_first.too_large_for_card(&big, window).is_some());
+    low_first.offer_by_test = Some(75 * GIB / 10);
+    assert_eq!(low_first.too_large_for_card(&big, window), None);
+    // No budget read yet: left to the card's ask, as before.
+    let mut unread = cold_on(62 * GIB / 10);
+    unread.card_by_test = Some(Some(8 * GIB));
+    unread.offer_by_test = Some(offer);
+    assert_eq!(unread.too_large_for_card(&big, window), None);
 }

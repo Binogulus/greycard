@@ -6181,6 +6181,23 @@ msgstr "criando imagens..."
 msgid "{first} and {last}"
 msgstr "{first} e {last}"
 
+#. Status line: a Best or Fast fill whose window is past the
+#. remove's largest, made by Patch's model instead.
+#. WORDING PENDING the user's approval.
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid ""
+"developing... {name} is too large for the remove, so Patch is at work on it"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}, {at} of {of}"
+msgstr ""
+"revelando... o modelo de preenchimento trabalha em {name}, {at} de {of}"
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}"
+msgstr "revelando... o modelo de preenchimento trabalha em {name}"
+
 #. Status line: the highlight fill's picture to come
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "developing... the highlight fill is at work"
@@ -6234,15 +6251,6 @@ msgstr "{name} ficou como estava: a remoção precisa de uma GPU"
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
 msgstr "{name} ficou como estava: o modelo de preenchimento falhou ({why})"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}, {at} of {of}"
-msgstr ""
-"revelando... o modelo de preenchimento trabalha em {name}, {at} de {of}"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}"
-msgstr "revelando... o modelo de preenchimento trabalha em {name}"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "failed: {message}"
@@ -7788,6 +7796,12 @@ msgstr "Requer {need} GiB de VRAM, {have} disponíveis. Use Remendo."
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr "Requer {need} GiB de VRAM, {have} disponíveis. Use Remendo."
+
+#. A removal too large for the card whatever is closed or freed;
+#. Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+msgid "The fill is too large for this card. Use Patch."
+msgstr ""
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

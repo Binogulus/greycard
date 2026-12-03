@@ -345,7 +345,7 @@ impl WorkerModels<'_> {
         unmade: Option<&[u64]>,
         pending: &[u64],
         failed: &[String],
-    ) -> Vec<(String, u64, u64, bool)> {
+    ) -> Vec<(String, u64, u64, bool, bool)> {
         self.ai.card_shorts(retouch, unmade, pending, failed)
     }
 
@@ -391,6 +391,11 @@ impl WorkerModels<'_> {
                 Some(NoFill::NoGpu) => self.fills.no_gpu.push(patch.name()),
                 Some(NoFill::Card { need, have }) => {
                     let why = crate::ai::FillNotHere::Card { need, have }.words();
+                    self.fills.never.push(patch.name());
+                    self.fills.failed.push((patch.name(), why));
+                }
+                Some(NoFill::TooLarge { need, card }) => {
+                    let why = crate::ai::too_large_words(need, card);
                     self.fills.never.push(patch.name());
                     self.fills.failed.push((patch.name(), why));
                 }
@@ -516,6 +521,11 @@ impl crate::walk::Models for WorkerModels<'_> {
         let started = Instant::now();
         let (deliver, generation, (of, made)) = (self.deliver, self.generation, self.ahead);
         let budget = self.budget;
+        // A removal whose window is past the remove's largest is LaMa's
+        // ([`crate::ai::engine_for`]): said so as it starts.
+        let (window, _) = self.ai.window_of(patch, region, picture);
+        let lesser =
+            patch.remove && greycard_ai::remove::factor_for(window.width, window.height).is_none();
         let fill = self.ai.fill_or_run(
             patch,
             region,
@@ -530,6 +540,7 @@ impl crate::walk::Models for WorkerModels<'_> {
                     name: patch.name(),
                     made,
                     of: of.max(made + 1),
+                    lesser,
                 });
                 true
             },
@@ -579,6 +590,21 @@ impl crate::walk::Models for WorkerModels<'_> {
                     self.short = Some(format!("fill {}: {why}", patch.name()));
                 }
                 self.fills.short.push((patch.name(), need, have));
+                self.fills.never.push(patch.name());
+                self.fills.failed.push((patch.name(), why));
+                None
+            }
+            // Too large for this card at any size, judged from its window
+            // before the walk ran anything: said once, as above.
+            Err(NoFill::TooLarge { need, card }) => {
+                // The figures, the window, and the size are the
+                // log's ([`crate::ai::Ai::fill_or_run`]).
+                let why = crate::ai::too_large_words(need, card);
+                if self.patient {
+                    self.short = Some(format!("fill {}: {why}", patch.name()));
+                }
+                self.fills.short.push((patch.name(), need, card));
+                self.fills.too_large.push(patch.name());
                 self.fills.never.push(patch.name());
                 self.fills.failed.push((patch.name(), why));
                 None

@@ -767,6 +767,7 @@ fn develop_with(
     models.unmade_after(&h.kept);
     round.ahead = models.ahead;
     let mut fills = std::mem::take(&mut models.fills);
+    fills.regions = slow_regions(edit);
     // What the card keeps from the picture shown, worked out afresh on
     // every develop, one that started past the retouch too.
     let failed: Vec<String> = fills.failed.iter().map(|(n, _)| n.clone()).collect();
@@ -778,12 +779,17 @@ fn develop_with(
     );
     fills.short_ours = shorts
         .iter()
-        .filter(|(.., ours)| *ours)
+        .filter(|(.., ours, _)| *ours)
+        .map(|(name, ..)| name.clone())
+        .collect();
+    fills.too_large = shorts
+        .iter()
+        .filter(|(.., large)| *large)
         .map(|(name, ..)| name.clone())
         .collect();
     fills.short = shorts
         .into_iter()
-        .map(|(name, need, have, _)| (name, need, have))
+        .map(|(name, need, have, ..)| (name, need, have))
         .collect();
     h.filling = !fills.pending.is_empty();
     let mut stages: Stages = walked
@@ -1068,7 +1074,30 @@ pub(super) fn fill_parts(fills: &FillReport) -> Vec<String> {
     if !fills.pending.is_empty() {
         parts.push(format!("{} fill(s) to make after", fills.pending.len()));
     }
+    // A region slow to work out, past a tenth of a second (issue 310).
+    for (name, s) in &fills.regions {
+        parts.push(format!("region of {name} {s:.2} s"));
+    }
     parts
+}
+
+/// The regions of `edit`'s patches slow to work out and not yet said
+/// ([`greycard_edit::retouch::Regions::take_slow`]), on whichever thread
+/// they were worked out, by the patch's name and the seconds.
+fn slow_regions(edit: &Edit) -> Vec<(String, f64)> {
+    slow_regions_of(greycard_edit::retouch::Regions::shared(), edit)
+}
+
+/// [`slow_regions`] of the regions kept in `regions`.
+fn slow_regions_of(regions: &greycard_edit::retouch::Regions, edit: &Edit) -> Vec<(String, f64)> {
+    regions
+        .take_slow(&edit.retouch)
+        .into_iter()
+        .filter_map(|(id, s)| {
+            let patch = edit.retouch.patches.iter().find(|p| p.id == id)?;
+            Some((patch.name(), s))
+        })
+        .collect()
 }
 
 /// Each fill the model failed, warned: the line counts none of them.
@@ -1181,6 +1210,48 @@ fn developed_line(log: &DevelopLog<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A region slow to work out is named in the develop's line with its
+    /// seconds, by its patch's name in the edit (issue 310), worked out
+    /// on another thread too, and once; a quick one is not.
+    #[test]
+    fn a_slow_region_is_named_in_the_develop_s_line() {
+        use greycard_edit::retouch::{Method, Patch, Regions};
+        let mut edit = Edit::default();
+        let patch = |id, u: f32| Patch {
+            id,
+            method: Method::Fill,
+            points: vec![[u, 0.5], [u + 0.05, 0.52]],
+            radius: 0.02,
+            ..Default::default()
+        };
+        edit.retouch.patches.extend([patch(4, 0.2), patch(5, 0.6)]);
+        // Caches of the test's own, which no other test's open clears:
+        // one that says every region slow, worked out on another
+        // thread, and one that says none, whatever the machine's speed.
+        let every = Regions::with_slow(-1.0);
+        let none = Regions::with_slow(f64::INFINITY);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for p in &edit.retouch.patches {
+                    every.region(p, 600, 400);
+                    none.region(p, 600, 400);
+                }
+            });
+        });
+        let said = slow_regions_of(&every, &edit);
+        assert_eq!(
+            said.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            ["Fill 4", "Fill 5"]
+        );
+        assert!(slow_regions_of(&every, &edit).is_empty(), "said once");
+        assert!(slow_regions_of(&none, &edit).is_empty());
+        let fills = FillReport {
+            regions: vec![("Fill 4".into(), 0.42)],
+            ..FillReport::default()
+        };
+        assert_eq!(fill_parts(&fills), ["region of Fill 4 0.42 s"]);
+    }
 
     /// The card the learned denoiser lost is said as no denoise, in the
     /// window and an export, never as a failure the engine's denoise

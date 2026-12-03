@@ -401,7 +401,7 @@ fn print_case() -> (WorkingImage, Patch, Region) {
         seed: 2,
         ..Default::default()
     };
-    let region = patch.region(image.width, image.height).unwrap();
+    let region = (*patch.region(image.width, image.height).unwrap()).clone();
     (image, patch, region)
 }
 

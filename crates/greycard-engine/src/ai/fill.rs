@@ -17,6 +17,11 @@ pub enum NoFill {
     /// A removal on a card whose whole memory is under the remove's
     /// need ([`FillNotHere::Card`]): the need and the card, bytes.
     Card { need: u64, have: u64 },
+    /// A removal too large for this card at any size it may run at,
+    /// judged from its window before any develop
+    /// ([`Ai::too_large_for_card`]): the cold need and the card's
+    /// memory, bytes. Nothing freed would help.
+    TooLarge { need: u64, card: u64 },
     /// Its model was to run and the caller said not now: a develop
     /// shows its picture first and makes its fills after, one at a
     /// time.
@@ -83,6 +88,19 @@ impl FillNotHere {
             }
         }
     }
+}
+
+/// What the log and an export's line say of a removal too large for
+/// this card ([`NoFill::TooLarge`]): `need` and the card's memory. In
+/// English, as [`FillNotHere::words`]; the window says it in the user's
+/// language, without the figures.
+pub fn too_large_words(need: u64, card: u64) -> String {
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    format!(
+        "Too large for this card: needs {:.1} GiB VRAM of its {:.1}. Use Patch.",
+        gib(need),
+        gib(card)
+    )
 }
 
 /// What an export's line says of a removal refused for memory greycard
@@ -505,6 +523,7 @@ impl Ai {
                             });
                     !in_memory
                         && self.never_on_card(p, window).is_none()
+                        && self.too_large_for_card(p, window).is_none()
                         && self.still_refused(p, window).is_none()
                         && !self.fill_kept(p, &region, image)
                         && self.failed_before(p, &region, image).is_none()
@@ -533,6 +552,9 @@ impl Ai {
         }
         if let Some((need, have)) = self.never_on_card(patch, window) {
             return Some(NoFill::Card { need, have });
+        }
+        if let Some((need, card, _)) = self.too_large_for_card(patch, window) {
+            return Some(NoFill::TooLarge { need, card });
         }
         if self.runtime_off()
             && let Err(why) = greycard_ai::runtime::status()
@@ -806,6 +828,19 @@ impl Ai {
         if let Some((need, have)) = self.never_on_card(patch, window) {
             return Err(NoFill::Card { need, have });
         }
+        // Too large for this card at any size it may run at: refused
+        // from its window alone, before its model or the card is asked.
+        if let Some((need, card, size)) = self.too_large_for_card(patch, window) {
+            tracing::info!(
+                "fill {}: a window of {}x{} runs at {size} at the least, which needs {} GiB cold, past the card's {} GiB: too large for this card",
+                patch.name(),
+                window.width,
+                window.height,
+                gib_said(need),
+                gib_said(card)
+            );
+            return Err(NoFill::TooLarge { need, card });
+        }
         if self.runtime_off() {
             greycard_ai::runtime::status().map_err(|why| NoFill::Failed(why.to_string()))?;
         }
@@ -826,6 +861,34 @@ impl Ai {
             return Err(NoFill::Failed(why));
         }
         if !starting(engine) {
+            // A develop's first round leaves it for the round after: what
+            // that round will run, said once here, at the start.
+            let ran = match engine {
+                Engine::Remove => format!(
+                    "the remove at {} at most",
+                    greycard_ai::remove::run_size(window.width, window.height)
+                        .unwrap_or(greycard_ai::remove::MAX)
+                ),
+                Engine::Lama => {
+                    let scale = greycard_ai::fill::scale_for(depth);
+                    let lesser = if patch.remove {
+                        ", the window past the remove's largest"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "LaMa at {scale:.2} ({}x{}){lesser}",
+                        (window.width as f32 * scale).round(),
+                        (window.height as f32 * scale).round()
+                    )
+                }
+            };
+            tracing::info!(
+                "fill {}: a window of {}x{}, to be made by {ran}",
+                patch.name(),
+                window.width,
+                window.height
+            );
             return Err(NoFill::Later);
         }
         // Sure to start, the card is asked: given back on a short, and

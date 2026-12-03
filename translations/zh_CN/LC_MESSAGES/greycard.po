@@ -5937,6 +5937,22 @@ msgstr "正在生成图像..."
 msgid "{first} and {last}"
 msgstr "{first} 和 {last}"
 
+#. Status line: a Best or Fast fill whose window is past the
+#. remove's largest, made by Patch's model instead.
+#. WORDING PENDING the user's approval.
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid ""
+"developing... {name} is too large for the remove, so Patch is at work on it"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}, {at} of {of}"
+msgstr "正在处理...填充模型正在处理 {name}，{at}/{of}"
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}"
+msgstr "正在处理...填充模型正在处理 {name}"
+
 #. Status line: the highlight fill's picture to come
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "developing... the highlight fill is at work"
@@ -5988,14 +6004,6 @@ msgstr "{name} 保持原样：移除需要 GPU"
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
 msgstr "{name} 保持原样：填充模型失败（{why}）"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}, {at} of {of}"
-msgstr "正在处理...填充模型正在处理 {name}，{at}/{of}"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}"
-msgstr "正在处理...填充模型正在处理 {name}"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "failed: {message}"
@@ -7439,6 +7447,12 @@ msgstr "需要 {need} GiB 显存，可用 {have} GiB。请使用“修补”。"
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr "需要 {need} GiB 显存，可用 {have} GiB。请使用“修补”。"
+
+#. A removal too large for the card whatever is closed or freed;
+#. Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+msgid "The fill is too large for this card. Use Patch."
+msgstr ""
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"
