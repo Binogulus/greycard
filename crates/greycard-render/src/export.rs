@@ -780,6 +780,7 @@ impl Sharpen {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         })
     }
 }

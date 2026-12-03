@@ -30,7 +30,7 @@ struct Params {
     floor_pedestal: f32,
     // What the levels are read at, `SharpenOptions::level_scale`.
     level_scale: f32,
-    kernel: array<vec4<f32>, 4>,
+    kernel: array<vec4<f32>, 7>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -44,17 +44,18 @@ struct Params {
 // Per tile of the batch: how many blocks are still going.
 @group(0) @binding(7) var<storage, read_write> left: array<atomic<u32>>;
 
-// The widest kernel reaches six each side; a workgroup's 16x16 patch
-// of a tile is blurred from a region that much wider all round, which
-// the arrays are sized for, and each kernel reads only its own reach.
-const REACH: u32 = 6u;
-const REGION: u32 = 28u;
+// The widest kernel reaches twelve each side (a merge's of two pixels
+// a photosite; six on any other frame); a workgroup's 16x16 patch of a
+// tile is blurred from a region that much wider all round, which the
+// arrays are sized for, and each kernel reads only its own reach.
+const REACH: u32 = 12u;
+const REGION: u32 = 40u;
 const BLOCK: u32 = 32u;
 // A block whose blend never reaches this is left as it is.
 const SETTLED_BLEND: f32 = 0.01;
 
-var<workgroup> region: array<f32, 784>;
-var<workgroup> rowblur: array<f32, 448>;
+var<workgroup> region: array<f32, 1600>;
+var<workgroup> rowblur: array<f32, 640>;
 var<workgroup> scratch: array<f32, 256>;
 var<workgroup> wg_flag: u32;
 

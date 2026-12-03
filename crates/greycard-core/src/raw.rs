@@ -843,6 +843,13 @@ pub struct Shot {
     /// none where the file does not say. What a new edit's baseline
     /// adds (`greycard_edit::baseline::seeded`).
     pub exposure_lift: Option<f32>,
+    /// The picture's pixels a photosite, along a side: a frame the
+    /// camera merged from several shifted ones into more pixels than
+    /// its sensor has (an Olympus or OM System High Res Shot, about
+    /// 1.57 hand-held and 2 on a tripod). None for every other frame,
+    /// whose pixels are its photosites ([`Shot::pixels_per_site()`]).
+    /// What a radius set in the sensor's pixels is multiplied by.
+    pub pixels_per_site: Option<f32>,
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -857,7 +864,39 @@ pub struct ShotSummary {
     pub exposure: String,
 }
 
+/// The pixels a photosite of a frame whose valid area is `area` (width,
+/// height) from a sensor of `sites` photosites: the merge's scale when
+/// the area is larger than the sensor by one ratio on both sides, to a
+/// hundredth, held to [`MOST_PIXELS_PER_SITE`] (a tripod's merge a
+/// hundredth over twice the table's sensor, from a few pixels more of
+/// border than the table counts, is 2). None for an
+/// area of the sensor's size (a single frame, or a stack the camera
+/// merged into the sensor's own pixels: Live ND, HDR, a focus stack),
+/// and for one that is not plausibly the sensor's merge.
+pub fn merged_pixels_per_site(area: (usize, usize), sites: (usize, usize)) -> Option<f32> {
+    if sites.0 == 0 || sites.1 == 0 || area.0 <= sites.0 {
+        return None;
+    }
+    let across = area.0 as f64 / sites.0 as f64;
+    let down = area.1 as f64 / sites.1 as f64;
+    let most = f64::from(MOST_PIXELS_PER_SITE);
+    ((across - down).abs() <= across / 100.0 && across <= most * 1.01)
+        .then_some(across.min(most) as f32)
+}
+
+/// The largest merge's scale [`merged_pixels_per_site`] takes: every
+/// High Res Shot we know of is 2 or under (a tripod's is 2 exactly).
+/// The sharpen's widest kernel is sized to it
+/// (`develop::sharpen::MOST_HALF`).
+pub const MOST_PIXELS_PER_SITE: f32 = 2.0;
+
 impl Shot {
+    /// The pixels a photosite as a factor: one for a frame whose
+    /// pixels are its photosites.
+    pub fn pixels_per_site(&self) -> f32 {
+        self.pixels_per_site.unwrap_or(1.0)
+    }
+
     /// The shot in words: what the body and the lens were, and what
     /// they were set to. `make` and `model` are the file's camera tags.
     pub fn summary(&self, make: &str, model: &str) -> ShotSummary {
@@ -1095,6 +1134,34 @@ impl WhiteCheck {
 mod tests {
     use super::*;
 
+    /// A merge's scale is one ratio on both sides; the sensor's own
+    /// size, a smaller area, sides that disagree, and a scale past any
+    /// merge's are none, and a frame with none is one pixel a site.
+    #[test]
+    fn a_merges_scale_is_its_area_over_its_sensor() {
+        let sensor = (5184, 3888);
+        assert_eq!(
+            merged_pixels_per_site((8160, 6120), sensor),
+            Some(8160.0 / 5184.0)
+        );
+        assert_eq!(merged_pixels_per_site((10368, 7776), sensor), Some(2.0));
+        // A few pixels over twice the sensor is a tripod's merge; past
+        // a hundredth over, nothing we know of.
+        assert_eq!(merged_pixels_per_site((10400, 7800), sensor), Some(2.0));
+        assert_eq!(merged_pixels_per_site((10480, 7860), sensor), None);
+        assert_eq!(merged_pixels_per_site(sensor, sensor), None);
+        assert_eq!(merged_pixels_per_site((5000, 3700), sensor), None);
+        assert_eq!(merged_pixels_per_site((8160, 3888), sensor), None);
+        assert_eq!(merged_pixels_per_site((15552, 11664), sensor), None);
+        assert_eq!(merged_pixels_per_site((8160, 6120), (0, 0)), None);
+        assert_eq!(Shot::default().pixels_per_site(), 1.0);
+        let merge = Shot {
+            pixels_per_site: Some(1.574),
+            ..Shot::default()
+        };
+        assert_eq!(merge.pixels_per_site(), 1.574);
+    }
+
     #[test]
     fn shutter_reads_as_a_photographer_says_it() {
         assert_eq!(shutter_text(1.0 / 250.0).unwrap(), "1/250 s");
@@ -1167,6 +1234,7 @@ mod tests {
             camera_frame: None,
             focus_point: None,
             exposure_lift: None,
+            pixels_per_site: None,
         };
         let s = shot.summary("Canon", "Canon EOS R5");
         assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF50mm F1.2 L USM");

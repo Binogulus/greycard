@@ -32,7 +32,7 @@ struct Params {
     level_scale: f32,
     // The first row a whole-picture pass works: a band's, or zero.
     row0: u32,
-    kernel: array<vec4<f32>, 4>,
+    kernel: array<vec4<f32>, 7>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;

@@ -902,6 +902,7 @@ impl Exif {
             // The index keeps it for a frame's start (`RowMeta::lift`),
             // not for the exposure the panel shows.
             exposure_lift: None,
+            pixels_per_site: None,
         }
     }
 }

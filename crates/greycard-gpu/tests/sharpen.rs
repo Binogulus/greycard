@@ -484,6 +484,44 @@ fn a_merge_with_headroom_matches_the_reference() {
     }
 }
 
+/// A camera merge's fixed radius, in the sensor's pixels, runs on the
+/// device at the width and the reach the reference runs it at, hand-held
+/// (1.574) and on a tripod (2, the widest kernel the tiles hold), small
+/// and at the panel's widest, past [`reference::MAX_RADIUS`] in the
+/// picture's pixels; and Auto,
+/// measured in the picture's own, takes none of the scale.
+#[test]
+fn a_merges_radius_matches_the_reference() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let image = textured(431, 317, 1.6);
+    for scale in [1.574f32, 2.0] {
+        for r in [0.6, reference::MAX_RADIUS] {
+            let options = SharpenOptions {
+                radius: Radius::Fixed(r),
+                contrast: Threshold::Fixed(0.02),
+                ..Default::default()
+            }
+            .at_pixels_per_site(scale);
+            let what = format!("merge at {scale}, radius {r}");
+            let (cpu, _) = check(&ctx, &what, &image, &options, None, 2.0, TOLERANCE);
+            assert_eq!(cpu.radius, r * scale);
+        }
+    }
+    let auto = SharpenOptions::default().at_pixels_per_site(1.574);
+    let (cpu, _) = check(
+        &ctx,
+        "merge, auto",
+        &image,
+        &auto,
+        Some(0.8),
+        2.0,
+        TOLERANCE,
+    );
+    assert_eq!(cpu.radius, 0.8);
+}
+
 /// A synthetic picture, tiles partly off its edge, a fixed radius and
 /// threshold, and a clipped patch the mask must leave alone.
 #[test]
@@ -499,6 +537,7 @@ fn a_synthetic_picture_matches_the_reference() {
         stop_early: true,
         part: None,
         level_scale: 1.0,
+        pixels_per_site: 1.0,
     };
     let (cpu, _) = check(&ctx, "fixed", &image, &options, None, 2.0, TOLERANCE);
     assert!(cpu.clipped > 0.0 && cpu.blend_mean > 0.1, "{cpu:?}");
@@ -568,6 +607,7 @@ fn the_delta_matches_the_reference_sharpened_or_not() {
         stop_early: true,
         part: None,
         level_scale: 1.0,
+        pixels_per_site: 1.0,
     };
     for apply in [true, false] {
         let mut cpu = image.clone();
@@ -618,6 +658,7 @@ fn the_full_float_picture_is_the_reference_s() {
         stop_early: true,
         part: None,
         level_scale: 1.0,
+        pixels_per_site: 1.0,
     };
     let uploaded = ctx.upload(&image).expect("the upload");
     for (apply, with_delta) in [(true, false), (true, true), (false, true)] {
@@ -776,6 +817,7 @@ fn a_noisy_black_matches_the_reference() {
                 stop_early: false,
                 part: None,
                 level_scale: 1.0,
+                pixels_per_site: 1.0,
             },
         ),
         (
@@ -834,6 +876,7 @@ fn a_black_at_rest_stops_where_the_reference_does() {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         for clip in [0.98, 8.0] {
             check(
@@ -1234,6 +1277,7 @@ fn draw(r: &mut Rng) -> Drawn {
             stop_early,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         },
         measured,
         clip_level,
@@ -1676,4 +1720,45 @@ fn a_lost_device_is_an_error_not_a_panic() {
     assert!(ctx.is_lost());
     let again = ctx.upload(&image).err().expect("and the next op too");
     assert!(matches!(again, greycard_gpu::Error::Lost(_)), "{again}");
+}
+
+/// How long the capture sharpen takes on the device, whole, at 24 and
+/// 45 MP: an ordinary frame's (Auto at a measured 0.8, factor 1), and
+/// a tripod merge's at the panel's widest (factor 2, the widest kernel
+/// and border). The upload and the read back are in each run; the first
+/// run, which makes the working set, is reported apart. For comparing
+/// two builds on one card:
+/// `cargo test --release -p greycard-gpu --test sharpen sharpen_timing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn sharpen_timing() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let ordinary = SharpenOptions::default();
+    let tripod = SharpenOptions {
+        radius: Radius::Fixed(reference::MAX_RADIUS),
+        ..Default::default()
+    }
+    .at_pixels_per_site(2.0);
+    for (w, h) in [(6000usize, 4000usize), (8192, 5464)] {
+        let image = textured(w, h, 1.2);
+        for (what, options) in [("factor 1", &ordinary), ("factor 2.0", &tripod)] {
+            let run = || {
+                let mut picture = image.clone();
+                let t = std::time::Instant::now();
+                ctx.sharpen_image(&mut picture, options, Some(0.8), 2.0)
+                    .expect("the GPU sharpen runs");
+                t.elapsed().as_secs_f64() * 1000.0
+            };
+            let cold = run();
+            let mut warm: Vec<f64> = (0..5).map(|_| run()).collect();
+            warm.sort_by(f64::total_cmp);
+            println!(
+                "sharpen {} MP {what}: first {cold:.1} ms, median of 5 {:.1} ms",
+                w * h / 1_000_000,
+                warm[2]
+            );
+        }
+    }
 }

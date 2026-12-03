@@ -43,9 +43,9 @@ struct Params {
     level_scale: f32,
     // The first row a whole-picture pass works: a band's, or zero.
     row0: u32,
-    // The kernel's taps, up to sixteen: a deconvolution kernel whole,
+    // The kernel's taps, up to twenty-eight: a deconvolution kernel whole,
     // or the blend blur's one side, the center first.
-    kernel: array<vec4<f32>, 4>,
+    kernel: array<vec4<f32>, 7>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;

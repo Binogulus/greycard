@@ -196,10 +196,17 @@ fn smooth(t: f32) -> f32 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DefringeOptions {
-    /// The Gaussian's standard deviation in pixels: how far the local
-    /// mean chroma is taken over, and so how wide a fringe can be and
-    /// still be seen as one.
+    /// The Gaussian's standard deviation in the sensor's pixels (its
+    /// photosites): how far the local mean chroma is taken over, and so
+    /// how wide a fringe can be and still be seen as one. Held to
+    /// [`MIN_RADIUS`]..[`MAX_RADIUS`] before [`Self::pixels_per_site`]
+    /// takes it to the picture's pixels.
     pub radius: f32,
+    /// The picture's pixels a unit of the radius: a camera merge's
+    /// pixels a photosite (`raw::Shot::pixels_per_site`), whose fringe
+    /// is that much wider in pixels than the single frame's; one for
+    /// every other frame.
+    pub pixels_per_site: f32,
     /// How far past the frame's mean chroma deviation a pixel must sit
     /// to count as fringing, in RawTherapee's scale: the multiplier is
     /// `5 (threshold / 33)²`, so its default of 13 asks for 0.78 times
@@ -217,6 +224,7 @@ impl Default for DefringeOptions {
     fn default() -> Self {
         Self {
             radius: DEFAULT_RADIUS,
+            pixels_per_site: 1.0,
             threshold: DEFAULT_THRESHOLD,
             purple: HueWindow {
                 center: DEFAULT_PURPLE_CENTER,
@@ -233,6 +241,26 @@ impl Default for DefringeOptions {
 }
 
 impl DefringeOptions {
+    /// These options on a frame of `pixels_per_site` pixels a
+    /// photosite: a camera merge's scale, one for any other frame,
+    /// which keeps the options as they are.
+    pub fn at_pixels_per_site(self, pixels_per_site: f32) -> Self {
+        Self {
+            pixels_per_site,
+            ..self
+        }
+    }
+
+    /// The Gaussian's standard deviation in the picture's pixels: the
+    /// radius held to [`MIN_RADIUS`]..[`MAX_RADIUS`] in the sensor's
+    /// pixels, so a merge reaches as far as its single frame does, and
+    /// never under [`MIN_RADIUS`] of the picture's. On a frame of one
+    /// pixel a photosite, the radius held to the range.
+    pub fn sigma(&self) -> f32 {
+        let s = self.pixels_per_site;
+        (self.radius * s).clamp(MIN_RADIUS, MAX_RADIUS * s)
+    }
+
     /// How much of the pass a deviation pointing at `hue` gets: the
     /// stronger of the two windows, nothing outside both. The stronger
     /// rather than the sum, so two windows that overlap do not ask for
@@ -252,8 +280,8 @@ impl DefringeOptions {
 /// What a defringe did.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DefringeStats {
-    /// The radius the pass actually ran at: the options' radius held
-    /// to [`MIN_RADIUS`]..[`MAX_RADIUS`]. What a caller reports.
+    /// The radius the pass actually ran at, in the picture's pixels
+    /// ([`DefringeOptions::sigma`]). What a caller reports.
     pub radius: f32,
     /// The fraction of the frame whose chroma was moved: past the
     /// threshold and inside a hue window. A pixel a window holds at
@@ -288,7 +316,7 @@ const THRESHOLD_SCALE: f32 = 33.0;
 pub fn defringe(image: &mut WorkingImage, options: &DefringeOptions) -> DefringeStats {
     let (width, height) = (image.width, image.height);
     let n = width * height;
-    let sigma = options.radius.clamp(MIN_RADIUS, MAX_RADIUS);
+    let sigma = options.sigma();
     let half = (2.0 * sigma).ceil() as usize + 1;
     let empty = DefringeStats {
         radius: sigma,
@@ -639,6 +667,129 @@ mod tests {
             },
         );
         assert_eq!(stats.radius, MIN_RADIUS);
+    }
+
+    /// On a frame of one pixel a photosite the radius runs as it did
+    /// before it was in the sensor's pixels, to the bit: held to the
+    /// range after a reduced develop's bin divides it. On a merge the
+    /// range holds the radius in the sensor's pixels, so the panel's
+    /// widest reaches past [`MAX_RADIUS`] of the picture's, and that is
+    /// what the pass reports.
+    #[test]
+    fn the_radius_is_in_the_sensors_pixels() {
+        for bin in [1usize, 2, 3, 4, 6] {
+            for i in 0..=130 {
+                let radius = i as f32 * 0.05 / bin as f32;
+                let o = DefringeOptions {
+                    radius,
+                    ..Default::default()
+                };
+                let was = radius.clamp(MIN_RADIUS, MAX_RADIUS);
+                assert_eq!(o.sigma().to_bits(), was.to_bits(), "{radius} at bin {bin}");
+                assert_eq!(o.at_pixels_per_site(1.0), o);
+            }
+        }
+        let merge = |radius: f32| {
+            DefringeOptions {
+                radius,
+                ..Default::default()
+            }
+            .at_pixels_per_site(1.574)
+        };
+        assert_eq!(merge(2.0).sigma(), 2.0 * 1.574);
+        assert_eq!(merge(MAX_RADIUS).sigma(), MAX_RADIUS * 1.574);
+        assert_eq!(merge(100.0).sigma(), MAX_RADIUS * 1.574);
+        assert_eq!(merge(0.01).sigma(), MIN_RADIUS);
+        // A reduced develop's bin divides the merge's radius as it does
+        // any other's: radius times the scale over the bin.
+        let binned = DefringeOptions {
+            radius: 2.0 / 2.0,
+            ..Default::default()
+        }
+        .at_pixels_per_site(1.574);
+        assert_eq!(binned.sigma(), 2.0 * 1.574 / 2.0);
+        let (mut image, _) = frame();
+        assert_eq!(
+            defringe(&mut image, &merge(MAX_RADIUS)).radius,
+            MAX_RADIUS * 1.574
+        );
+    }
+
+    /// One scene, `scale` pixels to a unit of it: neutral bands with a
+    /// purple fringe on the bright side of each edge, fading over
+    /// `width` units, as a lens draws it whatever the frame's pixels.
+    fn fringed_scene(scale: f32, width: f32) -> WorkingImage {
+        // Twenty-one bands, dark, bright, and so on to a dark one, of
+        // a width that puts each edge at another phase of the pixels.
+        let band = 23.3f32;
+        let (units_w, units_h) = (21.0 * band, 24.0f32);
+        let (w, h) = (
+            (units_w * scale).round() as usize,
+            (units_h * scale).round() as usize,
+        );
+        let mut image = WorkingImage::new(w, h);
+        let purple = [0.09f32, -0.11f32];
+        for x in 0..w {
+            let u = (x as f32 + 0.5) / scale;
+            let start = (u / band).floor() * band;
+            let (l, f) = if (u / band) as usize % 2 == 1 {
+                // How far in from the nearer edge.
+                let into = (u - start).min(start + band - u);
+                (0.85, (-0.5 * (into / width).powi(2)).exp())
+            } else {
+                (0.12, 0.0)
+            };
+            let c = from_chroma(l, purple[0] * f, purple[1] * f);
+            for y in 0..h {
+                let i = (y * w + x) * 3;
+                image.data[i..i + 3].copy_from_slice(&c);
+            }
+        }
+        image
+    }
+
+    /// The purple a defringe at `options` leaves of the fringe: its
+    /// summed chroma after over before.
+    fn purple_left(mut image: WorkingImage, options: &DefringeOptions) -> f32 {
+        let sum = |image: &WorkingImage| -> f32 {
+            (0..image.height)
+                .flat_map(|y| (0..image.width).map(move |x| (x, y)))
+                .map(|(x, y)| magnitude(chroma_of(image, x, y)))
+                .sum()
+        };
+        let before = sum(&image);
+        defringe(&mut image, options);
+        sum(&image) / before
+    }
+
+    /// A fringe a merge draws over 1.574 times the pixels its single
+    /// frame does is left in about the same share at the default
+    /// radius once the radius is in the sensor's pixels, and in a
+    /// larger share when it is in the picture's. The tolerance, two
+    /// hundredths, is what the two samplings of one scene differ by
+    /// (0.1 to 1.4 hundredths at these widths: the window is whole
+    /// pixels, and the edges fall at other phases of them); the share
+    /// left at the picture's pixels is 6 to 16 hundredths over.
+    #[test]
+    fn a_merge_keeps_the_share_its_single_frame_does() {
+        let scale = 1.574;
+        let options = DefringeOptions::default();
+        for width in [3.0f32, 4.0, 6.0] {
+            let single = purple_left(fringed_scene(1.0, width), &options);
+            let merge = purple_left(
+                fringed_scene(scale, width),
+                &options.at_pixels_per_site(scale),
+            );
+            let unscaled = purple_left(fringed_scene(scale, width), &options);
+            assert!(
+                (merge - single).abs() < 0.02,
+                "width {width}: single {single}, merge {merge}"
+            );
+            assert!(
+                unscaled > single + 0.05,
+                "width {width}: single {single}, merge at its pixels {unscaled}"
+            );
+        }
     }
 
     #[test]

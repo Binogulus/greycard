@@ -133,9 +133,63 @@ pub struct SharpenOptions {
     /// read at its own levels, a merge's shadows were taken for darker
     /// than its reference's and sharpened less.
     pub level_scale: f32,
+    /// The picture's pixels a unit of a fixed radius: a camera merge's
+    /// pixels a photosite (`raw::Shot::pixels_per_site`), whose lens
+    /// blur is that much wider in pixels than the single frame's; one
+    /// for every other frame. A measured radius is the picture's own
+    /// and takes none of it.
+    pub pixels_per_site: f32,
 }
 
 impl SharpenOptions {
+    /// These options on a frame of `pixels_per_site` pixels a
+    /// photosite: a camera merge's scale, one for any other frame,
+    /// which keeps the options as they are.
+    pub fn at_pixels_per_site(self, pixels_per_site: f32) -> Self {
+        Self {
+            pixels_per_site,
+            ..self
+        }
+    }
+
+    /// The point spread the deconvolution assumes, in the picture's
+    /// pixels, `measured` the mosaic's own when it could be measured.
+    /// Auto takes the measurement, or [`DEFAULT_RADIUS`], held to
+    /// [`MIN_RADIUS`]..[`MAX_RADIUS`]. A fixed radius is in the
+    /// sensor's pixels: held to the range there, so a merge reaches as
+    /// far as its single frame does, and never under [`MIN_RADIUS`] of
+    /// the picture's; on a frame of one pixel a photosite, the radius
+    /// held to the range. Shared.
+    pub fn sigma(&self, measured: Option<f32>) -> f32 {
+        match self.radius {
+            Radius::Auto => measured
+                .unwrap_or(DEFAULT_RADIUS)
+                .clamp(MIN_RADIUS, MAX_RADIUS),
+            Radius::Fixed(r) => {
+                let s = self.pixels_per_site;
+                (r * s).clamp(MIN_RADIUS, MAX_RADIUS * s)
+            }
+        }
+    }
+
+    /// The deconvolution's kernel at [`Self::sigma`]. A fixed radius's
+    /// reaches as many sigmas as its single frame's: [`kernel`]'s
+    /// half-width at the radius in the sensor's pixels, times the
+    /// pixels a photosite, rounded up, so a merge's spread is truncated
+    /// where its single frame's is and never sooner. On a frame of one
+    /// pixel a photosite, and for Auto, [`kernel`] itself. Shared.
+    pub fn kernel(&self, measured: Option<f32>) -> Vec<f32> {
+        let sigma = self.sigma(measured);
+        match self.radius {
+            Radius::Fixed(r) if self.pixels_per_site != 1.0 => {
+                let s = self.pixels_per_site;
+                let half = (half_for(r.clamp(MIN_RADIUS / s, MAX_RADIUS)) as f32 * s).ceil();
+                kernel_of(sigma, (half as usize).min(MOST_HALF))
+            }
+            _ => kernel(sigma),
+        }
+    }
+
     /// These options on a file whose samples are `stops` under the
     /// scene's exposure: a merge's headroom, zero for any other file,
     /// which keeps the options as they are.
@@ -162,6 +216,7 @@ impl Default for SharpenOptions {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         }
     }
 }
@@ -242,7 +297,7 @@ pub fn iterations_seen_at(zoom: f32, sigma: f32, iterations: usize) -> usize {
         return iterations;
     }
     let f = f64::from(zoom) / 2.0;
-    let s = f64::from(sigma.clamp(MIN_RADIUS, MAX_RADIUS));
+    let s = f64::from(sigma.max(MIN_RADIUS));
     let pi = std::f64::consts::PI;
     let kept = (-2.0 * pi * pi * s * s * f * f).exp();
     let left = 1.0 - kept * kept;
@@ -261,7 +316,8 @@ pub fn iterations_seen_at(zoom: f32, sigma: f32, iterations: usize) -> usize {
 /// What a sharpen did.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SharpenStats {
-    /// The point spread deconvolved, pixels.
+    /// The point spread deconvolved, in the picture's pixels
+    /// ([`SharpenOptions::sigma`]).
     pub radius: f32,
     /// The contrast threshold used; zero means everything unclipped.
     pub threshold: f32,
@@ -571,11 +627,7 @@ fn deconvolved(
     measured: Option<f32>,
     clip_level: f32,
 ) -> Deconvolved {
-    let radius = match options.radius {
-        Radius::Auto => measured.unwrap_or(DEFAULT_RADIUS),
-        Radius::Fixed(r) => r,
-    }
-    .clamp(MIN_RADIUS, MAX_RADIUS);
+    let radius = options.sigma(measured);
     let (w, h) = (image.width, image.height);
     let n = w * h;
 
@@ -620,7 +672,7 @@ fn deconvolved(
     let blend = blend_mask(&lstar, &clip, w, h, threshold);
     let blend_mean = mean(&blend);
 
-    let sharpened = deconvolve(&luminance, &blend, w, h, radius, options);
+    let sharpened = deconvolve(&luminance, &blend, w, h, &options.kernel(measured), options);
     Deconvolved {
         stats: SharpenStats {
             radius,
@@ -873,7 +925,13 @@ pub fn contrast_threshold(lstar: &[f32], w: usize, x0: usize, y0: usize, size: u
 /// A truncated Gaussian, one dimension, normalized. RawTherapee's
 /// kernel sizes by sigma. Shared.
 pub fn kernel(sigma: f32) -> Vec<f32> {
-    let half: i32 = if sigma < 0.6 {
+    kernel_of(sigma, half_for(sigma))
+}
+
+/// The half-width RawTherapee's kernel takes at `sigma`, in taps: at
+/// most [`HALF_CAP`].
+fn half_for(sigma: f32) -> usize {
+    if sigma < 0.6 {
         1
     } else if sigma <= 0.84 {
         2
@@ -882,8 +940,23 @@ pub fn kernel(sigma: f32) -> Vec<f32> {
     } else if sigma <= 1.5 {
         4
     } else {
-        6
-    };
+        HALF_CAP
+    }
+}
+
+/// The widest half-width [`kernel`] takes, at a sigma of 1.5 and over.
+pub const HALF_CAP: usize = 6;
+
+/// The widest half-width any sharpen takes: [`HALF_CAP`] on a frame
+/// of [`MOST_PIXELS_PER_SITE`] pixels a photosite. What the GPU's
+/// tiles are sized to reach. Shared.
+pub const MOST_HALF: usize = 12;
+
+const _: () = assert!(MOST_HALF as f32 >= HALF_CAP as f32 * crate::raw::MOST_PIXELS_PER_SITE);
+
+/// [`kernel`] at `sigma`, `half` taps each side.
+fn kernel_of(sigma: f32, half: usize) -> Vec<f32> {
+    let half = half as i32;
     let mut k: Vec<f32> = (-half..=half)
         .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
         .collect();
@@ -956,10 +1029,10 @@ fn deconvolve(
     blend: &[f32],
     w: usize,
     h: usize,
-    sigma: f32,
+    k: &[f32],
     options: &SharpenOptions,
 ) -> Vec<f32> {
-    deconvolve_in_tiles(luminance, blend, w, h, sigma, options, tile_for(h))
+    deconvolve_in_tiles(luminance, blend, w, h, k, options, tile_for(h))
 }
 
 /// [`deconvolve`] with the tile named, for the test that the tiling
@@ -969,11 +1042,10 @@ fn deconvolve_in_tiles(
     blend: &[f32],
     w: usize,
     h: usize,
-    sigma: f32,
+    k: &[f32],
     options: &SharpenOptions,
     tile: usize,
 ) -> Vec<f32> {
-    let k = kernel(sigma);
     let half = k.len() / 2;
     let border = border_for(half, options.iterations);
     let full = tile + 2 * border;
@@ -1055,13 +1127,13 @@ fn deconvolve_in_tiles(
                 }
                 for iteration in 0..options.iterations {
                     // ratio = original / blur(estimate); estimate *= blur(ratio).
-                    blur_rows(&estimate, &mut scratch, full, &k);
-                    blur_columns(&scratch, &mut ratio, full, &k);
+                    blur_rows(&estimate, &mut scratch, full, k);
+                    blur_columns(&scratch, &mut ratio, full, k);
                     for i in 0..full * full {
                         ratio[i] = original[i] / ratio[i].max(1e-6);
                     }
-                    blur_rows(&ratio, &mut scratch, full, &k);
-                    blur_columns(&scratch, &mut ratio, full, &k);
+                    blur_rows(&ratio, &mut scratch, full, k);
+                    blur_columns(&scratch, &mut ratio, full, k);
                     for i in 0..full * full {
                         estimate[i] *= ratio[i];
                     }
@@ -1115,15 +1187,23 @@ fn deconvolve_in_tiles(
 }
 
 /// The context a tile carries around its edge for `half` taps each
-/// side of the kernel and this many iterations: RawTherapee's sizes.
-/// Shared.
+/// side of the kernel and this many iterations: RawTherapee's sizes,
+/// and past [`HALF_CAP`] (a merge's kernel) its 8 scaled with the
+/// half-width, so a merge's tile carries as many of its sigmas of
+/// context as its single frame's. Shared.
 pub fn border_for(half: usize, iterations: usize) -> usize {
     if half <= 3 {
         if iterations <= 30 { 5 } else { 7 }
-    } else {
+    } else if half <= HALF_CAP {
         8
+    } else {
+        (8 * half).div_ceil(HALF_CAP)
     }
 }
+
+/// The widest border [`border_for`] gives: a tile's at [`MOST_HALF`].
+/// Shared.
+pub const MOST_BORDER: usize = (8 * MOST_HALF).div_ceil(HALF_CAP);
 
 /// One pass of a separable blur over a square tile, along its rows,
 /// reads clamped at the edge.
@@ -1219,6 +1299,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let (stats, mask) = sharpen_with_mask(&mut image, None, &options, None, 10.0);
         assert_eq!(mask.len(), w * h);
@@ -1249,6 +1330,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let stats = sharpen(&mut image, &options, None, 10.0);
         let after = slope(&image, h / 2);
@@ -1557,10 +1639,12 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
-        let whole = deconvolve_in_tiles(&luminance, &blend, w, h, 1.0, &options, 256);
-        let old = deconvolve_in_tiles(&luminance, &blend, w, h, 1.0, &options, 32);
-        let new = deconvolve_in_tiles(&luminance, &blend, w, h, 1.0, &options, TILE);
+        let k = kernel(1.0);
+        let whole = deconvolve_in_tiles(&luminance, &blend, w, h, &k, &options, 256);
+        let old = deconvolve_in_tiles(&luminance, &blend, w, h, &k, &options, 32);
+        let new = deconvolve_in_tiles(&luminance, &blend, w, h, &k, &options, TILE);
         let off = |a: &[f32], b: &[f32], i: usize| (a[i] - b[i]).abs() / a[i].abs().max(1e-3);
         let mut apart = 0f32;
         let (mut was, mut is) = (0f64, 0f64);
@@ -1716,6 +1800,100 @@ mod tests {
         let guided = sharpen_with_delta(&mut b, Some(&before), &options, Some(0.8), 10.0);
         assert_eq!(plain, guided);
         assert_eq!(a, b);
+    }
+
+    /// On a frame of one pixel a photosite the point spread is what it
+    /// was before a fixed radius was in the sensor's pixels, to the
+    /// bit. On a merge a fixed radius is held to the range in the
+    /// sensor's pixels, so the panel's widest reaches past
+    /// [`MAX_RADIUS`] of the picture's; Auto is measured in the
+    /// picture's pixels and takes none of the scale.
+    #[test]
+    fn a_fixed_radius_is_in_the_sensors_pixels() {
+        for i in 0..=60 {
+            let r = i as f32 * 0.05;
+            let fixed = SharpenOptions {
+                radius: Radius::Fixed(r),
+                ..Default::default()
+            };
+            let was = r.clamp(MIN_RADIUS, MAX_RADIUS);
+            assert_eq!(fixed.sigma(None).to_bits(), was.to_bits(), "{r}");
+            assert_eq!(fixed.at_pixels_per_site(1.0), fixed);
+            let auto = SharpenOptions::default();
+            assert_eq!(auto.sigma(Some(r)).to_bits(), was.to_bits(), "{r}");
+            assert_eq!(auto.at_pixels_per_site(1.574).sigma(Some(r)), was);
+        }
+        assert_eq!(SharpenOptions::default().sigma(None), DEFAULT_RADIUS);
+        let merge = |r: f32| {
+            SharpenOptions {
+                radius: Radius::Fixed(r),
+                ..Default::default()
+            }
+            .at_pixels_per_site(1.574)
+        };
+        assert_eq!(merge(1.0).sigma(None), 1.574);
+        assert_eq!(merge(MAX_RADIUS).sigma(None), MAX_RADIUS * 1.574);
+        assert_eq!(merge(9.0).sigma(None), MAX_RADIUS * 1.574);
+        assert_eq!(merge(0.1).sigma(None), MIN_RADIUS);
+        // What the pass ran at is what it reports.
+        let mut image = WorkingImage::new(48, 48);
+        for (i, v) in image.data.iter_mut().enumerate() {
+            *v = if (i / 3 / 6) % 2 == 0 { 0.6 } else { 0.1 };
+        }
+        let stats = sharpen(&mut image, &merge(MAX_RADIUS), None, 2.0);
+        assert_eq!(stats.radius, MAX_RADIUS * 1.574);
+    }
+
+    /// A merge's kernel is truncated as many sigmas out as its single
+    /// frame's at the same radius: its last tap's weight over its
+    /// center's is the single frame's on a tripod's merge (2, where
+    /// the half-width doubles exactly), and on a hand-held one (1.574,
+    /// where it is rounded up) no larger, and no smaller than one tap
+    /// further out would give. On a frame of one pixel a photosite, and
+    /// for Auto, the kernel is the plain one, to the bit, wherever the
+    /// cap truncates it.
+    #[test]
+    fn a_merges_kernel_reaches_as_far_as_its_single_frames() {
+        let fixed = |r: f32| SharpenOptions {
+            radius: Radius::Fixed(r),
+            ..Default::default()
+        };
+        let edge = |k: &[f32]| k[0] / k[k.len() / 2];
+        for i in 0..=32 {
+            let r = MIN_RADIUS + (MAX_RADIUS - MIN_RADIUS) * i as f32 / 32.0;
+            let single = fixed(r).kernel(None);
+            assert_eq!(single, kernel(r.clamp(MIN_RADIUS, MAX_RADIUS)), "{r}");
+            assert_eq!(fixed(r).at_pixels_per_site(1.0).kernel(None), single);
+            assert_eq!(
+                SharpenOptions::default()
+                    .at_pixels_per_site(1.574)
+                    .kernel(Some(r)),
+                kernel(r),
+            );
+            let tripod = fixed(r).at_pixels_per_site(2.0).kernel(None);
+            assert_eq!(tripod.len() / 2, 2 * (single.len() / 2), "{r}");
+            assert!(
+                (edge(&tripod) - edge(&single)).abs() <= 1e-5 * edge(&single).max(1e-3),
+                "{r}: {} against {}",
+                edge(&tripod),
+                edge(&single)
+            );
+            let s = 1.574f32;
+            let hand = fixed(r).at_pixels_per_site(s).kernel(None);
+            let half = (hand.len() / 2) as f32;
+            assert_eq!(half, ((single.len() / 2) as f32 * s).ceil(), "{r}");
+            let sigma = r * s;
+            let one_more = (-((half + 1.0) * (half + 1.0)) / (2.0 * sigma * sigma)).exp();
+            assert!(edge(&hand) <= edge(&single) * (1.0 + 1e-5), "{r}");
+            assert!(edge(&hand) >= one_more, "{r}");
+        }
+        assert_eq!(
+            fixed(MAX_RADIUS).at_pixels_per_site(2.0).kernel(None).len(),
+            2 * MOST_HALF + 1
+        );
+        assert_eq!(border_for(HALF_CAP, 10), 8);
+        assert_eq!(border_for(10, 10), 14);
+        assert_eq!(border_for(MOST_HALF, 10), MOST_BORDER);
     }
 
     #[test]

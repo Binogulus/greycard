@@ -349,6 +349,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         }),
     };
     let settings = DevelopSettings {
@@ -868,7 +869,11 @@ fn correct_lens(
     }
     // After the geometry, so the resample does not smear a chroma the
     // defringe has just neutralized, and before the sharpen.
-    if let Some(options) = lens.defringe() {
+    // The radius is in the sensor's pixels, as in the editor.
+    if let Some(options) = lens
+        .defringe()
+        .map(|o| o.at_pixels_per_site(shot.pixels_per_site()))
+    {
         let start = std::time::Instant::now();
         let stats = defringe::defringe(image, &options);
         tracing::info!(
@@ -967,7 +972,10 @@ fn correct_and_sharpen(
             d.transmission_min,
         );
     }
+    // A fixed radius is in the sensor's pixels, as in the editor.
+    let per_site = identity.2.pixels_per_site();
     Ok(sharpening.map(|options| {
+        let options = options.at_pixels_per_site(per_site);
         sharpen::sharpen_with_mask(image, guide.as_ref(), &options, measured_radius, clip_level).0
     }))
 }
@@ -1862,6 +1870,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
 
         let mut got = source.clone();
@@ -1930,6 +1939,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let dehazing = DehazeOptions { amount: 0.6 };
         let mut got = source.clone();
@@ -1981,6 +1991,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let mut got = source.clone();
         let shot = Shot::default();
@@ -2058,6 +2069,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
 
         let sharpened = dir.join("sharpened.tiff");

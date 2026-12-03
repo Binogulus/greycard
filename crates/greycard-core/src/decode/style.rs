@@ -2264,6 +2264,81 @@ pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFr
     )
 }
 
+// The sensor behind a merged frame. A High Res Shot is a frame the
+// camera merged from several shifted exposures into more pixels than
+// the sensor has photosites; its note says it is a stacked image (the
+// Camera Settings' StackedImage, "0 0" on a single frame, "11 12" on
+// a hand-held High Res Shot), and its valid area says how large, but
+// nothing in it says how many photosites the sensor has: the merge's
+// CropWidth is the merge's. So the sensor's size is the body's, from
+// this table, which holds the bodies with the mode: each one's single
+// frame, as its own CropWidth and CropHeight give it (the ORI beside
+// a High Res Shot, or any ordinary frame). A body not here, and any
+// other maker, is taken at its pixels.
+
+/// The photosites of a single frame, by the body's IFD0 Model.
+const OLYMPUS_HIGH_RES_SENSORS: [(&str, usize, usize); 11] = [
+    ("E-M5MarkII", 4608, 3456),
+    ("PEN-F", 5184, 3888),
+    ("E-M1MarkII", 5184, 3888),
+    ("E-M1X", 5184, 3888),
+    ("E-M1MarkIII", 5184, 3888),
+    ("E-M5MarkIII", 5184, 3888),
+    ("OM-1", 5184, 3888),
+    ("OM-1MarkII", 5184, 3888),
+    ("OM-5", 5184, 3888),
+    ("OM-5MarkII", 5184, 3888),
+    ("OM-3", 5184, 3888),
+];
+
+/// The photosites (across, down) of the sensor behind a frame the
+/// camera merged, read from `file`: `None` for a single frame (its
+/// StackedImage "0 0" or absent), a DNG, a maker other than Olympus or
+/// OM System, and a body not in the table. Whether the merge is one
+/// with more pixels than this (a High Res Shot, not a Live ND or an
+/// HDR) is the frame's size's to say ([`crate::raw::merged_pixels_per_site`]).
+pub(crate) fn merged_sensor_stream(mut file: impl Read + Seek) -> Result<Option<(usize, usize)>> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut head = [0u8; 2];
+    if read_up_to(&mut file, &mut head)? < 2 || !(head == *b"II" || head == *b"MM") {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut tiff = Tiff::new(file)?;
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    if find(&ifd0, TAG_DNG_VERSION).is_some() {
+        return Ok(None);
+    }
+    let make = find(&ifd0, TAG_MAKE)
+        .and_then(|f| tiff.ascii(&f))
+        .unwrap_or_default();
+    if !matches!(Maker::from_make(&make), Maker::Olympus | Maker::OmDigital) {
+        return Ok(None);
+    }
+    let model = find(&ifd0, TAG_MODEL)
+        .and_then(|f| tiff.ascii(&f))
+        .unwrap_or_default();
+    let Some(&(_, across, down)) = OLYMPUS_HIGH_RES_SENSORS
+        .iter()
+        .find(|(m, ..)| *m == model.trim())
+    else {
+        return Ok(None);
+    };
+    let Some(note) = maker_note(&mut tiff, &ifd0, endian)? else {
+        return Ok(None);
+    };
+    let Some(main) = olympus_note(&mut tiff, &note)? else {
+        return Ok(None);
+    };
+    let Some(cs) = olympus_sub(&mut tiff, &main, OLYMPUS_CAMERA_SETTINGS)? else {
+        return Ok(None);
+    };
+    let stacked = find(&cs, OLYMPUS_STACKED_IMAGE)
+        .and_then(|f| tiff.ints(&f))
+        .is_some_and(|v| v.len() == 2 && v != [0, 0]);
+    Ok(stacked.then_some((across, down)))
+}
+
 /// An AspectFrame (inclusive corners) inside the valid `area` (left,
 /// top, width, height) as a rectangle of the sensor; `None` when it is
 /// the whole area or not inside it, and when the two are not plausibly
@@ -4987,6 +5062,67 @@ pub(crate) mod tests {
         });
         assert_eq!(frame_of(dng), None);
         assert_eq!(frame_of(b"\0\0\0\x0cftypcrx ".to_vec()), None);
+    }
+
+    /// An ORF from `model` whose Camera Settings say `stacked`, or say
+    /// nothing of it for none.
+    pub(crate) fn orf_stacked(make: &str, model: &str, stacked: Option<[i32; 2]>) -> Vec<u8> {
+        let cs: Vec<_> = stacked
+            .map(|v| (OLYMPUS_STACKED_IMAGE, LONG, 2, i32s(&v)))
+            .into_iter()
+            .collect();
+        raw_file_with(make, &[ascii(TAG_MODEL, model)], move |_| {
+            let cs_at = OM_SYSTEM.len() + 18;
+            let mut note = OM_SYSTEM.to_vec();
+            note.extend(ifd_bytes(
+                OM_SYSTEM.len(),
+                &[long(OLYMPUS_CAMERA_SETTINGS, cs_at as u32)],
+            ));
+            note.extend(ifd_bytes(cs_at, &cs));
+            note
+        })
+    }
+
+    /// A High Res Shot's note says it is stacked, and the body's table
+    /// says the sensor's photosites; a single frame, a body not in the
+    /// table, another maker, and a DNG have none.
+    #[test]
+    fn a_merges_sensor_is_its_bodys() {
+        let om = "OM Digital Solutions";
+        let read = |bytes: Vec<u8>| merged_sensor_stream(Cursor::new(bytes)).unwrap();
+        assert_eq!(
+            read(orf_stacked(om, "OM-3", Some([11, 12]))),
+            Some((5184, 3888))
+        );
+        assert_eq!(
+            read(orf_stacked(
+                "OLYMPUS IMAGING CORP.  ",
+                "E-M5MarkII      ",
+                Some([8, 8])
+            )),
+            Some((4608, 3456))
+        );
+        assert_eq!(read(orf_stacked(om, "OM-3", Some([0, 0]))), None);
+        assert_eq!(read(orf_stacked(om, "OM-3", None)), None);
+        assert_eq!(read(orf_stacked(om, "TG-7", Some([11, 12]))), None);
+        assert_eq!(
+            read(orf_stacked("Panasonic", "DC-G9", Some([11, 12]))),
+            None
+        );
+        let dng = raw_file_with(
+            om,
+            &[
+                ascii(TAG_MODEL, "OM-3"),
+                (TAG_DNG_VERSION, 1, 4, vec![1, 6, 0, 0]),
+            ],
+            |at| {
+                let mut note = OM_SYSTEM.to_vec();
+                note.extend(ifd_bytes(at + OM_SYSTEM.len(), &[]));
+                note
+            },
+        );
+        assert_eq!(read(dng), None);
+        assert_eq!(read(b"\0\0\0\x0cftypcrx ".to_vec()), None);
     }
 
     /// With `GREYCARD_FRAME_FILE` a raw: its camera frame, printed, for

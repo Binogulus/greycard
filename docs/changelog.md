@@ -161,6 +161,9 @@ design note behind it.
 
 ### Fixes
 
+- **Defringe**'s Radius and a fixed capture sharpen radius reach as far on an OM System or
+  Olympus High Res Shot as on a single frame (issue 355,
+  [§796](https://github.com/jessolmstead/greycard/blob/master/docs/notes/796-a-radius-in-the-sensors-pixels.md)).
 - A tile no longer keeps its old picture after another app's save, an edit, or a finished
   copy when the list regroups before the new one arrives.
 - On Linux under Wayland, `WGPU_BACKEND=gl` in the environment no longer stops the window

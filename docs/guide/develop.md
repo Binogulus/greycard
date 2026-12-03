@@ -606,7 +606,10 @@ high-contrast edges, such as branches against a bright sky. This is a
 different lens fault from the colored edges above.
 
 - **Radius** (0.5 to 5 px) and **Threshold** (0 to 100) set how wide
-  a fringe can be and how strong it must be before it is removed.
+  a fringe can be and how strong it must be before it is removed. The
+  radius is in the sensor's pixels, so it means the same on a High Res
+  Shot, whose merge has more pixels than the sensor, as on a single
+  frame.
 - **Purple** and **Green** each have **Center** (the hue), **Width**
   (how many hues count) and **Amount**.
 - **Pick hue** gives you a dropper. Zoom to 1:1 and click a fringe to
@@ -637,8 +640,9 @@ by default for raws and off for JPEG, PNG and TIFF files, which have
 already been sharpened once.
 
 - **Auto radius** measures the right radius from the picture. Turn it
-  off to set **Radius** (0.4 to 2) yourself. With it on, the reading
-  shows the measured value.
+  off to set **Radius** (0.4 to 2) yourself, in the sensor's pixels, so
+  it means the same on a High Res Shot as on a single frame. With it on,
+  the reading shows the measured value.
 - **Iterations** (5 to 50, default 10): more passes sharpen harder. A
   photo developed before 0.14.0 keeps the 20 it was developed with.
 - **Auto threshold** keeps flat areas, like sky and skin, from being

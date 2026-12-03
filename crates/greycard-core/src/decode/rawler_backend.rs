@@ -1137,6 +1137,7 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         .map_or((frame.width, frame.height), |c| (c.width, c.height));
     frame.shot.focus_point = focus_point_of(source, area);
     frame.shot.exposure_lift = exposure_lift_of(source);
+    frame.shot.pixels_per_site = pixels_per_site_of(source, area);
     if let Some(stops) = frame.shot.exposure_lift.filter(|s| *s != 0.0) {
         log::info!("exposed {stops:.1} stops under its rendering by its dynamic range");
     }
@@ -1434,6 +1435,40 @@ fn camera_frame_of(source: &RawSource, crop: Option<Rect>) -> Option<crate::raw:
     }
 }
 
+/// The pixels a photosite of a frame the camera merged into more
+/// pixels than its sensor has (`style::merged_sensor_stream`), its
+/// valid `area` over the sensor's; none for every other frame, and for
+/// a file the reader cannot read.
+fn pixels_per_site_of(source: &RawSource, area: (usize, usize)) -> Option<f32> {
+    match super::style::merged_sensor_stream(std::io::Cursor::new(source.buf())) {
+        Ok(Some(sites)) => {
+            let scale = crate::raw::merged_pixels_per_site(area, sites);
+            match scale {
+                Some(s) => log::info!(
+                    "a merge of {}x{} pixels from {}x{} photosites: {s:.4} pixels a photosite",
+                    area.0,
+                    area.1,
+                    sites.0,
+                    sites.1
+                ),
+                None => log::debug!(
+                    "a stacked frame of {}x{} pixels from {}x{} photosites, taken at its pixels",
+                    area.0,
+                    area.1,
+                    sites.0,
+                    sites.1
+                ),
+            }
+            scale
+        }
+        Ok(None) => None,
+        Err(e) => {
+            log::debug!("the merge's photosites: {e}");
+            None
+        }
+    }
+}
+
 /// The camera's focus point of a raw (`focus::focus_stream`) on the
 /// area its develop is cut to; a file the reader cannot read has none.
 fn focus_point_of(source: &RawSource, area: (usize, usize)) -> Option<crate::raw::FocusPoint> {
@@ -1478,6 +1513,7 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         camera_frame: None,
         focus_point: None,
         exposure_lift: None,
+        pixels_per_site: None,
     }
 }
 
@@ -2783,6 +2819,36 @@ mod tests {
             m.exif.offset_time_original.as_deref(),
             m.exif.offset_time_digitized.as_deref(),
         )
+    }
+
+    /// A High Res Shot's pixels a photosite are its valid area over its
+    /// body's sensor: 8160 by 6120 from an OM-3's 5184 by 3888 is
+    /// 1.574; a Live ND, stacked into the sensor's own pixels, and a
+    /// single frame are taken at their pixels.
+    #[test]
+    fn a_high_res_shot_has_more_pixels_than_photosites() {
+        use crate::decode::style::tests::orf_stacked;
+        let om = "OM Digital Solutions";
+        let merge = orf_stacked(om, "OM-3", Some([11, 12]));
+        let scale = pixels_per_site_of(&RawSource::new_from_slice(&merge), (8160, 6120));
+        assert_eq!(scale, Some(8160.0 / 5184.0));
+        assert!((scale.unwrap() - 1.574).abs() < 1e-3);
+        assert_eq!(
+            pixels_per_site_of(&RawSource::new_from_slice(&merge), (5184, 3888)),
+            None
+        );
+        // A tripod's merge, a few pixels over twice the sensor, is 2;
+        // one a hundredth and more over is taken at its pixels.
+        let tripod = orf_stacked(om, "OM-1", Some([8, 8]));
+        let at = |area| pixels_per_site_of(&RawSource::new_from_slice(&tripod), area);
+        assert_eq!(at((10368, 7776)), Some(2.0));
+        assert_eq!(at((10400, 7800)), Some(2.0));
+        assert_eq!(at((10480, 7860)), None);
+        let single = orf_stacked(om, "OM-3", Some([0, 0]));
+        assert_eq!(
+            pixels_per_site_of(&RawSource::new_from_slice(&single), (5184, 3888)),
+            None
+        );
     }
 
     /// A Nikon that keeps its zone only in the maker note's World Time

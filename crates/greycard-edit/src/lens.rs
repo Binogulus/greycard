@@ -232,6 +232,9 @@ impl Lens {
     pub fn defringe(&self) -> Option<DefringeOptions> {
         (self.enabled && self.defringe).then_some(DefringeOptions {
             radius: self.defringe_radius,
+            // The frame's, which the develop knows and the edit does
+            // not.
+            pixels_per_site: 1.0,
             threshold: self.defringe_threshold,
             purple: HueWindow {
                 center: self.defringe_purple_center,

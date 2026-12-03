@@ -42,9 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use greycard_core::develop::sharpen::{
-    self as reference, Radius, SharpenOptions, SharpenStats, Threshold,
-};
+use greycard_core::develop::sharpen::{self as reference, SharpenOptions, SharpenStats, Threshold};
 use greycard_core::image::WorkingImage;
 
 use crate::plumbing::{
@@ -83,19 +81,54 @@ struct Params {
     /// picture, a band's first under the background budget.
     row0: u32,
     pad: [u32; 2],
-    kernel: [[f32; 4]; 4],
+    /// The kernel's taps, `taps` of them: room for a merge's widest,
+    /// `2 MOST_HALF + 1`.
+    kernel: [[f32; 4]; 7],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 176);
+const _: () = assert!(std::mem::size_of::<Params>() == 224);
+const _: () = assert!(7 * 4 > 2 * reference::MOST_HALF);
 
 /// The atlas's size, per plane: how many padded tiles are worked at
 /// once. Larger is fewer batches; 96 MB is under a hundredth of a
 /// second of traffic and holds a fifth of a 45 MP frame's tiles.
 const ATLAS_BUDGET: u64 = 96 << 20;
 
-/// The widest border a tile can carry (`border_for` gives 8 at most),
-/// so an atlas made for a size fits any radius.
-const MAX_BORDER: u32 = 8;
+/// The border an atlas slot is sized for on any frame of one pixel a
+/// photosite: the widest `border_for` gives a kernel of up to
+/// `HALF_CAP`, so one atlas made for a size fits any radius there. A
+/// merge's wider kernel takes an atlas of its own border
+/// ([`slot_border`]), so an ordinary frame pays nothing for it.
+const BASE_BORDER: u32 = 8;
+
+const _: () = assert!(reference::MOST_BORDER as u32 >= BASE_BORDER);
+
+/// The border an atlas slot is sized for under a run whose tiles carry
+/// `border`: [`BASE_BORDER`], or a merge's own when it is wider.
+fn slot_border(border: u32) -> u32 {
+    border.max(BASE_BORDER)
+}
+
+/// The atlas's layout for a `width` by `height` picture whose slots
+/// carry `border`: the tile, the padded slot's side, and the slots
+/// across and down.
+fn atlas_shape(
+    width: u32,
+    height: u32,
+    max_dimension: u32,
+    atlas_budget: u64,
+    border: u32,
+) -> (u32, u32, u32, u32) {
+    let tile = reference::tile_for(height as usize) as u32;
+    let full_cap = tile + 2 * border;
+    let tiles_across = width.div_ceil(tile);
+    let bands = height.div_ceil(tile);
+    let cap_cols = tiles_across.min(max_dimension / full_cap).max(1);
+    let cap_tiles = (atlas_budget / (u64::from(full_cap) * u64::from(full_cap) * 4)).max(1);
+    let cap_rows = (cap_tiles / u64::from(cap_cols)) as u32;
+    let cap_rows = cap_rows.clamp(1, bands.min(max_dimension / full_cap).max(1));
+    (tile, full_cap, cap_cols, cap_rows)
+}
 
 /// How long one submission of the sharpen's iterations is let run.
 /// A driver resets a GPU whose one submission runs too long: Windows'
@@ -488,6 +521,8 @@ impl SharpenWatch {
 struct Work {
     width: u32,
     height: u32,
+    /// The border the atlas's slots are sized for ([`slot_border`]).
+    border: u32,
     tile: u32,
     lum: wgpu::Texture,
     lstar: wgpu::Texture,
@@ -530,6 +565,7 @@ impl Work {
         width: u32,
         height: u32,
         atlas_budget: u64,
+        border: u32,
     ) -> Self {
         let plane = |label: &str, w: u32, h: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -550,14 +586,8 @@ impl Work {
                 view_formats: &[],
             })
         };
-        let tile = reference::tile_for(height as usize) as u32;
-        let full_cap = tile + 2 * MAX_BORDER;
-        let tiles_across = width.div_ceil(tile);
-        let bands = height.div_ceil(tile);
-        let cap_cols = tiles_across.min(max_dimension / full_cap).max(1);
-        let cap_tiles = (atlas_budget / (u64::from(full_cap) * u64::from(full_cap) * 4)).max(1);
-        let cap_rows = (cap_tiles / u64::from(cap_cols)) as u32;
-        let cap_rows = cap_rows.clamp(1, bands.min(max_dimension / full_cap).max(1));
+        let (tile, full_cap, cap_cols, cap_rows) =
+            atlas_shape(width, height, max_dimension, atlas_budget, border);
         let blocks = tile / reference::BLOCK as u32;
         let buffer = |label: &str, size: u64| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -588,6 +618,7 @@ impl Work {
         Self {
             width,
             height,
+            border,
             tile,
             lum: plane("sharpen luminance", width, height),
             lstar: plane("sharpen L*", width, height),
@@ -1228,32 +1259,40 @@ impl Context {
             )));
         }
         let n = f64::from(w) * f64::from(h);
-        let radius = match options.radius {
-            Radius::Auto => measured.unwrap_or(reference::DEFAULT_RADIUS),
-            Radius::Fixed(r) => r,
-        }
-        .clamp(reference::MIN_RADIUS, reference::MAX_RADIUS);
+        let radius = options.sigma(measured);
 
         // The working set for this size, kept from the last run: on a
         // discrete GPU for good, else until the picture rests
         // ([`Context::at_rest`]). A set of another size goes before
         // this one is made, so two are never held at once.
+        // The deconvolution's tiling, the reference's.
+        let kernel = options.kernel(measured);
+        let half = (kernel.len() / 2) as u32;
+        let border = reference::border_for(half as usize, options.iterations) as u32;
+        let slot = slot_border(border);
+
+        // The working set for this size and slot, kept from the last
+        // run: on a discrete GPU for good, else until the picture rests
+        // ([`Context::at_rest`]). A set of another size goes before
+        // this one is made, so two are never held at once.
         let atlas = *p.pace.atlas.lock().unwrap_or_else(|e| e.into_inner());
         let mut guard = p.work.lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_ref() {
-            Some(work) if work.width == w && work.height == h => {}
+            Some(work) if work.width == w && work.height == h && work.border == slot => {}
             _ => {
                 *guard = None;
-                *guard = Some(Work::new(&self.device, self.max_dimension, w, h, atlas));
+                *guard = Some(Work::new(
+                    &self.device,
+                    self.max_dimension,
+                    w,
+                    h,
+                    atlas,
+                    slot,
+                ));
                 p.made.fetch_add(1, Ordering::Relaxed);
             }
         }
         let work: &Work = guard.as_ref().expect("made, or kept");
-
-        // The deconvolution's tiling, the reference's.
-        let kernel = reference::kernel(radius);
-        let half = (kernel.len() / 2) as u32;
-        let border = reference::border_for(half as usize, options.iterations) as u32;
         let tile = work.tile;
         let full = tile + 2 * border;
         let tiles_across = w.div_ceil(tile);
@@ -1314,7 +1353,7 @@ impl Context {
             "sharpen params",
             16 + batches.len() as u64 + 12 * bands,
         );
-        let mut deconv = [[0f32; 4]; 4];
+        let mut deconv = [[0f32; 4]; 7];
         for (i, k) in kernel.iter().enumerate() {
             deconv[i / 4][i % 4] = *k;
         }
@@ -1565,7 +1604,7 @@ impl Context {
             for k in &mut side {
                 *k /= norm;
             }
-            let mut taps = [[0f32; 4]; 4];
+            let mut taps = [[0f32; 4]; 7];
             for (i, k) in side.iter().enumerate() {
                 taps[i / 4][i % 4] = *k;
             }
@@ -1916,7 +1955,10 @@ mod tests {
     /// (`plumbing::pipeline`).
     #[test]
     fn the_tiles_reach_the_widest_kernel() {
-        use greycard_core::develop::sharpen::{MAX_RADIUS, MIN_RADIUS, kernel};
+        use greycard_core::develop::sharpen::{
+            MAX_RADIUS, MIN_RADIUS, MOST_HALF, Radius, SharpenOptions,
+        };
+        use greycard_core::raw::MOST_PIXELS_PER_SITE;
         let source = include_str!("sharpen_tiles.wgsl");
         let reach: usize = source
             .lines()
@@ -1926,12 +1968,20 @@ mod tests {
         let steps = 160;
         for i in 0..=steps {
             let radius = MIN_RADIUS + (MAX_RADIUS - MIN_RADIUS) * i as f32 / steps as f32;
-            let half = kernel(radius).len() / 2;
-            assert!(
-                half <= reach,
-                "radius {radius}: half {half} over REACH {reach}"
-            );
+            for s in [1.0, 1.25, 1.574, 1.8, MOST_PIXELS_PER_SITE] {
+                let options = SharpenOptions {
+                    radius: Radius::Fixed(radius),
+                    ..Default::default()
+                }
+                .at_pixels_per_site(s);
+                let half = options.kernel(None).len() / 2;
+                assert!(
+                    half <= reach,
+                    "radius {radius} at {s}: half {half} over REACH {reach}"
+                );
+            }
         }
+        assert_eq!(reach, MOST_HALF);
         let region = 16 + 2 * reach;
         assert!(source.contains(&format!(
             "var<workgroup> region: array<f32, {}>;",
@@ -1941,6 +1991,54 @@ mod tests {
             "var<workgroup> rowblur: array<f32, {}>;",
             region * 16
         )));
+    }
+
+    /// A frame of one pixel a photosite lays its atlas out as before
+    /// a merge's kernel could be wider: every border its kernels take
+    /// sizes the slot at 8, and a 24 and a 45 MP picture take the same
+    /// tile, slot, and slots across and down as then, so the same
+    /// batches and dispatches. A tripod's merge at the panel's widest
+    /// takes a slot of its own.
+    #[test]
+    fn an_ordinary_frames_atlas_is_as_it_was() {
+        use super::{BASE_BORDER, atlas_shape, slot_border};
+        use greycard_core::develop::sharpen::{
+            HALF_CAP, MAX_RADIUS, MIN_RADIUS, MOST_BORDER, Radius, SharpenOptions, border_for,
+        };
+        assert_eq!(BASE_BORDER, 8);
+        for half in 1..=HALF_CAP {
+            for iterations in [5, 10, 30, 31, 50] {
+                let border = border_for(half, iterations) as u32;
+                assert_eq!(slot_border(border), 8, "{half} {iterations}");
+            }
+        }
+        for i in 0..=40 {
+            let r = MIN_RADIUS + (MAX_RADIUS - MIN_RADIUS) * i as f32 / 40.0;
+            for radius in [Radius::Fixed(r), Radius::Auto] {
+                let options = SharpenOptions {
+                    radius,
+                    ..Default::default()
+                };
+                let half = options.kernel(Some(r)).len() / 2;
+                assert_eq!(slot_border(border_for(half, 50) as u32), 8);
+            }
+        }
+        let budget = 96 << 20;
+        // Before: tile 128, slot 128 + 2 x 8, and the atlas's budget
+        // over a slot's floats.
+        assert_eq!(atlas_shape(6000, 4000, 8192, budget, 8), (128, 144, 47, 25));
+        assert_eq!(atlas_shape(8192, 5464, 8192, budget, 8), (128, 144, 56, 21));
+        let tripod = SharpenOptions {
+            radius: Radius::Fixed(MAX_RADIUS),
+            ..Default::default()
+        }
+        .at_pixels_per_site(2.0);
+        let half = tripod.kernel(None).len() / 2;
+        assert_eq!(slot_border(border_for(half, 10) as u32), MOST_BORDER as u32);
+        assert_eq!(
+            atlas_shape(6000, 4000, 8192, budget, 16),
+            (128, 160, 47, 20)
+        );
     }
 
     /// The uniform's fields sit where the WGSL `Params` puts them:
@@ -1973,7 +2071,7 @@ mod tests {
         assert_eq!(offset_of!(Params, floor_pedestal), 92);
         assert_eq!(offset_of!(Params, level_scale), 96);
         assert_eq!(offset_of!(Params, kernel), 112);
-        assert_eq!(std::mem::size_of::<Params>(), 176);
+        assert_eq!(std::mem::size_of::<Params>(), 224);
     }
 
     /// The budget is well under the shortest watchdog we know of,

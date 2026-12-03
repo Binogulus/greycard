@@ -205,6 +205,12 @@ impl Facts {
         }
     }
 
+    /// The picture's pixels a photosite (`Shot::pixels_per_site`): a
+    /// camera merge's scale, one for any other frame and a picture.
+    pub fn pixels_per_site(&self) -> f32 {
+        self.identity.shot.pixels_per_site()
+    }
+
     /// A raw's facts at `turn`.
     pub fn raw(frame: &RawFrame, turn: u8) -> Self {
         let crop = frame.effective_crop();
@@ -1298,11 +1304,13 @@ pub fn stages(
         s.op(Stage::Lens(corrections(w, h, facts, &lens, lenses)));
     }
     s.op_if(edit.lens.defringe().map(|mut o| {
-        // The radius is in pixels, and the binned picture's are larger.
+        // The radius is in the sensor's pixels: a camera merge's are
+        // more than one of the picture's, and the binned picture's
+        // fewer.
         if bin > 1 {
             o.radius /= bin as f32;
         }
-        Stage::Defringe(o)
+        Stage::Defringe(o.at_pixels_per_site(facts.pixels_per_site()))
     }));
     // The depth map is the masks' too: made on the same base.
     if !learned_shapes(edit).is_empty() || crate::reduced::draws_depth(edit) {
@@ -1386,7 +1394,13 @@ pub fn stages(
     // settings whether or not the global sharpens the picture.
     // At the levels the scene was exposed at: a merge's shadows are
     // its reference frame's, not as dark as its samples.
-    let at = |o: SharpenOptions| o.at_headroom(greycard_edit::baseline::shown(facts.headroom()));
+    // A fixed radius is in the sensor's pixels, which a camera merge
+    // has more of to a photosite. No bin: a reduced develop does not
+    // sharpen.
+    let at = |o: SharpenOptions| {
+        o.at_headroom(greycard_edit::baseline::shown(facts.headroom()))
+            .at_pixels_per_site(facts.pixels_per_site())
+    };
     match (edit.sharpen.options(), wants.sharpen) {
         (Some(_), _) | (None, true) if reduced => s.skip("the capture sharpen", Skip::Reduced),
         (Some(options), masks) => s.op(Stage::Sharpen(
@@ -1846,6 +1860,63 @@ mod tests {
             .headroom();
         assert_eq!(shown, 1.55);
         assert_eq!(scale_of(&edit, &merge(tag)).level_scale, shown.exp2());
+    }
+
+    /// The defringe's radius and a fixed sharpen radius are in the
+    /// sensor's pixels: on a camera merge each takes its pixels a
+    /// photosite, the same in the viewport and the export, and the
+    /// reduced develop's bin divides the defringe's as it divides any
+    /// frame's. Any other raw's options are the edit's, untouched.
+    #[test]
+    fn the_radii_take_a_camera_merges_pixels_a_photosite() {
+        let mut edit = everything();
+        edit.sharpen.radius = 1.2;
+        edit.sharpen.auto_radius = false;
+        let ops = |purpose: &Purpose, facts: &Facts| {
+            let s = stages(&edit, purpose, facts, None);
+            let defringe = s.ops().find_map(|o| match o {
+                Stage::Defringe(d) => Some(*d),
+                _ => None,
+            });
+            let sharpen = s.ops().find_map(|o| match o {
+                Stage::Sharpen(o, _) => Some(*o),
+                _ => None,
+            });
+            (defringe.expect("a defringe"), sharpen)
+        };
+        let single = raw(0);
+        let merge = Facts {
+            identity: Identity {
+                shot: Shot {
+                    pixels_per_site: Some(1.574),
+                    ..Shot::default()
+                },
+                ..identity()
+            },
+            ..raw(0)
+        };
+        let asked = edit.lens.defringe().unwrap();
+        let sharpen = edit.sharpen.options().unwrap();
+        for purpose in [Purpose::Viewport, export()] {
+            let (d, s) = ops(&purpose, &single);
+            assert_eq!(d, asked);
+            assert_eq!(s, Some(sharpen));
+            let (d, s) = ops(&purpose, &merge);
+            assert_eq!(d, asked.at_pixels_per_site(1.574));
+            assert_eq!(d.sigma(), asked.radius * 1.574);
+            let s = s.expect("a sharpen");
+            assert_eq!(s, sharpen.at_pixels_per_site(1.574));
+            assert_eq!(s.sigma(Some(0.7)), 1.2 * 1.574);
+        }
+        // A bin of 2: the radius times the scale, over the bin.
+        let (d, s) = ops(&Purpose::Reduced, &merge);
+        assert_eq!(s, None);
+        assert_eq!(d.radius, asked.radius / 2.0);
+        assert_eq!(d.sigma(), asked.radius / 2.0 * 1.574);
+        assert_eq!(
+            ops(&Purpose::Reduced, &single).0.sigma(),
+            asked.radius / 2.0
+        );
     }
 
     /// Under a camera profile's own tone curve its look table is read

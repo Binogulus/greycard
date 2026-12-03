@@ -16,7 +16,7 @@
 //! waiting on the settle has it made before the frame is left or the
 //! editor closes.
 
-use greycard_core::develop::sharpen::{self, Part, Radius};
+use greycard_core::develop::sharpen::{self, Part};
 use greycard_edit::Edit;
 
 use crate::stages::{Stage, Step, Steps};
@@ -212,10 +212,7 @@ pub(super) fn quickened(
         if options.part.is_some() {
             continue;
         }
-        let sigma = match options.radius {
-            Radius::Fixed(r) => r,
-            Radius::Auto => measured.unwrap_or(sharpen::DEFAULT_RADIUS),
-        };
+        let sigma = options.sigma(measured);
         let mut q = Quick {
             size,
             sigma,
@@ -259,7 +256,7 @@ pub(super) fn part_of(seen: &Seen, (w, h): (usize, usize)) -> Option<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use greycard_core::develop::sharpen::SharpenOptions;
+    use greycard_core::develop::sharpen::{Radius, SharpenOptions};
 
     use crate::stages::Delta;
 

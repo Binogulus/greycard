@@ -683,6 +683,9 @@ impl Sharpen {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            // The frame's, which the develop knows and the edit does
+            // not.
+            pixels_per_site: 1.0,
         }
     }
 }

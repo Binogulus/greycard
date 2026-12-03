@@ -1623,15 +1623,12 @@ clears or a tester asks for it.
       its save shows through the watch Edit in has. Never for a raw.
       Our edit is not in what the app sees and still lies over what
       it saves, which the entry must say; the words are the user's
-- [ ] Defringe's Radius, and the manual capture sharpen's, counted in
-      the sensor's own pixels on a camera's High Res merge: the merge
-      holds each photosite in 1.57 pixels a side, so a fringe is that
-      much wider and Radius 2 reaches less of it (measured: 71% of
-      the purple left against the single frame's 53%, and 53% at
-      2 x 1.57). The radius times the merge's pixels a photosite; no
-      other frame changes, a merge already edited gets stronger
-      (issue 355). Apart from it, a fringe wider than Radius 5
-      reaches, as that frame's lens makes on either file
+- [ ] A radius in the sensor's pixels (§796) for the merges it leaves
+      at 1: an HDR or panorama we make from High Res frames, and
+      Panasonic, Sony, and Fujifilm pixel-shift files, which wait on
+      the decoder telling them apart
+- [ ] A fringe wider than Defringe's Radius 5 reaches, as one tester's
+      lens makes on a single frame and its merge alike (issue 355)
 - [ ] A DNG from a raw pre-processor that has corrected the lens,
       corrected again by our profile: PureRAW 6 warps for distortion
       (0.5% at the corners of six M11 frames) and says so nowhere in
