@@ -140,6 +140,9 @@ design note behind it.
 
 ### Speed
 
+- While a slider or a brush moves, prefetches, saved thumbnails, and other frames' previews wait,
+  so the drag has the graphics card to itself
+  ([§801](https://github.com/jessolmstead/greycard/blob/master/docs/notes/801-background-work-stands-aside-for-a-drag.md), issue 372).
 - A develop stops when a newer request has no use for it, and an
   export stops at its cancel, where both used to run to the end.
 - An open frame takes less of the GPU's memory: about 400 MB less at

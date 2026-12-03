@@ -116,6 +116,10 @@ const EDIT_RECIPES: [u16; 2] = [EDITED_RECIPE, REDUCED_RECIPE];
 /// compare show: the local previews' own.
 pub const BIG: u32 = crate::previews::SIZE;
 
+/// How often work standing aside for the window looks again
+/// ([`Edited::stand_aside`]).
+const STAND_ASIDE_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// The thumbnails' JPEG quality, the cache's own for them.
 const THUMB_QUALITY: u8 = 90;
 
@@ -252,9 +256,11 @@ pub struct Edited {
     /// runs one at a time while there is one (`thumbpool`). None while
     /// culling, in the grid, or with no frame open.
     open: Mutex<Option<Key>>,
-    /// When the window last asked for a develop or one ended: the
-    /// reduced develops wait for the editor to be quiet
-    /// (`reduced::begin`).
+    /// When the window last asked for a develop, one ended, or a
+    /// control on the frame moved (a slider's preview, which asks for
+    /// no develop until it rests): the background work waits for the
+    /// editor to be quiet (`reduced::begin`, the prefetch's quiet, a
+    /// save's pictures) and stands aside when it is not.
     touched: Mutex<Instant>,
     /// The worker is making a neighbor's base onto its shelf: the
     /// reduced develops wait for it, so the two decoded frames beside
@@ -497,14 +503,44 @@ impl Edited {
         self.open.lock().expect("open frame").as_ref() == Some(frame)
     }
 
-    /// A develop was asked for, or ended.
+    /// A develop was asked for or ended, or a control on the frame
+    /// moved.
     pub fn touch(&self) {
         *self.touched.lock().expect("touched") = Instant::now();
     }
 
-    /// How long since a develop was last asked for or ended.
+    /// How long since a develop was last asked for or ended, or a
+    /// control on the frame last moved.
     pub fn idle_for(&self) -> std::time::Duration {
         self.touched.lock().expect("touched").elapsed()
+    }
+
+    /// Whether the editor was touched ([`Edited::touch`]) after `at`.
+    pub fn touched_after(&self, at: Instant) -> bool {
+        *self.touched.lock().expect("touched") > at
+    }
+
+    /// Whether the window is at work on a frame open in the editor: it
+    /// has been quiet for less than [`crate::reduced::IDLE`].
+    pub fn window_at_work(&self) -> bool {
+        self.any_open() && self.idle_for() < crate::reduced::IDLE
+    }
+
+    /// Stand aside for the window: while a frame is open in the editor
+    /// and it has been quiet for less than [`crate::reduced::IDLE`],
+    /// wait until it has. How long that was. For background work that
+    /// can pause on a thread of its own holding little (a reduced
+    /// develop before its finish), so a slider moved meanwhile has the
+    /// machine and the card, and nothing made so far is thrown away.
+    pub fn stand_aside(&self) -> std::time::Duration {
+        let started = Instant::now();
+        loop {
+            let idle = self.idle_for();
+            if !self.any_open() || idle >= crate::reduced::IDLE {
+                return started.elapsed();
+            }
+            std::thread::sleep((crate::reduced::IDLE - idle).min(STAND_ASIDE_LOOK));
+        }
     }
 
     /// The worker's prefetch of a neighbor's base begins (`true`) or

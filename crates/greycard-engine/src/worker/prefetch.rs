@@ -661,10 +661,12 @@ impl Peeks {
 /// change it must take up first, that a prefetch gives way to: the open
 /// of its own frame among them, since this is what the read of a
 /// neighbor's sidecar ([`read_first`]) asks, before the frame's edit is
-/// known to compare an open with. See [`others`] for what is not
-/// counted, and why.
-pub(super) fn asked(q: &Queue, frame_open: bool) -> bool {
-    others(q, frame_open) || q.develop.is_some() || !q.keeps.is_empty()
+/// known to compare an open with. `keeps_due` is whether a save waits
+/// that is to be made now (`keep::next`): one waiting for the editor's
+/// quiet is not given way to, since it would only wait on. See
+/// [`others`] for what is not counted, and why.
+pub(super) fn asked(q: &Queue, frame_open: bool, keeps_due: bool) -> bool {
+    others(q, frame_open) || q.develop.is_some() || keeps_due
 }
 
 /// What the queue `q` holds besides a develop and a save that a prefetch
@@ -699,6 +701,50 @@ fn others(q: &Queue, frame_open: bool) -> bool {
         || !q.people_on.is_empty()
 }
 
+/// What a prefetch gives way to: what the queue holds (`queued`, from
+/// [`ahead`]), or the window at work on the open frame since the
+/// prefetch began (`window`, a slider's preview drawn on the card this
+/// shares), which asks the worker for nothing until the slider rests.
+/// The open of the frame being made stays what it was.
+pub(super) fn with_window(queued: Ahead, window: bool) -> Ahead {
+    match queued {
+        Ahead::Nothing if window => Ahead::Window,
+        a => a,
+    }
+}
+
+/// Whether the steps of a prefetch's list from `at` on, run as `plan`
+/// says, are all cheap beside the decode, the CA, the prepare, and the
+/// demosaic before them: the move into the working space and its
+/// company (the blend, a picture's white and turn), and a lens
+/// correction on the device. A prefetch with only these left goes on
+/// to its base rather than give way to the window at work
+/// ([`Ahead::Window`]): they are short beside what came before, and
+/// giving way throws away everything made before them, which the
+/// prefetch begun again makes anew, beside the next move of a slider.
+/// Anything asked of the worker ([`Ahead::Work`]) is given way to at
+/// once all the same: an open waits on the move, which at 100 MP with
+/// a camera's profile is not short on the CPU, and a lost device or a
+/// frame closed wants nothing more run.
+pub(super) fn only_cheap_left(steps: &crate::stages::Steps, plan: &[Place], at: usize) -> bool {
+    steps
+        .steps
+        .iter()
+        .zip(plan)
+        .skip(at)
+        .all(|(step, place)| match step {
+            Step::Op(
+                Stage::IntoWorking { .. }
+                | Stage::Blend { .. }
+                | Stage::White { .. }
+                | Stage::Orient(_),
+            ) => true,
+            Step::Op(Stage::Lens(_)) => *place == Place::Gpu,
+            Step::Op(_) => false,
+            Step::Tap(_) | Step::Keep(_) => true,
+        })
+}
+
 /// What has been asked of the worker since a prefetch began.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ahead {
@@ -710,6 +756,9 @@ pub(super) enum Ahead {
     ItsOpen,
     /// Something else, which the prefetch gives way to.
     Work,
+    /// Nothing asked, but the window at work on the open frame since
+    /// the prefetch began ([`with_window`]), which it gives way to too.
+    Window,
 }
 
 /// What the queue `q` holds that a prefetch of `n` should give way to.
@@ -717,10 +766,13 @@ pub(super) enum Ahead {
 /// (culling, the grid) is a prefetch no longer wanted, and while one is
 /// the masks of frames not open wait in any case, so they are not
 /// counted.
-/// `facts` are the frame's, and `lenses` the database its list reads.
+/// `keeps_due` is whether a save waits that is to be made now, as for
+/// [`asked`]. `facts` are the frame's, and `lenses` the database its
+/// list reads.
 pub(super) fn ahead(
     q: &Queue,
     frame_open: bool,
+    keeps_due: bool,
     n: &Neighbor,
     facts: &Facts,
     lenses: Option<&greycard_lens::Database>,
@@ -729,7 +781,7 @@ pub(super) fn ahead(
         return Ahead::Work;
     }
     match &q.develop {
-        None if q.keeps.is_empty() => Ahead::Nothing,
+        None if !keeps_due => Ahead::Nothing,
         None => Ahead::Work,
         Some(Job::Open {
             path,
@@ -905,6 +957,11 @@ pub(super) fn prefetch(
         facts: &'a Facts,
         ahead: &'a dyn Fn(&Facts) -> Ahead,
         told: Cell<bool>,
+        /// What it last gave way to, for the line.
+        to: Cell<&'static str>,
+        /// Only cheap stages are left ([`only_cheap_left`]): the window
+        /// at work is not given way to.
+        cheap_tail: Cell<bool>,
     }
     impl Hold for Asked<'_> {
         fn give_way(&self, next: &Stage) -> bool {
@@ -922,13 +979,32 @@ pub(super) fn prefetch(
                     }
                     false
                 }
-                Ahead::Work => true,
+                Ahead::Work => {
+                    self.to.set("the worker was asked for something");
+                    true
+                }
+                Ahead::Window if self.cheap_tail.get() => false,
+                Ahead::Window => {
+                    self.to.set("the window is at work on the open frame");
+                    true
+                }
+            }
+        }
+
+        // Past the dear stages with only cheap ones left: on to the
+        // base past the window at work, which giving way would throw
+        // away with all made so far.
+        fn give_way_at(&self, steps: &crate::stages::Steps, plan: &[Place], at: usize) -> bool {
+            self.cheap_tail.set(only_cheap_left(steps, plan, at));
+            match &steps.steps[at] {
+                Step::Op(stage) => self.give_way(stage),
+                _ => false,
             }
         }
 
         // Inside the highlight fill, the same ask, said nowhere.
         fn give_way_inside(&self, _stage: &Stage) -> bool {
-            matches!((self.ahead)(self.facts), Ahead::Work)
+            matches!((self.ahead)(self.facts), Ahead::Work | Ahead::Window)
         }
 
         // A neighbor nobody waits on does not cost the session its
@@ -943,6 +1019,8 @@ pub(super) fn prefetch(
         facts: &facts,
         ahead,
         told: Cell::new(false),
+        to: Cell::new("the worker was asked for something"),
+        cheap_tail: Cell::new(false),
     };
     let edit = seeded(&n.edit, n.seed_blend, Some(&input));
     let purpose = Purpose::Prefetch;
@@ -961,8 +1039,8 @@ pub(super) fn prefetch(
         Ok(walked) => walked,
         Err(Stopped::GaveWay(stage)) => {
             note(format!(
-                "the prefetch of the {side} frame, {name}, abandoned before its {stage}: \
-                 the worker was asked for something"
+                "the prefetch of the {side} frame, {name}, abandoned before its {stage}: {}",
+                asked.to.get()
             ));
             return Fetched::Abandoned(stage, Box::new(facts));
         }
@@ -1732,28 +1810,37 @@ mod tests {
             iso: None,
         };
         let mut q = Queue::default();
-        assert_eq!(ahead(&q, true, &n, &facts(), None), Ahead::Nothing);
+        assert_eq!(
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
+            Ahead::Nothing
+        );
         q.masks_for.push_back(Frame::file("c.CR3"));
         assert_eq!(
-            ahead(&q, true, &n, &facts(), None),
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::Nothing,
             "waits behind the open frame"
         );
-        assert_eq!(ahead(&q, false, &n, &facts(), None), Ahead::Work);
+        assert_eq!(
+            ahead(&q, false, !q.keeps.is_empty(), &n, &facts(), None),
+            Ahead::Work
+        );
         q.masks_for.clear();
 
         q.develop = Some(open("b.CR3", Edit::default()));
-        assert_eq!(ahead(&q, true, &n, &facts(), None), Ahead::ItsOpen);
+        assert_eq!(
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
+            Ahead::ItsOpen
+        );
         q.keeps.push_back(keep());
         assert_eq!(
-            ahead(&q, true, &n, &facts(), None),
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::ItsOpen,
             "the frame left's save"
         );
         q.keeps.clear();
         q.develop = Some(open("c.CR3", Edit::default()));
         assert_eq!(
-            ahead(&q, true, &n, &facts(), None),
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::Work,
             "another frame's open"
         );
@@ -1766,7 +1853,7 @@ mod tests {
         };
         q.develop = Some(open("b.CR3", warmer));
         assert_eq!(
-            ahead(&q, true, &n, &facts(), None),
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::Work,
             "under another base"
         );
@@ -1777,32 +1864,43 @@ mod tests {
             of: None,
         });
         assert_eq!(
-            ahead(&q, true, &n, &facts(), None),
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::Work,
             "a slider's develop"
         );
         q.develop = None;
 
         q.keeps.push_back(keep());
-        assert_eq!(ahead(&q, true, &n, &facts(), None), Ahead::Work, "a save");
+        assert_eq!(
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
+            Ahead::Work,
+            "a save"
+        );
         q.keeps.clear();
         q.exports.push_back(Job::Landscape);
         assert_eq!(
-            ahead(&q, true, &n, &facts(), None),
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::Work,
             "an export"
         );
         q.exports.clear();
         q.people = true;
-        assert_eq!(ahead(&q, true, &n, &facts(), None), Ahead::Work);
+        assert_eq!(
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
+            Ahead::Work
+        );
         q.people = false;
         assert_eq!(
-            ahead(&q, false, &n, &facts(), None),
+            ahead(&q, false, !q.keeps.is_empty(), &n, &facts(), None),
             Ahead::Work,
             "the editor left"
         );
         q.stopping = true;
-        assert_eq!(ahead(&q, true, &n, &facts(), None), Ahead::Work, "leaving");
+        assert_eq!(
+            ahead(&q, true, !q.keeps.is_empty(), &n, &facts(), None),
+            Ahead::Work,
+            "leaving"
+        );
     }
 
     /// The landed line names the frame, its CA after its decode, each
@@ -1835,5 +1933,46 @@ mod tests {
             prefetched_line("C.CR3", "previous", None, &stages, 2.0, "x", 1)
                 .ends_with(", 1 let go")
         );
+    }
+
+    /// The window at work on the open frame is given way to as a
+    /// request is, and said apart; the open of the frame being made
+    /// stays what it was.
+    #[test]
+    fn the_window_at_work_is_given_way_to() {
+        assert_eq!(with_window(Ahead::Nothing, false), Ahead::Nothing);
+        assert_eq!(with_window(Ahead::Nothing, true), Ahead::Window);
+        assert_eq!(with_window(Ahead::Work, true), Ahead::Work);
+        assert_eq!(with_window(Ahead::ItsOpen, true), Ahead::ItsOpen);
+    }
+
+    /// Past the dear stages, only the move into the working space and
+    /// its company, keeps, taps, and a lens correction on the device are
+    /// cheap; a lens correction on the CPU is not, nor anything dear.
+    #[test]
+    fn only_the_cheap_tail_is_cheap() {
+        use greycard_core::raw::Orientation;
+        let into = Stage::IntoWorking {
+            profile: None,
+            profile_look: false,
+            look_baseline: 0.0,
+            orientation: Orientation::Normal,
+        };
+        let steps = crate::stages::Steps {
+            steps: vec![
+                Step::Op(Stage::Bin(2)),
+                Step::Op(into),
+                Step::Op(Stage::Lens(Vec::new())),
+                Step::Keep(crate::stages::Keep::Base),
+            ],
+            ..Default::default()
+        };
+        let on_device = [Place::Gpu, Place::Cpu, Place::Gpu, Place::Cpu];
+        assert!(!only_cheap_left(&steps, &on_device, 0), "the bin is dear");
+        assert!(only_cheap_left(&steps, &on_device, 1));
+        assert!(only_cheap_left(&steps, &on_device, 3));
+        let on_cpu = [Place::Gpu, Place::Cpu, Place::Cpu, Place::Cpu];
+        assert!(!only_cheap_left(&steps, &on_cpu, 1), "the lens on the CPU");
+        assert!(only_cheap_left(&steps, &on_cpu, 3));
     }
 }

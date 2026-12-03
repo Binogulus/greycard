@@ -1668,6 +1668,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         }
                     }
                     let (texture, drew) = renderer.render(vw, vh, &view);
+                    if drew {
+                        crate::panel::drag::drawn(|done| renderer.when_done(done));
+                    }
                     if let Some(at) = st.develop.turn_pressed.take() {
                         tracing::info!(
                             "turn: on screen {:.0} ms after the key, the develop there read \
@@ -2809,6 +2812,11 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
         choices.write(&app, &st, false);
         keep_last_file(&mut st, &app);
         crate::panel::develop_wait::tick(&st, &app);
+        crate::panel::drag::tick(std::time::Instant::now(), || {
+            if let Some(renderer) = st.develop.renderer.as_ref() {
+                renderer.poll_done();
+            }
+        });
     });
     timer
 }

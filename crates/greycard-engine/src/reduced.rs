@@ -95,20 +95,27 @@ pub fn at_once(threads: usize, editing: bool) -> usize {
 /// while a frame is open in it.
 pub const IDLE: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// The longest quiet a reduced develop waits for while a frame is open
+/// in the editor, after giving way again and again ([`Reducer::quiet`]).
+pub const IDLE_MOST: std::time::Duration = std::time::Duration::from_millis(1500 * 8);
+
 /// How many reduced develops may be in hand now, and when to look again
 /// if that is none only for want of quiet: while a frame is open in the
-/// editor, none until the window has been idle for [`IDLE`] (`idle`, the
-/// time since its last develop was asked for or done), then one;
-/// otherwise as [`at_once`] says.
+/// editor, none until the window has been idle for `quiet`
+/// ([`Reducer::quiet`]; `idle` the time since its last develop was
+/// asked for or done, or a control on it last moved), then one;
+/// otherwise as [`at_once`] says, or `fixed` when that is set.
 pub fn begin(
     threads: usize,
     editing: bool,
     idle: std::time::Duration,
+    quiet: std::time::Duration,
+    fixed: Option<usize>,
 ) -> (usize, Option<std::time::Duration>) {
-    if editing && idle < IDLE {
-        return (0, Some(IDLE - idle));
+    if editing && idle < quiet {
+        return (0, Some(quiet - idle));
     }
-    (at_once(threads, editing), None)
+    (fixed.unwrap_or_else(|| at_once(threads, editing)), None)
 }
 
 /// The longest a frame waits for another frame of its content to have
@@ -153,6 +160,11 @@ pub enum Why {
     /// The frame's edit changed while it was being developed: the new
     /// key's pictures are the ones wanted.
     Stale,
+    /// The develop gave way to the window at work on the open frame
+    /// (`StandAside`), before its decode or part way, and let go of all
+    /// it held: the frame's cell asks again, and the pool begins it
+    /// anew once the editor is quiet.
+    GaveWay,
 }
 
 impl Why {
@@ -193,6 +205,7 @@ impl std::fmt::Display for Why {
             }
             Why::NoModel(m) => write!(f, "not kept until a model is fetched: {}", m.join("; ")),
             Why::Stale => write!(f, "the edit changed meanwhile"),
+            Why::GaveWay => write!(f, "gave way to the window at work; asked again"),
         }
     }
 }
@@ -263,8 +276,51 @@ pub fn develop_reading(
     turn: u8,
     lenses: Option<&greycard_lens::Database>,
     fills: Option<&FillReader>,
+    hold: &dyn crate::walk::Hold,
 ) -> Result<Developed, Why> {
-    walk_reduced(path, edit, turn, lenses, &Purpose::Reduced, fills)
+    walk_reduced(path, edit, turn, lenses, &Purpose::Reduced, fills, hold)
+}
+
+/// A reduced develop's hold while a frame is open in the editor, so a
+/// slider moved there has the machine to itself. Between the stages of
+/// its walk it gives way ([`Why::GaveWay`]): the walk holds the decoded
+/// frame and its prepared copy (a GB at 61 to 100 MP), which the memory
+/// account does not see, and holding them paused for as long as the
+/// user edits is not worth the seconds saved. At the finish it stands
+/// aside instead ([`StandAside::now`], [`Edited::stand_aside`]), paused
+/// and not stopped: by then it holds only the reduced picture, and the
+/// pool runs no other develop while the editor is not quiet in any
+/// case (`begin`). How long it stood aside, for the line.
+pub(crate) struct StandAside<'a> {
+    edited: &'a Edited,
+    stood_ms: std::sync::atomic::AtomicU64,
+}
+
+impl<'a> StandAside<'a> {
+    pub(crate) fn new(edited: &'a Edited) -> Self {
+        Self {
+            edited,
+            stood_ms: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Stand aside now, as before a stage.
+    pub(crate) fn now(&self) {
+        let stood = self.edited.stand_aside();
+        self.stood_ms
+            .fetch_add(stood.as_millis() as u64, Ordering::SeqCst);
+    }
+
+    /// How long it stood aside in all, in seconds.
+    pub(crate) fn stood(&self) -> f64 {
+        self.stood_ms.load(Ordering::SeqCst) as f64 / 1e3
+    }
+}
+
+impl crate::walk::Hold for StandAside<'_> {
+    fn give_way(&self, _next: &Stage) -> bool {
+        self.edited.window_at_work()
+    }
 }
 
 /// The reduced develop's models: none runs; a fill kept on disk is
@@ -340,7 +396,7 @@ pub fn develop_as(
     lenses: Option<&greycard_lens::Database>,
     purpose: &Purpose,
 ) -> Result<Developed, Why> {
-    walk_reduced(path, edit, turn, lenses, purpose, None)
+    walk_reduced(path, edit, turn, lenses, purpose, None, &NoHold)
 }
 
 /// [`develop_as`], the fills read through `fills`.
@@ -351,6 +407,7 @@ fn walk_reduced(
     lenses: Option<&greycard_lens::Database>,
     purpose: &Purpose,
     fills: Option<&FillReader>,
+    hold: &dyn crate::walk::Hold,
 ) -> Result<Developed, Why> {
     debug_assert!(
         purpose.is_reduced(),
@@ -383,9 +440,12 @@ fn walk_reduced(
         &mut Kept::new(),
         &mut ReadFills(fills),
         &mut None,
-        &NoHold,
+        hold,
     )
-    .map_err(|e| Why::Failed(e.to_string()))?;
+    .map_err(|e| match e {
+        crate::walk::Stopped::GaveWay(_) => Why::GaveWay,
+        e => Why::Failed(e.to_string()),
+    })?;
     if !walked.without.is_empty() {
         // The fills, the one thing a walk is without: made on the open
         // frame alone.
@@ -650,6 +710,13 @@ pub struct Reducer {
     /// Frames, by frame and key, whose pictures are left rather than
     /// failed (`Why::aside`): the tile shows the camera's, unmarked.
     aside: Mutex<std::collections::HashSet<(Key, u64)>>,
+    /// The quiet a develop waits for while a frame is open in the editor
+    /// ([`begin`]): [`IDLE`], doubled each time one gives way to the
+    /// window at work up to [`IDLE_MOST`], and [`IDLE`] again once one
+    /// is made. Someone at work on the open frame, pausing a little
+    /// longer than the last quiet between moves, would otherwise meet a
+    /// develop begun at each pause and thrown away at the next move.
+    quiet: Mutex<std::time::Duration>,
     /// The roots on a network mount: a frame under one is developed
     /// alone, since its read is the slow part and two at once only
     /// share the link.
@@ -708,9 +775,16 @@ impl Reducer {
             waiting: Mutex::default(),
             unmade: Mutex::default(),
             aside: Mutex::default(),
+            quiet: Mutex::new(IDLE),
             network: Mutex::default(),
             develops: AtomicUsize::new(0),
         }
+    }
+
+    /// The quiet a develop waits for while a frame is open in the
+    /// editor ([`begin`]).
+    pub fn quiet(&self) -> std::time::Duration {
+        *self.quiet.lock().expect("reduced quiet")
     }
 
     /// The develops' pool, built on the first call.
@@ -924,6 +998,16 @@ impl Reducer {
     pub fn make(&self, edited: &Edited, frame: &Key) -> Result<bool, Why> {
         let mut key = None;
         let mut made = self.make_under(edited, frame, &mut key);
+        // The quiet the next waits for: longer after a give-way, as it
+        // was once one is made.
+        {
+            let mut quiet = self.quiet.lock().expect("reduced quiet");
+            match &made {
+                Err(Why::GaveWay) => *quiet = (*quiet * 2).min(IDLE_MOST),
+                Ok(_) => *quiet = IDLE,
+                Err(_) => {}
+            }
+        }
         // Masks to make: asked of the worker once a key; still missing
         // once it has made every one, they never will be.
         if let (Err(Why::Masks(which)), Some(key)) = (&made, key) {
@@ -1092,9 +1176,13 @@ impl Reducer {
         let fills = self.ai.lock().expect("reduced ai").fill_reader(path);
         let started = Instant::now();
         self.develops.fetch_add(1, Ordering::SeqCst);
-        let developed = self
-            .pool()
-            .install(|| develop_reading(path, edit, turn, lenses.as_deref(), fills.as_ref()))?;
+        let aside = StandAside::new(edited);
+        if edited.window_at_work() {
+            return Err(Why::GaveWay);
+        }
+        let developed = self.pool().install(|| {
+            develop_reading(path, edit, turn, lenses.as_deref(), fills.as_ref(), &aside)
+        })?;
         let rasters = rasters(
             &mut self.ai.lock().expect("reduced ai"),
             path,
@@ -1122,12 +1210,20 @@ impl Reducer {
             detail: developed.detail.clone(),
             camera: developed.camera,
         };
+        aside.now();
         let made = self
             .pool()
             .install(|| crate::edited_pictures::make(&developed.image, &finish))
             .map_err(|e| Why::Failed(e.to_string()))?;
-        let making =
-            started.elapsed().as_secs_f64() - developed.decode - developed.develop - developed.rest;
+        let making = started.elapsed().as_secs_f64()
+            - developed.decode
+            - developed.develop
+            - developed.rest
+            - aside.stood();
+        let stood = match aside.stood() {
+            s if s > 0.0 => format!(", stood aside for the window {:.0} ms", s * 1e3),
+            _ => String::new(),
+        };
         let kept = edited
             .store_reduced(&hash, key, &made, &marked)
             .map_err(|e| Why::Failed(e.to_string()))?;
@@ -1136,7 +1232,7 @@ impl Reducer {
             Some(kept) => tracing::info!(
                 "the edit's pictures of {name}, reduced: {}x{} by {} in {:.0} ms (decoded in \
                  {:.0} ms, developed to {}x{} in {:.0} ms, lens and detail in {:.0} ms, finished \
-                 in {:.0} ms); {} KB kept",
+                 in {:.0} ms{stood}); {} KB kept",
                 developed.full.0,
                 developed.full.1,
                 developed.bin,
@@ -1334,7 +1430,7 @@ mod tests {
         ai.forget(Some(path.clone()));
         let reader = ai.fill_reader(&path).expect("a reader on disk");
         assert!(matches!(
-            develop_reading(&path, &edit, 0, None, Some(&reader)),
+            develop_reading(&path, &edit, 0, None, Some(&reader), &NoHold),
             Err(Why::OnOpen(_))
         ));
         // The full develop makes the fill and keeps it.
@@ -1353,7 +1449,8 @@ mod tests {
         )
         .expect("the full develop");
         assert!(full.without.is_empty());
-        let read = develop_reading(&path, &edit, 0, None, Some(&reader)).expect("the fill read");
+        let read =
+            develop_reading(&path, &edit, 0, None, Some(&reader), &NoHold).expect("the fill read");
         // The hole is the fill's, the patch's point (in units of the
         // width) at its center.
         let w = read.image.width;
@@ -1374,10 +1471,13 @@ mod tests {
     #[test]
     fn while_editing_nothing_begins_until_the_window_is_idle() {
         let ms = std::time::Duration::from_millis;
-        assert_eq!(begin(8, true, ms(200)), (0, Some(IDLE - ms(200))));
-        assert_eq!(begin(8, true, IDLE), (1, None));
-        assert_eq!(begin(8, false, ms(0)), (2, None));
-        assert_eq!(begin(2, false, ms(0)), (1, None));
+        assert_eq!(
+            begin(8, true, ms(200), IDLE, None),
+            (0, Some(IDLE - ms(200)))
+        );
+        assert_eq!(begin(8, true, IDLE, IDLE, None), (1, None));
+        assert_eq!(begin(8, false, ms(0), IDLE, None), (2, None));
+        assert_eq!(begin(2, false, ms(0), IDLE, None), (1, None));
     }
 
     #[test]
@@ -1401,6 +1501,92 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A reduced develop of another frame while one is open in the
+    /// editor gives way to the window at work (a slider's preview on the
+    /// card and the machine it shares): before its decode, and between
+    /// the stages of its walk, letting go of what it holds, and nothing
+    /// is marked tried, so the same frame is made once the window has
+    /// rested for [`IDLE`].
+    #[test]
+    fn a_reduced_develop_gives_way_while_the_window_is_at_work() {
+        let dir = scratch("aside");
+        let mut warm = Edit::for_picture();
+        warm.light.exposure = 1.0;
+        let (frame, edited) = frame(&dir, "aside.png", &warm, None);
+        edited.set_open(Some(Key::file(dir.join("open.png"))));
+        edited.touch();
+        let reducer = Reducer::new();
+        assert!(
+            matches!(reducer.make(&edited, &frame), Err(Why::GaveWay)),
+            "before its decode"
+        );
+        // Each give-way doubles the quiet the next waits for.
+        assert_eq!(reducer.quiet(), IDLE * 2);
+        assert!(matches!(reducer.make(&edited, &frame), Err(Why::GaveWay)));
+        assert_eq!(reducer.quiet(), IDLE * 4);
+        // Part way: the walk of a raw asks before each stage.
+        let raw = dir.join("aside.dng");
+        crate::testing::linear_dng(&raw, 600, 400, "Test", "Cam");
+        let aside = StandAside::new(&edited);
+        let read = develop_reading(&raw, &warm, 0, None, None, &aside);
+        assert!(matches!(read, Err(Why::GaveWay)), "{:?}", read.map(|_| ()));
+        let hash = greycard_library::hash_file(&frame.path).unwrap();
+        let key = edited.key_of(&frame.path, &warm);
+        assert!(!edited.all_kept(&hash, key));
+        // Rested: made.
+        std::thread::sleep(IDLE);
+        assert!(!edited.window_at_work());
+        assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        assert!(edited.all_kept(&hash, key));
+        assert_eq!(reducer.quiet(), IDLE, "made: the quiet as it was");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// While a frame is open, none begins until the editor has been
+    /// quiet for the quiet asked, a count fixed for a measurement
+    /// included: a develop begun sooner would give way at once, and its
+    /// cell ask again at once, for as long as the editor is at work.
+    #[test]
+    fn none_begins_before_the_quiet_asked_a_fixed_count_included() {
+        let short = std::time::Duration::from_millis(100);
+        for fixed in [None, Some(3)] {
+            assert_eq!(
+                begin(4, true, short, IDLE, fixed),
+                (0, Some(IDLE - short)),
+                "{fixed:?}"
+            );
+            assert_eq!(
+                begin(4, true, IDLE, IDLE * 2, fixed),
+                (0, Some(IDLE)),
+                "{fixed:?}, a longer quiet after a give-way"
+            );
+        }
+        assert_eq!(begin(4, true, IDLE, IDLE, Some(3)), (3, None));
+        assert_eq!(begin(4, false, short, IDLE * 2, Some(3)), (3, None));
+        assert_eq!(begin(4, true, IDLE, IDLE, None).1, None);
+    }
+
+    /// At its finish, holding only the reduced picture, a reduced develop
+    /// stands aside for the window rather than give way: it waits until
+    /// the editor has been quiet for [`IDLE`], and not at all with no
+    /// frame open.
+    #[test]
+    fn standing_aside_waits_for_the_window_to_rest() {
+        let dir = scratch("stand");
+        let (_, edited) = frame(&dir, "stand.png", &Edit::for_picture(), None);
+        edited.touch();
+        let aside = StandAside::new(&edited);
+        aside.now();
+        assert_eq!(aside.stood(), 0.0, "no frame open");
+        edited.set_open(Some(Key::file(dir.join("open.png"))));
+        let touched = Instant::now();
+        edited.touch();
+        aside.now();
+        assert!(touched.elapsed() >= IDLE);
+        assert!(aside.stood() > 0.0);
+        crate::testing::remove_dir_retry(&dir);
     }
 
     /// A version of a frame is a frame of its own to the reduced develop:

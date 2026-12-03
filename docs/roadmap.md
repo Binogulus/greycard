@@ -365,6 +365,19 @@ On a fanless laptop the fit view follows a slider without a wait,
 the sharpen included, and the first Subject mask is there in ten
 seconds.
 
+- [ ] The live frame's cost since 0.12, about 1.4 times on lavapipe
+      (§801). First a pipeline compiled for the kind of edit, with
+      WGSL overrides, so a default edit's shader leaves out the look,
+      AgX, profile, and grain code it never runs: the picture bit for
+      bit the same. Then the gamut op's 20-step bisection, a little
+      over half the cost: a quicker reach held to a stated tolerance
+      against the CPU, the owner's call. Waits on the reporter saying
+      whether a drag is still slow a minute after the open (issue 372)
+- [ ] After a slider rests the settle's unsplit parts hold the card
+      half a second; on an integrated card the sharpen's planes are
+      remade at every develop (§745, §753); and a drag's first move
+      can meet a prefetch stage already running, up to 1.8 s on an
+      Iris Xe, since a stage gives way only at its end (§801)
 - [ ] The prefetch's mount check on a Mac (§707): `getfsstat` is
       untested there; open a folder on a share and one on a local
       disk and read the log's prefetch lines

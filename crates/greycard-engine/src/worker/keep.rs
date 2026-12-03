@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// How long the editor is left alone (no develop asked for or ended,
+/// no control on the frame moved) before a save of the open frame has
+/// its pictures made: the window's own rest before a save, so a save
+/// that comes as the editor rests is made when it comes, and one that
+/// comes as another slider is taken up waits for that one to rest. The
+/// making reads the picture back from the card the window draws on,
+/// which on a slow card holds the slider's frames for up to a second.
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(800);
+#[cfg(any(test, feature = "testing"))]
+pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// Which save in `q` is made now, the first of those due, or else how
+/// long until one is (none with no save waiting). A save of the open
+/// frame waits for the editor to be [`QUIET`], unless the picture it is
+/// read from is about to be replaced or left (a develop or an open
+/// waits, or the editor is stopping): then it is taken now, ahead of
+/// them, and held for its develop as before. A save of any other frame
+/// reads nothing back and is due at once, passing one of the open frame
+/// that waits.
+pub(super) fn next(
+    q: &Queue,
+    edited: &crate::edited_pictures::Edited,
+) -> Result<usize, Option<std::time::Duration>> {
+    if q.keeps.is_empty() {
+        return Err(None);
+    }
+    let wait = if q.stopping || q.develop.is_some() {
+        None
+    } else {
+        QUIET
+            .checked_sub(edited.idle_for())
+            .filter(|d| !d.is_zero())
+    };
+    let Some(wait) = wait else {
+        return Ok(0);
+    };
+    q.keeps
+        .iter()
+        .position(|job| !matches!(job, Job::Keep { frame, .. } if edited.is_open(frame)))
+        .ok_or(Some(wait))
+}
+
 /// A save of the open frame (`Job::Keep`): its edit's pictures made
 /// from the develop the worker holds when that is of this edit, on the
 /// keeping thread; a reset edit's taken out of the cache; a frame not

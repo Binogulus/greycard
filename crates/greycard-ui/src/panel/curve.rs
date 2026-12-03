@@ -720,7 +720,7 @@ pub(crate) fn draw_curve(app: &App, bins: Option<&[u32]>) -> slint::Image {
     slint::Image::from_rgb8(buf)
 }
 
-pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
+pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // The curve editor: press selects or adds a point, drag moves it,
     // release records the edit, a double-click removes a point. On
     // the parametric curve the same presses take a split point
@@ -773,11 +773,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_curve_move(move |x, y| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let Some(i) = state.borrow().develop.curve_drag else {
                 return;
             };

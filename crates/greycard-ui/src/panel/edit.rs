@@ -224,6 +224,23 @@ fn send_move(st: &mut State, app: &App, which: Timed, low: bool) {
     });
 }
 
+/// A control on the frame moved, its preview drawn at once and its
+/// develop to come once the controls rest: the worker's background
+/// work stands aside, and the drag is timed for the log.
+pub(crate) fn moving(worker: &Worker) {
+    worker.window_at_work();
+    crate::panel::drag::moved(std::time::Instant::now());
+}
+
+/// The window draws on the card at every move of a drag that changes
+/// no develop control (a crop's handles, a stroke, a shape's handles,
+/// a curve point or a picked color dragged, a pan, a zoom): the
+/// worker's background work stands aside as for a slider, and nothing
+/// is timed, the log's drag line being a slider's.
+pub(crate) fn drawing(worker: &Worker) {
+    worker.window_at_work();
+}
+
 /// How long they must rest before the sidecar is written.
 pub(crate) const SAVE_MS: u64 = 800;
 
@@ -593,6 +610,7 @@ pub(crate) fn develop_soon(
         return;
     }
     crate::panel::original::off(st, &app, true);
+    moving(&worker);
     app.window().request_redraw();
     schedule_save(st, app_weak.clone());
     st.develop.debounce.start(
@@ -1406,6 +1424,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             crate::panel::cull::leave_developed(&mut st, &app);
             crate::panel::original::off(&mut st, &app, true);
+            moving(&worker);
             let picked = st.develop.edit.lens.chosen.clone();
             st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
             // Another lens picked: the line under the picker names it.

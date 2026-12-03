@@ -2167,11 +2167,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_place_dragged(move |x, y| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let mut st = state.borrow_mut();
             let at = view_to_source(&st, &app, x, y);
             if crate::panel::painted::dragged(&mut st, at, MIN_STEP * 4.0) {
@@ -2468,11 +2469,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_mask_dragged(move |_, dx, dy, alt, shift| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let mut st = state.borrow_mut();
             // Shift as this move read it: a hold taken or let go in the
             // drag acts from here on, the press's read its start.

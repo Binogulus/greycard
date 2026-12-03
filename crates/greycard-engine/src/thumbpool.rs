@@ -188,6 +188,9 @@ struct Pass {
     thumbs: usize,
     previews: usize,
     edits: usize,
+    /// The edit's pictures begun and let go for the window at work, to
+    /// be begun again: not among the made.
+    gave_way: usize,
     /// When the window was last told how many are left; none before.
     told: Option<Instant>,
 }
@@ -199,6 +202,7 @@ impl Pass {
             thumbs: 0,
             previews: 0,
             edits: 0,
+            gave_way: 0,
             told: None,
         }
     }
@@ -212,13 +216,14 @@ impl Pass {
     /// it was not told of finds the status line as it left it, and
     /// leaves it so.
     fn end(self, deliver: &dyn Fn(Outcome)) {
-        if self.made() > 0 {
+        if self.made() > 0 || self.gave_way > 0 {
             tracing::info!(
-                "the thumbnails' pool: {} thumbnails, {} previews and {} of the edit's pictures made in {:.1} s",
+                "the thumbnails' pool: {} thumbnails, {} previews and {} of the edit's pictures made in {:.1} s, {} let go for the window at work",
                 self.thumbs,
                 self.previews,
                 self.edits,
-                self.began.elapsed().as_secs_f64()
+                self.began.elapsed().as_secs_f64(),
+                self.gave_way
             );
         }
         deliver(Outcome::Making(Making::Over));
@@ -407,6 +412,10 @@ struct Pending {
     /// pool has declined, rather than not yet looked.
     #[cfg(any(test, feature = "testing"))]
     looked: u64,
+    /// Each pass ended, as the edit's pictures made and let go: what a
+    /// test reads of the pass's line.
+    #[cfg(test)]
+    passes: Vec<(usize, usize)>,
     /// The long edge pictures are made at now; `THUMB_WIDTH` until
     /// the grid asks otherwise. Read as each is begun.
     size: Option<u32>,
@@ -1052,6 +1061,8 @@ fn serve(
                 if q.busy == 0
                     && let Some(pass) = q.pass.take()
                 {
+                    #[cfg(test)]
+                    q.passes.push((pass.edits, pass.gave_way));
                     pass.end(deliver);
                 }
                 #[cfg(any(test, feature = "testing"))]
@@ -1080,13 +1091,23 @@ fn serve(
                 q.edits_busy -= 1;
                 q.edits_alone = false;
                 shared.cv.notify_all();
-                if let Some(left) = q.count_made(What::Edit) {
+                // One let go for the window at work is neither made nor
+                // tried: it is begun again, and counted apart.
+                if matches!(made, Ok(Err(crate::reduced::Why::GaveWay))) {
+                    q.pass.get_or_insert_with(Pass::new).gave_way += 1;
+                } else if let Some(left) = q.count_made(What::Edit) {
                     deliver(Outcome::Making(left));
                 }
             }
             match made {
                 Ok(Ok(true)) => deliver(Outcome::EditedKept { frame }),
                 Ok(Ok(false)) => {}
+                // Its cell asks again, and the pool begins it once the
+                // editor has been quiet long enough (`at_once`).
+                Ok(Err(why @ crate::reduced::Why::GaveWay)) => {
+                    tracing::info!("the edit's pictures of {}: {why}", frame.said());
+                    deliver(Outcome::EditedKept { frame });
+                }
                 Ok(Err(why)) => {
                     tracing::info!("the edit's pictures of {}: {why}", frame.said());
                     // Its cell asks again, and hears that they were not
@@ -1613,6 +1634,38 @@ mod tests {
             at_once,
             alone,
         }
+    }
+
+    /// An edit's making let go for the window at work is not counted
+    /// among those made: the pass says it apart, and its cell is told
+    /// to ask again.
+    #[test]
+    fn an_edit_let_go_for_the_window_is_not_counted_made() {
+        let lookup: Lookup = Arc::new(|_, _| Some(picture()));
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let deliver: Deliver = Arc::new(move |outcome| {
+            if let Outcome::EditedKept { frame } = outcome {
+                tx.lock().unwrap().send(index_of(&frame)).unwrap();
+            }
+        });
+        let hooks = EditHooks {
+            wants: Arc::new(|_| Wanted {
+                develop: true,
+                ..Wanted::default()
+            }),
+            make: Arc::new(|_| Err(crate::reduced::Why::GaveWay)),
+            at_once: Arc::new(|| (1, None)),
+            alone: Arc::new(|_| false),
+        };
+        let pool = Pool::with_lookup(4, lookup, instant(), deliver).with_edits(hooks);
+        pool.set_near([0].into());
+        pool.push(0, file(0));
+        pool.want(0, 0);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), 0, "its cell asks again");
+        until_idle(&pool);
+        settled(&pool);
+        assert_eq!(pool.lock().passes, [(0, 1)]);
     }
 
     /// The edit's pictures come after every thumbnail and every

@@ -749,7 +749,7 @@ pub(crate) fn leave_crop_mode(st: &mut State, app: &App) {
     app.window().request_redraw();
 }
 
-pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
+pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // Straighten and crop. Entering or leaving crop mode fits the
     // view to what it shows; handles move the crop as it was when
     // pressed; the angle, aspect and portrait re-fit the crop.
@@ -807,11 +807,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_crop_dragged(move |handle, dx, dy| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let st = state.borrow();
             let (Some(start), Some(handle)) = (st.develop.crop_drag, Handle::from_index(handle))
             else {
@@ -879,11 +880,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_crop_draw_dragged(move |x, y| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let st = state.borrow();
             let Some(anchor) = st.develop.crop_draw else {
                 return;

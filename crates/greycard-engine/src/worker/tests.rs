@@ -9652,16 +9652,63 @@ fn the_read_first_gives_way_before_and_after_the_read() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Which save is made now (`keep::next`): one of the open frame waits
+/// for the editor's quiet, unless a develop waits or the worker stops;
+/// one of another frame passes it at once; and a save that waits is no
+/// request a prefetch gives way to.
+#[test]
+fn a_save_of_the_open_frame_waits_for_quiet_and_others_pass_it() {
+    use super::keep::{QUIET, next};
+    let edited = crate::edited_pictures::Edited::new(Arc::new(Mutex::new(None)));
+    let open = Frame::file("open.dng");
+    edited.set_open(Some(open.clone()));
+    let keep = |frame: &Frame| Job::Keep {
+        frame: frame.clone(),
+        edit: Edit::default(),
+        turn: 0,
+        iso: None,
+    };
+    let mut q = Queue::default();
+    assert_eq!(next(&q, &edited), Err(None), "none waits");
+    q.keeps.push_back(keep(&open));
+    // Touched before each check, each within the quiet however slow the
+    // machine.
+    edited.touch();
+    let Err(Some(wait)) = next(&q, &edited) else {
+        panic!("the open frame's waits");
+    };
+    assert!(wait <= QUIET);
+    edited.touch();
+    assert!(!super::prefetch::asked(&q, true, next(&q, &edited).is_ok()));
+    q.keeps.push_back(keep(&Frame::file("other.dng")));
+    edited.touch();
+    assert_eq!(next(&q, &edited), Ok(1), "another frame's passes it");
+    q.keeps.pop_back();
+    q.develop = Some(open_default(std::path::Path::new("open.dng"), 2));
+    edited.touch();
+    assert_eq!(next(&q, &edited), Ok(0), "ahead of a develop");
+    q.develop = None;
+    q.stopping = true;
+    edited.touch();
+    assert_eq!(next(&q, &edited), Ok(0), "stopping");
+    q.stopping = false;
+    std::thread::sleep(QUIET);
+    assert_eq!(next(&q, &edited), Ok(0), "quiet");
+}
+
 /// What the read asks is anything at all queued, the open of any frame
 /// and a save among them; nothing queued, nothing.
 #[test]
 fn the_read_first_asks_whether_anything_is_queued() {
     use super::prefetch::asked;
     let mut q = Queue::default();
-    assert!(!asked(&q, true));
-    assert!(asked(&q, false), "the editor left");
+    assert!(!asked(&q, true, !q.keeps.is_empty()));
+    assert!(asked(&q, false, false), "the editor left");
     q.develop = Some(open_default(std::path::Path::new("b.dng"), 2));
-    assert!(asked(&q, true), "an open, even of its own frame");
+    assert!(
+        asked(&q, true, !q.keeps.is_empty()),
+        "an open, even of its own frame"
+    );
     q.develop = None;
     q.keeps.push_back(Job::Keep {
         frame: Frame::file("a.dng"),
@@ -9669,16 +9716,19 @@ fn the_read_first_asks_whether_anything_is_queued() {
         turn: 0,
         iso: None,
     });
-    assert!(asked(&q, true), "a save");
+    assert!(asked(&q, true, !q.keeps.is_empty()), "a save");
     q.keeps.clear();
     q.mask_picture = Some(Job::MaskPicture {
         edit: Box::new(Edit::default()),
         generation: 1,
     });
-    assert!(asked(&q, true), "the refined masks' picture");
+    assert!(
+        asked(&q, true, !q.keeps.is_empty()),
+        "the refined masks' picture"
+    );
     q.mask_picture = None;
     q.gpu_lost = Some(true);
-    assert!(asked(&q, true), "the device lost");
+    assert!(asked(&q, true, !q.keeps.is_empty()), "the device lost");
     q.gpu_lost = None;
     // Masks settling: not while they wait, once they are due.
     q.settling = Some(super::masks::Settling {
@@ -9686,13 +9736,13 @@ fn the_read_first_asks_whether_anything_is_queued() {
         asks: Vec::new(),
         of: None,
     });
-    assert!(!asked(&q, true), "settling");
+    assert!(!asked(&q, true, !q.keeps.is_empty()), "settling");
     q.settling = Some(super::masks::Settling {
         due: Instant::now() - std::time::Duration::from_millis(1),
         asks: Vec::new(),
         of: None,
     });
-    assert!(asked(&q, true), "settled");
+    assert!(asked(&q, true, !q.keeps.is_empty()), "settled");
 }
 
 /// A line never developed is read first with its seed still to come,
@@ -10539,4 +10589,216 @@ fn a_develop_during_the_removals_waits_for_the_windows_pictures() {
     }
     worker.stop();
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// A slider kept moving on the open frame for `long`, a move every
+/// `every`: the largest gap between two moves, which a test of what
+/// waits for the editor's quiet checks against that quiet, since a
+/// loaded machine may oversleep one.
+fn keep_moving(
+    worker: &Worker,
+    long: std::time::Duration,
+    every: std::time::Duration,
+) -> std::time::Duration {
+    let moving = Instant::now();
+    let mut last = Instant::now();
+    let mut gap = std::time::Duration::ZERO;
+    while moving.elapsed() < long {
+        worker.window_at_work();
+        gap = gap.max(last.elapsed());
+        last = Instant::now();
+        std::thread::sleep(every);
+    }
+    gap.max(last.elapsed())
+}
+
+/// How many times a test whose moves overslept the quiet is run again
+/// before it is given up as a machine too loaded to say.
+const OVERSLEPT_TRIES: usize = 4;
+
+/// A slider moved on the open frame (the window's preview, which asks
+/// the worker for nothing) has a prefetch under way give way at its next
+/// stage, said as the window's doing, and none begins again until the
+/// window has rested.
+#[test]
+fn a_prefetch_gives_way_to_the_window_at_work_and_waits_for_its_rest() {
+    use super::prefetch::{AtCheck, QUIET, at_next_check, said};
+    for attempt in 0..OVERSLEPT_TRIES {
+        let a = format!("pf-win-{attempt}-A.dng");
+        let b = format!("pf-win-{attempt}-B.dng");
+        let (dir, p) = dngs(&format!("prefetch-window-{attempt}"), &[&a, &b], 96, 64);
+        let (worker, rx) = walking_worker();
+        let wait = std::time::Duration::from_secs(60);
+        let (at_tx, at_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        at_next_check(&p[1], AtCheck::Hold(at_tx, go_rx));
+        worker.send(open_default(&p[0], 1));
+        worker.neighbors(
+            1,
+            Heading::steady(Side::Next),
+            vec![deep_at(&p[1], Side::Next, 1)],
+        );
+        assert_eq!(rx.recv_timeout(wait).expect("the open lands"), 1);
+        let stage = at_rx.recv_timeout(wait).expect("held");
+        worker.window_at_work();
+        go_tx.send(()).unwrap();
+        let count = |line: &str| said(&b).iter().filter(|l| l.contains(line)).count();
+        until("given way to the window", &|| {
+            count(&format!(
+                "the prefetch of the next frame, {b}, abandoned before its {stage}: \
+                 the window is at work on the open frame"
+            )) == 1
+        });
+        // The slider goes on for ten quiets: nothing begins.
+        let gap = keep_moving(&worker, QUIET * 10, QUIET / 6);
+        let begun = count("prefetching the next frame");
+        if gap < QUIET {
+            assert_eq!(begun, 1, "not begun again");
+            until("made once the window rests", &|| {
+                count(&format!("prefetched {b}")) == 1
+            });
+        }
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+        if gap < QUIET {
+            return;
+        }
+        eprintln!("moves {gap:?} apart against a quiet of {QUIET:?}: again");
+    }
+    panic!("every try's moves overslept the quiet");
+}
+
+/// A prefetch past its dear stages goes on to its base past the window
+/// at work (a slider moved on the open frame): the move into the working
+/// space left is short, and giving way there would throw the decode,
+/// the prepare, and the demosaic away. Anything asked of the worker
+/// there is given way to all the same. On the device, where the walk
+/// asks between each of its stages.
+#[test]
+fn a_prefetch_past_its_demosaic_goes_on_past_the_window_only() {
+    use super::prefetch::{Ahead, AtCheck, Fetched, at_next_check, prefetch};
+    use super::shelf::{Budget, Shelf};
+    use std::sync::atomic::{AtomicU8, Ordering};
+    if greycard_gpu::Context::own().is_err() {
+        skipped("a prefetch's cheap tail on the device");
+        return;
+    }
+    let (dir, p) = dngs("prefetch-tail", &["pf-tail.dng"], 1600, 1200);
+    let path = p[0].clone();
+    // Nothing until the demosaic's check has been answered, and `later`
+    // at every check after it.
+    let fetch = |later: Ahead| {
+        let ctx = greycard_gpu::Context::own().expect("a context");
+        let asked = Arc::new(AtomicU8::new(0));
+        let fetching = {
+            let (path, asked) = (path.clone(), asked.clone());
+            std::thread::spawn(move || {
+                let n = deep_at(&path, Side::Next, 1);
+                let mut shelf = Shelf::new(Budget::Bytes(u64::MAX));
+                let ahead = |_: &crate::stages::Facts| match asked.load(Ordering::SeqCst) {
+                    0 => Ahead::Nothing,
+                    1 => {
+                        asked.store(2, Ordering::SeqCst);
+                        Ahead::Nothing
+                    }
+                    _ => later,
+                };
+                prefetch(&n, None, &[], &mut shelf, &mut Some(ctx), None, &ahead)
+            })
+        };
+        let wait = std::time::Duration::from_secs(60);
+        let mut seen = Vec::new();
+        // Each check is held before the last is let go, so none slips by.
+        let hold = || {
+            let (at_tx, at_rx) = std::sync::mpsc::channel();
+            let (go_tx, go_rx) = std::sync::mpsc::channel();
+            at_next_check(&path, AtCheck::Hold(at_tx, go_rx));
+            (at_rx, go_tx)
+        };
+        let (mut at_rx, mut go_tx) = hold();
+        loop {
+            let Ok(stage) = at_rx.recv_timeout(wait) else {
+                panic!("a check after {seen:?}: {:?}", fetching.join());
+            };
+            seen.push(stage);
+            if stage == "demosaic" {
+                asked.store(1, Ordering::SeqCst);
+                go_tx.send(()).unwrap();
+                break;
+            }
+            let (next_at, next_go) = hold();
+            go_tx.send(()).unwrap();
+            (at_rx, go_tx) = (next_at, next_go);
+        }
+        let fetched = fetching.join().unwrap();
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "the demosaic's check asked"
+        );
+        fetched
+    };
+    assert_eq!(fetch(Ahead::Window), Fetched::Landed);
+    assert!(matches!(
+        fetch(Ahead::Work),
+        Fetched::Abandoned(at, _) if at == "move into the working space"
+    ));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A save of the open frame is not made while a control on it moves:
+/// its pictures are read back from the card the window draws the
+/// slider's preview on. They are made once the window rests. A save of
+/// another frame sent behind it (a paste onto others) reads nothing
+/// back and is not held behind it.
+#[test]
+fn a_save_s_pictures_wait_for_the_window_to_rest() {
+    use crate::testing::edited::Heard;
+    let quiet = super::keep::QUIET;
+    for attempt in 0..OVERSLEPT_TRIES {
+        let rig = crate::testing::edited::rig(&format!("rests-{attempt}"));
+        let other = rig.dir.join("other.png");
+        std::fs::copy(&rig.png, &other).unwrap();
+        let mut brighter = Edit::for_picture();
+        brighter.light.exposure = 0.5;
+        rig.worker.send(Job::Develop {
+            edit: brighter.clone(),
+            generation: 2,
+            turn: 0,
+            of: None,
+        });
+        while !matches!(rig.next(), Heard::Developed) {}
+        rig.worker.window_at_work();
+        rig.save(&brighter, 0);
+        rig.worker.send(Job::Keep {
+            frame: Frame::file(other.clone()),
+            edit: brighter.clone(),
+            turn: 0,
+            iso: None,
+        });
+        let gap = keep_moving(&rig.worker, quiet * 10, quiet / 6);
+        let heard: Vec<PathBuf> = rig
+            .heard
+            .try_iter()
+            .filter_map(|h| match h {
+                Heard::Kept(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        if gap < quiet {
+            assert_eq!(
+                heard,
+                std::slice::from_ref(&other),
+                "only the other frame's while moving"
+            );
+            rig.kept();
+        }
+        rig.worker.stop();
+        crate::testing::remove_dir_retry(&rig.dir);
+        if gap < quiet {
+            return;
+        }
+        eprintln!("moves {gap:?} apart against a quiet of {quiet:?}: again");
+    }
+    panic!("every try's moves overslept the quiet");
 }

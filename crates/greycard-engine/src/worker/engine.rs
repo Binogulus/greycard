@@ -263,6 +263,11 @@ pub(super) fn run(
                 // everything it holds are dropped here, on the thread
                 // that made them, before the process goes.
                 if q.stopping {
+                    // A save still waiting for the editor's quiet
+                    // (`keep::due`) is made now, from what is in hand.
+                    if let Some(job) = q.keeps.pop_front() {
+                        break job;
+                    }
                     // A save waiting on the settle: the settle first,
                     // and the save from it, as a session that never
                     // sharpened a part first would have kept.
@@ -364,9 +369,18 @@ pub(super) fn run(
                         }
                     }
                 }
-                if let Some(job) = q.keeps.pop_front() {
-                    break job;
-                }
+                // A save's pictures once the editor is quiet, so their
+                // read back is not on the card while a slider moves;
+                // before anything that would replace the picture they
+                // are read from or leave the frame; another frame's at
+                // once (`keep::next`).
+                let keep_in = match super::keep::next(&q, &edited) {
+                    Ok(at) => match q.keeps.remove(at) {
+                        Some(job) => break job,
+                        None => None,
+                    },
+                    Err(wait) => wait,
+                };
                 if let Some(job) = q.develop.take() {
                     break job;
                 }
@@ -476,7 +490,7 @@ pub(super) fn run(
                 let now = prefetch::Idle {
                     landed,
                     open: base.as_ref(),
-                    waiting: pending.is_some(),
+                    waiting: pending.is_some() || keep_in.is_some(),
                     shelf: shelf.as_ref(),
                     idle: edited.idle_for(),
                     frame_open: edited.any_open(),
@@ -515,12 +529,21 @@ pub(super) fn run(
                         q.doing = Some(("a neighbor's prefetch", Instant::now()));
                         drop(q);
                         let generation = landed;
+                        // The window at work on the open frame from here
+                        // on (a slider's preview, which sends nothing
+                        // until it rests) is given way to as a request
+                        // is: its frames share the card.
+                        let began = Instant::now();
                         // A neighbor whose edit the window does not hold:
                         // its sidecar read here, in this slot, asking
                         // before and after whether to give way.
                         let asked = || {
                             let q = lock.lock().expect("worker queue");
-                            prefetch::asked(&q, edited.any_open())
+                            prefetch::asked(
+                                &q,
+                                edited.any_open(),
+                                super::keep::next(&q, &edited).is_ok(),
+                            ) || edited.touched_after(began)
                         };
                         let ready =
                             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -565,7 +588,17 @@ pub(super) fn run(
                         shelf.bring_forward(&keep);
                         let ahead = |facts: &crate::stages::Facts| {
                             let q = lock.lock().expect("worker queue");
-                            prefetch::ahead(&q, edited.any_open(), &ready, facts, lenses.as_deref())
+                            prefetch::with_window(
+                                prefetch::ahead(
+                                    &q,
+                                    edited.any_open(),
+                                    super::keep::next(&q, &edited).is_ok(),
+                                    &ready,
+                                    facts,
+                                    lenses.as_deref(),
+                                ),
+                                edited.touched_after(began),
+                            )
                         };
                         let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             prefetch::prefetch(
@@ -635,13 +668,19 @@ pub(super) fn run(
                     Due::Wait(wait) => {
                         let wait = masks::settling_left(&q.settling, Instant::now())
                             .map_or(wait, |left| wait.min(left));
+                        let wait = keep_in.map_or(wait, |left| wait.min(left));
                         q = cv.wait_timeout(q, wait).expect("worker queue").0;
                         continue;
                     }
                     Due::Nothing => {}
                 }
-                // Woken for the masks a new base asks for, once due.
-                q = match masks::settling_left(&q.settling, Instant::now()) {
+                // Woken for the masks a new base asks for, once due, and
+                // for a save's pictures once the editor is quiet.
+                let left = match (masks::settling_left(&q.settling, Instant::now()), keep_in) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                q = match left {
                     Some(left) => cv.wait_timeout(q, left).expect("worker queue").0,
                     None => cv.wait(q).expect("worker queue"),
                 };

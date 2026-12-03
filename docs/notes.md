@@ -812,3 +812,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§798. A lens named only in the maker note](notes/798-a-lens-named-only-in-the-maker-note.md) (2026-12-03)
 - [§799. A stroke's region in the stroke's own time](notes/799-a-strokes-region-in-the-strokes-own-time.md) (2026-12-03)
 - [§800. A buffer the length of its file](notes/800-a-buffer-the-length-of-its-file.md) (2026-12-04)
+- [§801. Background work stands aside for a drag](notes/801-background-work-stands-aside-for-a-drag.md) (2026-12-03)

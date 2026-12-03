@@ -106,20 +106,35 @@ impl Worker {
                     })
                 },
                 at_once: {
-                    let (edited, threads) = (edited.clone(), crate::thumbpool::default_threads());
-                    // For a measurement: how many at once whatever the window
-                    // is doing.
+                    let (edited, reducer, threads) = (
+                        edited.clone(),
+                        reducer.clone(),
+                        crate::thumbpool::default_threads(),
+                    );
+                    // For a measurement: how many at once whatever else the
+                    // window is doing, still none while it is at work on
+                    // the open frame (a develop begun then gives way at
+                    // once, and its frame is asked for again).
                     let fixed = std::env::var("GREYCARD_REDUCED_AT_ONCE")
                         .ok()
                         .and_then(|v| v.parse::<usize>().ok())
                         .filter(|&n| n > 0);
-                    Arc::new(move || match fixed {
-                        Some(n) => (n, None),
-                        // Behind the worker's prefetch of a neighbor's base,
-                        // which wakes the pool when it ends.
-                        None => super::prefetch::behind_prefetch(edited.prefetching(), || {
-                            crate::reduced::begin(threads, edited.any_open(), edited.idle_for())
-                        }),
+                    Arc::new(move || {
+                        let begin = || {
+                            crate::reduced::begin(
+                                threads,
+                                edited.any_open(),
+                                edited.idle_for(),
+                                reducer.quiet(),
+                                fixed,
+                            )
+                        };
+                        match fixed {
+                            Some(_) => begin(),
+                            // Behind the worker's prefetch of a neighbor's
+                            // base, which wakes the pool when it ends.
+                            None => super::prefetch::behind_prefetch(edited.prefetching(), begin),
+                        }
                     })
                 },
                 alone: {
@@ -164,6 +179,16 @@ impl Worker {
     /// not got.
     pub(super) fn pool(&self) -> Option<&crate::thumbpool::Pool> {
         self.background.as_ref().map(|b| &*b.pool)
+    }
+
+    /// A control on the open frame moved: a slider's preview, drawn by
+    /// the window on the card the worker shares, which asks for no
+    /// develop until the slider rests. The background work (a
+    /// neighbor's prefetch, a save's pictures, the reduced develops of
+    /// other frames) waits for the editor to be quiet again, and one
+    /// under way stands aside at its next stage.
+    pub fn window_at_work(&self) {
+        self.edited.touch();
     }
 
     /// Which frames show their edit: the window says which it holds as

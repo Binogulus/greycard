@@ -1192,6 +1192,21 @@ impl Renderer {
         (target, true)
     }
 
+    /// Call `done` once the card has run everything submitted to the
+    /// queue so far, the last frame drawn among it, and whatever the
+    /// worker submitted to the same queue ahead of it: for how long a
+    /// frame waited to be on screen. Called from whichever thread polls
+    /// the device next.
+    pub fn when_done(&self, done: impl FnOnce() + Send + 'static) {
+        self.queue.on_submitted_work_done(done);
+    }
+
+    /// Have the device say what it has finished ([`Self::when_done`]),
+    /// without waiting.
+    pub fn poll_done(&self) {
+        let _ = crate::lost::poll(&self.device, gpu::PollType::Poll);
+    }
+
     /// The target as an 8-bit sRGB image, for a screenshot.
     pub fn read_back(&self, texture: &gpu::Texture) -> Result<image::RgbaImage> {
         let (w, h) = (texture.width(), texture.height());
