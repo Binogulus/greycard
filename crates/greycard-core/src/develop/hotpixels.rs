@@ -582,6 +582,78 @@ mod tests {
         others: f32::INFINITY,
     };
 
+    /// The area under a unit Gaussian of deviation `s` centered at `c`
+    /// between `a` and `b`.
+    fn gauss_share(a: f64, b: f64, c: f64, s: f64) -> f64 {
+        let phi = |z: f64| 0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2));
+        phi((b - c) / s) - phi((a - c) / s)
+    }
+
+    /// Abramowitz and Stegun 7.1.26, to 1.5e-7: enough for a test spot.
+    fn erf(x: f64) -> f64 {
+        let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
+        let y = 1.0
+            - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736)
+                * t
+                + 0.254_829_592)
+                * t
+                * (-x * x).exp();
+        y.copysign(x)
+    }
+
+    /// A sharp point of white light split between two sites, as a lens
+    /// with no anti-alias filter draws a star or a glint: a Gaussian of
+    /// 0.40 and 0.45 photosites' deviation, integrated over each site,
+    /// centered on the line between two sites one above the other or
+    /// side by side, at several offsets along it. It lights two sites
+    /// of different colors and its other neighbors at a seventh of
+    /// them and less, as a pair of defects might; it must stay.
+    #[test]
+    fn a_sharp_point_split_between_two_sites_stays() {
+        let (w, h) = (64usize, 64usize);
+        let model = base_iso();
+        for s in [0.40f64, 0.45] {
+            for vertical in [true, false] {
+                for along in [0.0f64, 0.1, 0.2, 0.3] {
+                    for (cy, cx) in [(30usize, 30usize), (31, 30), (30, 31), (31, 31)] {
+                        // The center: between (cy, cx) and the site below
+                        // or beside it, moved `along` the other way.
+                        let (yc, xc) = if vertical {
+                            (cy as f64 + 0.5, cx as f64 + along)
+                        } else {
+                            (cy as f64 + along, cx as f64 + 0.5)
+                        };
+                        let mut samples = vec![0.02f32; w * h];
+                        for y in cy - 4..cy + 6 {
+                            for x in cx - 4..cx + 6 {
+                                let (fy, fx) = (y as f64, x as f64);
+                                let share = gauss_share(fy - 0.5, fy + 0.5, yc, s)
+                                    * gauss_share(fx - 0.5, fx + 0.5, xc, s);
+                                samples[y * w + x] += (0.9 * share) as f32;
+                            }
+                        }
+                        let shot = samples.clone();
+                        fix_hot_pixels(
+                            &mut samples,
+                            w,
+                            h,
+                            &CfaPattern::rggb(),
+                            &model,
+                            &HotPixelOptions::default(),
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            samples,
+                            shot,
+                            "deviation {s}, {} at ({cy},{cx}), {along} along",
+                            if vertical { "vertical" } else { "side by side" }
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_one_color_site_goes_and_a_white_glint_stays() {
         let (w, h) = (96, 64);

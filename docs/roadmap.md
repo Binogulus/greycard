@@ -1500,7 +1500,16 @@ clears or a tester asks for it.
 - [ ] A GPU X-Trans demosaic, if the CPU's 0.6 s on 40 MP becomes what
       a develop waits on (§322)
 - [ ] Per-camera hot pixel defect map. Waits on a place for per-camera
-      data and a way to take dark frames in (§13s)
+      data and a way to take dark frames in (§13s). It is the only
+      sound cure for defects that come in pairs, a site and the one
+      above or below it of another color: about 170 pairs on a 45 MP
+      frame at ISO 6400 reach the learned denoiser and leave colored
+      specks (issue 269). In one frame a pair cannot be told from a
+      sharp star split between two sites; a rule that repaired pairs
+      was built and taken back for that, and
+      `a_sharp_point_split_between_two_sites_stays` holds the line.
+      A map could also be built with no dark frame, from sites that
+      stand out in the same place across a shoot's frames
 - [ ] A per-photo switch for the hot pixel repair in the edit schema,
       since a misfire (a colored point light one site across on busy
       texture) has no escape in the editor; only the CLI turns it off
