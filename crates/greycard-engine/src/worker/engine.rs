@@ -1007,18 +1007,19 @@ pub(super) fn run(
                                 path: frame.out.clone(),
                             });
                         };
-                        // A subfolder is made as its first frame goes in; a
-                        // chosen folder is there, and one that is not (a
-                        // drive gone) is never made on the disk under it.
+                        // A subfolder (from Subfolder or a Name pattern with
+                        // `/` or `\`) is made as its first frame goes in; a
+                        // chosen root folder is expected to already exist, so
+                        // an unmounted drive is never recreated on disk.
                         // Those made for a frame its cancel stops go again.
-                        let made_dirs = set
-                            .sub
-                            .as_ref()
-                            .and(path.parent())
+                        let dir_to_make = path.parent().filter(|&dir| match &set.folder {
+                            Some(root) => dir != root.as_path() && root.exists(),
+                            None => set.sub.is_some() || frame.source.parent() != Some(dir),
+                        });
+                        let made_dirs = dir_to_make
                             .map(super::export::missing_dirs)
                             .unwrap_or_default();
-                        if set.sub.is_some()
-                            && let Some(dir) = path.parent()
+                        if let Some(dir) = dir_to_make
                             && let Err(e) = std::fs::create_dir_all(dir)
                         {
                             return Made::Done(crate::queue::Done::Failed {

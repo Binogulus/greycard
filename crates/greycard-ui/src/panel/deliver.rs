@@ -2566,6 +2566,11 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
     };
     let sub = sheet.subfolder().ok().flatten();
     let folder = sub.is_none().then(|| sheet_folder(st, source));
+    let base = match (&folder, &sub) {
+        (Some(f), _) => f.clone(),
+        (None, Some(s)) => source.parent().unwrap_or(Path::new("")).join(s),
+        (None, None) => source.parent().unwrap_or(Path::new("")).to_path_buf(),
+    };
     let version = frame_version(st, c).map(|v| v.name);
     queue::named_as(
         &[(source.clone(), version)],
@@ -2576,7 +2581,13 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
         export::OnExists::Overwrite,
     )
     .first()
-    .map(|(path, _)| file_name(path))
+    .map(|(path, _)| {
+        path.strip_prefix(&base)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file_name(path))
+    })
     .unwrap_or_default()
 }
 
