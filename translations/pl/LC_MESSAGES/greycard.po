@@ -6592,6 +6592,14 @@ msgstr "odczyt pliku raw"
 msgid "Global"
 msgstr "Globalne"
 
+#: crates/greycard-ui/src/panel/edit_in.rs crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "it was not sent"
+msgid_plural "they were not sent"
+msgstr[0] " — nie wybrano"
+msgstr[1] " — nie wybrano"
+msgstr[2] " — nie wybrano"
+
 #: crates/greycard-ui/src/panel/edit_in.rs
 msgid "not sent: {app} takes a camera raw"
 msgstr ""
@@ -6608,6 +6616,13 @@ msgstr[2] "{n} zdjęć poza {label}"
 #, fuzzy
 msgid "{app} would not start"
 msgstr ", nie dało się zapisać: {failed}"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "{n} raw sent to {app}; it would not start for the rest"
+msgid_plural "{n} raws sent to {app}; it would not start for the rest"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
@@ -9060,6 +9075,15 @@ msgid_plural "{n} exports"
 msgstr[0] "{n} eksport"
 msgstr[1] "{n} eksporty"
 msgstr[2] "{n} eksportów"
+
+#. Raws Edit in was to hand to the app {app}, with no export
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "{n} raw for {app}"
+msgid_plural "{n} raws for {app}"
+msgstr[0] "{n} zdjęcie poza {label}"
+msgstr[1] "{n} zdjęcia poza {label}"
+msgstr[2] "{n} zdjęć poza {label}"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} queue"

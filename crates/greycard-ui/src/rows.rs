@@ -477,6 +477,8 @@ pub(crate) enum Request {
     TimeShift,
     Turn,
     Export,
+    /// A raw handed to the app by its name, with no export.
+    Send(String),
     Queue,
     Reset,
     Preset,
@@ -500,6 +502,7 @@ impl Request {
             Request::TimeShift => "time shift".into(),
             Request::Turn => "turn".into(),
             Request::Export => "export".into(),
+            Request::Send(app) => format!("raw hand-over to {app}"),
             Request::Queue => "queue".into(),
             Request::Reset => "reset".into(),
             Request::Preset => "preset".into(),
@@ -524,6 +527,7 @@ impl Request {
             Request::TimeShift => tr!("the time shift"),
             Request::Turn => tr!("the turn"),
             Request::Export => tr!("the export"),
+            Request::Send(_) => self.counted(1),
             Request::Queue => tr!("the queue"),
             Request::Reset => tr!("the reset"),
             Request::Preset => tr!("the preset"),
@@ -548,6 +552,10 @@ impl Request {
             Request::TimeShift => tr!("{n} time shift" | "{n} time shifts" % n),
             Request::Turn => tr!("{n} turn" | "{n} turns" % n),
             Request::Export => tr!("{n} export" | "{n} exports" % n),
+            Request::Send(app) => {
+                // Raws Edit in was to hand to the app {app}, with no export
+                tr!("{n} raw for {app}" | "{n} raws for {app}" % n, app = app)
+            }
             Request::Queue => tr!("{n} queue" | "{n} queues" % n),
             Request::Reset => tr!("{n} reset" | "{n} resets" % n),
             Request::Preset => tr!("{n} preset" | "{n} presets" % n),
@@ -592,6 +600,7 @@ impl Request {
             Request::Export => {
                 tr!("the export was not applied to it" | "the export was not applied to them" % n)
             }
+            Request::Send(_) => tr!("it was not sent" | "they were not sent" % n),
             Request::Queue => {
                 tr!("the queue was not applied to it" | "the queue was not applied to them" % n)
             }

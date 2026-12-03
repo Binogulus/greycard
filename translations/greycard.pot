@@ -6259,6 +6259,12 @@ msgstr ""
 msgid "Global"
 msgstr ""
 
+#: crates/greycard-ui/src/panel/edit_in.rs crates/greycard-ui/src/rows.rs
+msgid "it was not sent"
+msgid_plural "they were not sent"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/greycard-ui/src/panel/edit_in.rs
 msgid "not sent: {app} takes a camera raw"
 msgstr ""
@@ -6272,6 +6278,12 @@ msgstr[1] ""
 #: crates/greycard-ui/src/panel/edit_in.rs
 msgid "{app} would not start"
 msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "{n} raw sent to {app}; it would not start for the rest"
+msgid_plural "{n} raws sent to {app}; it would not start for the rest"
+msgstr[0] ""
+msgstr[1] ""
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
@@ -8536,6 +8548,13 @@ msgstr[1] ""
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} export"
 msgid_plural "{n} exports"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Raws Edit in was to hand to the app {app}, with no export
+#: crates/greycard-ui/src/rows.rs
+msgid "{n} raw for {app}"
+msgid_plural "{n} raws for {app}"
 msgstr[0] ""
 msgstr[1] ""
 

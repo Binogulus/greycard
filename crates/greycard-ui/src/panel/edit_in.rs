@@ -446,8 +446,11 @@ fn camera_raw_name(path: &Path) -> bool {
 /// Whether `path` is a camera raw, a mosaic a raw-first tool develops:
 /// [`camera_raw_name`], and a mosaic by what the session knows, which
 /// the hand-over has had read where it was not known ([`raws_unread`]).
-/// A linear DNG (a merge's, or a raw tool's own result), a monochrome
-/// sensor, and a raw that will not read are not.
+/// A linear DNG (a merge's, or a raw tool's own result) and a raw that
+/// will not read are not. Nor is a monochrome sensor, since the decoder
+/// finds no CFA in one (a Leica Monochrom's DNG is linear raw, one
+/// sample a pixel) and calls it no mosaic; but a CFA no demosaic of
+/// ours takes ([`greycard_core::raw::Mosaic::Other`]) is a camera raw.
 fn camera_raw(st: &State, path: &Path) -> bool {
     use crate::panel::browser::{OpenMosaic, known_mosaic_of};
     camera_raw_name(path) && matches!(known_mosaic_of(st, path), OpenMosaic::Known(_))
@@ -518,7 +521,7 @@ pub(crate) fn out_of(source: &Path, version: Option<&str>) -> PathBuf {
 /// offers: the frame right-clicked exported, once its sidecar is in
 /// hand, or, for an app that takes the raw, the raw handed over.
 pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: usize) {
-    let (key, chosen) = {
+    let (key, chosen, what) = {
         let mut held = state.borrow_mut();
         let st: &mut State = &mut held;
         let Some(chosen) = st.work.edit_in.offered.get(which).cloned() else {
@@ -543,7 +546,13 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
         let Some(key) = st.views.menu_file.or(st.current).and_then(|c| st.key_of(c)) else {
             return;
         };
-        (key, chosen)
+        // A request dropped or a frame gone says what was asked: an
+        // export, or a raw that was not sent.
+        let what = match chosen.takes {
+            Takes::Tiff => crate::rows::Request::Export,
+            Takes::Raw => crate::rows::Request::Send(chosen.name.clone()),
+        };
+        (key, chosen, what)
     };
     crate::rows::request(
         state,
@@ -551,7 +560,7 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
         worker,
         vec![key.clone()],
         crate::rows::Scope::Line,
-        crate::rows::Request::Export,
+        what.clone(),
         Box::new(move |state, app, worker, at| {
             let frames: Vec<usize> = at.into_iter().flatten().collect();
             match chosen.takes {
@@ -569,7 +578,7 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
                         unread,
                         keys,
                         crate::rows::Scope::Line,
-                        crate::rows::Request::Export,
+                        what,
                         Box::new(move |state, app, _, at| {
                             let frames: Vec<usize> = at.into_iter().flatten().collect();
                             hand_raws(state, app, &key, &frames, &chosen);
@@ -586,7 +595,10 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
 /// frame's edit made a state as for an export, the hand-over noted in
 /// its History, and every raw on as few command lines as hold them. A
 /// frame that is not a camera raw ([`camera_raw`]) is left out, said
-/// on the status line.
+/// on the status line. A refusal at the press says the raw was not
+/// sent, not that nothing was exported. When a launch past the first
+/// will not start, the frames the launches before it carried are noted
+/// and the rest are not, and the status line says how many went.
 fn hand_raws(
     state: &Rc<Shared>,
     app: &App,
@@ -595,8 +607,10 @@ fn hand_raws(
     chosen: &Offered,
 ) {
     let name = chosen.name.as_str();
+    let one = 1;
+    let not_sent = tr!("it was not sent" | "they were not sent" % one);
     let Some((_, _, frames, _)) =
-        crate::panel::deliver::pressed_frames(state, app, pressed, frames)
+        crate::panel::deliver::pressed_frames_as(state, app, pressed, frames, &not_sent)
     else {
         return;
     };
@@ -627,20 +641,24 @@ fn hand_raws(
         return;
     }
     let files: Vec<&Path> = handed.iter().map(PathBuf::as_path).collect();
-    match hand_over_all(&chosen.path, &chosen.args, &files) {
-        Ok(()) => {
-            // Noted once the app has started, never for one that did not.
-            let mut st = state.borrow_mut();
-            for (source, edit, version) in sent {
+    let (started, failed) = match hand_over_all(&chosen.path, &chosen.args, &files) {
+        Ok(()) => (handed.len(), None),
+        Err((started, e)) => (started, Some(e)),
+    };
+    // Noted once its launch has started, never for one that did not.
+    let went = &handed[..started];
+    {
+        let mut st = state.borrow_mut();
+        for (source, edit, version) in sent {
+            if went.contains(source) {
                 crate::panel::history::record_handed(&mut st, app, source, edit, version, name);
             }
-            drop(st);
-            tracing::info!(
-                "edit in: {} raw(s) handed to {}",
-                handed.len(),
-                chosen.path.display()
-            );
-            let n = handed.len();
+        }
+    }
+    let n = started;
+    match failed {
+        None => {
+            tracing::info!("edit in: {n} raw(s) handed to {}", chosen.path.display());
             app.set_status(
                 tr!(
                     "{n} raw sent to {app}" | "{n} raws sent to {app}" % n,
@@ -649,9 +667,22 @@ fn hand_raws(
                 .into(),
             );
         }
-        Err(e) => {
-            tracing::warn!("edit in: {} would not start: {e}", chosen.path.display());
-            app.set_status(tr!("{app} would not start", app = name).into());
+        Some(e) => {
+            tracing::warn!(
+                "edit in: {} would not start after {n} of {} raw(s): {e}",
+                chosen.path.display(),
+                handed.len()
+            );
+            let said = if n == 0 {
+                tr!("{app} would not start", app = name)
+            } else {
+                tr!(
+                    "{n} raw sent to {app}; it would not start for the rest"
+                        | "{n} raws sent to {app}; it would not start for the rest" % n,
+                    app = name
+                )
+            };
+            app.set_status(said.into());
         }
     }
 }
@@ -762,8 +793,9 @@ pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done:
 thread_local! {
     /// The commands a test's Edit in would have started.
     pub(crate) static LAUNCHED: RefCell<Vec<how::Launch>> = const { RefCell::new(Vec::new()) };
-    /// Whether a raw app's launch fails in a test.
-    pub(crate) static WONT_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The launch of a hand-over, counted from 0, at which a test's raw
+    /// app will not start (none: every launch starts).
+    pub(crate) static WONT_START: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 /// `file` opened in `chosen` with its arguments `args`, without waiting
@@ -791,20 +823,31 @@ fn hand_over(chosen: &Path, args: &[String], file: &Path) -> std::io::Result<()>
 }
 
 /// `files` opened in `chosen`, as few launches as hold them
-/// (`how::launches`), without waiting on any. No fallback for a desktop
+/// (`how::runs_with`), without waiting on any. No fallback for a desktop
 /// entry with no `gio`: the desktop's own app for a raw is not the tool
 /// chosen, so the hand-over fails and says so. The first launch that
-/// will not start stops the rest.
-fn hand_over_all(chosen: &Path, args: &[String], files: &[&Path]) -> std::io::Result<()> {
-    for launch in how::launches_with(chosen, args, files, Platform::this()) {
+/// will not start stops the rest, and says how many of `files` the
+/// launches before it carried, the first so many.
+fn hand_over_all(
+    chosen: &Path,
+    args: &[String],
+    files: &[&Path],
+) -> Result<(), (usize, std::io::Error)> {
+    let mut started = 0;
+    #[cfg(test)]
+    let before = LAUNCHED.with(|l| l.borrow().len());
+    for (launch, carries) in how::runs_with(chosen, args, files, Platform::this()) {
         #[cfg(test)]
-        if WONT_START.with(|w| w.get()) {
-            return Err(std::io::ErrorKind::NotFound.into());
+        {
+            let at = LAUNCHED.with(|l| l.borrow().len()) - before;
+            if WONT_START.with(|w| w.get()) == Some(at) {
+                return Err((started, std::io::ErrorKind::NotFound.into()));
+            }
+            LAUNCHED.with(|l| l.borrow_mut().push(launch));
         }
-        #[cfg(test)]
-        LAUNCHED.with(|l| l.borrow_mut().push(launch));
         #[cfg(not(test))]
-        spawn(&launch)?;
+        spawn(&launch).map_err(|e| (started, e))?;
+        started += carries;
     }
     Ok(())
 }

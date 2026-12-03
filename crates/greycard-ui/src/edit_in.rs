@@ -336,6 +336,20 @@ pub fn launches_with(
     files: &[&Path],
     platform: Platform,
 ) -> Vec<Launch> {
+    runs_with(app, args, files, platform)
+        .into_iter()
+        .map(|(launch, _)| launch)
+        .collect()
+}
+
+/// [`launches_with`], each launch beside how many of `files` it
+/// carries: the first so many, then the next, in order.
+pub fn runs_with(
+    app: &Path,
+    args: &[String],
+    files: &[&Path],
+    platform: Platform,
+) -> Vec<(Launch, usize)> {
     let bundle = platform == Platform::Mac && extension(app) == "app";
     let entry = platform == Platform::Linux && is_desktop_entry(app);
     let (program, mut words): (PathBuf, Vec<Word>) = if bundle {
@@ -424,10 +438,11 @@ pub fn launches_with(
                     }
                 }
             }
-            Launch {
+            let launch = Launch {
                 program: program.clone(),
                 args: out,
-            }
+            };
+            (launch, run.len())
         })
         .collect()
 }

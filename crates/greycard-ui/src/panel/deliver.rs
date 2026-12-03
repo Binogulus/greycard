@@ -3054,6 +3054,23 @@ pub(crate) fn pressed_frames(
     pressed: &crate::versions::Key,
     frames: &[usize],
 ) -> Option<(PathBuf, Edit, SetFrames, bool)> {
+    let refused =
+        // The frame on screen with a panel that is not its own (its
+        // root offline, its sidecar not read): nothing to export, and
+        // the worker's open picture is another frame's.
+        tr!("nothing is exported");
+    pressed_frames_as(state, app, pressed, frames, &refused)
+}
+
+/// [`pressed_frames`] for what is not an export (a raw handed to an
+/// app): a refusal ends in `refused`, what became of the frame.
+pub(crate) fn pressed_frames_as(
+    state: &Rc<Shared>,
+    app: &App,
+    pressed: &crate::versions::Key,
+    frames: &[usize],
+    refused: &str,
+) -> Option<(PathBuf, Edit, SetFrames, bool)> {
     {
         let mut st = state.borrow_mut();
         // The export queue's view exports by its own run: a frame of it
@@ -3072,7 +3089,7 @@ pub(crate) fn pressed_frames(
         // The frame on screen with a panel that is not its own (its
         // root offline, its sidecar not read): nothing to export, and
         // the worker's open picture is another frame's.
-        if on_screen && let Some(why) = crate::rows::refused(&st, p, &tr!("nothing is exported")) {
+        if on_screen && let Some(why) = crate::rows::refused(&st, p, refused) {
             app.set_status(why.into());
             return None;
         }

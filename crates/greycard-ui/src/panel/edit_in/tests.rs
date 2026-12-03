@@ -1829,11 +1829,92 @@ fn an_app_that_does_not_start_is_not_noted() {
     let bayer = OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer);
     know_mosaic(&state, &[&files[0]], bayer);
     menu_built(&state, &app, 0);
-    WONT_START.with(|w| w.set(true));
+    WONT_START.with(|w| w.set(Some(0)));
     app.invoke_menu_edit_in(0);
-    WONT_START.with(|w| w.set(false));
+    WONT_START.with(|w| w.set(None));
     assert_eq!(app.get_status(), "pureraw would not start");
     assert!(handed_records(&state, 0).is_empty());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A hand-over split into three launches whose second will not start:
+/// the first launch's frame is noted in History and the others are not,
+/// and the status line says how many went.
+#[test]
+fn a_split_hand_over_that_fails_notes_what_went() {
+    use crate::panel::browser::OpenMosaic;
+    let dir = crate::testing::scratch_dir("edit-in-raw-split-fails");
+    let app = window(3);
+    let (state, _worker) = state_for(&app, folder(3));
+    let files = state.borrow().files.clone();
+    let pureraw = choose_raw_app(&state, &app, &dir, "pureraw");
+    let bayer = OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer);
+    know_mosaic(&state, &[&files[0], &files[1], &files[2]], bayer);
+    let key = state.borrow().key_of(0).unwrap();
+    // A word this long around each file leaves room for one a launch.
+    let wide = format!(
+        "--in={{file}}{}",
+        "x".repeat(crate::edit_in::LAUNCH_BYTES / 2)
+    );
+    let chosen = Offered {
+        path: pureraw.clone(),
+        name: "pureraw".into(),
+        takes: crate::edit_in::Takes::Raw,
+        args: vec![wide],
+    };
+    LAUNCHED.with(|l| l.borrow_mut().clear());
+    WONT_START.with(|w| w.set(Some(1)));
+    hand_raws(&state, &app, &key, &[0, 1, 2], &chosen);
+    WONT_START.with(|w| w.set(None));
+    assert_eq!(LAUNCHED.with(|l| l.borrow().len()), 1, "the first started");
+    assert_eq!(handed_records(&state, 0).len(), 1);
+    assert!(handed_records(&state, 1).is_empty());
+    assert!(handed_records(&state, 2).is_empty());
+    assert_eq!(
+        app.get_status(),
+        "1 raw sent to pureraw; it would not start for the rest"
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A refusal at the press of a raw hand-over says the raw was not sent,
+/// not that nothing was exported; the TIFF path's says what it did.
+#[test]
+fn a_refused_hand_over_says_the_raw_was_not_sent() {
+    use crate::panel::browser::OpenMosaic;
+    let dir = crate::testing::scratch_dir("edit-in-raw-refused");
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    state.borrow_mut().current = Some(0);
+    let files = state.borrow().files.clone();
+    choose_raw_app(&state, &app, &dir, "pureraw");
+    let bayer = OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer);
+    know_mosaic(&state, &[&files[0]], bayer);
+    menu_built(&state, &app, 0);
+    // The panel still the stand-in's: not the frame's own yet.
+    state.borrow_mut().views.panel_stand_in = Some(files[0].clone());
+    LAUNCHED.with(|l| l.borrow_mut().clear());
+    app.invoke_menu_edit_in(0);
+    assert!(LAUNCHED.with(|l| l.borrow().is_empty()));
+    let status = app.get_status().to_string();
+    assert!(
+        status.starts_with("the panel is not ") && status.ends_with(" own yet: it was not sent"),
+        "{status}"
+    );
+    let key = state.borrow().key_of(0).unwrap();
+    assert!(crate::panel::deliver::pressed_frames(&state, &app, &key, &[0]).is_none());
+    assert!(
+        app.get_status().ends_with(" own yet: nothing is exported"),
+        "{}",
+        app.get_status()
+    );
+
+    // A request dropped, or its frame gone, names the raw for the app.
+    let send = crate::rows::Request::Send("pureraw".into());
+    assert_eq!(send.the(), "1 raw for pureraw");
+    assert_eq!(send.counted(2), "2 raws for pureraw");
+    assert_eq!(send.not_applied(1), "it was not sent");
+    assert_eq!(send.not_applied(2), "they were not sent");
     crate::testing::remove_dir_retry(&dir);
 }
 

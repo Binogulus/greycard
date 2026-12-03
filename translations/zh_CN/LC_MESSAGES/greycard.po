@@ -6163,6 +6163,12 @@ msgstr "读取 RAW 文件时"
 msgid "Global"
 msgstr "全局"
 
+#: crates/greycard-ui/src/panel/edit_in.rs crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "it was not sent"
+msgid_plural "they were not sent"
+msgstr[0] "——未选择"
+
 #: crates/greycard-ui/src/panel/edit_in.rs
 msgid "not sent: {app} takes a camera raw"
 msgstr ""
@@ -6177,6 +6183,11 @@ msgstr[0] "{n} 张照片不在 {label} 上"
 #, fuzzy
 msgid "{app} would not start"
 msgstr "，{failed} 张无法写入"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "{n} raw sent to {app}; it would not start for the rest"
+msgid_plural "{n} raws sent to {app}; it would not start for the rest"
+msgstr[0] ""
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
@@ -8397,6 +8408,13 @@ msgstr[0] "{n} 次转向"
 msgid "{n} export"
 msgid_plural "{n} exports"
 msgstr[0] "{n} 次导出"
+
+#. Raws Edit in was to hand to the app {app}, with no export
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+msgid "{n} raw for {app}"
+msgid_plural "{n} raws for {app}"
+msgstr[0] "{n} 张照片不在 {label} 上"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} queue"
