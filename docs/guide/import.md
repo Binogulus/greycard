@@ -250,6 +250,30 @@ and says so when a catalog is from another version.
 - Crops, with their angle, and a frame turned in Lightroom stands
   turned here too. A flipped frame keeps neither its flip nor its
   crop.
+- A perspective corrected with Lightroom's Upright (Auto, Level,
+  Vertical, Full, or Guided), as the angle and the
+  [Vertical and Horizontal](crop-and-retouch.md#perspective) nearest
+  what Lightroom worked out, with the crop you drew over it. It is
+  close rather than exact: Lightroom also stretches the picture a
+  little, which greycard does not.
+- Lightroom's Transform sliders, in the same way. Rotate, Scale, and
+  the X and Y offsets come across exactly. Vertical and Horizontal
+  come across closely when they are moderate: up to about 50 on
+  Lightroom's slider, and about 30 with a long lens. The picture can
+  sit a little differently than in Lightroom, since Lightroom also
+  stretches it and greycard does not.
+- Some Transforms do not come across, because Lightroom stretches the
+  picture further than greycard's sliders can follow: a larger
+  Vertical or Horizontal, and a strong Aspect. Such a frame gets none
+  of its Transform.
+  The report lists the sliders left out, and the frame's crop sits on
+  the uncorrected picture, so it frames a little differently than in
+  Lightroom. A lighter Aspect is let through, but greycard has no
+  such stretch: the picture keeps its own shape.
+- Vertical and Horizontal are also left out on a raw that records its
+  lens's focal length but nothing to work out the 35 mm equivalent
+  from. Lightroom's tilt depends on that equivalent and it looks the
+  camera up in a table of its own, which greycard does not have.
 - Virtual copies, each as a
   [version](presets-and-history.md#versions-of-a-frame) of its frame,
   named for the copy. A version shares its frame's rating, flag and

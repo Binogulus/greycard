@@ -36,6 +36,7 @@ use greycard_edit::xmp::Adopted;
 use greycard_edit::{Edit, Placement, Sidecar};
 
 use super::crop::{self, Cropped, Turned};
+use super::transform::{self, Transformed};
 use super::{Scales, Settings};
 use crate::{on_disk, xmp};
 
@@ -45,13 +46,14 @@ pub struct Taken {
     /// The XMP the settings came from.
     pub xmp: PathBuf,
     /// What the mapper had no place for, by Lightroom's names; the crop
-    /// among them when it was not carried.
+    /// and the Transform among them when they were not carried.
     pub unmapped: Vec<String>,
     /// The body as the library names it, none when the raw would not
     /// probe; and the stops its offset added to the Exposure slider.
     pub camera: Option<String>,
     pub offset: f32,
     pub cropped: Cropped,
+    pub transformed: Transformed,
     pub turned: Turned,
     /// The meta moved: the packet's laid where the frame had none.
     pub meta: bool,
@@ -187,6 +189,10 @@ const AS_IT_CAME: &[(&str, f32)] = &[
     ("PerspectiveVertical", 0.0),
     ("PerspectiveHorizontal", 0.0),
     ("PerspectiveRotate", 0.0),
+    ("PerspectiveAspect", 0.0),
+    ("PerspectiveScale", 100.0),
+    ("PerspectiveX", 0.0),
+    ("PerspectiveY", 0.0),
     ("RedHue", 0.0),
     ("RedSaturation", 0.0),
     ("GreenHue", 0.0),
@@ -310,12 +316,14 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         Some(o) => crop::turn_onto(&mut edit, stance, o, sidecar.turn),
         None => Turned::Same,
     };
-    let cropped = crop::crop_onto(
+    let (cropped, transformed) = crop::crop_and_transform_onto(
         &mut edit,
         stance,
         &settings.keys,
         None,
         lightroom,
+        // A raw's, as its packet says it.
+        transform::focal_for(&String::from_utf8_lossy(&bytes), true),
         sidecar.turn,
     );
     // Settings moved from Lightroom's start that carry nothing here (an
@@ -338,6 +346,15 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
     let mut unmapped = imported.unmapped;
     if let Cropped::Carried { .. } = cropped {
         unmapped.retain(|n| n != "crop");
+    }
+    match &transformed {
+        Transformed::Carried => unmapped.retain(|n| !transform::is_transform_key(n)),
+        Transformed::Not(why) => log::debug!(
+            "{}: the Transform in {} not carried: {why}",
+            on_disk::file_name(raw),
+            on_disk::file_name(&path)
+        ),
+        Transformed::None => {}
     }
     // A line nobody developed (`no_edit_of_ours`) holds no state
     // (§724): the import's start is its start, recorded as the root
@@ -395,6 +412,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         camera,
         offset: imported.offset,
         cropped,
+        transformed,
         turned,
         meta,
         saved: false,
@@ -857,6 +875,34 @@ pub(crate) mod tests {
             assert!(Sidecar::find(f).is_none(), "{}", f.display());
         }
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn a_transform_alone_is_a_frame_moved_from_lightrooms_start() {
+        let with = |attrs: &str| {
+            let xml = as_it_came(1).replace("crs:HasCrop=", &format!("{attrs} crs:HasCrop="));
+            let s = crate::lightroom::settings_in(&xml).unwrap();
+            untouched(&s.keys, &s.curves)
+        };
+        // The Transform panel at rest, as Lightroom writes it.
+        assert!(with(
+            r#"crs:PerspectiveUpright="0" crs:PerspectiveVertical="0" crs:PerspectiveAspect="0"
+               crs:PerspectiveScale="100" crs:PerspectiveX="0.00" crs:PerspectiveY="0.00"
+               crs:UprightTransformCount="6" crs:UprightFourSegmentsCount="0""#
+        ));
+        // An Upright, or any one slider off its rest.
+        assert!(!with(
+            r#"crs:PerspectiveUpright="5" crs:UprightTransform_5="1,0,0.01,0,1,0,0,0,1""#
+        ));
+        for attrs in [
+            r#"crs:PerspectiveVertical="16""#,
+            r#"crs:PerspectiveAspect="-3""#,
+            r#"crs:PerspectiveScale="114""#,
+            r#"crs:PerspectiveX="1.50""#,
+            r#"crs:PerspectiveY="-2.00""#,
+        ] {
+            assert!(!with(attrs), "{attrs}");
+        }
     }
 
     /// Settings moved from Lightroom's start that carry nothing here

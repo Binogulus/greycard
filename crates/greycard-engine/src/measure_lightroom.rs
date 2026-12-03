@@ -1683,6 +1683,7 @@ mod tests {
             exports: Vec::new(),
             size: None,
             orientation: None,
+            focal35: None,
         };
         let pair = lx::Pair {
             shot: 0,

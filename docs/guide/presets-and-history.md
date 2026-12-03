@@ -113,7 +113,11 @@ or off only), luminance noise reduction, the post-crop vignette, grain
 and the lens profile switch.
 
 These do not: color noise reduction, defringe, the global color grade,
-calibration, a camera profile that is not Adobe's, masks, and, in a
+calibration, a camera profile that is not Adobe's, masks, the
+Transform panel (a preset can only ask Lightroom for an Upright, and
+its sliders mean something else on every size of frame; a
+[catalog](import.md#a-lightroom-classic-catalog) keeps what Lightroom
+worked out for each frame, and that does come across), and, in a
 preset of Lightroom's 2010 or 2003 process, Brightness, Contrast,
 Recovery, Fill Light, and Blacks (named as Lightroom's file names them,
 Shadows). Once the

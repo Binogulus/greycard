@@ -97,6 +97,9 @@ pub struct Shot {
     pub size: Option<(f64, f64)>,
     /// Lightroom's orientation code of the image (`AB`, `DA`).
     pub orientation: Option<String>,
+    /// The focal length Lightroom has for the file, as 35 mm film
+    /// would have it.
+    pub focal35: Option<f64>,
 }
 
 impl Shot {
@@ -106,6 +109,7 @@ impl Shot {
         crate::lightroom_catalog::Shape {
             size: self.size,
             orientation: self.orientation.clone(),
+            focal35: self.focal35,
         }
     }
 }
@@ -355,6 +359,7 @@ fn shots(
                 exports,
                 size: sizes.get(&image.id).copied(),
                 orientation: image.shape.orientation.clone(),
+                focal35: image.shape.focal35,
             }
         })
         .collect();
