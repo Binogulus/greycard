@@ -5479,3 +5479,347 @@ fn the_viewport_takes_a_loaded_profiles_matrix() {
     assert_eq!(shown_output(&gone), export::Space::Srgb);
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A frame open with a mask on it, chosen on the Masks tab, its
+/// source known so a press on the picture maps to a point of it.
+fn a_frame_with_a_mask() -> (App, Rc<Shared>, Rc<Worker>) {
+    let app = window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (3000, 2000);
+        st.develop.center = (1500.0, 1000.0);
+    }
+    app.set_collapsed_curves(false);
+    crate::testing::click_panel_tab(&app, "Masks");
+    app.invoke_new_mask();
+    (app, state, worker)
+}
+
+/// A drag across the picture, from the viewport's own (300, 300).
+fn drag_on_picture(app: &App) {
+    let base = i_slint_backend_testing::ElementHandle::find_by_element_type_name(app, "Viewport")
+        .next()
+        .expect("the viewport is on screen")
+        .absolute_position();
+    let (x, y) = (base.x + 300.0, base.y + 300.0);
+    crate::testing::drag(app, &[(x, y), (x + 10.0, y + 5.0), (x + 40.0, y + 15.0)]);
+}
+
+/// The brush strokes on the mask's shapes.
+fn strokes(app: &App, state: &Rc<Shared>) -> usize {
+    let st = state.borrow();
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    edit.adjustments[0]
+        .mask
+        .components
+        .iter()
+        .map(|c| match &c.shape {
+            greycard_edit::mask::Shape::Brush { strokes } => strokes.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+const CURVE_PICK: &str = "CurvesSection::pick-button";
+const BRUSH: &str = "AdjustmentsSection::brush-button";
+
+/// Issue 363: the curve's dropper taken up, then the brush, and the
+/// brush painted nothing, the dropper still in hand and given the
+/// press. Taking the brush up puts the dropper down, and so does a
+/// tab the dropper's button is not on.
+#[test]
+fn the_brush_taken_after_the_curves_dropper_paints() {
+    // As reported: the dropper on the Develop tab, then Masks.
+    let (app, state, _worker) = a_frame_with_a_mask();
+    crate::testing::click_panel_tab(&app, "Develop");
+    crate::testing::click_id(&app, CURVE_PICK);
+    assert_eq!(app.get_picking(), "Curve");
+    crate::testing::click_panel_tab(&app, "Masks");
+    app.invoke_target_changed(1);
+    crate::testing::click_id(&app, BRUSH);
+    assert_eq!(app.get_placing(), "Brush");
+    assert_eq!(app.get_picking(), "", "the dropper still in hand");
+    drag_on_picture(&app);
+    assert_eq!(strokes(&app, &state), 1, "the brush painted nothing");
+
+    // On one tab: the mask's own curve's dropper, then the brush.
+    let (app, state, _worker) = a_frame_with_a_mask();
+    crate::testing::click_id(&app, CURVE_PICK);
+    assert_eq!(app.get_picking(), "Curve");
+    crate::testing::click_id(&app, BRUSH);
+    assert_eq!(app.get_placing(), "Brush");
+    assert_eq!(app.get_picking(), "", "the dropper still in hand");
+    drag_on_picture(&app);
+    assert_eq!(strokes(&app, &state), 1, "the brush painted nothing");
+}
+
+/// The other way round: the dropper taken after the brush puts the
+/// brush down and has the press, and the brush taken again puts the
+/// dropper down and paints.
+#[test]
+fn the_curves_dropper_taken_after_the_brush_puts_it_down() {
+    let (app, state, _worker) = a_frame_with_a_mask();
+    crate::testing::click_id(&app, BRUSH);
+    assert_eq!(app.get_placing(), "Brush");
+    crate::testing::click_id(&app, CURVE_PICK);
+    assert_eq!(app.get_picking(), "Curve");
+    assert_eq!(app.get_placing(), "", "the brush still in hand");
+    drag_on_picture(&app);
+    assert_eq!(
+        strokes(&app, &state),
+        0,
+        "the brush painted under the dropper"
+    );
+    assert_eq!(app.get_picking(), "Curve", "a curve pick leaves it in hand");
+    crate::testing::click_id(&app, BRUSH);
+    assert_eq!(app.get_placing(), "Brush");
+    assert_eq!(app.get_picking(), "", "the dropper still in hand");
+    drag_on_picture(&app);
+    assert_eq!(strokes(&app, &state), 1, "the brush painted nothing");
+}
+
+/// What is in hand on the picture: a dropper, a shape (or a part's
+/// picking), a repair tool, and the crop's tools, crop mode itself
+/// only when none of its tools is.
+fn in_hand(app: &App) -> Vec<String> {
+    let mut held = Vec::new();
+    for s in [app.get_picking(), app.get_placing(), app.get_retouch_mode()] {
+        if !s.is_empty() {
+            held.push(s.to_string());
+        }
+    }
+    let tools = [
+        (app.get_crop_draw_armed(), "Draw"),
+        (app.get_level_mode(), "Level"),
+        (!app.get_guide_mode().is_empty(), "Verticals"),
+    ];
+    held.extend(tools.iter().filter(|t| t.0).map(|t| t.1.to_string()));
+    if app.get_crop_mode() && !tools.iter().any(|t| t.0) {
+        held.push("Crop".into());
+    }
+    held
+}
+
+/// Where each dropper's button is, as the panel shows its sections
+/// (`app.slint`'s `if section == ...`): by tab, with a mask chosen or
+/// the global look. A tool off its button's panel goes down.
+#[test]
+fn a_droppers_button_is_where_its_section_is() {
+    let tabs = ["Develop", "Crop", "Masks", "Retouch", "Cull"];
+    for kind in ["White", "Curve", "Mixer", "Defringe", "Range", "Other"] {
+        for tab in tabs {
+            for masked in [false, true] {
+                let want = match (kind, tab) {
+                    ("White" | "Curve" | "Mixer" | "Defringe", "Develop") => true,
+                    ("White" | "Curve" | "Mixer" | "Range", "Masks") => masked,
+                    _ => false,
+                };
+                assert_eq!(
+                    dropper_on_tab(kind, tab, masked),
+                    want,
+                    "{kind} on {tab}, masked {masked}"
+                );
+            }
+        }
+    }
+}
+
+/// The Curves section is one element, on Develop and on a mask's
+/// look alike, so its dropper's id finds one button on either tab, and
+/// it is the tab's own: the global curve's, or the mask's.
+#[test]
+fn the_curves_dropper_is_one_button_on_either_tab() {
+    let (app, state, _worker) = a_frame_with_a_mask();
+    for tab in ["Masks", "Develop"] {
+        crate::testing::click_panel_tab(&app, tab);
+        if tab == "Masks" {
+            app.invoke_target_changed(1);
+        }
+        // Scrolled into the panel's view first: the panel builds only
+        // the sections in it.
+        crate::testing::by_id(&app, CURVE_PICK);
+        assert_eq!(crate::testing::count_id(&app, CURVE_PICK), 1, "{tab}");
+        crate::testing::click_id(&app, CURVE_PICK);
+        assert_eq!(app.get_picking(), "Curve", "{tab}");
+        let masked = state.borrow().develop.target.is_some();
+        assert_eq!(masked, tab == "Masks", "the button's look");
+        app.invoke_stop_placing();
+    }
+}
+
+/// How the sweep takes a tool up: as its button does, given the state.
+type Arm = fn(&App, &Rc<Shared>);
+
+/// The Sky's picks: a sky shape chosen, then the Sky again.
+fn sky(a: &App, _: &Rc<Shared>) {
+    if a.get_component_kind() != "Sky" {
+        a.invoke_add_shape("Sky".into(), "Add".into());
+    }
+    a.invoke_add_shape("Sky".into(), "Add".into());
+}
+
+/// A part from the People menu, and its people back: two on the
+/// picture, so the person is to be picked.
+fn part(a: &App, state: &Rc<Shared>) {
+    a.invoke_add_part("Lips".into(), "Add".into());
+    let mut st = state.borrow_mut();
+    let id = st.develop.edit.adjustments[0].id;
+    st.develop.part_pending = Some(crate::panel::parts::Pending {
+        id,
+        part: crate::panel::parts::by_label("Lips").unwrap(),
+        mode: greycard_edit::mask::Mode::Add,
+    });
+    let people = crate::panel::parts::tests::two();
+    crate::panel::parts::people_found(&mut st, a, None, Ok((people, "CPU", 0.1)));
+}
+
+/// The tools that act on a press on the picture, by tab, each one's
+/// name in hand, whether it is a mask's, and the way its button takes
+/// it up. The first of each tab is the one taken across tabs. The
+/// color wheels' Ctrl+click is no tool in hand: it reads only while
+/// nothing else is.
+const TOOLS: [(&str, &str, bool, Arm); 21] = [
+    ("Curve", "Develop", false, |a, _| {
+        crate::testing::click_id(a, CURVE_PICK)
+    }),
+    ("White", "Develop", false, |a, _| {
+        a.invoke_pick_started("White".into())
+    }),
+    ("Mixer", "Develop", false, |a, _| {
+        a.invoke_pick_started("Mixer".into())
+    }),
+    ("Defringe", "Develop", false, |a, _| {
+        a.invoke_pick_started("Defringe".into())
+    }),
+    ("Brush", "Masks", true, |a, _| {
+        crate::testing::click_id(a, BRUSH)
+    }),
+    ("Curve", "Masks", true, |a, _| {
+        crate::testing::click_id(a, CURVE_PICK)
+    }),
+    ("White", "Masks", true, |a, _| {
+        a.invoke_pick_started("White".into())
+    }),
+    ("Mixer", "Masks", true, |a, _| {
+        a.invoke_pick_started("Mixer".into())
+    }),
+    ("Range", "Masks", true, |a, _| {
+        a.invoke_pick_started("Range".into())
+    }),
+    ("Linear", "Masks", true, |a, _| {
+        a.invoke_add_shape("Linear".into(), "Add".into())
+    }),
+    ("Radial", "Masks", true, |a, _| {
+        a.invoke_add_shape("Radial".into(), "Add".into())
+    }),
+    ("Object", "Masks", true, |a, _| {
+        a.invoke_add_shape("Object".into(), "Add".into())
+    }),
+    ("Sky", "Masks", true, sky),
+    ("Part", "Masks", true, part),
+    ("Heal", "Retouch", false, |a, _| {
+        a.invoke_retouch_toggled("Heal".into())
+    }),
+    ("Clone", "Retouch", false, |a, _| {
+        a.invoke_retouch_toggled("Clone".into())
+    }),
+    ("Fill", "Retouch", false, |a, _| {
+        a.invoke_retouch_toggled("Fill".into())
+    }),
+    ("Crop", "Crop", false, |a, _| {
+        if !a.get_crop_mode() {
+            crate::testing::click_id(a, "CropSection::crop-done-button");
+        }
+    }),
+    ("Draw", "Crop", false, |a, _| {
+        crate::testing::click_id(a, "CropSection::draw-button")
+    }),
+    ("Level", "Crop", false, |a, _| {
+        crate::testing::click_id(a, "RotateSection::level-button")
+    }),
+    ("Verticals", "Crop", false, |a, _| {
+        crate::testing::click_id(a, "PerspectiveSection::verticals-button")
+    }),
+];
+
+/// Pairs of tools on the picture, each taken up as a person does, on
+/// its own tab and over a mask where it is a mask's: every pair on one
+/// tab, and one pair for each way across tabs (the tabs' own put-down
+/// is the same for every tool; `a_droppers_button_is_where_its_section_is`
+/// has the droppers'). After the second, it alone is in hand; crop mode
+/// under one of its own tools taken first is that tool's.
+#[test]
+fn of_two_tools_on_the_picture_only_the_last_is_in_hand() {
+    let (app, state, _worker) = a_frame_with_a_mask();
+    // The Fill's model in a store of the test's own; the People model
+    // and the generative remove not offered, so no sheet comes up over
+    // the panel.
+    let dir = crate::testing::scratch_dir("tools-on-the-picture");
+    let store = greycard_ai::Store::at(&dir);
+    for f in greycard_ai::FILL.files {
+        let path = store.path(&greycard_ai::FILL, f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(f.bytes)
+            .unwrap();
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.develop.store = Some(store);
+        st.sheets.fetching = true;
+        st.sheets.remove_offered = true;
+    }
+    let take = |(name, tab, masked, arm): (&str, &str, bool, Arm)| {
+        if app.get_panel_tab() != tab {
+            crate::testing::click_panel_tab(&app, tab);
+        }
+        if masked && app.get_target() != 1 {
+            app.invoke_target_changed(1);
+        }
+        arm(&app, &state);
+        in_hand(&app).iter().any(|h| h == name) || (name == "Crop" && app.get_crop_mode())
+    };
+    let first_of = |tab: &str| TOOLS.into_iter().find(|t| t.1 == tab).unwrap();
+    let mut pairs = Vec::new();
+    for first in TOOLS {
+        for second in TOOLS {
+            if first.1 == second.1 && first.0 != second.0 {
+                pairs.push((first, second));
+            }
+        }
+    }
+    let tabs = ["Develop", "Masks", "Retouch", "Crop"];
+    for a in tabs {
+        for b in tabs {
+            if a != b {
+                pairs.push((first_of(a), first_of(b)));
+            }
+        }
+    }
+    let mut wrong = Vec::new();
+    for &(first, second) in &pairs {
+        // Everything put down: Esc's way, and the crop's by leaving
+        // its tab.
+        app.invoke_stop_placing();
+        if app.get_panel_tab() == "Crop" {
+            crate::testing::click_panel_tab(&app, "Develop");
+        }
+        assert!(in_hand(&app).is_empty(), "{:?}", in_hand(&app));
+        assert!(take(first), "{} on {} not taken up", first.0, first.1);
+        let taken = take(second);
+        let held = in_hand(&app);
+        let crop_under_its_tool = second.0 == "Crop" && first.1 == "Crop";
+        if !taken || held.len() > 1 || (!crop_under_its_tool && held != [second.0]) {
+            wrong.push(format!(
+                "{} on {}, then {} on {}: {held:?}",
+                first.0, first.1, second.0, second.1
+            ));
+        }
+    }
+    crate::testing::remove_dir_retry(&dir);
+    assert_eq!(pairs.len(), 132);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

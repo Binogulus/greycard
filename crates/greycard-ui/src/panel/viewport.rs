@@ -825,6 +825,47 @@ pub(crate) enum Picking {
     },
 }
 
+/// The dropper in hand put down, with its hint; whether it was the
+/// defringe's, whose pass then wants its develop back. Part of the
+/// one way a tool on the picture is put down (`mask::put_down`), and
+/// by itself where only the dropper goes: a tab its button is not on,
+/// or another frame letting go of the mask it was a mask's.
+#[must_use]
+pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
+    st.develop.picking = None;
+    let kind = app.get_picking();
+    if kind.is_empty() {
+        return false;
+    }
+    app.set_picking("".into());
+    crate::panel::deliver::drop_hint(app, st);
+    kind == "Defringe"
+}
+
+/// Whether the dropper `kind`'s button is on the panel's `tab`, with a
+/// mask chosen (`masked`) or the global look. A dropper whose button
+/// is gone goes down, as a shape does off the Masks tab and a repair
+/// tool off the Retouch tab.
+pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
+    match kind {
+        "White" | "Curve" | "Mixer" => tab == "Develop" || (tab == "Masks" && masked),
+        "Defringe" => tab == "Develop",
+        "Range" => tab == "Masks" && masked,
+        _ => false,
+    }
+}
+
+/// The dropper put down if its button is no longer on the panel, for
+/// the tab and the mask chosen now ([`dropper_on_tab`]); whether a
+/// develop is due ([`dropper_down`]).
+#[must_use]
+pub(crate) fn dropper_off_panel(st: &mut State, app: &App) -> bool {
+    let picking = app.get_picking();
+    !picking.is_empty()
+        && !dropper_on_tab(&picking, &app.get_panel_tab(), st.develop.target.is_some())
+        && dropper_down(st, app)
+}
+
 /// How far a drag on the view goes, in logical pixels, for a curve
 /// point's whole height, the mixer's whole saturation, and its hue
 /// from one end to the other.

@@ -49,14 +49,15 @@ fn model_step(st: &State) -> Option<Step> {
 
 /// The button, on the chosen mask, the shape it makes to join by
 /// `mode`: what the model finds is asked for, the model offered first
-/// if it is not downloaded.
-pub(crate) fn pressed(st: &mut State, app: &App, mode: &str) {
+/// if it is not downloaded. Whether a develop is due, from the
+/// dropper the press put down (`mask::put_down`).
+pub(crate) fn pressed(st: &mut State, app: &App, mode: &str) -> bool {
     let Some(a) = st
         .develop
         .target
         .and_then(|i| st.develop.edit.adjustments.get(i))
     else {
-        return;
+        return false;
     };
     // A mask's first shape is always Add, as the other buttons have it.
     let mode = if a.mask.components.is_empty() {
@@ -65,14 +66,12 @@ pub(crate) fn pressed(st: &mut State, app: &App, mode: &str) {
         Mode::from_name(mode).unwrap_or_default()
     };
     let id = a.id;
-    // Whatever else was in hand is put down.
-    if st.develop.placing.take().is_some() || st.develop.choosing.take().is_some() {
-        app.set_placing("".into());
-    }
-    st.develop.part_pending = None;
+    // Whatever else was in hand is put down, by the one way.
+    let develop = crate::panel::mask::put_down(st, app);
     st.develop.landscape_offer = None;
     st.develop.landscape_pending = Some(Pending { id, mode });
     resume(st, app);
+    develop
 }
 
 /// A press waiting goes on as the model's state allows: asked for with
@@ -266,7 +265,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            pressed(&mut state.borrow_mut(), &app, mode.as_str());
+            if pressed(&mut state.borrow_mut(), &app, mode.as_str()) {
+                app.invoke_develop_changed();
+            }
         });
     }
     {

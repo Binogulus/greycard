@@ -1081,7 +1081,7 @@ export component AdjustmentsSection inherits Section {
                             primary: root.placing == "Radial" && root.placing-into;
                             clicked => { root.add-shape("Radial", root.shape-mode); }
                         }
-                        PanelButton {
+                        brush-button := PanelButton {
                             // Add a shape: a brush; once one exists its button says Paint
                             text: root.component-kind == "Brush" ? @tr("Paint") : @tr("Brush");
                             icon: root.component-kind == "Brush" ? @image-url("../icons/brush.svg") : @image-url("../icons/plus.svg");

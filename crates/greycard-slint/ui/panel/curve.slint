@@ -169,7 +169,7 @@ export component CurvesSection inherits Section {
         spacing: Theme.space-2;
         padding-top: Theme.space-1;
         alignment: end;
-        if root.curve-mode == "Point": PanelButton {
+        if root.curve-mode == "Point": pick-button := PanelButton {
             text: @tr("picker" => "Pick");
             icon: @image-url("../icons/pipette.svg");
             enabled: root.curves-enabled;

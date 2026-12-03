@@ -161,6 +161,8 @@ design note behind it.
 
 ### Fixes
 
+- A dropper left on (Curves, White balance, the mixer) no longer takes the click meant for a
+  brush, a mask shape, or a repair tool; taking up any tool puts the last one down (issue 363).
 - **Defringe**'s Radius and a fixed capture sharpen radius reach as far on an OM System or
   Olympus High Res Shot as on a single frame (issue 355,
   [§796](https://github.com/jessolmstead/greycard/blob/master/docs/notes/796-a-radius-in-the-sensors-pixels.md)).

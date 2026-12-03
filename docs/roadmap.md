@@ -2223,6 +2223,9 @@ clears or a tester asks for it.
 - [ ] Find a lens ranks a body's native mount ahead of adapted ones
       (RF before EF on an RF body), which waits on the mount carried
       in the picker's options (§795)
+- [ ] A part's "pick a person" ask surviving into a new mask: making
+      a mask clears the tool in hand but not the ask (found reviewing
+      issue 363)
 - [ ] The lens picker's list held back while its popup is open, which
       waits on Slint's ComboBox saying so; and "made under" hashing
       the profile folder's subfolders (§725)

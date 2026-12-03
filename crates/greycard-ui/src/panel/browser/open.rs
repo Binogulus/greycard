@@ -456,6 +456,9 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
         st.develop.target = None;
         st.develop.placing = None;
         app.set_placing("".into());
+        // A mask's dropper goes with the mask. The frame's own
+        // develop follows, so a defringe dropper's ask is not wanted.
+        let _ = crate::panel::viewport::dropper_off_panel(st, app);
         st.develop.guiding.clear();
         st.launch.overridden = None;
         panel_frame(st, Some(i));
@@ -598,6 +601,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.target = None;
         st.develop.placing = None;
         app.set_placing("".into());
+        // A mask's dropper goes with the mask. The frame's own
+        // develop follows, so a defringe dropper's ask is not wanted.
+        let _ = crate::panel::viewport::dropper_off_panel(st, app);
         st.develop.guiding.clear();
         panel_frame(st, Some(i));
         show_edit(st, &edit, app, None);
@@ -697,6 +703,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     };
     st.develop.placing = None;
     app.set_placing("".into());
+    // A mask's dropper goes with the mask. The frame's own develop
+    // follows, so a defringe dropper's ask is not wanted.
+    let _ = crate::panel::viewport::dropper_off_panel(st, app);
     // Its people are not the last picture's, nor is an offer of one.
     crate::panel::parts::another_picture(st);
     crate::panel::parts_all::another_picture(st, app);

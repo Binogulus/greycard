@@ -561,9 +561,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 || st.sheets.declined.contains(&greycard_ai::REMOVE.id);
             let offer = method == Some(RetouchMethod::Fill)
                 && offers_remove(have_fill, have_remove, crate::ai::on_webgpu(), asked);
+            // The tool taken up: whatever else was in hand goes down
+            // first, by the one way (`mask::put_down`).
+            let develop = crate::panel::mask::put_down(&mut st, &app);
             st.develop.retouching = method;
-            st.develop.placing = None;
-            app.set_placing("".into());
             app.set_retouch_mode(kind);
             crate::panel::deliver::show_hint(&app, &mut st, &retouch_hint());
             show_patches(&st, &st.develop.edit, &app);
@@ -572,6 +573,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 offer_model(&mut st, &app, &greycard_ai::REMOVE, false);
             } else {
                 prepare_remove(&st);
+            }
+            drop(st);
+            if develop {
+                app.invoke_develop_changed();
             }
         });
     }
