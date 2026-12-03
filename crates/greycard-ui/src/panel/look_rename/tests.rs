@@ -1194,15 +1194,34 @@ fn sidecars_out_of_reach_keep_the_old_files() {
 }
 
 /// The landing on the window's thread at ten thousand frames: one
-/// pass over the list, not one a sidecar. Timed, and held to well
-/// under the second a scan per sidecar took.
+/// pass over the list, not one a sidecar. Timed at two sizes and held
+/// to the growth of a pass: four times the frames take about four times
+/// as long, where a scan per sidecar takes sixteen. A bound in growth,
+/// not in time, holds on a runner of any speed.
 #[test]
 fn landing_ten_thousand_sidecars_is_one_pass() {
-    let dir = scratch("ten-thousand");
+    // The best of a few runs, so a stall on a busy machine counts for
+    // none of them, and a floor under the small one, so a landing too
+    // quick to time cannot make the ratio.
+    let best = |n: usize, runs: usize| (0..runs).map(|run| land_sidecars(n, run)).min().unwrap();
+    let small = best(2_500, 5).max(std::time::Duration::from_millis(2));
+    let large = best(10_000, 3);
+    let ratio = large.as_secs_f64() / small.as_secs_f64();
+    eprintln!(
+        "landing 2,500 sidecars: {:.4} s, 10,000: {:.4} s, ratio {ratio:.1}",
+        small.as_secs_f64(),
+        large.as_secs_f64()
+    );
+    assert!(ratio < 9.0, "{small:?} then {large:?}: {ratio:.1}x");
+}
+
+/// One landing of `n` written sidecars, checked, and its time.
+fn land_sidecars(n: usize, run: usize) -> std::time::Duration {
+    let dir = scratch(&format!("landing-{n}-{run}"));
     let store = store_of(&dir);
     STORE.with(|s| *s.borrow_mut() = Some(store.clone()));
     let app = window(0);
-    let files: Vec<PathBuf> = (0..10_000)
+    let files: Vec<PathBuf> = (0..n)
         .map(|i| PathBuf::from("/nowhere").join(format!("IMG_{i:05}.CR3")))
         .collect();
     let (state, _worker) = state_for(&app, files.clone());
@@ -1242,15 +1261,13 @@ fn landing_ten_thousand_sidecars_is_one_pass() {
     let clock = std::time::Instant::now();
     heard(&mut state.borrow_mut(), &app, 7, true);
     let took = clock.elapsed();
-    eprintln!("landing 10,000 sidecars: {:.3} s", took.as_secs_f64());
+    let status = app.get_status().to_string();
     assert!(
-        app.get_status()
-            .starts_with("renamed Neon to Glow: 0 files, 10000 pictures"),
-        "{}",
-        app.get_status()
+        status.starts_with(&format!("renamed Neon to Glow: 0 files, {n} pictures")),
+        "{status}"
     );
-    assert!(state.borrow().sidecars[9_999].names_look("Glow"));
-    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    assert!(state.borrow().sidecars[n - 1].names_look("Glow"));
     STORE.with(|s| *s.borrow_mut() = None);
     crate::testing::remove_scratch(state, &dir);
+    took
 }

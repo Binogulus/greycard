@@ -2178,7 +2178,10 @@ fn a_folder_pass_failing_as_a_disk_goes_is_not_an_answer() {
         key: root.clone(),
         started: Instant::now(),
     };
-    let gone = greycard_library::Error::Io(std::io::Error::from_raw_os_error(5));
+    // A disk gone reads as EIO on Unix and ERROR_NOT_READY on Windows,
+    // where 5 is ERROR_ACCESS_DENIED.
+    let code = if cfg!(windows) { 21 } else { 5 };
+    let gone = greycard_library::Error::Io(std::io::Error::from_raw_os_error(code));
     assert!(gone.may_pass());
     assert!(!pass_back(handed(), (Err(gone), None), &mut put, &told));
     assert!(
