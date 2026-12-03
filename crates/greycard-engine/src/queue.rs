@@ -355,8 +355,14 @@ pub fn named_as(
     // A folder chosen that is a frame's own is beside it all the same:
     // the camera's `X.JPG` there is never offered to be written over by
     // the raw's `X.jpg`. Asked once a folder of the set, not a frame,
-    // since the file system is asked.
-    let mut own_chosen: std::collections::HashMap<PathBuf, bool> = Default::default();
+    // since the file system is asked: keyed by the frame's folder and
+    // the one it goes into.
+    let mut own_chosen: std::collections::HashMap<(PathBuf, PathBuf), bool> = Default::default();
+    let mut is_own = |own: PathBuf, into: &Path| {
+        *own_chosen
+            .entry((own, into.to_path_buf()))
+            .or_insert_with_key(|(own, into)| same_file(into, own))
+    };
     sources
         .iter()
         .enumerate()
@@ -380,23 +386,20 @@ pub fn named_as(
             let ext = format.extension();
             let own = || source.parent().map(Path::to_path_buf).unwrap_or_default();
             let (mut folder, beside) = match (folder, sub) {
-                (Some(f), _) => {
-                    let mine = *own_chosen
-                        .entry(own())
-                        .or_insert_with_key(|own| same_file(f, own));
-                    (f.to_path_buf(), mine)
-                }
+                (Some(f), _) => (f.to_path_buf(), is_own(own(), f)),
                 (None, Some(sub)) => (own().join(sub), false),
                 (None, None) => (own(), true),
             };
-            let mut has_dirs = false;
-            if !rel_dirs.is_empty() {
-                for seg in rel_dirs.split('/').filter(|s| !s.is_empty()) {
-                    folder.push(seg);
-                    has_dirs = true;
-                }
-            }
-            let beside = beside && !has_dirs;
+            // The pattern's folders go under the destination; where they
+            // lead back into a frame's own folder (a library sorted as
+            // the pattern sorts), the frame is beside its camera JPEG
+            // all the same.
+            let beside = if rel_dirs.is_empty() {
+                beside
+            } else {
+                folder.extend(rel_dirs.split('/'));
+                is_own(own(), &folder)
+            };
             let mut path = folder.join(format!("{file_stem}.{ext}"));
             if beside || same_file(&path, source) {
                 path = folder.join(format!("{file_stem}.greycard.{ext}"));
@@ -1100,6 +1103,21 @@ mod tests {
                     .join("Canon EOS R5")
                     .join("IMG_0001.jpg")
             ]
+        );
+        // A pattern that leads back into the frame's own folder is
+        // beside its camera JPEG, which the raw's export never takes.
+        let sorted = [(PathBuf::from("/out/2026/Canon EOS R5/IMG_0001.CR3"), None)];
+        let into_own = named_as(
+            &sorted,
+            &stems[..1],
+            Some(Path::new("/out")),
+            None,
+            Format::Jpeg,
+            OnExists::Overwrite,
+        );
+        assert_eq!(
+            into_own[0].0,
+            Path::new("/out/2026/Canon EOS R5/IMG_0001.greycard.jpg")
         );
     }
 }

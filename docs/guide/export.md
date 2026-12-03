@@ -182,6 +182,13 @@ names each frame as `{name}` would; the line shows that name in
 yellow, and the log says why. The pattern is kept in a preset and
 for **Ctrl+E**.
 
+A `/` in the pattern makes a folder under the destination:
+`{date:%Y}/{camera}/{name}` writes `2026/Canon EOS R5/IMG_0001.jpg`,
+and the line under the field shows the path. The folders are made as
+the files are written. Only a `/` you type makes one: a `/` inside
+what a token becomes, as in `{date:%Y/%m}`, is written `_`. A pattern
+cannot lead out of the destination.
+
 Two frames of one name, such as a raw and its camera JPEG, or two the
 pattern names alike, are told apart with `-1` on the second
 (`IMG_0001-1.jpg`), `-2` on a third.

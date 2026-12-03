@@ -74,6 +74,9 @@ design note behind it.
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
   in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
   issue 223)!
+- A `/` in an export's **Name** makes a folder under the destination,
+  so `{date:%Y}/{camera}/{name}` sorts an export into a tree. Thanks to @Binogulus (PR 337, issue 293,
+  [§792](https://github.com/jessolmstead/greycard/blob/master/docs/notes/792-folders-in-an-exports-name.md))!
 - **Edit in** can hand the raw itself to a raw-first tool such as DxO
   PureRAW: choose **Raw** for the app in Settings. Thanks to @jcl4e
   (PR 322, issue 208)!
