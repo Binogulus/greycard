@@ -3139,6 +3139,38 @@ msgstr ""
 msgid "EXPORT"
 msgstr ""
 
+#. Edit in: the name an app goes by, blank for its own
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Name for {}"
+msgstr ""
+
+#. Edit in: what an app is handed, a rendered TIFF or the raw itself
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Raw"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hand the app the frame rendered with its edit, as a 16-bit TIFF"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid ""
+"Hand the app the raw itself, for a tool that develops raws, such as PureRAW"
+msgstr ""
+
+#. Edit in: the arguments an app is started with; {file} stands for the files
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Arguments for {}"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "A desktop entry takes no arguments"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Arguments; {{file}} for the files, else they come last"
+msgstr ""
+
 #. Export presets: the button that adds one
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Add..."
@@ -3583,11 +3615,6 @@ msgstr ""
 
 #: crates/greycard-ui/src/filter.rs crates/greycard-ui/src/tags.rs
 msgid "unflagged"
-msgstr ""
-
-#. Filter bar: the kind chip for raws
-#: crates/greycard-ui/src/filter.rs
-msgid "Raw"
 msgstr ""
 
 #: crates/greycard-ui/src/filter.rs
@@ -6207,6 +6234,20 @@ msgstr ""
 msgid "Global"
 msgstr ""
 
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "not sent: {app} takes a camera raw"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "{n} raw sent to {app}"
+msgid_plural "{n} raws sent to {app}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "{app} would not start"
+msgstr ""
+
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
 #: crates/greycard-ui/src/panel/export_profiles/tests.rs
@@ -6300,6 +6341,11 @@ msgstr ""
 msgid "export queue cleared ({sets})"
 msgstr ""
 
+#. History: the raw handed to another app by Edit in
+#: crates/greycard-ui/src/panel/history.rs
+msgid "Sent to {app}"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/history.rs
 #: crates/greycard-ui/src/panel/original.rs
 msgid "Original"
@@ -6342,6 +6388,12 @@ msgstr ""
 msgid ""
 "{file}, exported {when}{preset}; click to go back to the state it was "
 "exported from"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/history.rs
+msgid ""
+"the raw, sent to {app} {when}; click to go back to the state it was sent "
+"under"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/history.rs

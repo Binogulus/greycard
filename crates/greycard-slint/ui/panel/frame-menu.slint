@@ -82,6 +82,14 @@ export component FrameMenu inherits Rectangle {
     /// The apps Edit in hands the frame to, by name: one is an item of
     /// its own, more a submenu of them, and none leaves it out.
     in property <[string]> edit-in-apps;
+    /// Whether each is offered for this frame; greyed when not, so the
+    /// menu keeps its shape from frame to frame.
+    in property <[bool]> edit-in-enabled;
+    /// Whether each is sent the raw, with no export, and whether one
+    /// can be: an export under way greys only the others.
+    in property <[bool]> edit-in-sends;
+    in property <bool> can-send;
+    in property <bool> edit-in-any-sends;
     callback edit-in(int);
     /// All apps...: the whole list as a sheet, offered when the window
     /// cuts the submenu.
@@ -373,7 +381,7 @@ export component FrameMenu inherits Rectangle {
             }
             if root.edit-in-apps.length == 1: MenuItem {
                 title: @tr("Edit in...");
-                enabled: root.can-export;
+                enabled: root.edit-in-enabled[0] && (root.edit-in-sends[0] ? root.can-send : root.can-export);
                 activated => { root.edit-in(0); }
             }
             if root.edit-in-apps.length > 1: Menu {
@@ -382,12 +390,12 @@ export component FrameMenu inherits Rectangle {
                 // apps..., which opens the whole list as a sheet.
                 for i in root.edit-in-cut ? MenuFit.rows(1) : root.edit-in-apps.length: MenuItem {
                     title: root.edit-in-apps[i];
-                    enabled: root.can-export;
+                    enabled: root.edit-in-enabled[i] && (root.edit-in-sends[i] ? root.can-send : root.can-export);
                     activated => { root.edit-in(i); }
                 }
                 if root.edit-in-cut: MenuItem {
                     title: @tr("All apps...");
-                    enabled: root.can-export;
+                    enabled: root.can-export || (root.can-send && root.edit-in-any-sends);
                     activated => { root.edit-in-all(); }
                 }
             }

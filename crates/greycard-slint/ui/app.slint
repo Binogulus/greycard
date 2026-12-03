@@ -203,6 +203,16 @@ export component App inherits Window {
     /// The apps the frame menu's Edit in offers, by name: those of the
     /// Settings sheet's list still on the disk. None offers no Edit in.
     in property <[string]> edit-in-apps: [];
+    /// Whether each of them is offered for the frame right-clicked: a
+    /// raw app is greyed for a frame that is not a camera raw.
+    in property <[bool]> edit-in-enabled: [];
+    /// Whether each is sent the raw, which exports nothing, so an
+    /// export under way does not grey it.
+    in property <[bool]> edit-in-sends: [];
+    in property <bool> edit-in-any-sends;
+    /// Which of them are greyed now: those not offered, and while an
+    /// export is under way those that need one.
+    pure callback edit-in-greyed([bool], [bool], bool) -> [bool];
     /// The frame right-clicked, exported and handed to the app at that
     /// place of `edit-in-apps`.
     callback menu-edit-in(int);
@@ -217,6 +227,23 @@ export component App inherits Window {
     in property <[string]> edit-in-list: [];
     callback edit-in-add();
     callback edit-in-remove(int);
+    /// Whether each app of `edit-in-list` takes the raw rather than a
+    /// TIFF, and the list's choice of it for the app at a place, by its
+    /// word: "tiff" or "raw".
+    in property <[bool]> edit-in-raw: [];
+    callback edit-in-takes(int, string);
+    /// The name and the arguments the user gave each app of the list,
+    /// empty for none, and whether each is a desktop entry, which takes
+    /// no arguments; and the list's edit of either, as typed.
+    in property <[string]> edit-in-labels: [];
+    in property <[string]> edit-in-args: [];
+    in property <[bool]> edit-in-entry: [];
+    callback edit-in-label(int, string);
+    callback edit-in-arguments(int, string);
+    /// Either as it is being typed, kept and not yet written; and the
+    /// list written, as the sheet closes.
+    callback edit-in-typing(int, bool, string);
+    callback edit-in-keep();
     /// The Settings sheet's Author and Copyright, as typed; Rust takes
     /// them on `rights-changed` and ignores a pair that did not change.
     in-out property <string> settings-author: "";
@@ -982,7 +1009,7 @@ export component App inherits Window {
     in-out property <string> choice-sheet-for;
     in-out property <string> choice-sheet-title;
     in property <[CollectionChoice]> choice-found;
-    callback choice-hold([string]);
+    callback choice-hold([string], [bool]);
     callback choice-search(string);
     callback choice-place([string], int) -> int;
     /// A search field's text after a key typed while a button beside
@@ -3019,6 +3046,7 @@ export component App inherits Window {
             root.grid-cell-typed-changed();
             root.ui-scale-changed();
             root.rights-changed();
+            root.edit-in-keep();
         }
         // A row listening for a chord had the keys: the window's again.
         if (!root.settings-open && !root.sheet-open()) { keys.focus(); }
@@ -3177,6 +3205,14 @@ export component App inherits Window {
     pure function can-export() -> bool {
         return !root.export-open && !root.busy && !root.export-under-way && root.selected >= 0 && !root.culling;
     }
+    /// Whether the frame menu's exports are offered, and its hand-over
+    /// of a raw, which exports nothing.
+    pure function can-export-frame() -> bool {
+        return root.can-send() && !root.export-open && !root.export-under-way;
+    }
+    pure function can-send() -> bool {
+        return root.selected >= 0 && !root.culling;
+    }
     /// Ctrl+Shift+E, and the frame menu's Export...
     public function export-asked() {
         if (root.can-export()) { root.export-open = true; }
@@ -3270,7 +3306,7 @@ export component App inherits Window {
         // The list as the menu showed it, held: Rust refills the live
         // lists as views and counts land, and an archive menu's is
         // empty in a view with no side.
-        root.choice-hold(root.choice-live());
+        root.choice-hold(root.choice-live(), what == "edit-in" ? root.edit-in-greyed(root.edit-in-enabled, root.edit-in-sends, root.can-export-frame()) : []);
         choice-sheet-delay.running = true;
     }
     choice-sheet-delay := Timer {
@@ -7317,6 +7353,14 @@ export component App inherits Window {
         edit-in-list: root.edit-in-list;
         edit-in-add => { root.edit-in-add(); }
         edit-in-remove(i) => { root.edit-in-remove(i); }
+        edit-in-raw: root.edit-in-raw;
+        edit-in-takes(i, word) => { root.edit-in-takes(i, word); }
+        edit-in-labels: root.edit-in-labels;
+        edit-in-args: root.edit-in-args;
+        edit-in-entry: root.edit-in-entry;
+        edit-in-label(i, text) => { root.edit-in-label(i, text); }
+        edit-in-arguments(i, text) => { root.edit-in-arguments(i, text); }
+        edit-in-typing(i, args, text) => { root.edit-in-typing(i, args, text); }
         author <=> root.settings-author;
         copyright <=> root.settings-copyright;
         rights-changed => { root.rights-changed(); }
@@ -7427,7 +7471,7 @@ export component App inherits Window {
         label: root.menu-label;
         file: root.menu-file;
         can-meta: root.menu-can-meta;
-        can-export: !root.export-open && !root.export-under-way && root.selected >= 0 && !root.culling;
+        can-export: root.can-export-frame();
         archive-verb: root.archive-verb;
         archive-choices: root.archive-choices;
         back-count: root.back-count;
@@ -7473,6 +7517,10 @@ export component App inherits Window {
         go-to-folder-offered: root.menu-go-to-folder;
         go-to-folder => { root.menu-go-to-folder-asked(); root.menu-done(); }
         edit-in-apps: root.edit-in-apps;
+        edit-in-enabled: root.edit-in-enabled;
+        edit-in-sends: root.edit-in-sends;
+        edit-in-any-sends: root.edit-in-any-sends;
+        can-send: root.can-send();
         edit-in(i) => { root.menu-edit-in(i); root.menu-done(); }
         edit-in-all => { root.choice-sheet-ask("edit-in", @tr("Edit in")); }
         reset => { root.menu-reset(); root.menu-done(); }

@@ -19,15 +19,19 @@ import { CollectionChoice } from "../structs.slint";
 component ChoiceRow inherits Rectangle {
     in property <string> name;
     in property <bool> lit;
+    /// Listed and not taken.
+    in property <bool> greyed;
     callback clicked();
     border-radius: Theme.radius-sm;
     background: root.lit ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: button;
+    accessible-enabled: !root.greyed;
     accessible-label: root.name;
     accessible-item-selectable: true;
     accessible-item-selected: root.lit;
     accessible-action-default => { root.clicked(); }
     ta := TouchArea {
+        enabled: !root.greyed;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
@@ -35,7 +39,7 @@ component ChoiceRow inherits Rectangle {
         x: Theme.space-2;
         width: parent.width - 2 * Theme.space-2;
         text: root.name;
-        color: root.lit || ta.has-hover ? Theme.text : Theme.text-secondary;
+        color: root.greyed ? Theme.text-muted : root.lit || ta.has-hover ? Theme.text : Theme.text-secondary;
         font-size: Theme.font-sm;
         vertical-alignment: center;
         overflow: elide;
@@ -81,7 +85,7 @@ export component ChoiceSheet inherits Rectangle {
         }
     }
     function take() {
-        if (root.highlight >= 0 && root.highlight < root.choices.length) {
+        if (root.highlight >= 0 && root.highlight < root.choices.length && !root.choices[root.highlight].greyed) {
             root.picked(root.choices[root.highlight]);
         }
     }
@@ -170,6 +174,7 @@ export component ChoiceSheet inherits Rectangle {
                         height: root.row-height;
                         name: root.choices[self.at].name;
                         lit: self.at == root.highlight;
+                        greyed: root.choices[self.at].greyed;
                         clicked => { root.picked(root.choices[self.at]); }
                     }
                     if root.choices.length == 0: none := Text {

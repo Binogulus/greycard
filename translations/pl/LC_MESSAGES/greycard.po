@@ -3210,6 +3210,40 @@ msgstr "Przywraca usunięte wbudowane presety."
 msgid "EXPORT"
 msgstr "EKSPORT"
 
+#. Edit in: the name an app goes by, blank for its own
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Name for {}"
+msgstr "{} lub {}"
+
+#. Edit in: what an app is handed, a rendered TIFF or the raw itself
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Raw"
+msgstr "Raw"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hand the app the frame rendered with its edit, as a 16-bit TIFF"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid ""
+"Hand the app the raw itself, for a tool that develops raws, such as PureRAW"
+msgstr ""
+
+#. Edit in: the arguments an app is started with; {file} stands for the files
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Arguments for {}"
+msgstr "Korekta {n}"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "A desktop entry takes no arguments"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Arguments; {{file}} for the files, else they come last"
+msgstr ""
+
 #. Export presets: the button that adds one
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Add..."
@@ -3677,11 +3711,6 @@ msgstr "Bez flagi"
 #: crates/greycard-ui/src/filter.rs crates/greycard-ui/src/tags.rs
 msgid "unflagged"
 msgstr "bez flagi"
-
-#. Filter bar: the kind chip for raws
-#: crates/greycard-ui/src/filter.rs
-msgid "Raw"
-msgstr "Raw"
 
 #: crates/greycard-ui/src/filter.rs
 msgid "{n} star or more"
@@ -6563,6 +6592,23 @@ msgstr "odczyt pliku raw"
 msgid "Global"
 msgstr "Globalne"
 
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "not sent: {app} takes a camera raw"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
+msgid "{n} raw sent to {app}"
+msgid_plural "{n} raws sent to {app}"
+msgstr[0] "{n} zdjęcie poza {label}"
+msgstr[1] "{n} zdjęcia poza {label}"
+msgstr[2] "{n} zdjęć poza {label}"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
+msgid "{app} would not start"
+msgstr ", nie dało się zapisać: {failed}"
+
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
 #: crates/greycard-ui/src/panel/export_profiles/tests.rs
@@ -6660,6 +6706,12 @@ msgstr "kolejka działa; najpierw ją zatrzymaj"
 msgid "export queue cleared ({sets})"
 msgstr "wyczyszczono kolejkę eksportu ({sets})"
 
+#. History: the raw handed to another app by Edit in
+#: crates/greycard-ui/src/panel/history.rs
+#, fuzzy
+msgid "Sent to {app}"
+msgstr " do {}"
+
 #: crates/greycard-ui/src/panel/history.rs
 #: crates/greycard-ui/src/panel/original.rs
 msgid "Original"
@@ -6704,6 +6756,15 @@ msgstr " z presetem eksportu {name}"
 msgid ""
 "{file}, exported {when}{preset}; click to go back to the state it was "
 "exported from"
+msgstr ""
+"{file}, wyeksportowano {when}{preset}; kliknij, aby wrócić do stanu, z "
+"którego go wyeksportowano"
+
+#: crates/greycard-ui/src/panel/history.rs
+#, fuzzy
+msgid ""
+"the raw, sent to {app} {when}; click to go back to the state it was sent "
+"under"
 msgstr ""
 "{file}, wyeksportowano {when}{preset}; kliknij, aby wrócić do stanu, z "
 "którego go wyeksportowano"

@@ -1173,7 +1173,7 @@ fn has_content(s: &Sidecar) -> bool {
 /// Whether a sidecar's edit is Lightroom's and nothing since: its
 /// history the one state "Imported from Lightroom" over where it
 /// started (an XMP beside the frame taken, or an import before this
-/// one), with no step after it, and no snapshot, version, or export.
+/// one), with no step after it, and no snapshot, version, export, or hand-over.
 /// Judged on the history and the state alone: the meta is judged field
 /// by field when the import replaces it ([`greycard_edit::meta::Laid`]).
 /// An import replaces such a sidecar without being forced: an XMP
@@ -1186,8 +1186,10 @@ pub(crate) fn lightroom_only(s: &Sidecar) -> bool {
         && line.history.len() == 1
         && line.history[0].label().is_none()
         && line.history[0].exports.is_empty()
+        && line.history[0].handed.is_empty()
         && line.current_label() == Some(label.as_str())
         && line.current_exports.is_empty()
+        && line.current_handed.is_empty()
         && line.last_export.is_none()
 }
 

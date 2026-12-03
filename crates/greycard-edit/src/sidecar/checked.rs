@@ -157,10 +157,11 @@ pub(crate) const NOT_LINES: [&str; 12] = [
     "set_aside",
 ];
 
-/// The keys of a line's export records: the current state's and the
-/// line's last, on the file's own line (at the top of the file) and on
-/// a version's; and a state's own, `exported` again, in its history.
-const EXPORTS: [&str; 2] = ["exported", "last_export"];
+/// The keys of a line's export records and hand-overs: the current
+/// state's and the line's last export, on the file's own line (at the
+/// top of the file) and on a version's; and a state's own, the first
+/// two again, in its history.
+const EXPORTS: [&str; 3] = ["exported", "handed_over", "last_export"];
 
 /// Which object of a sidecar's file the walk of [`lines_print`] is in.
 #[derive(Clone, Copy)]
@@ -188,7 +189,7 @@ impl Within {
             Within::File | Within::Line if is(&EXPORTS) => None,
             Within::File | Within::Line if is(&["history"]) => Some(Within::Step),
             Within::File if is(&["versions"]) => Some(Within::Version),
-            Within::Step if is(&EXPORTS[..1]) => None,
+            Within::Step if is(&EXPORTS[..2]) => None,
             Within::Version if is(&["line"]) => Some(Within::Line),
             _ => Some(Within::Other),
         }
@@ -422,9 +423,12 @@ impl Sidecar {
         put(&mut h, &self.lightroom);
         for line in self.lines() {
             put(&mut h, &line.last_export);
-            for (at, records) in sync::exports_of(line).enumerate() {
-                if !records.is_empty() {
-                    put(&mut h, &(at, records));
+            for (at, records) in sync::records_of(line).enumerate() {
+                if !records.exports.is_empty() {
+                    put(&mut h, &(at, records.exports));
+                }
+                if !records.handed.is_empty() {
+                    put(&mut h, &(at, "handed over", records.handed));
                 }
             }
             h.update(b"--\n");
@@ -925,7 +929,7 @@ fn take_meta(kept: &mut Sidecar, other: &Sidecar) -> bool {
     true
 }
 
-/// `other`'s export records on `kept`'s states, each line's by its id:
+/// `other`'s export records and hand-overs on `kept`'s states, each line's by its id:
 /// on the state with the record's state's id, else on the first with its
 /// edit, as a join hands the records of a state that went; and the
 /// later last export of the two. A record whose state `kept` holds
@@ -952,13 +956,14 @@ fn take_exports(kept: &mut Sidecar, other: &Sidecar) {
             .iter()
             .map(|s| &s.edit)
             .chain([&theirs.current]);
-        for (k, (records, edit)) in sync::exports_of(theirs).zip(edits).enumerate() {
+        for (k, (records, edit)) in sync::records_of(theirs).zip(edits).enumerate() {
             if records.is_empty() {
                 continue;
             }
             if !ours.take_records(their_ids.get(k).map(String::as_str), edit, records) {
                 log::info!(
-                    "{} export record(s) on a state this copy no longer holds, not kept",
+                    "{} record(s) of exports or hand-overs on a state this copy no longer holds, \
+                     not kept",
                     records.len()
                 );
             }

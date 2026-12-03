@@ -91,7 +91,7 @@ fn the_list_narrows_by_name_and_keeps_each_place() {
         .map(|&n| n.into())
         .collect();
     let got = |typed: &str| -> Vec<(String, String)> {
-        narrow(&list, typed)
+        narrow(&list, &[], typed)
             .into_iter()
             .map(|c| (c.name.to_string(), c.id.to_string()))
             .collect()
@@ -130,7 +130,12 @@ fn apps(state: &Rc<Shared>, dir: &Path, n: usize) -> Vec<PathBuf> {
     state.borrow_mut().work.edit_in.apps = paths
         .iter()
         .enumerate()
-        .map(|(i, p)| (p.clone(), format!("App {i:03}")))
+        .map(|(i, p)| crate::panel::edit_in::Listed {
+            path: p.clone(),
+            name: format!("App {i:03}"),
+            takes: crate::edit_in::Takes::Tiff,
+            ..Default::default()
+        })
         .collect();
     paths
 }
@@ -487,4 +492,51 @@ fn the_rejects_menu_s_all_archives_asks_the_remove() {
     assert_eq!(land_sent(state, app, &a.worker), 0, "nothing asked");
     assert!(!app.get_archive_rejects_open());
     a.done();
+}
+
+/// All apps... lists a raw app the frame does not suit, greyed: neither
+/// a click nor Return takes it, and one it suits is taken.
+#[test]
+fn all_apps_greys_what_the_menu_greys() {
+    use crate::panel::browser::OpenMosaic;
+    let dir = crate::testing::scratch_dir("choices-edit-in-greyed");
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, HEIGHT));
+    let (state, _worker) = state_for(&app, folder(3));
+    let first = state.borrow().files[0].clone();
+    app.invoke_select(0);
+    app.set_busy(false);
+    settle(&app);
+    apps(&state, &dir.join("many"), 60);
+    state.borrow_mut().work.edit_in.apps[41].takes = crate::edit_in::Takes::Raw;
+    let launched = || crate::panel::edit_in::LAUNCHED.with(|l| l.borrow().len());
+    crate::panel::edit_in::LAUNCHED.with(|l| l.borrow_mut().clear());
+    for (mosaic, taken) in [
+        (OpenMosaic::NotMosaic, false),
+        (OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer), true),
+    ] {
+        state
+            .borrow_mut()
+            .develop
+            .mosaics
+            .insert(first.clone(), mosaic);
+        frame_submenu(&app, "Edit in");
+        take(&app, "All apps...");
+        type_text(&app, "app 041");
+        settle(&app);
+        let row = crate::testing::all_by_id(&app, "ChoiceSheet::row");
+        assert_eq!(row.len(), 1);
+        assert_eq!(row[0].accessible_enabled(), Some(taken));
+        press(&app, Key::Return);
+        settle(&app);
+        assert_eq!(app.get_choice_sheet_open(), !taken);
+        assert_eq!(launched(), usize::from(taken));
+        if !taken {
+            press(&app, Key::Escape);
+            settle(&app);
+        }
+        close_menus(&app);
+    }
+    crate::testing::remove_dir_retry(&dir);
 }

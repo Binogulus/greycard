@@ -65,6 +65,7 @@
 "R/G"
 "RGB"
 "sRGB"
+"TIFF"
 "JPEG"
 "PNG"
 "WebP"

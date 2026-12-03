@@ -874,6 +874,14 @@ fn the_lines_print_reads_the_lines_alone() {
     assert!(line.record_export(&theirs, exported("c.jpg", 3)));
     assert_ne!(export.to_json(), s.to_json());
     assert_eq!(print(&export), base, "export records");
+    // And hand-overs of the raw.
+    let mut handed = s.clone();
+    assert!(handed.record_handed(&shown, handed_to("a", 1)));
+    assert!(handed.record_handed(&first, handed_to("b", 2)));
+    let mut line = handed.line_mut(Some(&v)).unwrap();
+    assert!(line.record_handed(&theirs, handed_to("c", 3)));
+    assert_eq!(handed.to_json().matches("\"handed_over\"").count(), 3);
+    assert_eq!(print(&handed), base, "hand-overs");
     let mut label = s.clone();
     label.record_as(
         exposed(0.5),
@@ -1296,10 +1304,18 @@ fn exported(file: &str, at: u64) -> crate::Exported {
     }
 }
 
+/// A hand-over of the raw, by its app.
+fn handed_to(app: &str, at: u64) -> crate::HandedOver {
+    crate::HandedOver {
+        app: app.into(),
+        at,
+    }
+}
+
 /// The export records on the original's states, oldest first.
 fn records(s: &Sidecar) -> Vec<Vec<String>> {
-    sync::exports_of(&s.line)
-        .map(|r| r.iter().map(|e| e.file.clone()).collect())
+    sync::records_of(&s.line)
+        .map(|r| r.exports.iter().map(|e| e.file.clone()).collect())
         .collect()
 }
 
@@ -1358,6 +1374,40 @@ fn an_export_record_joins_rather_than_keeps() {
             assert_eq!(s.current.grain.amount, 0.4, "the preset taken");
         }
         assert!(kept_beside(&Sidecar::path_for(&raw)).is_empty(), "{case}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// A hand-over noted by another writer while a slider moved here, and
+/// the reverse: it joins as an export does, and nothing is kept aside.
+#[test]
+fn a_hand_over_joins_rather_than_keeps() {
+    for there in [true, false] {
+        let (dir, raw, mut s) = saved(&format!("checked-handed-{there}"));
+        let shown = s.current().clone();
+        if there {
+            other_saves(&raw, Placement::Beside, 150, |o| {
+                assert!(o.record_handed(&shown, handed_to("PureRAW", 150)));
+            });
+            s.record(exposed(0.5));
+        } else {
+            assert!(s.record_handed(&shown, handed_to("PureRAW", 140)));
+            other_saves(&raw, Placement::Beside, 150, preset);
+        }
+        let checked = s.save_checked(&raw, Placement::Beside, &later());
+        assert_eq!(checked.unwrap(), Checked::Joined);
+        let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        for sc in [&s, &file] {
+            let on: Vec<&Edit> = sc
+                .history
+                .iter()
+                .filter(|h| !h.handed.is_empty())
+                .map(|h| &h.edit)
+                .chain((!sc.current_handed.is_empty()).then_some(&sc.current))
+                .collect();
+            assert_eq!(on, [&shown]);
+        }
+        assert!(kept_beside(&Sidecar::path_for(&raw)).is_empty());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }

@@ -1122,9 +1122,12 @@ impl OpenMosaic {
 /// a stance already read, then the library's row, which its indexer
 /// filled in the background.
 pub(crate) fn known_mosaic(st: &State, c: usize) -> OpenMosaic {
-    let Some(path) = st.path_at(c) else {
-        return OpenMosaic::Unknown;
-    };
+    st.path_at(c)
+        .map_or(OpenMosaic::Unknown, |path| known_mosaic_of(st, path))
+}
+
+/// [`known_mosaic`] of the file at `path`.
+pub(crate) fn known_mosaic_of(st: &State, path: &Path) -> OpenMosaic {
     if greycard_core::picture::is_picture_path(path) {
         return OpenMosaic::NotMosaic;
     }

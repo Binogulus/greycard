@@ -487,6 +487,10 @@ pub struct Line {
     /// Written as `exported` after `step`, left out when there are
     /// none, and read loosely, a record at a time.
     pub current_exports: Vec<Exported>,
+    /// The apps the raw was handed to with [`Self::current`]: see
+    /// [`Step::handed`]. Written as `handed_over` after `exported`, left
+    /// out when there are none, and read loosely, a record at a time.
+    pub current_handed: Vec<HandedOver>,
     /// The last export made of the frame, whatever state it was made
     /// from: a fact about what went out, not the state, so it outlives
     /// an undo past that state, a history that replaces it and the
@@ -697,8 +701,10 @@ struct LineIn {
     current: Option<ReadEdit>,
     #[serde(rename = "step", deserialize_with = "meta::loose")]
     current_label: Option<String>,
-    #[serde(rename = "exported", deserialize_with = "loose_exports")]
+    #[serde(rename = "exported", deserialize_with = "loose_records")]
     current_exports: Vec<Exported>,
+    #[serde(rename = "handed_over", deserialize_with = "loose_records")]
+    current_handed: Vec<HandedOver>,
     #[serde(deserialize_with = "meta::loose")]
     last_export: Option<Exported>,
     #[serde(rename = "id", deserialize_with = "meta::loose")]
@@ -736,6 +742,7 @@ impl From<LineIn> for Line {
             current,
             current_label,
             current_exports,
+            current_handed,
             last_export,
             current_id,
             current_parent,
@@ -771,6 +778,7 @@ impl From<LineIn> for Line {
             current,
             current_label,
             current_exports,
+            current_handed,
             last_export,
             current_id,
             current_parent,
@@ -821,6 +829,8 @@ struct LineOut<'a> {
     current_label: &'a Option<String>,
     #[serde(rename = "exported", skip_serializing_if = "Vec::is_empty")]
     current_exports: &'a Vec<Exported>,
+    #[serde(rename = "handed_over", skip_serializing_if = "Vec::is_empty")]
+    current_handed: &'a Vec<HandedOver>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_export: &'a Option<Exported>,
     #[serde(rename = "id", skip_serializing_if = "Option::is_none")]
@@ -858,6 +868,7 @@ impl Serialize for Line {
             current: current.as_ref().map(|c| &c.1),
             current_label: &self.current_label,
             current_exports: &self.current_exports,
+            current_handed: &self.current_handed,
             last_export: &self.last_export,
             current_id: &self.current_id,
             current_parent: &self.current_parent,
@@ -888,6 +899,7 @@ impl PartialEq for Line {
             current_written,
             current_label,
             current_exports,
+            current_handed,
             last_export,
             current_id,
             current_parent,
@@ -913,6 +925,7 @@ impl PartialEq for Line {
             && *current_order == other.current_order
             && *current_label == other.current_label
             && *current_exports == other.current_exports
+            && *current_handed == other.current_handed
             && *last_export == other.last_export
             && *current_id == other.current_id
             && *current_parent == other.current_parent
@@ -950,7 +963,8 @@ impl PartialEq for Line {
 /// no label rather than costing the state.
 ///
 /// The exports made from the state ride on it the same way, under an
-/// `exported` key beside `step`: see [`Step::exports`].
+/// `exported` key beside `step`: see [`Step::exports`]. So do the
+/// hand-overs of the raw, under `handed_over`: see [`Step::handed`].
 ///
 /// [`Sidecar::record_as`]: crate::Sidecar::record_as
 #[derive(Debug, Clone, Default)]
@@ -968,6 +982,10 @@ pub struct Step {
     /// state that goes (undone and then replaced, or past the cap)
     /// takes its records with it.
     pub exports: Vec<Exported>,
+    /// The apps the raw was handed to with this state, oldest first
+    /// ([`HandedOver`]): carried as the exports are, and apart from
+    /// them, since nothing was written.
+    pub handed: Vec<HandedOver>,
     /// The state's id: blake3 of its parent state's id, the edit as
     /// compact JSON and the label ([`sync::state_id`]), computed once
     /// when the state is recorded and carried with it through undo
@@ -1007,6 +1025,7 @@ impl PartialEq for Step {
     fn eq(&self, other: &Self) -> bool {
         self.label == other.label
             && self.exports == other.exports
+            && self.handed == other.handed
             && self.id == other.id
             && self.parent == other.parent
             && self.order == other.order
@@ -1099,6 +1118,7 @@ impl Step {
             edit,
             label: None,
             exports: Vec::new(),
+            handed: Vec::new(),
             id: None,
             parent: None,
             order: Order::BEFORE,
@@ -1182,16 +1202,36 @@ impl Exported {
     }
 }
 
-/// The export records under a key, each read on its own: one that
-/// will not read is left out, the rest kept, and a key that is not a
-/// list reads as none.
-fn loose_exports<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Vec<Exported>, D::Error> {
-    Ok(exports_from(serde_json::Value::deserialize(d)?))
+/// A raw handed to another app by Edit in: the app, by the name the
+/// Settings sheet shows, and when.
+///
+/// Kept on the state the raw went with, as an export is
+/// ([`Step::handed`], [`Line::current_handed`]), under a key of its own:
+/// nothing was written, so it is no [`Exported`], marks no frame as
+/// exported, and is never [`Line::last_export`]. The history panel shows
+/// it as a row of its own above its state's.
+///
+/// A build from before it reads a sidecar with such records as though
+/// they were not there, and drops them at its next save.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HandedOver {
+    /// The app's name.
+    pub app: String,
+    /// When, seconds since the Unix epoch.
+    #[serde(default, deserialize_with = "meta::loose")]
+    pub at: u64,
 }
 
-fn exports_from(value: serde_json::Value) -> Vec<Exported> {
+/// The records under a key, each read on its own: one that will not
+/// read is left out, the rest kept, and a key that is not a list reads
+/// as none.
+fn loose_records<'de, T: serde::de::DeserializeOwned, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    Ok(records_from(serde_json::Value::deserialize(d)?))
+}
+
+fn records_from<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Vec<T> {
     match value {
         serde_json::Value::Array(items) => items
             .into_iter()
@@ -1202,21 +1242,24 @@ fn exports_from(value: serde_json::Value) -> Vec<Exported> {
 }
 
 /// A row of the history panel, newest first: a state, or an export
-/// made from one ([`Sidecar::rows`]).
+/// made from one, or a hand-over of the raw with one
+/// ([`Sidecar::rows`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     /// The state at this index among [`Sidecar::states`].
     State(usize),
     /// Export `export` (oldest first) of the state at `state`.
     Exported { state: usize, export: usize },
+    /// Hand-over `handed` (oldest first) of the state at `state`.
+    Handed { state: usize, handed: usize },
 }
 
 impl Row {
     /// The state the row goes to when clicked: its own, or the one it
-    /// was exported from.
+    /// was exported from or handed over with.
     pub fn state(self) -> usize {
         match self {
-            Self::State(i) | Self::Exported { state: i, .. } => i,
+            Self::State(i) | Self::Exported { state: i, .. } | Self::Handed { state: i, .. } => i,
         }
     }
 }
@@ -1246,6 +1289,8 @@ impl Serialize for Step {
             step: &'a Option<String>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             exported: &'a Vec<Exported>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            handed_over: &'a Vec<HandedOver>,
             #[serde(skip_serializing_if = "Option::is_none")]
             id: &'a Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -1256,6 +1301,7 @@ impl Serialize for Step {
             edit: &written.1,
             step: &self.label,
             exported: &self.exports,
+            handed_over: &self.handed,
             id: &self.id,
             parent: &self.parent,
         }
@@ -1278,7 +1324,12 @@ impl<'de> Deserialize<'de> for Step {
         let exports = value
             .as_object_mut()
             .and_then(|o| o.remove("exported"))
-            .map(exports_from)
+            .map(records_from)
+            .unwrap_or_default();
+        let handed = value
+            .as_object_mut()
+            .and_then(|o| o.remove("handed_over"))
+            .map(records_from)
             .unwrap_or_default();
         let mut take = |key: &str| {
             value
@@ -1298,6 +1349,7 @@ impl<'de> Deserialize<'de> for Step {
             edit,
             label,
             exports,
+            handed,
             id,
             parent,
             order: Order::BEFORE,
@@ -1769,6 +1821,7 @@ impl Line {
             || !self.redo.is_empty()
             || !self.snapshots.is_empty()
             || !self.current_exports.is_empty()
+            || !self.current_handed.is_empty()
             || self.current_label.is_some()
         {
             return false;
@@ -2189,6 +2242,7 @@ impl Line {
             && self.current_parent == before.id
             && self.current_label.as_deref() == label
             && self.current_exports.is_empty()
+            && self.current_handed.is_empty()
             && !self.snapshots.iter().any(|s| s.edit == self.current)
             && !before.written.unturned(&before.edit)
             && {
@@ -2259,6 +2313,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, edit),
             label: std::mem::replace(&mut self.current_label, label),
             exports: std::mem::take(&mut self.current_exports),
+            handed: std::mem::take(&mut self.current_handed),
             id: self.current_id.replace(id),
             parent: std::mem::replace(&mut self.current_parent, parent),
             order: std::mem::replace(&mut self.current_order, Order::next()),
@@ -2336,15 +2391,31 @@ impl Line {
     }
 
     /// The history panel's rows, newest first: every state, each
-    /// under the exports made from it, newest of those first. An
-    /// export's row sits between its state and the next, since that
-    /// is where the look it sent out stands in the history, whenever
-    /// the file itself finished.
+    /// under the exports made from it and the hand-overs of its raw,
+    /// newest of those first. Such a row sits between its state and the
+    /// next, since that is where the look it sent out stands in the
+    /// history, whenever the file itself finished.
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::with_capacity(self.states());
         for state in (0..self.states()).rev() {
-            let n = self.exports(state).len();
-            rows.extend((0..n).rev().map(|export| Row::Exported { state, export }));
+            // By time, an export after a hand-over of its second.
+            let mut records: Vec<(u64, Row)> = (0..)
+                .zip(self.handed(state))
+                .map(|(handed, h)| (h.at, Row::Handed { state, handed }))
+                .collect();
+            let exports = self.exports(state);
+            if records.is_empty() {
+                let n = exports.len();
+                rows.extend((0..n).rev().map(|export| Row::Exported { state, export }));
+            } else {
+                records.extend(
+                    (0..)
+                        .zip(exports)
+                        .map(|(export, e)| (e.at, Row::Exported { state, export })),
+                );
+                records.sort_by_key(|(at, _)| *at);
+                rows.extend(records.into_iter().rev().map(|(_, r)| r));
+            }
             rows.push(Row::State(state));
         }
         rows
@@ -2358,17 +2429,31 @@ impl Line {
     /// The exports made from the state at `index` among
     /// [`Self::states`], oldest first.
     pub fn exports(&self, index: usize) -> &[Exported] {
+        self.records(index).0
+    }
+
+    /// The hand-overs of the raw with the state at `index` among
+    /// [`Self::states`], oldest first.
+    pub fn handed(&self, index: usize) -> &[HandedOver] {
+        self.records(index).1
+    }
+
+    /// Both of [`Self::exports`] and [`Self::handed`].
+    fn records(&self, index: usize) -> (&[Exported], &[HandedOver]) {
         let position = self.position();
         if index < position {
-            self.history.get(index).map_or(&[], |s| &s.exports)
+            self.history
+                .get(index)
+                .map_or((&[], &[]), |s| (&s.exports, &s.handed))
         } else if index == position {
-            &self.current_exports
+            (&self.current_exports, &self.current_handed)
         } else {
             let past = index - position - 1;
             self.redo
                 .len()
                 .checked_sub(past + 1)
-                .map_or(&[], |i| &self.redo[i].exports)
+                .map(|i| &self.redo[i])
+                .map_or((&[], &[]), |s| (&s.exports, &s.handed))
         }
     }
 
@@ -2406,6 +2491,30 @@ impl Line {
             Some(step) => {
                 step.exports.push(exported);
                 self.keep_last_export(last);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Note that the raw was handed to an app with `edit`, on the state
+    /// [`Self::record_export`] would note an export on, and false as it
+    /// is; nothing is exported, so [`Self::last_export`] stays as it was.
+    pub fn record_handed(&mut self, edit: &Edit, handed: HandedOver) -> bool {
+        if self.current == *edit {
+            self.record_root();
+            self.current_handed.push(handed);
+            return true;
+        }
+        match self
+            .history
+            .iter_mut()
+            .rev()
+            .chain(self.redo.iter_mut().rev())
+            .find(|s| s.edit == *edit)
+        {
+            Some(step) => {
+                step.handed.push(handed);
                 true
             }
             None => false,
@@ -2693,6 +2802,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, previous.edit),
             label: std::mem::replace(&mut self.current_label, previous.label),
             exports: std::mem::replace(&mut self.current_exports, previous.exports),
+            handed: std::mem::replace(&mut self.current_handed, previous.handed),
             id: std::mem::replace(&mut self.current_id, previous.id),
             parent: std::mem::replace(&mut self.current_parent, previous.parent),
             order: Order::next(),
@@ -2783,6 +2893,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, next.edit),
             label: std::mem::replace(&mut self.current_label, next.label),
             exports: std::mem::replace(&mut self.current_exports, next.exports),
+            handed: std::mem::replace(&mut self.current_handed, next.handed),
             id: std::mem::replace(&mut self.current_id, next.id),
             parent: std::mem::replace(&mut self.current_parent, next.parent),
             order: std::mem::replace(&mut self.current_order, Order::next()),
@@ -3678,6 +3789,100 @@ mod tests {
                 at: 0,
             }]
         );
+    }
+
+    /// A hand-over of the raw is a record under a key of its own: no
+    /// export, so no exported mark and no last export; read back whole;
+    /// and to a build without the key, the sidecar it had before, key
+    /// for key.
+    #[test]
+    fn hand_overs_round_trip_and_an_older_build_reads_past_them() {
+        let exposed = |ev: f32| {
+            let mut e = Edit::default();
+            e.light.exposure = ev;
+            e
+        };
+        let to = |app: &str, at: u64| HandedOver {
+            app: app.into(),
+            at,
+        };
+        let mut sidecar = Sidecar::default();
+        sidecar.record(exposed(1.0));
+        sidecar.record(exposed(2.0));
+        let web = Exported {
+            file: "/out/IMG_0001.jpg".into(),
+            preset: None,
+            at: 30,
+        };
+        assert!(sidecar.record_export(&exposed(1.0), web.clone()));
+        let without = serde_json::to_value(&sidecar).unwrap();
+        assert!(sidecar.record_handed(&exposed(1.0), to("PureRAW", 20)));
+        assert!(sidecar.record_handed(&exposed(1.0), to("Photo AI", 40)));
+        assert!(sidecar.record_handed(&exposed(2.0), to("PureRAW", 50)));
+        assert!(!sidecar.record_handed(&exposed(9.0), to("PureRAW", 60)));
+        assert_eq!(sidecar.last_export, Some(web));
+        // Nothing is a step: undo and redo carry them with their state.
+        assert!(sidecar.undo());
+        assert_eq!(sidecar.handed(2).len(), 1);
+        assert!(sidecar.redo());
+        // Each a row above its state, by time among the exports.
+        assert_eq!(
+            sidecar.rows(),
+            [
+                Row::Handed {
+                    state: 2,
+                    handed: 0
+                },
+                Row::State(2),
+                Row::Handed {
+                    state: 1,
+                    handed: 1
+                },
+                Row::Exported {
+                    state: 1,
+                    export: 0
+                },
+                Row::Handed {
+                    state: 1,
+                    handed: 0
+                },
+                Row::State(1),
+                Row::State(0),
+            ]
+        );
+        let json = serde_json::to_string(&sidecar).unwrap();
+        let back: Sidecar = crate::sidecar::plain(&json).unwrap();
+        assert_eq!(back, sidecar);
+
+        // A build from before reads none of a key it does not know, on
+        // the line or a state: what it reads is the file without them.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let o = value.as_object_mut().unwrap();
+        assert!(o.remove("handed_over").is_some());
+        for s in o["history"].as_array_mut().unwrap() {
+            s.as_object_mut().unwrap().remove("handed_over");
+        }
+        assert_eq!(value, without);
+        #[derive(Deserialize)]
+        struct Before {
+            current: Edit,
+            history: Vec<Edit>,
+            #[serde(default)]
+            exported: Vec<Exported>,
+        }
+        let before: Before = serde_json::from_str(&json).unwrap();
+        assert_eq!(before.current, exposed(2.0));
+        assert_eq!(before.history, vec![Edit::default(), exposed(1.0)]);
+        assert!(before.exported.is_empty());
+
+        // Read loosely, a record at a time.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["handed_over"] = serde_json::json!([{"app": 3}, {"app": "x", "at": "noon"}]);
+        value["history"][1]["handed_over"] = serde_json::json!("lots");
+        let back: Sidecar = crate::sidecar::plain_value(value).unwrap();
+        assert_eq!(back.current_handed, [to("x", 0)]);
+        assert!(back.history[1].handed.is_empty());
+        assert_eq!(back.history[1].exports.len(), 1);
     }
 
     /// A chosen source changes no state as written (§724): states that

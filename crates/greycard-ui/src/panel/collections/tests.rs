@@ -1939,7 +1939,12 @@ fn the_frame_menus_lists_fit_the_window() {
     // binary under 400 names.
     let exe = std::env::current_exe().unwrap();
     state.borrow_mut().work.edit_in.apps = (0..400)
-        .map(|i| (exe.clone(), format!("App {i:03}")))
+        .map(|i| crate::panel::edit_in::Listed {
+            path: exe.clone(),
+            name: format!("App {i:03}"),
+            takes: crate::edit_in::Takes::Tiff,
+            ..Default::default()
+        })
         .collect();
     let title = |msgid: &str| crate::i18n::text(msgid);
     for height in [950.0, 420.0] {
@@ -2033,7 +2038,12 @@ fn no_list_fed_menu_passes_the_texture_limit() {
         shoots(state, app, n);
         let exe = std::env::current_exe().unwrap();
         state.borrow_mut().work.edit_in.apps = (0..n)
-            .map(|i| (exe.clone(), format!("App {i:04}")))
+            .map(|i| crate::panel::edit_in::Listed {
+                path: exe.clone(),
+                name: format!("App {i:04}"),
+                takes: crate::edit_in::Takes::Tiff,
+                ..Default::default()
+            })
             .collect();
         app.invoke_select(0);
         app.set_busy(false);

@@ -17,8 +17,8 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use crate::{App, CollectionChoice};
 
 /// The names of `list` that hold `typed`, case aside, in its order,
-/// each by its place.
-fn narrow(list: &[SharedString], typed: &str) -> Vec<CollectionChoice> {
+/// each by its place, greyed where `greyed` says so.
+fn narrow(list: &[SharedString], greyed: &[bool], typed: &str) -> Vec<CollectionChoice> {
     let typed = typed.trim().to_lowercase();
     list.iter()
         .enumerate()
@@ -26,6 +26,7 @@ fn narrow(list: &[SharedString], typed: &str) -> Vec<CollectionChoice> {
         .map(|(i, name)| CollectionChoice {
             name: name.clone(),
             id: i.to_string().into(),
+            greyed: greyed.get(i).copied().unwrap_or(false),
         })
         .collect()
 }
@@ -44,14 +45,20 @@ fn place(held: &[SharedString], live: &ModelRc<SharedString>, at: usize) -> Opti
 pub(crate) fn install(app: &App) {
     let found: Rc<VecModel<CollectionChoice>> = Rc::default();
     let held: Rc<RefCell<Vec<SharedString>>> = Rc::default();
+    let held_greyed: Rc<RefCell<Vec<bool>>> = Rc::default();
     app.set_choice_found(ModelRc::from(found.clone()));
     {
-        let held = held.clone();
-        app.on_choice_hold(move |list| *held.borrow_mut() = list.iter().collect());
+        let (held, held_greyed) = (held.clone(), held_greyed.clone());
+        app.on_choice_hold(move |list, greyed| {
+            *held.borrow_mut() = list.iter().collect();
+            *held_greyed.borrow_mut() = greyed.iter().collect();
+        });
     }
     {
         let held = held.clone();
-        app.on_choice_search(move |typed| found.set_vec(narrow(&held.borrow(), &typed)));
+        app.on_choice_search(move |typed| {
+            found.set_vec(narrow(&held.borrow(), &held_greyed.borrow(), &typed));
+        });
     }
     app.on_choice_place(move |live, at| {
         let at = usize::try_from(at).ok();

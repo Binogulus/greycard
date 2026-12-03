@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::line::{Order, Written};
 use crate::meta::Facts;
-use crate::{Edit, Exported, HISTORY, Line, Sidecar, Snapshot, Step, Version};
+use crate::{Edit, Exported, HISTORY, HandedOver, Line, Sidecar, Snapshot, Step, Version};
 
 #[cfg(test)]
 mod clear_tests;
@@ -450,7 +450,8 @@ fn in_order(shorter: &[String], longer: &[String]) -> bool {
 /// has not: every snapshot of `a` in `b`, every state `a` cleared
 /// cleared in `b` too ([`Line::cleared`]: a copy whose history was
 /// cleared stands among the other's states, and is not behind it), and
-/// every export record of `a` on a state `b` has, with the record.
+/// every export record and hand-over of `a` on a state `b` has, with the
+/// record.
 fn lacks_nothing(a: &Line, b: &Line) -> bool {
     if !a.snapshots.iter().all(|s| b.snapshots.contains(s)) {
         return false;
@@ -458,25 +459,88 @@ fn lacks_nothing(a: &Line, b: &Line) -> bool {
     if !a.cleared.keys().all(|id| b.cleared.contains_key(id)) {
         return false;
     }
-    let b_exports: HashMap<String, &[Exported]> =
-        state_ids(b).into_iter().zip(exports_of(b)).collect();
+    let b_records: HashMap<String, Records<'_>> =
+        state_ids(b).into_iter().zip(records_of(b)).collect();
     state_ids(a)
         .into_iter()
-        .zip(exports_of(a))
+        .zip(records_of(a))
         .all(|(id, records)| {
             records.is_empty()
-                || b_exports
-                    .get(&id)
-                    .is_some_and(|theirs| records.iter().all(|r| theirs.contains(r)))
+                || b_records.get(&id).is_some_and(|theirs| {
+                    records.exports.iter().all(|r| theirs.exports.contains(r))
+                        && records.handed.iter().all(|r| theirs.handed.contains(r))
+                })
         })
 }
 
-/// The export records of every state, oldest first, the current last.
-pub(crate) fn exports_of(line: &Line) -> impl Iterator<Item = &[Exported]> {
+/// A state's records: the exports made from it, and the hand-overs of
+/// its raw.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Records<'a> {
+    pub(crate) exports: &'a [Exported],
+    pub(crate) handed: &'a [HandedOver],
+}
+
+impl Records<'_> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exports.is_empty() && self.handed.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.exports.len() + self.handed.len()
+    }
+}
+
+/// [`Records`] on their own, of a state that went or of one state of
+/// two copies.
+#[derive(Debug, Clone, Default)]
+struct KeptRecords {
+    exports: Vec<Exported>,
+    handed: Vec<HandedOver>,
+}
+
+impl KeptRecords {
+    fn of(step: Step) -> Self {
+        Self {
+            exports: step.exports,
+            handed: step.handed,
+        }
+    }
+
+    fn all(&self) -> Records<'_> {
+        Records {
+            exports: &self.exports,
+            handed: &self.handed,
+        }
+    }
+}
+
+/// `records` added to a state's own, each once.
+fn add_records(exports: &mut Vec<Exported>, handed: &mut Vec<HandedOver>, records: Records<'_>) {
+    for e in records.exports {
+        if !exports.contains(e) {
+            exports.push(e.clone());
+        }
+    }
+    for h in records.handed {
+        if !handed.contains(h) {
+            handed.push(h.clone());
+        }
+    }
+}
+
+/// The records of every state, oldest first, the current last.
+pub(crate) fn records_of(line: &Line) -> impl Iterator<Item = Records<'_>> {
     line.history
         .iter()
-        .map(|s| s.exports.as_slice())
-        .chain(std::iter::once(line.current_exports.as_slice()))
+        .map(|s| Records {
+            exports: &s.exports,
+            handed: &s.handed,
+        })
+        .chain(std::iter::once(Records {
+            exports: &line.current_exports,
+            handed: &line.current_handed,
+        }))
 }
 
 /// The ids of a line's states, oldest first, the current state
@@ -597,11 +661,10 @@ pub fn join(local: &Sidecar, other: &Sidecar) -> Sidecar {
     // Each state's records in one order, however the two were put
     // together, as a checked save's join puts them (`Line::take_records`).
     for l in std::iter::once(&mut line).chain(versions.iter_mut().map(|v| &mut v.line)) {
-        l.history
-            .iter_mut()
-            .for_each(|s| sort_records(&mut s.exports));
-        l.redo.iter_mut().for_each(|s| sort_records(&mut s.exports));
-        sort_records(&mut l.current_exports);
+        for s in l.history.iter_mut().chain(&mut l.redo) {
+            sort_records(&mut s.exports, &mut s.handed);
+        }
+        sort_records(&mut l.current_exports, &mut l.current_handed);
     }
     let mut joined = Sidecar {
         line,
@@ -1078,21 +1141,22 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     let newer_states = states_of(newer);
     let older_states = states_of(older);
 
-    // The export records of every state on either side, by id.
-    let mut exports: HashMap<&str, Vec<Exported>> = HashMap::new();
+    // The records of every state on either side, by id.
+    let mut records: HashMap<&str, KeptRecords> = HashMap::new();
     for state in newer_states.iter().chain(older_states.iter()) {
         if let Some(id) = state.id.as_deref() {
-            let records = exports.entry(id).or_default();
-            for e in &state.exports {
-                if !records.contains(e) {
-                    records.push(e.clone());
-                }
-            }
+            let kept = records.entry(id).or_default();
+            let theirs = Records {
+                exports: &state.exports,
+                handed: &state.handed,
+            };
+            add_records(&mut kept.exports, &mut kept.handed, theirs);
         }
     }
-    let with_exports = |mut s: Step| {
-        if let Some(records) = s.id.as_deref().and_then(|id| exports.get(id)) {
-            s.exports = records.clone();
+    let with_records = |mut s: Step| {
+        if let Some(kept) = s.id.as_deref().and_then(|id| records.get(id)) {
+            s.exports = kept.exports.clone();
+            s.handed = kept.handed.clone();
         }
         s
     };
@@ -1118,7 +1182,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     }
     let mut list: Vec<(Kind, Step)> = newer_states
         .iter()
-        .map(|s| (Kind::NewerOwn, with_exports(s.clone())))
+        .map(|s| (Kind::NewerOwn, with_records(s.clone())))
         .collect();
     let position_by_id = |list: &[(Kind, Step)], s: &Step| {
         s.id.as_deref()
@@ -1173,14 +1237,10 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     // Records of an entry that goes, to the first entry with its edit
     // when there is one: an export is a record of a look, and the look
     // is still there.
-    fn hand_records(list: &mut [(Kind, Step)], records: Vec<Exported>, edit: &Edit) {
+    fn hand_records(list: &mut [(Kind, Step)], records: &KeptRecords, edit: &Edit) {
         if let Some((_, twin)) = list.iter_mut().find(|(_, t)| t.edit == *edit) {
-            for e in records {
-                if !twin.exports.contains(&e) {
-                    twin.exports.push(e);
-                }
-            }
-            sort_records(&mut twin.exports);
+            add_records(&mut twin.exports, &mut twin.handed, records.all());
+            sort_records(&mut twin.exports, &mut twin.handed);
         }
     }
     // Whether `child` was made from `parent`, as its written parent
@@ -1204,17 +1264,15 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     // The records of states the walk lets go, handed to an entry with
     // their edit once the list is whole: the entry may be one of the
     // older copy's own, pushed after the walk.
-    let mut orphans: Vec<(Edit, Vec<Exported>)> = Vec::new();
+    let mut orphans: Vec<(Edit, KeptRecords)> = Vec::new();
     let mut own: Vec<&Step> = Vec::new();
     let first = &older_states[0];
     let mut fork = match position_by_id(&list, first).or_else(|| position_by_content(&list, first))
     {
         Some(i) => {
-            for e in with_exports(first.clone()).exports {
-                if !list[i].1.exports.contains(&e) {
-                    list[i].1.exports.push(e);
-                }
-            }
+            let theirs = KeptRecords::of(with_records(first.clone()));
+            let step = &mut list[i].1;
+            add_records(&mut step.exports, &mut step.handed, theirs.all());
             shared_at.insert(i);
             Some(i)
         }
@@ -1256,7 +1314,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             if list.iter().any(|(_, t)| t.edit == s.edit)
                 || capped.iter().any(|(_, c)| c.edit == s.edit)
             {
-                orphans.push((s.edit.clone(), with_exports(s.clone()).exports));
+                orphans.push((s.edit.clone(), KeptRecords::of(with_records(s.clone()))));
             } else {
                 let anchor = older_states[k + 1..]
                     .iter()
@@ -1275,7 +1333,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             && is_reconciled(s)
             && list.iter().any(|(_, t)| t.edit == s.edit)
         {
-            orphans.push((s.edit.clone(), with_exports(s.clone()).exports));
+            orphans.push((s.edit.clone(), KeptRecords::of(with_records(s.clone()))));
             continue;
         }
         if walking {
@@ -1295,11 +1353,9 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             };
             if counts {
                 let i = at.expect("a match");
-                for e in with_exports(s.clone()).exports {
-                    if !list[i].1.exports.contains(&e) {
-                        list[i].1.exports.push(e);
-                    }
-                }
+                let theirs = KeptRecords::of(with_records(s.clone()));
+                let step = &mut list[i].1;
+                add_records(&mut step.exports, &mut step.handed, theirs.all());
                 shared_at.insert(i);
                 fork = Some(i);
                 continue;
@@ -1349,6 +1405,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             parent: (parent != ZERO_ID).then_some(parent),
             label,
             exports: Vec::new(),
+            handed: Vec::new(),
             order: Order::BEFORE,
             written: Written::at(edit.placed_under),
         }
@@ -1357,7 +1414,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     let older_current = older_states.last().expect("a current state");
     if seen {
         for s in own.drain(..).chain(capped.drain(..).map(|(_, s)| s)) {
-            orphans.push((s.edit.clone(), with_exports(s.clone()).exports));
+            orphans.push((s.edit.clone(), KeptRecords::of(with_records(s.clone()))));
         }
     }
     let current_is_own = own.last().is_some_and(|s| std::ptr::eq(*s, older_current));
@@ -1407,7 +1464,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     if capped.len() > room {
         let drop = capped.len() - room;
         for (_, s) in capped.drain(..drop) {
-            orphans.push((s.edit.clone(), with_exports(s.clone()).exports));
+            orphans.push((s.edit.clone(), KeptRecords::of(with_records(s.clone()))));
         }
     }
     let older_adds_nothing = seen || (own.is_empty() && capped.is_empty() && said);
@@ -1418,7 +1475,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     if !current_is_own && position_by_id(&list, older_current).is_none() {
         orphans.push((
             older_current.edit.clone(),
-            with_exports(older_current.clone()).exports,
+            KeptRecords::of(with_records(older_current.clone())),
         ));
     }
     if !older_adds_nothing {
@@ -1435,7 +1492,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             let run: Vec<(Kind, Step)> = capped
                 .iter()
                 .filter(|(a, _)| *a == anchor)
-                .map(|(_, s)| (Kind::CappedAway, with_exports((*s).clone())))
+                .map(|(_, s)| (Kind::CappedAway, with_records((*s).clone())))
                 .collect();
             debug_assert!(
                 run.iter()
@@ -1450,10 +1507,10 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             &own[..]
         };
         for s in branch {
-            list.push((Kind::OlderOwn, with_exports((*s).clone())));
+            list.push((Kind::OlderOwn, with_records((*s).clone())));
         }
         if current_is_own {
-            list.push((Kind::OlderCurrent, with_exports(older_current.clone())));
+            list.push((Kind::OlderCurrent, with_records(older_current.clone())));
         } else if !said && last_edit(&list).as_ref() != Some(&older_current.edit) {
             // Labeled with the same words as the reconciled state, so
             // that it reads as what it is and a later join knows it
@@ -1475,7 +1532,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
         }
     }
     for (edit, records) in orphans {
-        hand_records(&mut list, records, &edit);
+        hand_records(&mut list, &records, &edit);
     }
     // The cap, in an order that loses the least. First the entries
     // that are not content of their own: any entry whose edit stands
@@ -1511,7 +1568,8 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
             if !kept(&list[i].1) && repeat_at(&entries, i) {
                 // Its records go to an entry with its edit.
                 let (_, gone) = list.remove(i);
-                hand_records(&mut list, gone.exports, &gone.edit);
+                let edit = gone.edit.clone();
+                hand_records(&mut list, &KeptRecords::of(gone), &edit);
                 excess -= 1;
             } else {
                 i += 1;
@@ -1527,7 +1585,8 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
                 match list.iter().position(|(k, s)| *k == kind && !kept(s)) {
                     Some(i) => {
                         let (_, gone) = list.remove(i);
-                        hand_records(&mut list, gone.exports, &gone.edit);
+                        let edit = gone.edit.clone();
+                        hand_records(&mut list, &KeptRecords::of(gone), &edit);
                         excess -= 1;
                     }
                     None => break,
@@ -1553,6 +1612,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
         joined.current = first.edit;
         joined.current_label = first.label;
         joined.current_exports = first.exports;
+        joined.current_handed = first.handed;
         joined.current_id = first.id;
         joined.current_parent = first.parent;
         joined.current_order = first.order;
@@ -1668,11 +1728,13 @@ fn newer_of(local: &Sidecar, other: &Sidecar) -> Side {
     }
 }
 
-/// A state's export records by time, then file and preset: one order
-/// whichever copy took whose, so two writers' files come to the same
-/// bytes, and a save with nothing new joins nothing.
-fn sort_records(records: &mut [Exported]) {
-    records.sort_by(|a, b| (a.at, &a.file, &a.preset).cmp(&(b.at, &b.file, &b.preset)));
+/// A state's records by time, the exports then by file and preset and
+/// the hand-overs by app: one order whichever copy took whose, so two
+/// writers' files come to the same bytes, and a save with nothing new
+/// joins nothing.
+fn sort_records(exports: &mut [Exported], handed: &mut [HandedOver]) {
+    exports.sort_by(|a, b| (a.at, &a.file, &a.preset).cmp(&(b.at, &b.file, &b.preset)));
+    handed.sort_by(|a, b| (a.at, &a.app).cmp(&(b.at, &b.app)));
 }
 
 /// A sidecar's states oldest first, the current one last, as steps.
@@ -1682,6 +1744,7 @@ fn states_of(sidecar: &Line) -> Vec<Step> {
         edit: sidecar.current.clone(),
         label: sidecar.current_label.clone(),
         exports: sidecar.current_exports.clone(),
+        handed: sidecar.current_handed.clone(),
         id: sidecar.current_id.clone(),
         parent: sidecar.current_parent.clone(),
         order: sidecar.current_order,
@@ -1854,6 +1917,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, state.edit),
             label: std::mem::replace(&mut self.current_label, state.label),
             exports: std::mem::replace(&mut self.current_exports, state.exports),
+            handed: std::mem::replace(&mut self.current_handed, state.handed),
             id: std::mem::replace(&mut self.current_id, state.id),
             parent: std::mem::replace(&mut self.current_parent, state.parent),
             order: std::mem::replace(&mut self.current_order, state.order),
@@ -1885,7 +1949,8 @@ impl Line {
                 .collect();
             if repeat_at(&entries, i) {
                 let gone = self.history.remove(i);
-                self.hand_records(gone.exports, &gone.edit);
+                let edit = gone.edit.clone();
+                self.hand_records(&KeptRecords::of(gone), &edit);
             } else {
                 i += 1;
             }
@@ -1894,7 +1959,8 @@ impl Line {
         if self.history.len() > HISTORY {
             let extra = self.history.len() - HISTORY;
             for gone in self.history.drain(1..1 + extra).collect::<Vec<_>>() {
-                self.hand_records(gone.exports, &gone.edit);
+                let edit = gone.edit.clone();
+                self.hand_records(&KeptRecords::of(gone), &edit);
             }
         }
     }
@@ -1907,49 +1973,46 @@ impl Line {
         &mut self,
         id: Option<&str>,
         edit: &Edit,
-        records: &[Exported],
+        records: Records<'_>,
     ) -> bool {
         let at = id.and_then(|id| state_ids(self).iter().position(|s| s == id));
         let history = self.history.len();
-        let exports = match at {
-            Some(k) if k < history => &mut self.history[k].exports,
-            Some(_) => &mut self.current_exports,
-            None => match self
-                .history
-                .iter_mut()
-                .map(|h| (&h.edit, &mut h.exports))
-                .chain(std::iter::once((&self.current, &mut self.current_exports)))
-                .find(|(e, _)| **e == *edit)
-            {
-                Some((_, exports)) => exports,
+        let (exports, handed) = match at {
+            Some(k) if k < history => {
+                let step = &mut self.history[k];
+                (&mut step.exports, &mut step.handed)
+            }
+            Some(_) => (&mut self.current_exports, &mut self.current_handed),
+            None => match self.records_with(edit) {
+                Some(found) => found,
                 None => return false,
             },
         };
-        for e in records {
-            if !exports.contains(e) {
-                exports.push(e.clone());
-            }
-        }
-        sort_records(exports);
+        add_records(exports, handed, records);
+        sort_records(exports, handed);
         true
+    }
+
+    /// The records of the first state here with `edit`.
+    fn records_with(&mut self, edit: &Edit) -> Option<(&mut Vec<Exported>, &mut Vec<HandedOver>)> {
+        self.history
+            .iter_mut()
+            .map(|h| (&h.edit, &mut h.exports, &mut h.handed))
+            .chain(std::iter::once((
+                &self.current,
+                &mut self.current_exports,
+                &mut self.current_handed,
+            )))
+            .find(|(e, ..)| **e == *edit)
+            .map(|(_, exports, handed)| (exports, handed))
     }
 
     /// The records of a state that went, to the first state here with
     /// its edit when there is one.
-    fn hand_records(&mut self, records: Vec<Exported>, edit: &Edit) {
-        let twin = self
-            .history
-            .iter_mut()
-            .map(|h| (&h.edit, &mut h.exports))
-            .chain(std::iter::once((&self.current, &mut self.current_exports)))
-            .find(|(e, _)| **e == *edit);
-        if let Some((_, exports)) = twin {
-            for e in records {
-                if !exports.contains(&e) {
-                    exports.push(e);
-                }
-            }
-            sort_records(exports);
+    fn hand_records(&mut self, records: &KeptRecords, edit: &Edit) {
+        if let Some((exports, handed)) = self.records_with(edit) {
+            add_records(exports, handed, records.all());
+            sort_records(exports, handed);
         }
     }
 }
@@ -2416,6 +2479,7 @@ mod simulation {
                 edit: a.current.clone(),
                 label: a.current_label.clone(),
                 exports: Vec::new(),
+                handed: Vec::new(),
                 id: a.current_id.clone(),
                 parent: a.current_parent.clone(),
                 order: a.current_order,
@@ -2914,6 +2978,7 @@ mod simulation {
                 edit: std::mem::replace(&mut old.current, e),
                 label: old.current_label.take(),
                 exports: std::mem::take(&mut old.current_exports),
+                handed: std::mem::take(&mut old.current_handed),
                 id: None,
                 parent: None,
                 order: Order::BEFORE,
@@ -4269,6 +4334,49 @@ mod tests {
         );
         assert_eq!(files(&j.history[3].exports), ["/out/desk2.jpg"]);
         assert!(j.current_exports.is_empty());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The hand-overs of a raw join as its exports do, by the state they
+    /// ride on, and one an older build's copy has dropped comes back
+    /// from the other, once, whichever copy is the newer.
+    #[test]
+    fn hand_overs_join_by_state_id() {
+        let dir = scratch("hand-overs");
+        let (mut a, mut b, local, archive) = backed_up(&dir);
+        let shared = a.current.clone();
+        let to = |app: &str, at: u64| HandedOver {
+            app: app.into(),
+            at,
+        };
+        assert!(a.record_handed(&shared, to("PureRAW", 1)));
+        a.record(exposed(2.0));
+        assert!(a.record_handed(&a.current.clone(), to("Photo AI", 2)));
+        save(&mut a, &local, 200, "desk");
+        assert!(b.record_handed(&shared, to("DxO", 3)));
+        assert!(b.record_handed(&shared, to("PureRAW", 1)));
+        save(&mut b, &archive, 300, "laptop");
+        let apps = |h: &[HandedOver]| h.iter().map(|h| h.app.clone()).collect::<Vec<_>>();
+        for j in [join(&a, &b), join(&b, &a)] {
+            assert_eq!(apps(&j.history[2].handed), ["PureRAW", "DxO"]);
+            assert_eq!(apps(&j.history[3].handed), ["Photo AI"]);
+            assert!(j.current_handed.is_empty());
+            assert!(j.lines().all(|l| l.last_export.is_none()));
+        }
+        // The laptop's copy as a build without the key saves it.
+        let mut old = serde_json::to_value(&b).unwrap();
+        let o = old.as_object_mut().unwrap();
+        o.remove("handed_over").expect("on the current state");
+        for s in o["history"].as_array_mut().unwrap() {
+            s.as_object_mut().unwrap().remove("handed_over");
+        }
+        let mut old: Sidecar = crate::sidecar::plain_value(old).unwrap();
+        old.record(exposed(3.0));
+        save(&mut old, &archive, 400, "laptop");
+        for j in [join(&a, &old), join(&old, &a)] {
+            let all: Vec<String> = records_of(&j.line).flat_map(|r| apps(r.handed)).collect();
+            assert_eq!(all, ["PureRAW", "Photo AI"]);
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

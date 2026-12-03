@@ -840,8 +840,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             &app,
             remembered.export_profiles.clone(),
         );
-        let apps = remembered.edit_in.iter().map(PathBuf::from).collect();
-        crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, apps);
+        crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, remembered.edit_in.clone());
         st.culling.cull_move_on = cull_move_on;
         crate::panel::cull::take_remembered_mode(&mut st, loupe_cull, show_developed);
         // `--cull-developed`, over whatever the last run left.

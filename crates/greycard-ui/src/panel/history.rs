@@ -2,8 +2,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::tr;
-use greycard_edit::{Edit, Exported, Row};
-use greycard_library::export_record::{no_version, not_kept, record_export_on_disk, take_seed};
+use greycard_edit::{Edit, Exported, HandedOver, Row};
+use greycard_library::export_record::{Record, no_version, not_kept, record_on_disk, take_seed};
 use greycard_render::finish;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -69,6 +69,16 @@ pub(crate) fn show_history(st: &State, app: &App) {
                     name: e.label().into(),
                     exported: true,
                     time: row_time(e.at, now).into(),
+                    undone: state > position,
+                }
+            }
+            Row::Handed { state, handed } => {
+                let h = &sidecar.handed(state)[handed];
+                HistoryRow {
+                    // History: the raw handed to another app by Edit in
+                    name: tr!("Sent to {app}", app = h.app).into(),
+                    exported: true,
+                    time: row_time(h.at, now).into(),
                     undone: state > position,
                 }
             }
@@ -164,6 +174,37 @@ pub(crate) fn record_export(
         preset,
         at: now(),
     };
+    record(st, app, source, edit, version, Record::Export(exported));
+}
+
+/// Note in `source`'s history that the raw was handed to the app named
+/// `to` by Edit in under `edit`, as [`record_export`] notes an export:
+/// a record of where the raw went, on the state it went with, and no
+/// export.
+pub(crate) fn record_handed(
+    st: &mut State,
+    app: &App,
+    source: &Path,
+    edit: &Edit,
+    version: Option<&str>,
+    to: &str,
+) {
+    let handed = HandedOver {
+        app: to.to_string(),
+        at: now(),
+    };
+    record(st, app, source, edit, version, Record::HandedOver(handed));
+}
+
+/// [`record_export`]'s and [`record_handed`]'s record, kept.
+fn record(
+    st: &mut State,
+    app: &App,
+    source: &Path,
+    edit: &Edit,
+    version: Option<&str>,
+    record: Record,
+) {
     // A frame in the list whose sidecar stands in from its row (the
     // list replaced while the export ran) is recorded on disk below,
     // as a frame the window has let go of is: a stand-in is never
@@ -176,8 +217,9 @@ pub(crate) fn record_export(
         // and is not recorded in it.
         if let Err(e) = st.sidecars[file].writable() {
             tracing::warn!(
-                "{}: sidecar: {e}; export not recorded",
-                crate::panel::browser::file_name(source)
+                "{}: sidecar: {e}; {} not recorded",
+                crate::panel::browser::file_name(source),
+                record.kind()
             );
             return;
         }
@@ -195,7 +237,7 @@ pub(crate) fn record_export(
             no_version(source, version);
             return;
         };
-        if !line.record_export(edit, exported) {
+        if !record.note(&mut line, edit) {
             not_kept(source);
             return;
         }
@@ -222,12 +264,13 @@ pub(crate) fn record_export(
         crate::panel::browser::show_badges_of_file(st, app, file);
         return;
     }
+    let exports = matches!(record, Record::Export(_));
     if st.window.write_sidecars
-        && record_export_on_disk(
+        && record_on_disk(
             source,
             edit,
             version,
-            exported,
+            record,
             st.window.placement,
             st.window.xmp_sidecars,
             // On the window's thread: the header through a memory map,
@@ -247,6 +290,7 @@ pub(crate) fn record_export(
             && let Some(from) = st.from_row.get_mut(file)
         {
             match version {
+                _ if !exports => {}
                 None => from.exported = true,
                 Some(id) => {
                     if let Some(v) = from.versions.iter_mut().find(|v| v.id == id) {
@@ -941,6 +985,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         file = e.file,
                         when = local_date_of(e.at),
                         preset = preset
+                    );
+                    peek(&mut st, &app, Some(edit), &what);
+                }
+                Some((edit, Row::Handed { state, handed }, _)) => {
+                    let h = &sidecar.handed(state)[handed];
+                    let what = tr!(
+                        "the raw, sent to {app} {when}; click to go back to the state it was \
+                         sent under",
+                        app = h.app,
+                        when = local_date_of(h.at)
                     );
                     peek(&mut st, &app, Some(edit), &what);
                 }

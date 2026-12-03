@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::VERSION;
 use crate::migration::{migrate_line, refused};
 use crate::{
-    Edit, Exported, Line, Measured, Meta, Result, Version, mask, meta, retouch, sync, versions, xmp,
+    Edit, Exported, HandedOver, Line, Measured, Meta, Result, Version, mask, meta, retouch, sync,
+    versions, xmp,
 };
 
 /// What sits beside a file: the current edit, the ones before it,
@@ -959,6 +960,11 @@ impl Sidecar {
     /// [`Line::record_export`] on version 0.
     pub fn record_export(&mut self, edit: &Edit, exported: Exported) -> bool {
         self.line.record_export(edit, exported)
+    }
+
+    /// [`Line::record_handed`] on version 0.
+    pub fn record_handed(&mut self, edit: &Edit, handed: HandedOver) -> bool {
+        self.line.record_handed(edit, handed)
     }
 
     /// [`Line::go_to`] on version 0.

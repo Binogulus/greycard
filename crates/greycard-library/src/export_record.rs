@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use greycard_edit::{Edit, Exported, Placement, Sidecar};
+use greycard_edit::{Edit, Exported, HandedOver, Line, Placement, Sidecar};
 use greycard_edit_io::on_disk::{
     FrameShape, Fresh, Trouble, file_name, line_never_developed, migrate_from_file,
     read_sidecar_fresh,
@@ -13,7 +13,7 @@ use greycard_edit_io::xmp;
 
 pub fn not_kept(source: &Path) {
     log::info!(
-        "{}: exported under an edit that is no state of its history \
+        "{}: exported or handed over under an edit that is no state of its history \
          (undone and replaced since, or the command line's); not recorded",
         file_name(source)
     );
@@ -24,26 +24,68 @@ pub fn not_kept(source: &Path) {
 /// it on.
 pub fn no_version(source: &Path, version: Option<&str>) {
     log::warn!(
-        "{}: no version {}; export not recorded",
+        "{}: no version {}; not recorded",
         file_name(source),
         version.unwrap_or("(the file's own)")
     );
 }
 
+/// A record of a frame: an export made of it, or its raw handed to
+/// another app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    Export(Exported),
+    HandedOver(HandedOver),
+}
+
+impl Record {
+    /// What it is, for the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Record::Export(_) => "export",
+            Record::HandedOver(_) => "hand-over",
+        }
+    }
+
+    /// Noted on `line`, on the state that is `edit`
+    /// (`Line::record_export`, `Line::record_handed`); false when no
+    /// state is.
+    pub fn note(self, line: &mut Line, edit: &Edit) -> bool {
+        match self {
+            Record::Export(e) => line.record_export(edit, e),
+            Record::HandedOver(h) => line.record_handed(edit, h),
+        }
+    }
+}
+
+/// [`record_on_disk`] of an export.
+pub fn record_export_on_disk(
+    source: &Path,
+    edit: &Edit,
+    version: Option<&str>,
+    exported: Exported,
+    placement: Placement,
+    xmp: bool,
+    shape: FrameShape,
+) -> bool {
+    let record = Record::Export(exported);
+    record_on_disk(source, edit, version, record, placement, xmp, shape)
+}
+
 /// The window's `record_export` for a frame no window holds: its sidecar read
 /// from where it is and brought up to date as an open brings it, the
-/// export noted on the state that is `edit`, and written back where
+/// record noted on the state that is `edit`, and written back where
 /// `placement` says, the frame's `.xmp` with it when `xmp` asks, as
 /// every sidecar write of the window's does (`write_sidecar`); true
 /// when it was written. The window's for a frame it has let go of,
 /// and the headless `--export`'s for every frame. `shape` says the
 /// frame's shape where a state waits on it: the window's mapped header
 /// read on its own thread, the unmapped one off it (§724).
-pub fn record_export_on_disk(
+pub fn record_on_disk(
     source: &Path,
     edit: &Edit,
     version: Option<&str>,
-    exported: Exported,
+    record: Record,
     placement: Placement,
     xmp: bool,
     shape: FrameShape,
@@ -60,12 +102,20 @@ pub fn record_export_on_disk(
         greycard_edit_io::on_disk::Lift::Read,
     );
     if let Some(Trouble::Unreadable(e)) = trouble {
-        log::warn!("{}: sidecar: {e}; export not recorded", file_name(source));
+        log::warn!(
+            "{}: sidecar: {e}; {} not recorded",
+            file_name(source),
+            record.kind()
+        );
         return false;
     }
     // A newer build's (§724): read, never written, nor its XMP.
     if let Err(e) = sidecar.writable() {
-        log::warn!("{}: sidecar: {e}; export not recorded", file_name(source));
+        log::warn!(
+            "{}: sidecar: {e}; {} not recorded",
+            file_name(source),
+            record.kind()
+        );
         return false;
     }
     // The edit was rendered from the sidecar as an open leaves it, so
@@ -90,6 +140,14 @@ pub fn record_export_on_disk(
             not_kept(source);
             return false;
         }
+        let Record::Export(exported) = record else {
+            // A hand-over has nothing but a state to be noted on.
+            log::info!(
+                "{}: handed over with no window holding it, undeveloped; not recorded",
+                file_name(source)
+            );
+            return false;
+        };
         if line
             .last_export
             .as_ref()
@@ -97,7 +155,7 @@ pub fn record_export_on_disk(
         {
             line.last_export = Some(exported);
         }
-    } else if !line.record_export(edit, exported) {
+    } else if !record.note(&mut line, edit) {
         not_kept(source);
         return false;
     }

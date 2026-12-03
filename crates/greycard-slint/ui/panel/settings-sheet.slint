@@ -191,6 +191,21 @@ export component SettingsSheet inherits Rectangle {
     in property <[string]> edit-in-list;
     callback edit-in-add();
     callback edit-in-remove(int);
+    /// Whether each app on the list takes the raw rather than a TIFF,
+    /// and the choice of it, by its word: "tiff" or "raw".
+    in property <[bool]> edit-in-raw;
+    callback edit-in-takes(int, string);
+    /// The name and the arguments the user gave each app, empty for
+    /// none; whether each is a desktop entry, which takes none; and the
+    /// edit of either, taken on Enter or as the field is left.
+    in property <[string]> edit-in-labels;
+    in property <[string]> edit-in-args;
+    in property <[bool]> edit-in-entry;
+    callback edit-in-label(int, string);
+    callback edit-in-arguments(int, string);
+    /// Either as it is being typed: the arguments when true, the name
+    /// when false.
+    callback edit-in-typing(int, bool, string);
     /// The author and copyright every export carries, as typed; taken
     /// on Enter or as the sheet closes, empty for none.
     in-out property <string> author;
@@ -1120,19 +1135,56 @@ export component SettingsSheet inherits Rectangle {
                                 VerticalLayout {
                                     spacing: Theme.space-1;
                                     horizontal-stretch: 1;
-                                    for name[i] in root.edit-in-list: HorizontalLayout {
-                                        spacing: Theme.space-2;
-                                        Text {
-                                            text: name;
-                                            font-size: Theme.font-xs;
-                                            color: Theme.text-secondary;
-                                            vertical-alignment: center;
-                                            wrap: char-wrap;
-                                            horizontal-stretch: 1;
+                                    for name[i] in root.edit-in-list: VerticalLayout {
+                                        spacing: Theme.space-1;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            edit-in-name-field := LineEdit {
+                                                // Edit in: the name an app goes by, blank for its own
+                                                accessible-label: @tr("Name for {}", name);
+                                                placeholder-text: name;
+                                                text: root.edit-in-labels[i];
+                                                font-size: Theme.font-xs;
+                                                horizontal-stretch: 1;
+                                                edited(t) => { root.edit-in-typing(i, false, t); }
+                                                accepted(t) => { root.edit-in-label(i, t); }
+                                                changed has-focus => {
+                                                    if !self.has-focus { root.edit-in-label(i, self.text); }
+                                                }
+                                            }
+                                            Segmented {
+                                                name: name;
+                                                options: ["tiff", "raw"];
+                                                // Edit in: what an app is handed, a rendered TIFF or the raw itself
+                                                labels: ["TIFF", @tr("Raw")];
+                                                tips: [
+                                                    @tr("Hand the app the frame rendered with its edit, as a 16-bit TIFF"),
+                                                    @tr("Hand the app the raw itself, for a tool that develops raws, such as PureRAW"),
+                                                ];
+                                                // Rust keeps the choice and shows it back through the list.
+                                                picks: false;
+                                                current: root.edit-in-raw[i] ? "raw" : "tiff";
+                                                selected(word) => { root.edit-in-takes(i, word); }
+                                            }
+                                            PanelButton {
+                                                text: "×";
+                                                clicked => { root.edit-in-remove(i); }
+                                            }
                                         }
-                                        PanelButton {
-                                            text: "×";
-                                            clicked => { root.edit-in-remove(i); }
+                                        edit-in-args-field := LineEdit {
+                                            // Edit in: the arguments an app is started with; {file} stands for the files
+                                            accessible-label: @tr("Arguments for {}", name);
+                                            placeholder-text: root.edit-in-entry[i]
+                                                ? @tr("A desktop entry takes no arguments")
+                                                : @tr("Arguments; {{file}} for the files, else they come last");
+                                            enabled: !root.edit-in-entry[i];
+                                            text: root.edit-in-args[i];
+                                            font-size: Theme.font-xs;
+                                            edited(t) => { root.edit-in-typing(i, true, t); }
+                                            accepted(t) => { root.edit-in-arguments(i, t); }
+                                            changed has-focus => {
+                                                if !self.has-focus { root.edit-in-arguments(i, self.text); }
+                                            }
                                         }
                                     }
                                     HorizontalLayout {

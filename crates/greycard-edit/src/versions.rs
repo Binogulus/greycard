@@ -21,7 +21,7 @@ use crate::{Edit, Line, Sidecar, Written, history, meta, sync};
 ///
 /// Written as `{"id", "name", "made", "line": {...}}`, the line's keys
 /// and shapes those of the sidecar's own (`current`, `step`,
-/// `exported`, `last_export`, `id`, `history`, `snapshots`), nested
+/// `exported`, `handed_over`, `last_export`, `id`, `history`, `snapshots`), nested
 /// under `line` because its `id` is the current state's and the
 /// version's own id is the version's.
 // Read only as a sidecar's ([`VersionIn`]): no `Deserialize`, as a line

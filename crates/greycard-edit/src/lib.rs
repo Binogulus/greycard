@@ -81,7 +81,8 @@ pub use frames::{
     apply_preset_into, apply_preset_to_line, meta_into, sync_into, sync_learned, turn_into,
 };
 pub use line::{
-    Exported, HISTORY, HeadAt, Line, Measured, Order, Row, Snapshot, Step, TOMBSTONES, Written,
+    Exported, HISTORY, HandedOver, HeadAt, Line, Measured, Order, Row, Snapshot, Step, TOMBSTONES,
+    Written,
 };
 pub use loader::{Loader, NoStores};
 pub use migration::migrate;

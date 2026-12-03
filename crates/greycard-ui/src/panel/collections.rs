@@ -164,6 +164,7 @@ fn choice_of(c: &Collection) -> CollectionChoice {
     CollectionChoice {
         name: full_name(&c.set, &c.name).into(),
         id: c.id.as_str().into(),
+        greyed: false,
     }
 }
 
@@ -1135,7 +1136,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let CollectionChoice { name, id } = choice;
+            let CollectionChoice { name, id, .. } = choice;
             let frames = {
                 let st = state.borrow();
                 // Deleted since the menu or the sheet named it: said,
