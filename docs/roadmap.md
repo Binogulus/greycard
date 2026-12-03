@@ -1281,7 +1281,9 @@ clears or a tester asks for it.
       key again, kept across frame changes and not across runs; the
       frame's own Original as the reference too, for a before and
       after side by side. Asked for to match color and exposure
-      across frames (issue 339; pixls, 2026-12-02). The full version,
+      across frames (issue 339; pixls, 2026-12-02). A divider dragged
+      across one picture, before on one side and after on the other,
+      is the same view's second layout (issue 339, 2026-12-03). The full version,
       the reference redeveloped at the viewport's size and following
       a proof, waits for someone to ask
 - [ ] A menu bar: File, Edit, View, Frame and Help through Slint's
@@ -1303,6 +1305,19 @@ clears or a tester asks for it.
       mask or cut from it, and an experienced tester could not find
       the way; the Masks tab wants the next shape's entry under the
       mask it joins, with the mode in view. Asked 2026-10-18
+- [ ] The left pane's width kept for Library and for the Loupe
+      apart: narrow while editing, wide in the Library for long
+      folder names, where today one width serves both (discussion 59,
+      2026-12-03)
+- [ ] The zoom and the place looked at kept for each frame through a
+      session, so going back and forth between two frames compares
+      the same detail (discussion 311, 2026-12-03)
+- [ ] Fisheye lenses: today every fisheye in lensfun is left out,
+      since the distortion code assumes a rectilinear lens. First
+      their vignetting and chromatic aberration from the profile, the
+      projection left alone; then an optional straighten (issue 364)
+- [ ] The keys page's row for the backslash key reworded: a tester
+      found the before and after only by trying it (issue 339)
 - [ ] The left pane's gaps as a drag that wins: today a drag moves
       room only between a list cut short and one grown past its floor,
       so on a window where every list fits no gap is live (§603). The
