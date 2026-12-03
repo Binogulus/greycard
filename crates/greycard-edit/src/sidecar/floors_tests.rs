@@ -13,15 +13,15 @@ fn read(json: &str) -> Result<Sidecar> {
     Sidecar::from_json(json, &Edit::default())
 }
 
-/// A file a build at schema 14 wrote: floors read 10, write `write`;
-/// states at 14 with a field this build does not know and enum values
+/// A file a build at schema 15 wrote: floors read 10, write `write`;
+/// states at 15 with a field this build does not know and enum values
 /// it does not know (a grain, a shape, a repair method, a lens choice,
 /// a brush stroke's op, a component's mode, an aspect); meta; a turn;
 /// a key at the top this build does not know.
-fn schema_14(write: u32) -> String {
+fn schema_15(write: u32) -> String {
     let rest = serde_json::json!({
         "current": {
-            "version": 14,
+            "version": 15,
             "light": {"exposure": 0.5, "sparkle": 3.0},
             "grain": {"kind": "cinema", "amount": 20.0},
             "geometry": {"aspect": {"kind": "golden"}},
@@ -38,7 +38,7 @@ fn schema_14(write: u32) -> String {
         },
         "id": "b",
         "parent": "a",
-        "history": [{"version": 14, "light": {"exposure": 0.25}, "id": "a"}],
+        "history": [{"version": 15, "light": {"exposure": 0.25}, "id": "a"}],
         "meta": {"rating": 3},
         "turn": 1,
         "constellations": ["a later build's own"],
@@ -51,13 +51,13 @@ fn schema_14(write: u32) -> String {
     )
 }
 
-/// A file a build at schema 14 wrote, past this build's write floor,
+/// A file a build at schema 15 wrote, past this build's write floor,
 /// opens with what this build knows of it, and read-only.
 #[test]
 fn a_newer_build_s_file_opens_read_only() {
-    let s = read(&schema_14(14)).unwrap();
+    let s = read(&schema_15(15)).unwrap();
     assert!(s.read_only());
-    assert_eq!(s.newer, Some(14));
+    assert_eq!(s.newer, Some(15));
     assert_eq!(s.current().light.exposure, 0.5);
     assert_eq!(s.history[0].edit().light.exposure, 0.25);
     assert_eq!(s.meta.rating, 3);
@@ -67,7 +67,7 @@ fn a_newer_build_s_file_opens_read_only() {
         "an unknown value reads as the default"
     );
     assert_eq!(s.current().retouch.patches[0].method, Default::default());
-    assert!(matches!(s.writable(), Err(Error::ReadOnly(14))));
+    assert!(matches!(s.writable(), Err(Error::ReadOnly(15))));
 }
 
 /// A file whose write floor is this build's own is read and written as
@@ -75,7 +75,7 @@ fn a_newer_build_s_file_opens_read_only() {
 /// leaves the floor where it was.
 #[test]
 fn a_file_at_our_write_floor_is_written() {
-    let mut json: serde_json::Value = serde_json::from_str(&schema_14(VERSION)).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&schema_15(VERSION)).unwrap();
     json["current"]["version"] = VERSION.into();
     json["history"][0]["version"] = VERSION.into();
     let s = read(&json.to_string());
@@ -184,18 +184,18 @@ fn a_roughness_only_in_the_start_raises_nothing() {
 /// holds what this build would read wrongly.
 #[test]
 fn a_read_floor_past_ours_is_refused() {
-    let mut json: serde_json::Value = serde_json::from_str(&schema_14(14)).unwrap();
-    json["floors"]["read"] = 14.into();
-    assert!(matches!(read(&json.to_string()), Err(Error::Newer(14))));
+    let mut json: serde_json::Value = serde_json::from_str(&schema_15(15)).unwrap();
+    json["floors"]["read"] = 15.into();
+    assert!(matches!(read(&json.to_string()), Err(Error::Newer(15))));
 }
 
 /// A file with no floors is judged by its states, as before floors: one
 /// past this schema is refused.
 #[test]
 fn a_file_with_no_floors_is_judged_by_its_states() {
-    let mut json: serde_json::Value = serde_json::from_str(&schema_14(14)).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&schema_15(15)).unwrap();
     json.as_object_mut().unwrap().remove("floors");
-    assert!(matches!(read(&json.to_string()), Err(Error::Newer(14))));
+    assert!(matches!(read(&json.to_string()), Err(Error::Newer(15))));
 }
 
 /// Nothing writes a read-only file: not a save, a checked save, a write
@@ -207,7 +207,7 @@ fn nothing_writes_a_newer_build_s_file() {
     let raw = dir.join("IMG_0001.CR3");
     std::fs::write(&raw, b"raw").unwrap();
     let path = Sidecar::path_for(&raw);
-    let text = schema_14(14);
+    let text = schema_15(15);
     std::fs::write(&path, &text).unwrap();
     let mut s = Sidecar::load(&raw, &Edit::default()).unwrap().unwrap();
     assert!(!s.record(exposed(2.0)), "a step is refused");
@@ -215,7 +215,7 @@ fn nothing_writes_a_newer_build_s_file() {
     s.turn_by(1, Some(1.5));
     assert!(matches!(
         s.save_unchecked(&raw, Placement::Beside),
-        Err(Error::ReadOnly(14))
+        Err(Error::ReadOnly(15))
     ));
     let stamp = Stamp {
         at: 1,
@@ -223,10 +223,10 @@ fn nothing_writes_a_newer_build_s_file() {
     };
     assert!(matches!(
         s.save_checked(&raw, Placement::Beside, &stamp),
-        Err(Error::ReadOnly(14))
+        Err(Error::ReadOnly(15))
     ));
     let elsewhere = dir.join("copy.gcd");
-    assert!(matches!(s.write_to(&elsewhere), Err(Error::ReadOnly(14))));
+    assert!(matches!(s.write_to(&elsewhere), Err(Error::ReadOnly(15))));
     assert!(!elsewhere.exists());
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -250,7 +250,7 @@ fn a_newer_file_on_disk_or_in_a_join_is_not_written_over() {
     let mut ours = Sidecar::load(&raw, &Edit::default()).unwrap().unwrap();
     // A newer build saves the frame meanwhile.
     let path = Sidecar::path_for(&raw);
-    let text = schema_14(14);
+    let text = schema_15(15);
     std::fs::write(&path, &text).unwrap();
     ours.record(exposed(1.5));
     let stamp = Stamp {
@@ -259,7 +259,7 @@ fn a_newer_file_on_disk_or_in_a_join_is_not_written_over() {
     };
     assert!(matches!(
         ours.save_checked(&raw, Placement::Beside, &stamp),
-        Err(Error::ReadOnly(14))
+        Err(Error::ReadOnly(15))
     ));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     let theirs = read(&text).unwrap();
@@ -295,7 +295,7 @@ fn a_newer_build_s_copy_in_the_other_place_is_never_removed() {
         ours.save_unchecked(&raw, ours_at).unwrap();
         let newer = Sidecar::path_in(&raw, newer_at);
         std::fs::create_dir_all(newer.parent().unwrap()).unwrap();
-        let text = schema_14(14);
+        let text = schema_15(15);
         std::fs::write(&newer, &text).unwrap();
         assert_eq!(Sidecar::find(&raw), Some(newer.clone()), "{newer_at:?}");
         let s = Sidecar::load(&raw, &Edit::default()).unwrap().unwrap();
@@ -333,7 +333,7 @@ fn a_copy_s_verdict_is_read_fresh_and_floors_from_the_head() {
     let dir = scratch("floors-verdict");
     let raw = dir.join("IMG_0001.CR3");
     let path = Sidecar::path_for(&raw);
-    std::fs::write(&path, schema_14(14)).unwrap();
+    std::fs::write(&path, schema_15(15)).unwrap();
     assert_eq!(Sidecar::copy_is(&path), crate::CopyIs::Kept);
     assert!(super::by_newer_build(&path));
     let mut ours = Sidecar::default();
@@ -345,7 +345,7 @@ fn a_copy_s_verdict_is_read_fresh_and_floors_from_the_head() {
     // Floors not at the head: a file from before floors, no newer's.
     std::fs::write(
         &path,
-        r#"{"saved": 1, "floors": {"read": 10, "write": 14}}"#,
+        r#"{"saved": 1, "floors": {"read": 10, "write": 15}}"#,
     )
     .unwrap();
     assert!(!super::by_newer_build(&path));
@@ -354,12 +354,12 @@ fn a_copy_s_verdict_is_read_fresh_and_floors_from_the_head() {
     // Ours, then a newer build's of the same length in its place.
     std::fs::write(&path, &text).unwrap();
     assert_eq!(Sidecar::copy_is(&path), crate::CopyIs::Ours);
-    let newer = schema_14(14);
+    let newer = schema_15(15);
     let newer = format!("{newer:<width$}", width = text.len().max(newer.len()));
     std::fs::write(&path, &newer).unwrap();
     assert_eq!(Sidecar::copy_is(&path), crate::CopyIs::Kept);
     // A newer build's cut off mid-write.
-    std::fs::write(&path, &schema_14(14)[..80]).unwrap();
+    std::fs::write(&path, &schema_15(15)[..80]).unwrap();
     assert_eq!(Sidecar::copy_is(&path), crate::CopyIs::Kept);
     greycard_core::testing::remove_dir_retry(&dir);
 }
@@ -378,7 +378,7 @@ fn a_save_over_a_newer_file_keeps_ours_beside_it_and_goes_read_only() {
     ours.save_unchecked(&raw, Placement::Beside).unwrap();
     let mut ours = Sidecar::load(&raw, &Edit::default()).unwrap().unwrap();
     let path = Sidecar::path_for(&raw);
-    let text = schema_14(14);
+    let text = schema_15(15);
     std::fs::write(&path, &text).unwrap();
     assert!(ours.record(exposed(1.75)));
     let stamp = Stamp {
@@ -388,7 +388,7 @@ fn a_save_over_a_newer_file_keeps_ours_beside_it_and_goes_read_only() {
     let e = ours
         .save_checked_said(&raw, Placement::Beside, &stamp)
         .unwrap_err();
-    assert!(matches!(e.error, Error::ReadOnly(14)));
+    assert!(matches!(e.error, Error::ReadOnly(15)));
     assert_eq!(e.asides.kept.len(), 1, "ours kept aside");
     let kept = Sidecar::read_as_file(&e.asides.kept[0]).unwrap();
     assert_eq!(kept.current().light.exposure, 1.75);
@@ -556,4 +556,65 @@ fn a_lift_file_is_written_at_13_and_read_only_to_a_build_at_12() {
     let floors = Floors::read(&head["floors"]);
     assert!(floors.write > 12, "a build at 12 never writes it");
     assert!(floors.read <= VERSION, "and still reads it");
+}
+
+/// An edit naming `look` at `exposure`.
+fn with_look(exposure: f32, look: &str) -> Edit {
+    let mut edit = exposed(exposure);
+    edit.look_lut.lut = crate::look::LutChoice::Named(look.into());
+    edit
+}
+
+/// A file a state of which names a look in a folder of the look
+/// directory is written at level 14, the state current, in the history,
+/// or a snapshot's: a build at 13 opens it read-only, as 0.13.1, which
+/// refuses the name and would show the frame without its look, opens
+/// any file past its schema. This build reads and writes it, the name
+/// kept.
+#[test]
+fn a_look_in_a_folder_is_written_at_14_and_read_only_to_a_build_at_13() {
+    let mut s = Sidecar::default();
+    s.record(with_look(0.3, "portraits/warm"));
+    assert_eq!(
+        floors_of(&s),
+        serde_json::json!({"read": VERSION, "write": 14})
+    );
+    let back = read(&s.to_json()).unwrap();
+    assert!(!back.read_only());
+    assert!(back.current().look_lut.names("portraits/warm"));
+    assert_eq!(back.to_json(), s.to_json());
+    // Out of the current state, still held by the history, then by a
+    // snapshot alone.
+    s.take_snapshot("warm", 1);
+    s.record(with_look(0.4, "warm"));
+    assert_eq!(floors_of(&s)["write"], 14);
+    s.clear_history();
+    assert_eq!(floors_of(&s)["write"], 14, "the snapshot holds it");
+    // A build at 13 never writes it, and still reads it; shown as this
+    // build reads a file a level past its own.
+    let head: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+    let floors = Floors::read(&head["floors"]);
+    assert!(floors.write > 13, "a build at 13 never writes it");
+    assert!(floors.read <= VERSION, "and still reads it");
+    let mut past = head.clone();
+    past["floors"]["write"] = (crate::levels::KNOWN + 1).into();
+    let theirs = read(&past.to_string()).unwrap();
+    assert!(theirs.read_only());
+    assert!(theirs.current().look_lut.names("warm"));
+}
+
+/// A look at the top of the directory raises nothing: the file is
+/// written at the schema's floors, and reads and writes back byte for
+/// byte, as every file named its look before looks had folders.
+#[test]
+fn a_look_at_the_top_keeps_the_file_as_it_was() {
+    let mut s = Sidecar::default();
+    s.record(with_look(0.3, "Neon"));
+    let text = s.to_json();
+    assert_eq!(
+        floors_of(&s),
+        serde_json::json!({"read": VERSION, "write": VERSION})
+    );
+    assert!(text.contains(r#""lut": "Neon""#), "{text}");
+    assert_eq!(read(&text).unwrap().to_json(), text);
 }

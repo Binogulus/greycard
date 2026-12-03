@@ -1,6 +1,7 @@
 //! The feature levels a file's write floor is raised to (§724): what a
 //! later build writes into a state at schema [`VERSION`] that an earlier
-//! build would drop on a write.
+//! build would drop on a write, or would read and show as another
+//! picture.
 //!
 //! The rules:
 //!
@@ -57,6 +58,16 @@ pub const LEVELS: &[Level] = &[
         level: 13,
         name: "lift",
         holds: |e| e.lift.is_some(),
+    },
+    // 2026-12-02: a look named in a folder of the look directory
+    // (`portraits/warm`, §790). A build at 13 refuses a name with a `/`
+    // and renders the frame without its look, saying so only in the
+    // log. A look at the top of the directory holds nothing, so every
+    // file written before keeps its floor.
+    Level {
+        level: 14,
+        name: "look_lut.lut in a folder",
+        holds: |e| crate::look::folder_part(e.look_lut.lut.name()).is_some(),
     },
 ];
 
@@ -151,5 +162,26 @@ mod tests {
         assert_eq!(write_floor([&Edit::default(), &edit]), 13);
         edit.lift = None;
         assert_eq!(write_floor([&edit]), 11);
+    }
+
+    /// An edit naming a look in a folder holds level 14, at any
+    /// strength, and with a lift besides still 14; one naming a look at
+    /// the top of the directory, or none, holds nothing of it.
+    #[test]
+    fn a_look_in_a_folder_holds_level_14() {
+        use crate::look::LutChoice;
+        let mut edit = Edit::default();
+        edit.look_lut.lut = LutChoice::Named("portraits/warm".into());
+        assert_eq!(write_floor([&edit]), 14);
+        assert!((LEVELS[3].holds)(&edit));
+        edit.look_lut.strength = 0.0;
+        assert_eq!(write_floor([&edit]), 14);
+        edit.lift = Some(1.0);
+        assert_eq!(write_floor([&Edit::default(), &edit]), 14);
+        edit.lift = None;
+        for top in ["warm", "Neon.agx", "none"] {
+            edit.look_lut.lut = LutChoice::from_name(top);
+            assert_eq!(write_floor([&edit]), VERSION, "{top}");
+        }
     }
 }

@@ -802,3 +802,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§788. A slow root is not an unreachable one](notes/788-a-slow-root-is-not-an-unreachable-one.md) (2026-12-02)
 - [§789. Carrying Lightroom's Transform](notes/789-carrying-lightrooms-transform.md) (2026-12-01)
 - [§790. Looks in subfolders](notes/790-looks-in-subfolders.md) (2026-12-02)
+- [§791. A look in a folder holds a level](notes/791-a-look-in-a-folder-holds-a-level.md) (2026-12-02)

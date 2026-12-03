@@ -2210,7 +2210,11 @@ clears or a tester asks for it.
 - [ ] The looks greycard fits from a camera kept in a subfolder of
       their own, so tidying your own LUTs cannot remove them; only a
       comment line in the file tells the two apart today. Those
-      already at the top level are still read (issue 262)
+      already at the top level are still read (issue 262; PR 333).
+      The refit's folder check refuses a folder not yet made (§791):
+      the fit makes it first, a missing folder says "not found" and
+      not "permission denied", and the test's half that needs no
+      link runs on Windows too
 - [ ] A relative sync: the change, not the value, applied across the
       selected frames (issue 106)
 - [ ] Canon headroom (§716) on more bodies and ISOs: the 850D at ISO

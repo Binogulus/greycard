@@ -12,7 +12,7 @@
 //! What this module deliberately does not do: decide where LUT files
 //! live, or what a look means in an edit. Those belong to consumers.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use rawcolor::RgbSpace;
@@ -997,28 +997,6 @@ fn extension(path: &Path) -> Option<String> {
     Some(path.extension()?.to_string_lossy().to_ascii_lowercase())
 }
 
-/// Every look file in a directory, by its stem, sorted.
-///
-/// A file that is not a LUT is passed over; what is wrong with it is
-/// the caller's to say, so its error comes back with it.
-pub fn list_dir(dir: &Path) -> Vec<(String, PathBuf, Result<Info>)> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf, Result<Info>)> = read
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| extension(p).is_some_and(|x| EXTENSIONS.contains(&x.as_str())))
-        .filter_map(|path| {
-            let name = path.file_stem()?.to_string_lossy().into_owned();
-            let info = Lut3d::info(&path);
-            Some((name, path, info))
-        })
-        .collect();
-    out.sort_by_key(|(name, _, _)| name.to_lowercase());
-    out
-}
-
 /// A look ready to run on the working space's linear color: a table, a
 /// strength, and the matrices either side of it.
 ///
@@ -1568,19 +1546,29 @@ mod tests {
         assert_eq!(info.size, 5);
         assert_eq!(info.encoding, Encoding::Linear);
         assert_eq!(info.kind, Kind::Cube3d);
-        // And the directory lists it.
-        let listed = list_dir(&dir);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].0, "Some Look");
-        // A file that is not a LUT at all is listed with its error,
-        // not dropped silently.
+        // And the walk of a look folder lists it.
+        let listed = || {
+            let kind = crate::profile_folder::Kind {
+                extensions: &EXTENSIONS,
+                what: "looks",
+                named_with_extension: false,
+            };
+            crate::profile_folder::walk(&dir, kind, crate::profile_folder::BOUNDS, &mut |_| {})
+        };
+        assert_eq!(listed().len(), 1);
+        assert_eq!(listed()[0].0, "Some Look");
+        // A file that is not a LUT at all is listed, its header read to
+        // its error, not dropped silently.
         std::fs::write(dir.join("broken.cube"), "not a lut\n").unwrap();
-        let listed = list_dir(&dir);
-        assert_eq!(listed.len(), 2);
-        assert!(listed.iter().any(|(n, _, i)| n == "broken" && i.is_err()));
+        let both = listed();
+        assert_eq!(both.len(), 2);
+        assert!(
+            both.iter()
+                .any(|(n, p)| n == "broken" && Lut3d::info(p).is_err())
+        );
         // And something that is neither is not listed at all.
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
-        assert_eq!(list_dir(&dir).len(), 2);
+        assert_eq!(listed().len(), 2);
         crate::testing::remove_dir_retry(&dir);
     }
 

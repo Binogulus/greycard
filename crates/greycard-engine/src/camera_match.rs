@@ -1490,10 +1490,15 @@ pub(crate) fn write_look(
     let declared: Vec<(&str, &str)> = declared.iter().map(|(k, v)| (*k, v.as_str())).collect();
     // The look's table for this curve, beside any other curve's.
     let stem = variant_stem(file_name, curve);
-    let folder = match greycard_edit::look::folder_part(&name) {
-        Some(under) => greycard_core::profile_folder::join(dir, under)
-            .ok_or_else(|| std::io::Error::other(format!("{name:?} is not a look's name")))?,
-        None => dir.to_path_buf(),
+    // The look's own folder, as Rename and Remove ask it: never through
+    // a link to another place, and never a folder a name alone would
+    // make. The look folder itself is made when it is not there yet.
+    let Some(folder) = greycard_edit_io::looks::folder_of(&name, dir) else {
+        tracing::warn!(
+            "camera match: {name:?} not written: its folder is not there in {}, or is a link",
+            dir.display()
+        );
+        return Err(std::io::ErrorKind::PermissionDenied.into());
     };
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{stem}.cube"));
@@ -2800,10 +2805,9 @@ mod tests {
         // The store holds two tables, each titled with where it was
         // fitted and from how many frames, and the fitted one renders
         // as the camera does.
-        let listed = greycard_core::lut::list_dir(&store);
-        let titles: Vec<(String, Option<String>)> = listed
-            .iter()
-            .map(|(name, _, info)| (name.clone(), info.as_ref().unwrap().title.clone()))
+        let titles: Vec<(String, Option<String>)> = greycard_edit_io::looks::list_in(&store)
+            .into_iter()
+            .map(|e| (e.name, e.title))
             .collect();
         assert_eq!(
             titles,
@@ -2920,9 +2924,9 @@ mod tests {
             .filter(|p| matches!(p, Progress::Frame { index, .. } if *index > 0))
             .count();
         assert_eq!(developed, 24);
-        let names: Vec<String> = greycard_core::lut::list_dir(&store)
+        let names: Vec<String> = greycard_edit_io::looks::files_in(&store)
             .into_iter()
-            .map(|(n, _, _)| n)
+            .map(|(n, _)| n)
             .collect();
         assert_eq!(names, ["Canon EOS R6m2 Faithful"]);
         crate::testing::remove_dir_retry(&store);
@@ -2944,9 +2948,9 @@ mod tests {
             .filter(|p| matches!(p, Progress::Frame { index, .. } if *index > 0))
             .count();
         assert_eq!(developed, 24 + 5);
-        let names: Vec<String> = greycard_core::lut::list_dir(&store)
+        let names: Vec<String> = greycard_edit_io::looks::files_in(&store)
             .into_iter()
-            .map(|(n, _, _)| n)
+            .map(|(n, _)| n)
             .collect();
         assert_eq!(names, ["Canon EOS R5m2 Faithful"]);
         crate::testing::remove_dir_retry(&store);
@@ -3058,7 +3062,7 @@ mod tests {
                     })
                 },
             );
-            let written = greycard_core::lut::list_dir(&store).len();
+            let written = greycard_edit_io::looks::files_in(&store).len();
             crate::testing::remove_dir_retry(&store);
             (results, heard, written)
         };
@@ -3232,9 +3236,9 @@ mod tests {
             std::fs::read(store.join("Canon EOS R6m2 Faithful.agx.cube")).unwrap(),
             before
         );
-        let mut files: Vec<String> = greycard_core::lut::list_dir(&store)
+        let mut files: Vec<String> = greycard_edit_io::looks::files_in(&store)
             .into_iter()
-            .map(|(stem, _, _)| stem)
+            .map(|(name, _)| name)
             .collect();
         files.sort();
         assert_eq!(
@@ -3251,10 +3255,7 @@ mod tests {
             MadeFor::Curve(CH)
         );
         // And the look list reads them as two looks of two tables.
-        let entries: Vec<Entry> = greycard_core::lut::list_dir(&store)
-            .into_iter()
-            .map(|(stem, path, info)| greycard_edit::look::entry_of(&stem, path, info.unwrap()))
-            .collect();
+        let entries = greycard_edit_io::looks::list_in(&store);
         assert_eq!(
             greycard_edit::look::curves_of(&entries, "Canon EOS R6m2 Faithful"),
             [CH, DisplayCurve::Agx]
@@ -3382,10 +3383,7 @@ mod tests {
             "My R6",
             "Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 22 frames)",
         );
-        let tables: Vec<Entry> = greycard_core::lut::list_dir(&store)
-            .into_iter()
-            .map(|(stem, path, info)| greycard_edit::look::entry_of(&stem, path, info.unwrap()))
-            .collect();
+        let tables = greycard_edit_io::looks::list_in(&store);
         let tables: Vec<&Entry> = tables.iter().collect();
         let all = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 22)];
         let groups = refit_groups(&all, "My R6", &tables).unwrap();
@@ -3449,6 +3447,44 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
         crate::testing::remove_dir_retry(&store);
+    }
+
+    /// A refit of a look behind a folder linked into the store writes
+    /// nothing, there or where the link points, as Rename and Remove
+    /// act on nothing there; and a look whose name's folder is not
+    /// there (a sidecar's name) makes no folder in the store.
+    #[cfg(unix)]
+    #[test]
+    fn a_refit_behind_a_linked_folder_writes_nothing() {
+        let store = scratch_store("linked");
+        let elsewhere = scratch_store("linked-target");
+        put_fitted(
+            &elsewhere,
+            "My R6",
+            "Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 22 frames)",
+        );
+        std::os::unix::fs::symlink(&elsewhere, store.join("Linked")).unwrap();
+        let tables = greycard_edit_io::looks::list_in(&store);
+        let tables: Vec<&Entry> = tables.iter().collect();
+        assert_eq!(tables[0].name, "Linked/My R6");
+        let all = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 22)];
+        let mut groups = refit_groups(&all, "Linked/My R6", &tables).unwrap();
+        let agx = DisplayCurve::Agx;
+        let (results, _) = run_synthetic_under(&groups, &store, agx, false, &[]);
+        assert!(
+            matches!(results[0].outcome, Outcome::Failed(_)),
+            "{results:?}"
+        );
+        assert!(!elsewhere.join("My R6.agx.cube").exists());
+        groups[0].look = Some("Made/Up/My R6".into());
+        let (results, _) = run_synthetic_under(&groups, &store, agx, false, &[]);
+        assert!(
+            matches!(results[0].outcome, Outcome::Failed(_)),
+            "{results:?}"
+        );
+        assert!(!store.join("Made").exists());
+        crate::testing::remove_dir_retry(&store);
+        crate::testing::remove_dir_retry(&elsewhere);
     }
 
     /// The plan reads the store: a user's own table under a group's

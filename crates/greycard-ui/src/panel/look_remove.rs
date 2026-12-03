@@ -16,7 +16,6 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use greycard_core::profile_folder;
 use greycard_edit::look::{self, Entry};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -71,15 +70,10 @@ pub(crate) fn store() -> Option<PathBuf> {
 
 /// The folder the look named is kept in: `store`, or the folder under
 /// it its name says. None when a link is on the way, so what is there
-/// is not the look folder's to rename or remove.
+/// is not the look folder's to rename or remove; the refit asks the
+/// same ([`greycard_edit_io::looks::folder_of`]).
 pub(crate) fn folder_of(name: &str, store: &Path) -> Option<PathBuf> {
-    let Some(folder) = look::folder_part(name) else {
-        return Some(store.to_path_buf());
-    };
-    let dir = profile_folder::join(store, folder)?;
-    let real = dunce::canonicalize(&dir).ok()?;
-    let plain = profile_folder::join(&dunce::canonicalize(store).ok()?, folder)?;
-    (real == plain).then_some(dir)
+    greycard_edit_io::looks::folder_of(name, store)
 }
 
 /// The files of the look named, as `looks` lists them: its own file

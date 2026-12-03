@@ -44,6 +44,21 @@ pub fn path_for(name: &str) -> Option<PathBuf> {
     Some(path_in(&store_dir()?, name))
 }
 
+/// The folder the look `name` is kept in, the look folder's own: `dir`,
+/// or the folder under it its name says. None when that folder is not
+/// there, or a link is on the way, so what is there is another place's:
+/// Rename, Remove, and Refit write nothing through it, and nothing
+/// makes a new folder of a name. `dir` itself may be a link.
+pub fn folder_of(name: &str, dir: &Path) -> Option<PathBuf> {
+    let Some(folder) = greycard_edit::look::folder_part(name) else {
+        return Some(dir.to_path_buf());
+    };
+    let inside = profile_folder::join(dir, folder)?;
+    let real = std::fs::canonicalize(&inside).ok()?;
+    let plain = profile_folder::join(&std::fs::canonicalize(dir).ok()?, folder)?;
+    (real == plain).then_some(inside)
+}
+
 /// Where a look's variant for `curve` would be in `dir`:
 /// `<name>.<curve>.cube`, whichever curve, so a per-channel variant
 /// written by hand is read too.
@@ -483,15 +498,27 @@ mod tests {
         assert_eq!(title().as_deref(), Some("Fort"));
         write(&flat_cube([0.5; 3]).replace("Flat", "Flatter"), 9);
         assert_eq!(title().as_deref(), Some("Flatter"));
-        // A file written just now is read whatever is kept.
+        // A file written just now is read, under its own clock; the two
+        // differ in length, so a stall between these lines cannot pass
+        // for a kept header.
         std::fs::write(&path, flat_cube([0.5; 3])).unwrap();
         let now = std::fs::metadata(&path).unwrap().modified().unwrap();
         assert_eq!(title().as_deref(), Some("Flat"));
-        std::fs::write(&path, flat_cube([0.5; 3]).replace("Flat", "Fort")).unwrap();
+        std::fs::write(&path, flat_cube([0.5; 3]).replace("Flat", "Fortress")).unwrap();
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(now).unwrap();
         drop(file);
-        assert_eq!(title().as_deref(), Some("Fort"));
+        assert_eq!(title().as_deref(), Some("Fortress"));
+        // A clock not yet passed is not settled either: the same length
+        // and clock as kept, and read again.
+        let ahead = SystemTime::now() + Duration::from_secs(3600);
+        for word in ["Dune", "Dust"] {
+            std::fs::write(&path, flat_cube([0.5; 3]).replace("Flat", word)).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(ahead).unwrap();
+            drop(file);
+            assert_eq!(title().as_deref(), Some(word));
+        }
         std::fs::remove_file(&path).unwrap();
         assert!(list_in(&dir).is_empty());
         assert!(!HEADERS.lock().unwrap().contains_key(&path));
@@ -674,10 +701,7 @@ mod tests {
         assert_eq!(under("Ghost", Agx), None);
         assert_eq!(under("Ghost", Channels), None);
         // And the listing reads the same directory the same way.
-        let entries: Vec<Entry> = lut::list_dir(&dir)
-            .into_iter()
-            .map(|(stem, path, info)| entry_of(&stem, path, info.unwrap()))
-            .collect();
+        let entries = list_in(&dir);
         assert_eq!(table_for(&entries, "R6", Agx).unwrap().variant, Some(Agx));
         assert!(table_for(&entries, "R5", Agx).is_none());
         assert!(entries.iter().any(|e| e.name == "R5.agx"));
@@ -691,13 +715,13 @@ mod tests {
         let dir = scratch("list");
         std::fs::write(dir.join("Flat.cube"), flat_cube([1.0, 0.0, 0.0])).unwrap();
         std::fs::write(dir.join("notes.txt"), "not a look").unwrap();
-        let listed = lut::list_dir(&dir);
+        let listed = list_in(&dir);
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].0, "Flat");
-        assert_eq!(listed[0].2.as_ref().unwrap().size, 2);
+        assert_eq!(listed[0].name, "Flat");
+        assert_eq!(listed[0].size, 2);
         // A header read keeps nothing: the table is only built for the
         // one that is chosen.
-        assert!(!CACHE.lock().unwrap().contains_key(&listed[0].1));
+        assert!(!CACHE.lock().unwrap().contains_key(&listed[0].path));
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }
