@@ -464,7 +464,12 @@ pub fn is_mono(settings: &str) -> bool {
 /// there; in one catalog its toned black and white copies read 6 to 8
 /// and their color masters 27 to 30. None when it will not decode.
 fn spread(path: &Path) -> Option<f32> {
-    let rgb = image::open(path).ok()?.to_rgb8();
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    let decoder = greycard_core::picture::picture_decoder(reader).ok()?;
+    let rgb = image::DynamicImage::from_decoder(decoder).ok()?.to_rgb8();
     let (w, h) = rgb.dimensions();
     let step = (w.max(h) / 200).max(1) as usize;
     let mut spreads: Vec<u8> = Vec::new();

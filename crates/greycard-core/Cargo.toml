@@ -24,8 +24,13 @@ libm.workspace = true
 toml.workspace = true
 # LZW for the 8-bit TIFF's strips, as rawler compresses the 16-bit one's.
 weezl.workspace = true
+# A TIFF's directory read before its decode, to refuse a header whose
+# file cannot hold the frame it claims.
+tiff.workspace = true
 
 [dev-dependencies]
+# Deflate TIFF strips built in the tests.
+flate2.workspace = true
 # The layering test reads `cargo metadata`'s JSON.
 serde_json.workspace = true
 # The XMP packets parsed back, as a strict reader would.

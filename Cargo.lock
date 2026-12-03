@@ -2041,6 +2041,7 @@ dependencies = [
 name = "greycard-core"
 version = "0.13.0"
 dependencies = [
+ "flate2",
  "image",
  "libm",
  "log",
@@ -2050,6 +2051,7 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "thiserror 2.0.21",
+ "tiff",
  "toml 0.8.23",
  "weezl",
 ]

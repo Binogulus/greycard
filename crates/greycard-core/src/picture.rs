@@ -120,11 +120,13 @@ pub fn stance_path(path: &Path) -> Result<Stance> {
 /// [`stance_path`] of a picture held whole.
 fn stance_of(bytes: &[u8]) -> Result<Stance> {
     use image::ImageDecoder;
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|e| Error::Decode(e.to_string()))?;
     let format = reader.format();
     let is_tiff = format == Some(image::ImageFormat::Tiff);
+    // Only the head is read, under the head's limits: no pixel is.
+    reader.limits(head_limits());
     let mut decoder = reader.into_decoder().map_err(decode_error)?;
     let size = decoder.dimensions();
     // A JPEG's or PNG's chunk is a bare TIFF structure; a TIFF's
@@ -460,6 +462,154 @@ fn png_exif(buf: &[u8]) -> Scan {
     }
 }
 
+/// The most pixels a picture may have, whether a JPEG, a PNG, or a
+/// TIFF: 500 MP. Above the largest file a camera writes (a multi-shot
+/// medium format frame, 400 MP) and most stitched panoramas; a picture
+/// past it is refused before a pixel of it is allocated, a JPEG or PNG
+/// as well as a TIFF. The cap counts pixels, not bytes: at the cap an
+/// 8-bit JPEG decodes to 1.5 GB, and the worst case, a 32-bit float
+/// RGBA TIFF, to 8 GB, held twice while it is read (16 GB), and then
+/// 6 GB as the working space's floats. The memory policy above this
+/// crate never refuses a frame the user opens (§755), so this is the
+/// only bound such a file meets.
+pub const MAX_PICTURE_PIXELS: u64 = 500_000_000;
+
+/// Refused when a picture of `w` by `h` is past [`MAX_PICTURE_PIXELS`].
+fn within_cap(w: u32, h: u32) -> Result<()> {
+    if u64::from(w) * u64::from(h) > MAX_PICTURE_PIXELS {
+        return Err(Error::Decode(format!(
+            "a picture of {w} by {h} pixels is more than the {} megapixels one may have",
+            MAX_PICTURE_PIXELS / 1_000_000
+        )));
+    }
+    Ok(())
+}
+
+/// The most a TIFF's compression can expand its strips, as a ratio of
+/// the pixels' bytes to the strips': none for a compression whose bound
+/// is not known here (CCITT fax, JPEG), which only the cap then meets.
+/// PackBits writes at most 128 bytes for a 2-byte run; Deflate at most
+/// 258 bytes for a 2-bit length and distance (1032); LZW at most 4096
+/// bytes for a code of no fewer than 9 bits (3641).
+fn tiff_expansion(compression: u16) -> Option<u64> {
+    match compression {
+        1 => Some(1),
+        32773 => Some(64),
+        8 | 32946 => Some(1032),
+        5 => Some(3641),
+        _ => None,
+    }
+}
+
+/// Refused when the TIFF in `r` is too short a file for the frame its
+/// first directory (the one decoded) claims: its pixels' bytes, at the
+/// most its compression expands ([`tiff_expansion`]), are more than
+/// the whole file. The decoder sets aside the whole frame twice before
+/// it reads a strip, so a few hundred bytes of header claiming a large
+/// frame would have it allocate gigabytes, and abort when the machine
+/// has not got them. The strips' byte counts are not read: the decoder
+/// ignores them for an uncompressed or a Deflate strip, and old
+/// writers left them wrong in files that read. A directory this
+/// cannot read is left to the decoder to refuse.
+fn tiff_holds<R: std::io::Read + std::io::Seek>(r: &mut R) -> Result<()> {
+    use std::io::SeekFrom;
+    use tiff::tags::Tag;
+    let len = r.seek(SeekFrom::End(0))?;
+    r.seek(SeekFrom::Start(0))?;
+    let Ok(mut d) = tiff::decoder::Decoder::new(&mut *r) else {
+        return Ok(());
+    };
+    let Ok((w, h)) = d.dimensions() else {
+        return Ok(());
+    };
+    within_cap(w, h)?;
+    let samples = d
+        .find_tag_unsigned::<u64>(Tag::SamplesPerPixel)
+        .ok()
+        .flatten()
+        .unwrap_or(1);
+    let bits = match d.find_tag_unsigned_vec::<u64>(Tag::BitsPerSample) {
+        Ok(Some(b)) if !b.is_empty() => b.iter().fold(0u64, |a, &b| a.saturating_add(b)),
+        _ => samples,
+    };
+    let compression = d
+        .find_tag_unsigned::<u16>(Tag::Compression)
+        .ok()
+        .flatten()
+        .unwrap_or(1);
+    let Some(expansion) = tiff_expansion(compression) else {
+        return Ok(());
+    };
+    let need = (u128::from(w) * u128::from(h) * u128::from(bits) / 8) / u128::from(expansion);
+    if need > u128::from(len) {
+        return Err(Error::Decode(format!(
+            "a TIFF of {len} bytes is too short to hold its {w} by {h} pixels, \
+             which need at least {need}"
+        )));
+    }
+    Ok(())
+}
+
+/// What a decoder may allocate while it reads a picture's head, before
+/// its size is known. Only a PNG's chunks before its pixels (a profile,
+/// a text) count, and the image crate's own default is kept for them.
+const HEAD_ALLOC: u64 = 512 << 20;
+
+/// The limits a picture's head is read under.
+fn head_limits() -> image::Limits {
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(HEAD_ALLOC);
+    limits
+}
+
+/// The limits the pixels of a picture `total_bytes` decoded are read
+/// under, once its size is known to be no more than
+/// [`MAX_PICTURE_PIXELS`]: three times the frame and 64 MiB beside. A
+/// TIFF decodes into a buffer of its own (a CMYK one up to 4/3 of the
+/// frame) and checks each strip's bytes against what is left, and one
+/// uncompressed strip may be the whole frame. The image crate's
+/// default of 512 MiB refused any 16-bit RGB TIFF past 89 MP.
+fn decode_limits(total_bytes: u64) -> image::Limits {
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(total_bytes.saturating_mul(3).saturating_add(64 << 20));
+    limits
+}
+
+/// The decoder for a JPEG, PNG, or TIFF `reader`, its limits set for
+/// the picture it holds: a TIFF refused when the file cannot hold what
+/// its header claims ([`tiff_holds`]), then as [`sized_decoder`]. Every
+/// reader of a picture's pixels comes here, so a picture that opens in
+/// one place opens in all.
+pub fn picture_decoder<'a, R>(mut reader: image::ImageReader<R>) -> Result<impl ImageDecoder + 'a>
+where
+    R: std::io::BufRead + std::io::Seek + 'a,
+{
+    if reader.format() == Some(image::ImageFormat::Tiff) {
+        let mut inner = reader.into_inner();
+        tiff_holds(&mut inner)?;
+        inner.seek(std::io::SeekFrom::Start(0))?;
+        reader = image::ImageReader::with_format(inner, image::ImageFormat::Tiff);
+    }
+    sized_decoder(reader)
+}
+
+/// The decoder for `reader`, its head read under [`HEAD_ALLOC`],
+/// refused past [`MAX_PICTURE_PIXELS`], and its pixels read under
+/// [`decode_limits`].
+fn sized_decoder<'a, R>(mut reader: image::ImageReader<R>) -> Result<impl ImageDecoder + 'a>
+where
+    R: std::io::BufRead + std::io::Seek + 'a,
+{
+    reader.limits(head_limits());
+    let mut decoder = reader.into_decoder().map_err(decode_error)?;
+    let (w, h) = decoder.dimensions();
+    within_cap(w, h)?;
+    decoder
+        .set_limits(decode_limits(decoder.total_bytes()))
+        .map_err(decode_error)?;
+    Ok(decoder)
+}
+
 /// Read a JPEG, PNG or TIFF into the working space.
 pub fn decode_picture_path(path: &Path) -> Result<Picture> {
     let bytes = std::fs::read(path)?;
@@ -472,7 +622,7 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
         .with_guessed_format()
         .map_err(|e| Error::Decode(e.to_string()))?;
     let format = reader.format();
-    let mut decoder = reader.into_decoder().map_err(decode_error)?;
+    let mut decoder = picture_decoder(reader)?;
     let icc = match decoder.icc_profile() {
         Ok(Some(icc)) => Some(icc),
         // The image crate reads a TIFF's tag into no more than the
@@ -1755,6 +1905,263 @@ mod tests {
         for i in 0..3 {
             assert!((px[i] - want[i]).abs() < 1e-3, "{px:?} vs {want:?}");
         }
+    }
+
+    /// The head of an uncompressed TIFF of `w` by `h` pixels, `spp`
+    /// samples of `bits` each in one strip, its pixel data cut off:
+    /// what a decoder makes of the size without holding the pixels.
+    fn tiff_head(w: u32, h: u32, spp: u16, bits: u16) -> Vec<u8> {
+        let strip = u64::from(w) * u64::from(h) * u64::from(spp) * u64::from(bits) / 8;
+        tiff_head_with(w, h, spp, bits, 1, u32::try_from(strip).unwrap())
+    }
+
+    /// [`tiff_head`] compressed by `compression`, its strip `strip`
+    /// bytes long.
+    fn tiff_head_with(
+        w: u32,
+        h: u32,
+        spp: u16,
+        bits: u16,
+        compression: u32,
+        strip: u32,
+    ) -> Vec<u8> {
+        let bits_at = 8 + 2 + 9 * 12 + 4;
+        let data_at = bits_at + if spp > 1 { 2 * u32::from(spp) } else { 0 };
+        let bits_value = if spp == 1 { u32::from(bits) } else { bits_at };
+        let photometric = if spp == 1 { 1 } else { 2 };
+        let entries: [(u16, u16, u32); 9] = [
+            (256, 4, w),
+            (257, 4, h),
+            (258, 3, bits_value),
+            (259, 3, compression),
+            (262, 3, photometric),
+            (273, 4, data_at),
+            (277, 3, u32::from(spp)),
+            (278, 4, h),
+            (279, 4, strip),
+        ];
+        let mut b = b"II".to_vec();
+        b.extend(42u16.to_le_bytes());
+        b.extend(8u32.to_le_bytes());
+        b.extend((entries.len() as u16).to_le_bytes());
+        for (tag, kind, value) in entries {
+            b.extend(tag.to_le_bytes());
+            b.extend(kind.to_le_bytes());
+            let count: u32 = if tag == 258 { u32::from(spp) } else { 1 };
+            b.extend(count.to_le_bytes());
+            if kind == 3 && count == 1 {
+                b.extend((value as u16).to_le_bytes());
+                b.extend([0, 0]);
+            } else {
+                b.extend(value.to_le_bytes());
+            }
+        }
+        b.extend(0u32.to_le_bytes());
+        if spp > 1 {
+            for _ in 0..spp {
+                b.extend(bits.to_le_bytes());
+            }
+        }
+        assert_eq!(b.len() as u32, data_at);
+        b
+    }
+
+    /// A 16-bit TIFF of 134 MP, 806 MB decoded, is past the image
+    /// crate's default 512 MiB and was refused for it. The limits are
+    /// what is tested, so the decoder is had past the check of the file
+    /// against its header ([`tiff_holds`], which refuses this cut one):
+    /// the read goes as far as the data and fails there, short of the
+    /// memory. The buffers it reserves on the way are zeroed
+    /// allocations no page of which is touched.
+    #[test]
+    fn a_tiff_past_512_mib_is_not_refused_for_its_size() {
+        let head = tiff_head(12735, 10552, 3, 16);
+        let reader =
+            image::ImageReader::with_format(Cursor::new(&head[..]), image::ImageFormat::Tiff);
+        let err = match DynamicImage::from_decoder(sized_decoder(reader).unwrap()) {
+            Ok(_) => panic!("a TIFF with no pixel data decoded"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("failed to fill whole buffer"), "{err}");
+    }
+
+    /// A TIFF of `w` by `h` RGB 16-bit pixels in strips of `rows` rows,
+    /// compressed by `compression`, every strip `strip`'s bytes, its
+    /// byte counts `count` or else each strip's true length.
+    fn tiff_strips(
+        w: u32,
+        h: u32,
+        compression: u32,
+        rows: u32,
+        strip: &[u8],
+        count: Option<u32>,
+    ) -> Vec<u8> {
+        let n = h.div_ceil(rows);
+        let bits_at = 8 + 2 + 9 * 12 + 4;
+        let offsets_at = bits_at + 6;
+        let counts_at = offsets_at + 4 * n;
+        let data_at = if n > 1 { counts_at + 4 * n } else { offsets_at };
+        let len = u32::try_from(strip.len()).unwrap();
+        let count = count.unwrap_or(len);
+        let (offsets, counts) = if n == 1 {
+            (data_at, count)
+        } else {
+            (offsets_at, counts_at)
+        };
+        let entries: [(u16, u16, u32, u32); 9] = [
+            (256, 4, 1, w),
+            (257, 4, 1, h),
+            (258, 3, 3, bits_at),
+            (259, 3, 1, compression),
+            (262, 3, 1, 2),
+            (273, 4, n, offsets),
+            (277, 3, 1, 3),
+            (278, 4, 1, rows),
+            (279, 4, n, counts),
+        ];
+        let mut b = b"II".to_vec();
+        b.extend(42u16.to_le_bytes());
+        b.extend(8u32.to_le_bytes());
+        b.extend((entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            b.extend(tag.to_le_bytes());
+            b.extend(kind.to_le_bytes());
+            b.extend(count.to_le_bytes());
+            if kind == 3 && count == 1 {
+                b.extend((value as u16).to_le_bytes());
+                b.extend([0, 0]);
+            } else {
+                b.extend(value.to_le_bytes());
+            }
+        }
+        b.extend(0u32.to_le_bytes());
+        for _ in 0..3 {
+            b.extend(16u16.to_le_bytes());
+        }
+        if n > 1 {
+            for i in 0..n {
+                b.extend((data_at + i * len).to_le_bytes());
+            }
+            for _ in 0..n {
+                b.extend(count.to_le_bytes());
+            }
+        }
+        assert_eq!(b.len() as u32, data_at);
+        for _ in 0..n {
+            b.extend_from_slice(strip);
+        }
+        b
+    }
+
+    /// `bytes` zeros as a zlib stream, as a Deflate TIFF's strip holds
+    /// them.
+    fn deflated_zeros(bytes: usize) -> Vec<u8> {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(&vec![0; bytes]).unwrap();
+        z.finish().unwrap()
+    }
+
+    /// A TIFF too short a file for the frame its header claims, at the
+    /// most its compression expands, is refused before the decoder sets
+    /// a buffer aside for it.
+    #[test]
+    fn a_tiff_too_short_for_its_frame_is_refused() {
+        let cut = tiff_head(12735, 10552, 3, 16);
+        let err = decode_picture(&cut).err().unwrap().to_string();
+        assert!(
+            err.contains("too short to hold its 12735 by 10552"),
+            "{err}"
+        );
+        let mut deflate = tiff_head_with(12735, 10552, 3, 16, 8, 100);
+        deflate.extend([0; 100]);
+        let err = decode_picture(&deflate).err().unwrap().to_string();
+        assert!(err.contains("too short to hold"), "{err}");
+    }
+
+    /// Each compression's bound holds at the byte: a file as long as
+    /// the frame's bytes over its expansion passes, one a byte shorter
+    /// is refused. A compression with no bound here passes short.
+    #[test]
+    fn a_tiffs_length_is_judged_at_its_compressions_bound() {
+        let frame = 1000 * 1000 * 6;
+        for (compression, expansion) in [(1, 1), (32773, 64), (8, 1032), (5, 3641)] {
+            let need = frame / expansion;
+            let mut file = tiff_head_with(1000, 1000, 3, 16, compression, 0);
+            file.resize(need, 0);
+            assert!(tiff_holds(&mut Cursor::new(&file)).is_ok(), "{compression}");
+            file.pop();
+            assert!(
+                tiff_holds(&mut Cursor::new(&file)).is_err(),
+                "{compression}"
+            );
+        }
+        let jpeg = tiff_head_with(1000, 1000, 3, 16, 7, 0);
+        assert!(tiff_holds(&mut Cursor::new(&jpeg)).is_ok());
+    }
+
+    /// The decoder reads an uncompressed strip without its byte count,
+    /// so a file whose counts are zero or short (as old writers left
+    /// them) but whose pixels are all there opens.
+    #[test]
+    fn an_uncompressed_tiff_with_wrong_byte_counts_opens() {
+        let px: Vec<u16> = vec![
+            65535, 0, 0, 0, 65535, 0, 0, 0, 65535, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let data: Vec<u8> = px.iter().flat_map(|s| s.to_le_bytes()).collect();
+        for count in [0, 5] {
+            let file = tiff_strips(3, 2, 1, 2, &data, Some(count));
+            let pic = decode_picture(&file).unwrap();
+            assert_eq!((pic.image.width, pic.image.height), (3, 2));
+            assert!(pic.image.pixel(0, 0)[0] > 0.5, "{count}");
+        }
+    }
+
+    /// A Deflate TIFF compressed near the format's bound opens, and is
+    /// within a few percent of it, so the bound is not set below what a
+    /// real compressor writes.
+    #[test]
+    fn a_deflate_tiff_near_its_bound_opens() {
+        let frame = 1000 * 1000 * 6;
+        let file = tiff_strips(1000, 1000, 8, 1000, &deflated_zeros(frame), None);
+        assert!(file.len() * 1000 < frame, "{} bytes", file.len());
+        let pic = decode_picture(&file).unwrap();
+        assert_eq!((pic.image.width, pic.image.height), (1000, 1000));
+    }
+
+    /// Issue 320's size, 806 MB decoded, in a Deflate TIFF of zeros
+    /// under 1 MB: through the guard, the limits, and the whole read.
+    /// Ignored for the memory, two 806 MB buffers written through,
+    /// more than a CI runner should be asked for.
+    #[test]
+    #[ignore = "decodes 806 MB twice over"]
+    fn issue_320s_size_decodes_whole() {
+        let rows = 8;
+        let strip = deflated_zeros(12735 * 6 * rows as usize);
+        let file = tiff_strips(12735, 10552, 8, rows, &strip, None);
+        assert!(file.len() < 1 << 20, "{} bytes", file.len());
+        let started = std::time::Instant::now();
+        let reader =
+            image::ImageReader::with_format(Cursor::new(&file[..]), image::ImageFormat::Tiff);
+        let decoded = DynamicImage::from_decoder(picture_decoder(reader).unwrap()).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (12735, 10552));
+        eprintln!("decoded in {:.1} s", started.elapsed().as_secs_f64());
+    }
+
+    /// A header claiming 4.2 gigapixels is refused by its size before
+    /// a pixel is allocated, and says so; its head is still read.
+    #[test]
+    fn an_absurd_size_is_refused_with_its_reason() {
+        let head = tiff_head(65000, 65000, 1, 8);
+        let err = match decode_picture(&head) {
+            Ok(_) => panic!("4.2 gigapixels decoded"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            err.contains("65000 by 65000") && err.contains("500 megapixels"),
+            "{err}"
+        );
+        assert_eq!(stance_of(&head).unwrap().1, Some((65000, 65000)));
     }
 
     fn bytemuck_bytes(v: &[u16]) -> Vec<u8> {

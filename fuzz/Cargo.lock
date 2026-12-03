@@ -458,6 +458,7 @@ dependencies = [
  "rawler",
  "rayon",
  "thiserror",
+ "tiff",
  "toml",
  "weezl",
 ]

@@ -133,6 +133,8 @@ design note behind it.
 
 ### Fixes
 
+- A TIFF past about 89 megapixels at 16 bits opens: it was refused with a memory
+  limit error (issue 320). A JPEG, PNG, or TIFF past 500 megapixels is refused.
 - After **Edit in**, a frame the other app saved again no longer keeps
   showing the thumbnail of its earlier save.
 - On a GPU too slow for the masks and the denoiser, starting greycard

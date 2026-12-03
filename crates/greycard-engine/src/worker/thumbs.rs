@@ -275,9 +275,9 @@ pub fn thumbnail(path: &std::path::Path, size: u32) -> anyhow::Result<(u32, u32,
         // since that is the one the develop reads them by and this
         // thumbnail has to agree with it.
         let orientation = greycard_core::picture::orientation_path(path)?;
-        let mut decoder = image::ImageReader::open(path)?
-            .with_guessed_format()?
-            .into_decoder()?;
+        let mut decoder = greycard_core::picture::picture_decoder(
+            image::ImageReader::open(path)?.with_guessed_format()?,
+        )?;
         let icc = image::ImageDecoder::icc_profile(&mut decoder)
             .ok()
             .flatten();

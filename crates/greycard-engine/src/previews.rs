@@ -252,6 +252,9 @@ impl Previews {
         // neither goes the thumbnail's way, through a quick develop.
         let thumb = match crate::camera::camera_picture_at_least(path, SIZE) {
             Ok((picture, orientation)) => sized(&picture, orientation),
+            // A picture's thumbnail is the same decode of the same
+            // file, so what refused it here would refuse it again.
+            Err(e) if greycard_core::picture::is_picture_path(path) => return Err(e),
             Err(_) => {
                 let (width, height, rgb) = thumbnail(path, SIZE)?;
                 Thumb { width, height, rgb }
