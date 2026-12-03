@@ -1074,7 +1074,10 @@ clears or a tester asks for it.
       own font collection (§727)
 - [ ] The draft catalogs (de, es, it, ja, ko, nl, pl, pt_BR, zh_CN,
       zh_TW) read by native speakers; each has its glossary and the
-      choices most in doubt listed for the reader
+      choices most in doubt listed for the reader. Spanish first in
+      doubt: "sección" for a section of the develop panel, where a
+      reader expected "herramienta" (a tester, 2026-12-02); changed
+      across the catalog or not at all
 - [ ] Failures as a dialog queue, not a status line: a failed outcome
       today becomes "failed: {message}" in the status bar
       (deliver.rs); a queue of typed errors with a kind, the frame it
@@ -1151,7 +1154,12 @@ clears or a tester asks for it.
       the curve can be set
 - [ ] The crop's overlays: the grid's line count and spacing chosen
       so a line can sit near a horizon; the golden spiral's squares
-      drawn, and a turn of its own for the spiral and the triangles
+      drawn, and a turn of its own for the spiral and the triangles;
+      a color and a weight for the lines, thin and white today and
+      hard to see on a bright picture (a tester, 2026-12-02)
+- [ ] The metering mode and the exposure compensation beside a
+      frame's other capture data, and that data in a tooltip over a
+      frame in the Library (a tester, 2026-12-02)
 - [ ] History grouped by tool: a run of steps on one tool folded into
       one line that opens, so the timeline reads clean and nothing is
       lost
