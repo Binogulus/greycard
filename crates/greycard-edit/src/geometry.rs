@@ -135,12 +135,14 @@ impl Aspect {
 
 /// The presets the panel offers, by name; "Free", "Original" and a
 /// custom ratio besides.
-pub const PRESETS: [(&str, Aspect); 6] = [
+pub const PRESETS: [(&str, Aspect); 8] = [
     ("1:1", Aspect::Ratio { w: 1.0, h: 1.0 }),
     ("3:2", Aspect::Ratio { w: 3.0, h: 2.0 }),
     ("4:3", Aspect::Ratio { w: 4.0, h: 3.0 }),
     ("5:4", Aspect::Ratio { w: 5.0, h: 4.0 }),
+    ("5:7", Aspect::Ratio { w: 5.0, h: 7.0 }),
     ("16:9", Aspect::Ratio { w: 16.0, h: 9.0 }),
+    ("16:10", Aspect::Ratio { w: 16.0, h: 10.0 }),
     ("65:24", Aspect::Ratio { w: 65.0, h: 24.0 }),
 ];
 
@@ -2920,11 +2922,17 @@ mod tests {
         // The names the panel's list is made of, and their inverses.
         assert_eq!(Aspect::from_name("Free", ""), Aspect::Free);
         assert_eq!(Aspect::from_name("Original", ""), Aspect::Original);
-        assert_eq!(Aspect::from_name("16:9", ""), PRESETS[4].1);
+        assert_eq!(Aspect::from_name("16:9", ""), PRESETS[5].1);
         assert_eq!(Aspect::from_name("what", ""), Aspect::Free);
         assert_eq!(Aspect::Free.name(), ("Free", None));
         assert_eq!(Aspect::Original.name(), ("Original", None));
-        assert_eq!(PRESETS[5].1.name(), ("65:24", None));
+        assert_eq!(PRESETS[7].1.name(), ("65:24", None));
+        // 5:7 and 16:10 are named too, not shown as a custom ratio.
+        for name in ["5:7", "16:10"] {
+            let preset = Aspect::from_name(name, "");
+            assert_ne!(preset, Aspect::Free, "{name}");
+            assert_eq!(preset.name(), (name, None), "{name}");
+        }
         assert_eq!(
             Aspect::Ratio { w: 7.0, h: 3.0 }.name(),
             ("Custom", Some("7:3".into()))

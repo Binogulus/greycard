@@ -819,6 +819,31 @@ msgstr ""
 msgid "Portrait"
 msgstr ""
 
+#. Crop section: the Portrait switch's hover text under 1:1
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "A square is the same either way up."
+msgstr ""
+
+#. Crop section: the Portrait switch's hover text under Free
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Pick a ratio to turn it upright."
+msgstr ""
+
+#. Crop section: the Portrait switch's hover text for a ratio with no pair
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Stands the crop up, or lays it down."
+msgstr ""
+
+#. Crop section: the Portrait switch's hover text while it is on; the first ratio is the tall one now, the second the wide one it goes back to
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Lays {} down as {}."
+msgstr ""
+
+#. Crop section: the Portrait switch's hover text while it is off; the first ratio is the wide one now, the second the tall one it becomes
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Stands {} up as {}."
+msgstr ""
+
 #. Crop section: the list of composition guides over the crop
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Guides"

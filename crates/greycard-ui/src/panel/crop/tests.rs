@@ -2574,3 +2574,41 @@ fn an_undo_across_a_crop_over_a_fill_develops() {
     settle_to(greycard_edit::Geometry::default());
     assert_eq!(generation(&state), before + 2);
 }
+
+/// The Portrait switch says what a click turns the picked ratio into,
+/// by the ratio: wide to tall when off, and back when on.
+#[test]
+fn the_portrait_switch_says_what_it_does() {
+    let app = window(1);
+    let (_state, _worker) = retouch_state(&app);
+    app.set_panel_tab("Crop".into());
+    let tip = |app: &App| {
+        crate::testing::by_id(app, "CropSection::portrait-toggle");
+        i_slint_backend_testing::ElementHandle::find_by_element_id(
+            app,
+            "CropSection::portrait-toggle",
+        )
+        .next()
+        .and_then(|e| e.accessible_description())
+        .unwrap_or_default()
+        .to_string()
+    };
+    pick(&app, "Free");
+    assert_eq!(tip(&app), "Pick a ratio to turn it upright.");
+    pick(&app, "1:1");
+    assert!(
+        !app.get_portrait_live(),
+        "a square is the same either way up"
+    );
+    assert_eq!(tip(&app), "A square is the same either way up.");
+    pick(&app, "5:4");
+    assert_eq!(tip(&app), "Stands 5:4 up as 4:5.");
+    click_portrait(&app);
+    assert_eq!(tip(&app), "Lays 4:5 down as 5:4.");
+    pick(&app, "5:7");
+    assert_eq!(tip(&app), "Lays 5:7 down as 7:5.");
+    click_portrait(&app);
+    assert_eq!(tip(&app), "Stands 7:5 up as 5:7.");
+    pick(&app, "Custom");
+    assert_eq!(tip(&app), "Stands the crop up, or lays it down.");
+}

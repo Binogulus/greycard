@@ -2050,8 +2050,9 @@ export component App inherits Window {
     // stored flag says that for a named ratio; under "Original" it
     // says "the other way from the frame", so on a tall plane the
     // two read opposite. Under Free nothing reads the flag, so the
-    // switch is off and greyed (`portrait-live`).
-    out property <bool> portrait-live: root.aspect-name != "Free";
+    // switch is off and greyed (`portrait-live`); so it is under a
+    // square, which is the same either way up.
+    out property <bool> portrait-live: root.aspect-name != "Free" && root.aspect-name != "1:1";
     out property <bool> portrait-shown: root.portrait-live
         && root.portrait != (root.aspect-name == "Original" && root.plane-tall);
     in property <length> crop-left;
