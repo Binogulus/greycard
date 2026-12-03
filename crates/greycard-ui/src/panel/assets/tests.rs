@@ -2717,3 +2717,57 @@ fn the_no_look_row_says_none_in_the_window_language() {
     assert_eq!(app.get_look_name(), NONE);
     assert_eq!(state.borrow().develop.edit.look_lut.lut, LutChoice::None);
 }
+
+#[test]
+fn find_a_lens_matches_aliases_widens_maker_and_fills_live_matches() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let options = vec![
+        LensOption::new(
+            LensChoice::Database("XF 35mm f/2 R WR".into()),
+            "XF 35mm f/2 R WR".into(),
+            "Fujifilm".into(),
+            false,
+            Carries::ALL,
+        ),
+        LensOption::new(
+            LensChoice::Database("AF 27mm f/1.2 XF".into()),
+            "AF 27mm f/1.2 XF".into(),
+            "Viltrox".into(),
+            false,
+            Carries::ALL,
+        )
+        .with_aliases(vec!["Viltrox AF 27mm F1.2 PRO".into()]),
+    ];
+    state.borrow_mut().develop.lens_options = options.clone();
+    let strings = |m: slint::ModelRc<slint::SharedString>| -> Vec<String> {
+        m.iter().map(|s| s.to_string()).collect()
+    };
+    let report = LensReport::NoLensName;
+    show_lens_opened(&report, &options, &LensChoice::FromFile, &app, true);
+    assert!(strings(app.get_lens_match_labels()).is_empty());
+
+    // Narrow Maker to Fujifilm, then search for "viltrox 27 pro"
+    // (which only matches via the Viltrox alias): Maker widens to All
+    // and the live matches list shows AF 27mm f/1.2 XF.
+    let fuji = strings(app.get_lens_makers())
+        .iter()
+        .position(|m| m == "Fujifilm")
+        .unwrap();
+    app.set_lens_maker_index(fuji as i32);
+    app.set_lens_filter("viltrox 27 pro".into());
+    app.invoke_lens_rows_changed();
+    assert_eq!(app.get_lens_maker_index(), 0, "widened to All");
+    assert_eq!(strings(app.get_lens_match_labels()), ["AF 27mm f/1.2 XF"]);
+    assert_eq!(
+        strings(app.get_lens_match_keys()),
+        ["database:AF 27mm f/1.2 XF"]
+    );
+
+    // Clearing the filter empties the live matches list.
+    app.set_lens_filter("".into());
+    app.invoke_lens_rows_changed();
+    assert!(strings(app.get_lens_match_labels()).is_empty());
+}

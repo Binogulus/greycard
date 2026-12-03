@@ -23,6 +23,9 @@ pub struct LensOption {
     pub choice: LensChoice,
     /// The lens's name.
     pub label: String,
+    /// Alternate names from the database (such as `<model lang="en">`)
+    /// matched by `Find a lens` alongside `label` and `maker`.
+    pub aliases: Vec<String>,
     /// Who made the lens, one spelling a maker (see [`options_in`]).
     pub maker: String,
     /// A lens for another mount than the body's, for one on an
@@ -83,10 +86,18 @@ impl LensOption {
         Self {
             choice,
             label,
+            aliases: Vec::new(),
             maker,
             off_mount,
             carries: Carried::Known(carries),
         }
+    }
+
+    /// Attach alternate searchable names (such as lensfun's localized
+    /// `<model lang="en">` names) to this option.
+    pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.aliases = aliases;
+        self
     }
 
     /// Which corrections its profile has for the frame. An Adobe
@@ -425,6 +436,7 @@ pub fn options_from(
                 false,
                 carries(l),
             )
+            .with_aliases(l.models.get(1..).unwrap_or_default().to_vec())
         })
         .collect();
     // The lenses on other mounts, for one on an adapter: labeled with
@@ -442,6 +454,7 @@ pub fn options_from(
                     true,
                     carries(l),
                 )
+                .with_aliases(l.models.get(1..).unwrap_or_default().to_vec())
             }),
     );
     // A profile made on another body is read at this body's sensor
@@ -549,6 +562,7 @@ pub fn options_from(
             maker: makers.of_profile(f.l),
             choice: LensChoice::Lcp(f.l.file.clone()),
             label: f.l.lens.clone(),
+            aliases: Vec::new(),
             off_mount: f.off_mount,
             carries: Carried::Adobe(Arc::new(AdobeRow {
                 path: f.l.path.clone(),
@@ -823,6 +837,7 @@ mod tests {
                 LensOption {
                     choice: LensChoice::Database("Sony FE 50mm F1.8".into()),
                     label: "Sony FE 50mm F1.8".into(),
+                    aliases: Vec::new(),
                     maker: "Sony".into(),
                     off_mount: false,
                     carries: DISTORTION_ONLY.into(),
@@ -830,6 +845,7 @@ mod tests {
                 LensOption {
                     choice: LensChoice::Database(name.into()),
                     label: format!("{name} (Canon EF, Nikon F AF)"),
+                    aliases: Vec::new(),
                     maker: "Sigma".into(),
                     off_mount: true,
                     carries: DISTORTION_ONLY.into(),
@@ -878,6 +894,7 @@ mod tests {
             [LensOption {
                 choice: LensChoice::Lcp("c.lcp".into()),
                 label: "Hand 35mm".into(),
+                aliases: Vec::new(),
                 maker: "Hand".into(),
                 off_mount: false,
                 carries: DISTORTION_ONLY.into(),

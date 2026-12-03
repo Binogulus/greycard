@@ -2311,6 +2311,8 @@ export component App inherits Window {
     // (`startup::show_unopened`).
     in property <[string]> lens-choice-labels;
     in property <[string]> lens-choice-keys: [""];
+    in property <[string]> lens-match-labels: [];
+    in property <[string]> lens-match-keys: [];
     in-out property <string> lens-choice: "";
     in-out property <int> lens-choice-index: 0;
     // The Maker row over the picker, All first, and the words that
@@ -5259,6 +5261,8 @@ export component App inherits Window {
                                     lens-database: root.lens-database;
                                     lens-choice-labels: root.lens-choice-labels;
                                     lens-choice-keys: root.lens-choice-keys;
+                                    lens-match-labels: root.lens-match-labels;
+                                    lens-match-keys: root.lens-match-keys;
                                     lens-choice <=> root.lens-choice;
                                     lens-choice-index <=> root.lens-choice-index;
                                     lens-makers: root.lens-makers;

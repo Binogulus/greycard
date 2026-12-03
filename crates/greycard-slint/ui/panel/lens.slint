@@ -18,6 +18,8 @@ export component LensSection inherits Section {
     in property <bool> lens-database;
     in property <[string]> lens-choice-labels;
     in property <[string]> lens-choice-keys;
+    in property <[string]> lens-match-labels;
+    in property <[string]> lens-match-keys;
     in-out property <string> lens-choice;
     in-out property <int> lens-choice-index;
     in property <[string]> lens-makers;
@@ -79,15 +81,97 @@ export component LensSection inherits Section {
             placeholder-text: @tr("Find a lens");
             accessible-label: @tr("Find a lens");
             edited(t) => { root.lens-rows-changed(); }
-            // Enter or Escape gives the keys back to the window.
-            accepted(t) => { Typing.done += 1; }
+            // Enter picks the first match when searching; Escape clears
+            // the search and gives the keys back to the window.
+            accepted(t) => {
+                if (root.lens-match-labels.length > 0) {
+                    root.lens-choice = root.lens-match-keys[0];
+                    root.lens-filter = "";
+                    root.lens-rows-changed();
+                    root.develop-changed();
+                }
+                Typing.done += 1;
+            }
             key-pressed(e) => {
-                if (e.text == Key.Escape) { Typing.done += 1; return accept; }
+                if (e.text == Key.Escape) {
+                    if (root.lens-filter != "") {
+                        root.lens-filter = "";
+                        root.lens-rows-changed();
+                    }
+                    Typing.done += 1;
+                    return accept;
+                }
                 return reject;
             }
             changed has-focus => {
                 Typing.box-focus(self.has-focus);
                 Typing.lens-filter = self.has-focus;
+            }
+        }
+        if root.lens-filter != "": Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: Theme.radius-sm;
+            background: clear-filter.has-hover ? Theme.hover : transparent;
+            Image {
+                source: @image-url("../icons/x.svg");
+                colorize: Theme.text-secondary;
+                width: 12px;
+                height: 12px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            clear-filter := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.lens-filter = "";
+                    root.lens-rows-changed();
+                    Typing.done += 1;
+                }
+            }
+        }
+    }
+    if root.lens-filter != "" && root.lens-match-labels.length > 0: VerticalLayout {
+        padding-top: Theme.space-1;
+        Rectangle {
+            height: min(root.lens-match-labels.length * 24px, 144px) + 2px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.base;
+            clip: true;
+            Flickable {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-height: root.lens-match-labels.length * 24px;
+                for label[i] in root.lens-match-labels: Rectangle {
+                    y: i * 24px;
+                    width: parent.width;
+                    height: 24px;
+                    background: row-ta.has-hover ? Theme.hover : transparent;
+                    Text {
+                        x: Theme.space-2;
+                        width: parent.width - 2 * Theme.space-2;
+                        height: parent.height;
+                        text: label;
+                        color: root.lens-match-keys[i] == root.lens-choice ? Theme.accent-text : Theme.text;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    row-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.lens-choice = root.lens-match-keys[i];
+                            root.lens-filter = "";
+                            root.lens-rows-changed();
+                            root.develop-changed();
+                            Typing.done += 1;
+                        }
+                    }
+                }
             }
         }
     }
