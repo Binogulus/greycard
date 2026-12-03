@@ -1,104 +1,80 @@
-# Where greycard fits
+# What greycard stands for
 
-A raw editor that works on the light the camera caught, keeps your
-folders in charge, and runs on Linux, macOS and Windows. This page
-says what the other editors chose and what greycard does differently,
-and ends with what is built and what is planned. Updated for 0.13.0,
+A raw editor for professional work, with accurate, natural color and
+rendering, that keeps your folders in charge and runs on Linux, macOS,
+and Windows. This page says what it is built on, how it sits beside
+the other editors, and what is built so far. Updated for 0.13.0,
 November 2026.
 
-## The short version
+## The tenets
 
-Two choices shape every raw editor: whether the numbers in the
-pipeline mean light in the scene or brightness on a screen, and
-whether the truth about your photographs lives in your folders or in
-the program's database.
+### Image quality first
 
-greycard chooses light and folders. The pipeline is scene-referred
-and color managed from the decoder to the display, so a stop of
-exposure is a stop and highlights keep their color. It can learn your
-camera's own rendering from the JPEG inside your raws and lay it on
-as a look. The library indexes your folders without owning them and
-keeps working when a drive is unplugged or a shoot lives on a NAS. It
-is GPL-3.0-or-later, so the best published algorithms are ported with
-attribution, and its learned tools run on your machine.
+Fundamentals before features. The bar for every tool is simple: the best
+there is. We are not finished until we're there. The pipeline works on
+the light the camera caught and applies the display's curve last, so
+a stop of exposure is a stop wherever you take it: color stays
+natural as you push, highlights keep their color instead of going
+grey, and skin stays skin. Every operation in the pipeline has a
+reference and a test, run on every push.
 
-It is not a Lightroom clone. It is the editor we wanted and could not
-find: Lightroom's library and culling pace, Capture One's color,
-DxO's denoising, darktable's pipeline, RawTherapee's demosaic and
-detail work, in one, for free. We edit our own shoots in it, so what
-gets fixed first is what gets in the way of a real edit. It is not
-the most complete editor yet.
+### Your camera's color, measured
 
-## Two ideas behind the field
+greycard can learn your camera's own rendering from the JPEG inside
+your raws and lay it on as a look. Your starting point is your
+camera's color, not another company's idea of it.
 
-**Scene-referred or display-referred.** Scene-referred numbers stand
-for light: mid grey is 0.18, a highlight can be forty, and doubling
-is one stop everywhere. Exposure is a multiply, white balance and
-highlight recovery work on real light, and the curve comes last.
-Display-referred numbers have the curve already applied, so every
-control after it works on bent values: exposure misbehaves above the
-midtones and saturation shifts hue with brightness. Display-referred
-was the right call in 2003, when the reference was a print, and the
-editors from that era stay on it because every saved edit must keep
-rendering the same. The editors that started after 2015 are
-scene-referred, and their problem is making a correct curve feel as
-immediate as the sliders people learned on. That is the gap greycard
-works in.
+### Folders are the truth
 
-**The catalog as truth, or as cache.** Lightroom's catalog is a
-database beside a folder tree, and so is darktable's. In Lightroom
-the database wins when they disagree: a file moved outside the
-program gets an exclamation mark, and ratings, keywords and edits
-live only in the catalog unless you opt in to writing them out. The
-other way keeps the folders as the truth and the database as an
-index that can be rebuilt, with edits and metadata in a sidecar
-beside the file. It is harder to build, because files move while you
-look at them, but it removes the failure people hate most.
+Your folders hold your photographs; greycard's index is a cache it
+can rebuild. Ratings, flags, labels, and edits live in a sidecar
+beside each file, and in XMP for Lightroom and darktable. Move a file
+outside greycard and nothing breaks. The library keeps working with a
+drive unplugged or a shoot on a NAS.
 
-## The editors
+### Local AI first, always
 
-**Lightroom Classic.** The reference, and the library nobody has
-matched. Display-referred and tuned for two decades, so its sliders
-feel right even where they are physically wrong. Adobe's color, which
-is where "it doesn't look like my camera" comes from. The catalog is
-the truth. greycard takes its library's shape, the filmstrip, the
-culling keys and the develop panel's order, so a Lightroom hand finds
-its way in an hour.
+Masks by subject, sky, and people, the learned denoiser, and learned
+fill all run on your machine. No account, no subscription.
 
-**Capture One.** The choice for tethering and for color, with
-in-house profiles widely held to render skin best. Display-referred
-and the highest price. greycard takes the standard it holds color to;
-the camera-match look is how greycard reaches the camera's own
-rendering.
+### Linux is first-class
 
-**DxO PhotoLab.** The denoiser the others are measured against, and
-lens corrections measured per camera and lens. Slow, few local tools,
-a weak library. greycard takes the idea: denoise the raw sensor data
-with a learned model, before demosaic, on your machine.
+Built on Linux first, with a native interface, and packaged for macOS
+and Windows from the same code. Not a port.
 
-**darktable.** Scene-referred since 2019, with proper chromatic
-adaptation, a database plus sidecars, and more modules than anyone
-uses. Its controls never felt like anything a photographer
-recognized, and culling is slow. greycard takes the pipeline, and its
-profiled denoiser is a port of darktable's.
+### Familiar, and powerful without clutter
 
-**RawTherapee.** The best demosaicing and detail tools anywhere, and
-no library beyond a file browser. greycard takes the most: the
-demosaic, the capture sharpen, and the defringe are ports, with
-attribution in each file.
+The interface feels familiar and approachable, and a Lightroom
+Classic catalog comes across. Underneath it is its own editor through
+and through. A correct pipeline is hard, and making it feel as
+immediate as the sliders people know is harder; that is the work. The
+depth is there when you reach for it and out of the way when you
+don't.
 
-**RapidRAW.** A Rust and React editor with AI masks and a good-looking
-interface, built for a quick, pleasing picture. greycard differs in
-three ways. It aims for accuracy, true to the scene, rather than a
-look. (Both edit in wide-gamut Rec.2020, RapidRAW since its 1.7.1.)
-Like RapidRAW it is tested by hand, but also by about 5,000 automated
-tests on every push. And its interface is native, built on Linux
-first; RapidRAW's is a web page in Tauri, which on Linux runs in
-WebKitGTK, its weakest platform.
+### The best of every editor
 
-**Others.** digiKam is a library without a developer. Photo Mechanic
-and FastRawViewer are cullers. ON1 and Luminar sell looks. ART is a
-RawTherapee fork with a cleaner interface.
+- **Lightroom:** the library and the culling pace, with your folders
+  in charge and no catalog to own them.
+- **Capture One:** the standard it holds color to, for free.
+- **DxO PhotoLab:** denoising the raw sensor data with a learned
+  model, in an editor with a library.
+- **darktable:** the scene-referred pipeline and its profiled
+  denoiser, behind controls a Lightroom hand already knows.
+- **RawTherapee:** the demosaic, capture sharpening, and defringe,
+  with a library and culling around them.
+
+Ported code names where it came from and who wrote it, in each file.
+That is why greycard is GPL-3.0-or-later.
+
+### Made with care, by people who use it
+
+We edit our own shoots in it, so what gets fixed first is what gets
+in the way of a real client gallery. It is early, and says so: 0.x
+releases are test builds, nothing planned is counted as done, and
+**Report a problem** in the editor fills in your version, OS, and
+GPU.
+
+*Great software can be free, and free software can be great.*
 
 ## Side by side
 
@@ -113,7 +89,7 @@ is in `roadmap.md`; nothing planned is counted as done.
 | Camera color | Adobe's | in-house, the best | DxO's | matrix | matrix, DCP | matrix, DCP, and a look fitted from the camera's own JPEG |
 | Demosaic | Adobe's | proprietary | proprietary | RCD, AMaZE | AMaZE, RCD, dual | AMaZE, RCD, dual; Markesteijn for X-Trans |
 | Denoise | AI, local | conventional | DeepPRIME | profiled | profiled | profiled, and a raw-domain network that runs locally |
-| Masks | AI people, sky, objects | layers | limited | parametric, drawn | local adjustments | gradient, radial, brush, by lightness and color; subject, object, sky, landscape and people's parts by model |
+| Masks | AI people, sky, objects | layers | limited | parametric, drawn | local adjustments | gradient, radial, brush, by lightness and color; subject, object, sky, landscape, and people's parts by model |
 | Retouch | remove, generative | heal, clone | limited | retouch | spot removal | heal, clone, learned fill |
 | Library | the catalog is the truth | sessions and catalogs | weak | database plus sidecars | file browser | folders as truth, index as cache; browsable offline, archive backup; edits on two computers joined through the archive; collections by content, surviving a move |
 | Culling speed | fast, embedded previews | fast | slow | slow | slow | fast, from the embedded JPEG, or a local preview for an offline or network drive |
@@ -130,13 +106,14 @@ would rather their editor read their folders than own them. Anyone
 who wants the camera's own rendering as a starting point rather than
 Adobe's. People who print, since the display path is color managed
 with soft proofing. Developers who want a raw engine as a library
-with no interface toolkit, tone-mapping choice or edit schema in it.
+with no interface toolkit, tone-mapping choice, or edit schema in it.
 Tested with Canon, Fujifilm GFX and X-Trans, Sony, Panasonic, Nikon,
 and Olympus and OM System bodies.
 
 Not yet for anyone whose camera rawler does not decode; support
-goes upstream to rawler, not into a fork. A phone app, cloud sync and a preset marketplace are not
-planned; two computers share edits through a drive or NAS of your own.
+goes upstream to rawler, not into a fork. A phone app, library sync
+through a cloud, and a preset marketplace are not planned; two
+computers share edits through a drive or NAS of your own.
 
 ## Where it stands
 
@@ -144,11 +121,12 @@ Built, as of 0.13.0:
 
 - **Pipeline.** rawler decoding. Linear Rec.2020 from the camera
   matrix to the monitor profile, soft proofing, AgX as a second
-  display curve. RCD, AMaZE and dual demosaic, on the GPU where
-  there is one, Markesteijn for X-Trans with the profiled denoise, hot pixel repair and chromatic
-  aberration correction on it too. Highlight reconstruction, chromatic aberration and
-  defringe, DCP profiles, a profiled denoiser and a learned one, for Bayer and X-Trans, on
-  Core ML on Apple silicon, deconvolution sharpening, lensfun
+  display curve. RCD, AMaZE, and dual demosaic, on the GPU where
+  there is one, Markesteijn for X-Trans with the profiled denoise,
+  hot pixel repair, and chromatic aberration correction on it too.
+  Highlight reconstruction, chromatic aberration and defringe, DCP
+  profiles, a profiled denoiser and a learned one, for Bayer and
+  X-Trans, on Core ML on Apple silicon, deconvolution sharpening, lensfun
   corrections with a lens picker that takes Adobe LCP profiles, and a
   DNG's own corrections read. Every operation has a CPU reference and
   a test.
@@ -164,9 +142,9 @@ Built, as of 0.13.0:
   with its own light, color, white balance, detail, and grain, and an edge
   refined to the picture's. Subject,
   background, sky, landscape (water, foliage, mountain, building),
-  object and people's parts by model, on your machine.
+  object, and people's parts by model, on your machine.
 - **Library.** Folders watched as roots, a tree, an index that fills
-  the filter with chips and takes a filter language. Ratings, flags
+  the filter with chips and takes a filter language. Ratings, flags,
   and labels in the sidecar and in XMP, so they travel to Lightroom
   and darktable. A share that stops answering never holds the window.
   Archives backed up by hash, each save written to the archive's
@@ -181,7 +159,7 @@ Built, as of 0.13.0:
   the window, a capture time shifted for a second body, a sort order
   for the grid, and a camera's JPEG beside its raw kept as one frame.
 - **Culling.** Two views, Library and Loupe, the Loupe in Cull or
-  Develop; strip, grid and lightbox, each frame shown as edited.
+  Develop; strip, grid, and lightbox, each frame shown as edited.
   From the camera's JPEG, embedded or beside the raw, or a local
   preview when the drive is offline. Compare, versions side by side, stacks, a rejects folder
   with a way back, delete to the trash.
@@ -194,7 +172,7 @@ Built, as of 0.13.0:
 - **Around it.** Packages for Linux, macOS on Apple silicon and
   Intel, and Windows, with a Windows on ARM build that is new and
   tentative. A Report a
-  problem button that fills in the version, OS and GPU. A release
+  problem button that fills in the version, OS, and GPU. A release
   check that can be turned off. Every word of the window in a
   translator's catalog: English and French, and drafts in ten more
   languages.
