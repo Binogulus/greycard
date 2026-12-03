@@ -575,6 +575,8 @@ pub enum Outcome {
     /// what the worker spent on it, for the folder's account in the
     /// log. `picture` is what it is of, the camera's or the edit's, and
     /// whether the edit's are on their way or failed: the tile's marks.
+    /// `began` is when the worker took the job up, so the window tells
+    /// an answer to its latest ask from one to an ask before it.
     Thumbnail {
         index: usize,
         frame: Frame,
@@ -584,13 +586,15 @@ pub enum Outcome {
         rgb: Vec<u8>,
         cached: bool,
         seconds: f64,
+        began: std::time::Instant,
         picture: crate::edited_pictures::Picture,
     },
     /// A frame no thumbnail could be made of, so the folder's count
-    /// still closes.
+    /// still closes. `began` as a `Thumbnail`'s.
     NoThumbnail {
         index: usize,
         frame: Frame,
+        began: std::time::Instant,
     },
     /// Thumbnails and `NoThumbnail`s waiting in the pool's outbox, for
     /// a worker made with [`Worker::batched`]: one of these for as

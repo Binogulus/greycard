@@ -2014,7 +2014,7 @@ pub(crate) fn ask_reframed(st: &mut State, worker: &Worker, first: usize, last: 
         let path = st.path_of(c);
         if st.views.reframed.contains(path) && st.views.thumb_made.get(c).is_some_and(|&m| m > 0) {
             asked.push(path.clone());
-            worker.send(thumb_job(st, c));
+            ask_shown(st, worker, c);
         }
     }
     for path in asked {
@@ -2034,6 +2034,20 @@ fn note_camera_of_row(path: &std::path::Path, row: &RowMeta) -> bool {
             false
         }
     }
+}
+
+/// Cell `c`, which may show a picture already, asked for it again:
+/// the ask noted by frame, with when, until a picture the worker began
+/// after it lands (`deliver::take_thumbnail`). A list renumbered before
+/// then drops what the pool has queued or in hand, and asks again only
+/// for the cells it owes (`roots::owed_thumbnails`), which a tile still
+/// showing its old picture would not be without the note. Every ask
+/// for a picture past a cell's first goes through here.
+pub(crate) fn ask_shown(st: &mut State, worker: &Worker, c: usize) {
+    if let Some(frame) = st.key_of(c) {
+        st.views.asked_again.insert(frame, Instant::now());
+    }
+    worker.send(thumb_job(st, c));
 }
 
 /// The thumbnail job for cell `c`: its frame's picture made from the
@@ -2087,7 +2101,7 @@ pub(crate) fn roots_changed(
             if small {
                 st.views.thumb_asked[c] = want;
             }
-            worker.send(thumb_job(st, c));
+            ask_shown(st, worker, c);
             again += 1;
         }
     }

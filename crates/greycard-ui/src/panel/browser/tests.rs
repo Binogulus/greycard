@@ -515,6 +515,7 @@ fn picture_shaped(
         rgb: vec![0; (width * height * 3) as usize],
         cached: false,
         seconds: 0.0,
+        began: std::time::Instant::now(),
         picture: Default::default(),
     }
 }
@@ -540,6 +541,7 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
         crate::worker::Outcome::NoThumbnail {
             index: 1,
             frame: crate::versions::Key::file(files[1].clone()),
+            began: std::time::Instant::now(),
         },
     );
     assert!(failed(1));
@@ -554,6 +556,7 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
         crate::worker::Outcome::NoThumbnail {
             index: 0,
             frame: crate::versions::Key::file("/elsewhere/IMG_0000.CR3"),
+            began: std::time::Instant::now(),
         },
     );
     assert!(!failed(0));
@@ -569,6 +572,7 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
         crate::worker::Outcome::NoThumbnail {
             index: 0,
             frame: crate::versions::Key::file(files[0].clone()),
+            began: std::time::Instant::now(),
         },
     );
     assert!(!failed(0));
@@ -643,6 +647,7 @@ fn a_row_carries_its_picture_while_a_view_has_a_cell_for_it() {
             rgb: vec![0; 24],
             cached: true,
             seconds: 0.0,
+            began: std::time::Instant::now(),
             picture: Default::default(),
         },
     );
@@ -1273,6 +1278,7 @@ fn scrolling_to_the_end_and_back_keeps_the_current_frame_and_its_picture() {
                 rgb: vec![0; (w * h * 3) as usize],
                 cached: true,
                 seconds: 0.0,
+                began: std::time::Instant::now(),
                 picture: Default::default(),
             },
         );

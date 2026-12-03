@@ -2109,8 +2109,6 @@ clears or a tester asks for it.
 - [ ] An export's History record matched by the state's id, not by
       the edit as shown: a frame turned after it was queued gets no
       record today (history-step-back's reviews)
-- [ ] `a_save_past_the_hashed_head_shows` (Edit in) failed once
-      under load and passed on rerun: find its timing
 - [ ] A relight: directional light placed over the Depth mask's map
       (pixls 61420, 2026-11-28)
 - [ ] The Sony ILX-LR1 opened: not in rawler's camera table, the

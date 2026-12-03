@@ -72,6 +72,8 @@ pub(crate) mod tests;
 mod view;
 mod watcher;
 
+#[cfg(test)]
+pub(crate) use self::kept_up::owed_thumbnails;
 use self::{
     checks::offline_of,
     kept_up::{empty_view, merge},

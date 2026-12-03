@@ -848,6 +848,7 @@ fn landed(app: &App, state: &std::rc::Rc<crate::Shared>, i: usize, size: u32) {
             rgb: vec![0; 12],
             cached: false,
             seconds: 0.0,
+            began: std::time::Instant::now(),
             picture: Default::default(),
         },
     );
@@ -913,7 +914,11 @@ fn no_picture_lowers_what_was_asked() {
     let frame = state.borrow().key_of(i).expect("a cell");
     crate::panel::deliver::deliver(
         &app,
-        crate::worker::Outcome::NoThumbnail { index: i, frame },
+        crate::worker::Outcome::NoThumbnail {
+            index: i,
+            frame,
+            began: std::time::Instant::now(),
+        },
     );
     assert_eq!(asked(&state, i), 176, "what is in hand");
     key(&app, "-");
@@ -959,7 +964,11 @@ fn a_root_back_asks_again_for_small_pictures() {
     let frame = state.borrow().key_of(i).expect("a cell");
     crate::panel::deliver::deliver(
         &app,
-        crate::worker::Outcome::NoThumbnail { index: i, frame },
+        crate::worker::Outcome::NoThumbnail {
+            index: i,
+            frame,
+            began: std::time::Instant::now(),
+        },
     );
     assert_eq!(asked(&state, i), 176);
     let root = folder(1)[0].parent().unwrap().to_path_buf();

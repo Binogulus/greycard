@@ -67,16 +67,18 @@ pub(crate) fn follow_current(st: &mut State, seen: &OnScreen) -> bool {
     true
 }
 
-/// The frames still without a picture, to be asked for: after a list
-/// is renumbered, every job queued names a file by a number that now
-/// means another, and is thrown away when it arrives.
+/// The frames still without a picture, and those asked for theirs
+/// again since the one they show (`rows::ask_shown`), to be asked
+/// for: after a list is renumbered, every job queued names a file by a
+/// number that now means another, and is thrown away when it arrives.
 pub(crate) fn owed_thumbnails(st: &State) -> Vec<(usize, crate::versions::Key)> {
     (0..st.cells.len())
-        .filter(|&c| {
-            st.views.thumb_base.get(c).is_some_and(Option::is_none)
-                && !st.views.thumb_failed.get(c).copied().unwrap_or(false)
-        })
         .filter_map(|c| Some((c, st.key_of(c)?)))
+        .filter(|(c, frame)| {
+            (st.views.thumb_base.get(*c).is_some_and(Option::is_none)
+                && !st.views.thumb_failed.get(*c).copied().unwrap_or(false))
+                || st.views.asked_again.contains_key(frame)
+        })
         .collect()
 }
 
@@ -367,7 +369,7 @@ pub(crate) fn background_done(
         {
             for file in again {
                 for c in st.cells_of_file(file) {
-                    worker.send(rows::thumb_job(&st, c));
+                    rows::ask_shown(&mut st, &worker, c);
                 }
             }
         }

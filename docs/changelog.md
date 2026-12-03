@@ -158,6 +158,8 @@ design note behind it.
 
 ### Fixes
 
+- A tile no longer keeps its old picture after another app's save, an edit, or a finished
+  copy when the list regroups before the new one arrives.
 - On Linux under Wayland, `WGPU_BACKEND=gl` in the environment no longer stops the window
   from starting: it is set aside for the run, and the log says so (issue 289).
 - The perspective guide's first line stays on the picture while the second is drawn;

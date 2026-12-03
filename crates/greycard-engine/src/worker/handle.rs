@@ -549,9 +549,14 @@ impl Worker {
                         rgb: thumb.rgb,
                         cached: true,
                         seconds: started.elapsed().as_secs_f64(),
+                        began: started,
                         picture,
                     },
-                    None => Outcome::NoThumbnail { index, frame },
+                    None => Outcome::NoThumbnail {
+                        index,
+                        frame,
+                        began: started,
+                    },
                 });
             });
             return;

@@ -1162,6 +1162,7 @@ fn a_late_picture_on_a_taller_strip_is_asked_for_again() {
         rgb: vec![0; 12],
         cached: false,
         seconds: 0.0,
+        began: std::time::Instant::now(),
         picture: Default::default(),
     };
     let asked = |st: &crate::State| st.views.thumb_asked[row];

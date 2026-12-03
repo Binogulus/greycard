@@ -1107,10 +1107,161 @@ fn a_save_past_the_hashed_head_shows() {
     assert_eq!(greycard_library::hash_file(&out).unwrap(), hash, "one hash");
     assert_eq!(std::fs::metadata(&out).unwrap().len(), len);
     let tiff = h.cell_of(&out);
+    // The save stacked the file with its raw, which renumbered the list
+    // and dropped the ask for its picture the save had just made, queued
+    // or in hand. The tile still shows the old picture, so only its ask
+    // noted by frame brings it back; before, the new picture came only
+    // when a reduced develop still queued from the hand-over ran after
+    // the save, and not when it ran before.
+    assert!(
+        crate::roots::owed_thumbnails(&h.s.state.borrow())
+            .iter()
+            .any(|&(c, _)| c == tiff),
+        "the save's ask outlives the renumber"
+    );
     h.pump(
         &|h| h.thumb(tiff).is_some_and(|m| m > before + 30.0),
         "the save's thumbnail",
     );
+    teardown(h.s);
+}
+
+/// The handed file listed and showing its picture, not the frame open,
+/// its sidecar read: the stage for an ask of a tile already pictured.
+fn pictured(what: &str) -> (Heard, PathBuf) {
+    let (h, out) = handed(what);
+    let tiff = h.cell_of(&out);
+    h.thumb_of(tiff);
+    {
+        let mut st = h.s.state.borrow_mut();
+        let f = st.file_by_path(&out).unwrap();
+        assert!(crate::rows::load_file(&mut st, &h.s.app, f));
+    }
+    (h, out)
+}
+
+/// The list renumbered after an ask of `out`'s picture, no answer
+/// taken in (x0 and x2 stacked, which drops what the pool has queued
+/// or in hand): whether `out`'s picture is owed again.
+fn owed_after_renumber(h: &Heard, out: &Path) -> bool {
+    {
+        let mut st = h.s.state.borrow_mut();
+        let refs = [0, 2]
+            .map(|i| Reference {
+                hash: greycard_library::hash_file(&h.s.files[i]).unwrap(),
+                hint: crate::stacks::hint_of_path(&st, &h.s.files[i]),
+                version: None,
+            })
+            .to_vec();
+        st.views.stacks.make(refs);
+        assert!(crate::versions::settle(&mut st, &h.s.app, &h.s.worker));
+    }
+    let tiff = h.cell_of(out);
+    crate::roots::owed_thumbnails(&h.s.state.borrow())
+        .iter()
+        .any(|&(c, _)| c == tiff)
+}
+
+/// A sidecar written for a frame not open (a rating, a paste) asks for
+/// its picture again, and the ask outlives a renumber.
+#[test]
+fn a_sidecar_s_ask_outlives_a_renumber() {
+    let (h, out) = pictured("ask-sidecar");
+    {
+        let mut st = h.s.state.borrow_mut();
+        let tiff = st.own_cell(st.file_by_path(&out).unwrap()).unwrap();
+        crate::edited::saved(&mut st, tiff);
+    }
+    assert!(owed_after_renumber(&h, &out));
+    teardown(h.s);
+}
+
+/// A file a pass found changed on disk asks for its picture again, and
+/// the ask outlives a renumber.
+#[test]
+fn a_changed_file_s_ask_outlives_a_renumber() {
+    let (h, out) = pictured("ask-changed");
+    let report = greycard_library::Report {
+        changed_files: vec![out.clone()],
+        ..Default::default()
+    };
+    crate::roots::background_done(
+        &h.s.state,
+        &h.s.app,
+        out.parent().unwrap(),
+        &report,
+        false,
+        false,
+    );
+    assert!(owed_after_renumber(&h, &out));
+    teardown(h.s);
+}
+
+/// A reframed file in view asks for its picture again, cut, and goes
+/// off the reframed list: the ask outlives a renumber, or the uncut
+/// picture would stay.
+#[test]
+fn a_reframed_file_s_ask_outlives_a_renumber() {
+    let (h, out) = pictured("ask-reframed");
+    {
+        let mut st = h.s.state.borrow_mut();
+        st.views.reframed.insert(out.clone());
+        let tiff = st.own_cell(st.file_by_path(&out).unwrap()).unwrap();
+        let row = crate::panel::browser::row_of(&st, tiff).unwrap();
+        crate::rows::ask_reframed(&mut st, &h.s.worker, row, row);
+        assert!(!st.views.reframed.contains(&out), "asked");
+    }
+    assert!(owed_after_renumber(&h, &out));
+    teardown(h.s);
+}
+
+/// A failure begun before an ask (a read of the file half written by
+/// the app's save) lands after it: the tile keeps its picture, marked
+/// failed, and the ask still outlives a renumber.
+#[test]
+fn an_older_failure_leaves_the_ask() {
+    let (h, out) = pictured("ask-older-failure");
+    let tiff = h.cell_of(&out);
+    let began = Instant::now();
+    let frame = {
+        let mut st = h.s.state.borrow_mut();
+        crate::rows::ask_shown(&mut st, &h.s.worker, tiff);
+        st.key_of(tiff).unwrap()
+    };
+    crate::panel::deliver::deliver(
+        &h.s.app,
+        Outcome::NoThumbnail {
+            index: tiff,
+            frame,
+            began,
+        },
+    );
+    {
+        let st = h.s.state.borrow();
+        assert!(st.views.thumb_base[tiff].is_some() && st.views.thumb_failed[tiff]);
+    }
+    assert!(owed_after_renumber(&h, &out));
+    teardown(h.s);
+}
+
+/// An ask waiting when its file moves follows the file: answered under
+/// the old path it is thrown away, and the renumber asks again under
+/// the new.
+#[test]
+fn an_ask_follows_its_file_moved() {
+    let (h, out) = pictured("ask-moved");
+    let to = out.with_file_name("moved.tif");
+    std::fs::rename(&out, &to).unwrap();
+    {
+        let mut st = h.s.state.borrow_mut();
+        let f = st.file_by_path(&out).unwrap();
+        let tiff = st.own_cell(f).unwrap();
+        let frame = st.key_of(tiff).unwrap();
+        crate::edited::kept(&mut st, &h.s.worker, &frame);
+        // The window's one way to move a listed file (`file_moved`).
+        st.move_file(f, to.clone());
+    }
+    assert!(owed_after_renumber(&h, &to));
     teardown(h.s);
 }
 

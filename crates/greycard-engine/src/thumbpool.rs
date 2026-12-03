@@ -1238,11 +1238,16 @@ fn serve(
                 rgb: thumb.rgb,
                 cached,
                 seconds,
+                began: started,
                 picture: wanted.picture,
             },
             Ok(Err(e)) => {
                 tracing::debug!("thumbnail {}: {e}", frame.said());
-                Outcome::NoThumbnail { index, frame }
+                Outcome::NoThumbnail {
+                    index,
+                    frame,
+                    began: started,
+                }
             }
             Err(payload) => {
                 tracing::warn!(
@@ -1250,7 +1255,11 @@ fn serve(
                     frame.said(),
                     panic_message(payload.as_ref())
                 );
-                Outcome::NoThumbnail { index, frame }
+                Outcome::NoThumbnail {
+                    index,
+                    frame,
+                    began: started,
+                }
             }
         });
     }

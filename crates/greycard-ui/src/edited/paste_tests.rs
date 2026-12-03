@@ -430,7 +430,14 @@ fn no_picture_at_all_takes_the_mark_down() {
     let frame = state.borrow().key_of(0).unwrap();
     state.borrow_mut().views.saved_since.insert(frame.clone());
     assert!(picture_marks(&state.borrow(), 0).0, "behind from the save");
-    crate::panel::deliver::deliver(&app, Outcome::NoThumbnail { index: 0, frame });
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::NoThumbnail {
+            index: 0,
+            frame,
+            began: std::time::Instant::now(),
+        },
+    );
     assert!(!picture_marks(&state.borrow(), 0).0, "the answer came");
 }
 

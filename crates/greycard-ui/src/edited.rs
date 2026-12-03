@@ -167,7 +167,7 @@ pub(crate) fn saved(st: &mut crate::State, c: usize) {
         if picture_moved(before, key) {
             behind(st, frame, c);
         }
-        worker.send(crate::rows::thumb_job(st, c));
+        crate::rows::ask_shown(st, &worker, c);
     }
     // A neighbor of the open frame is made again under its new edit.
     crate::panel::browser::neighbors_moved(st);
@@ -433,7 +433,9 @@ pub(crate) fn kept(st: &mut crate::State, worker: &crate::worker::Worker, frame:
 /// compare's tile. Cull on the camera's JPEG keeps the camera's. The
 /// loupe's refresh is the caller's.
 fn ask_again(st: &mut crate::State, worker: &crate::worker::Worker, c: usize) {
-    worker.send(crate::rows::thumb_job(st, c));
+    // A list renumbered before it comes (the save of an Edit in file
+    // stacking it with its raw) would drop it: `ask_shown` notes it.
+    crate::rows::ask_shown(st, worker, c);
     crate::lightbox::forget(st, c);
     if let Some(cull) = st.culling.cull.as_mut()
         && cull.shows_edit(c)

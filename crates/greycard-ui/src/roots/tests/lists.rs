@@ -415,7 +415,7 @@ fn a_merge_while_the_pictures_are_coming_asks_for_every_one_still_owed() {
         };
         let (index, frame) = match outcome {
             crate::worker::Outcome::Thumbnail { index, frame, .. }
-            | crate::worker::Outcome::NoThumbnail { index, frame } => (index, frame),
+            | crate::worker::Outcome::NoThumbnail { index, frame, .. } => (index, frame),
             _ => continue,
         };
         // What the window would take: a picture for the file

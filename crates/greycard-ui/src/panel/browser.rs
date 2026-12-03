@@ -2648,6 +2648,10 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // By frame: a moved frame's next picture says it again.
                 pictures: _,
                 saved_since: _,
+                // By frame too, but followed: an ask the move left
+                // waiting is answered under the old path and thrown
+                // away, and only its note brings it back.
+                asked_again,
                 thumb_asked: _,
                 thumb_want: _,
                 making_said: _,
@@ -2843,6 +2847,25 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
     follow_key(merge_edits, was, to);
     follow_member(monochromes, was, to);
     follow_member(reframed, was, to);
+    // Each frame of the file (its own and its versions'), under `to`; a
+    // frame noted at `to` was a file's gone from there, and goes.
+    asked_again.retain(|frame, _| frame.path != to);
+    let moved: Vec<_> = asked_again
+        .keys()
+        .filter(|frame| frame.path == was)
+        .cloned()
+        .collect();
+    for frame in moved {
+        if let Some(at) = asked_again.remove(&frame) {
+            asked_again.insert(
+                crate::versions::Key {
+                    path: to.to_path_buf(),
+                    ..frame
+                },
+                at,
+            );
+        }
+    }
     unsaved.file_moved(was, to);
     for (p, _) in opened_sizes.iter_mut() {
         follow(p, was, to);
@@ -3901,7 +3924,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     && grid::asks_again(st.views.thumb_asked[i], want)
                 {
                     st.views.thumb_asked[i] = want;
-                    worker.send(crate::rows::thumb_job(&st, i));
+                    crate::rows::ask_shown(&mut st, &worker, i);
                 }
             }
             crate::rows::ask_reframed(&mut st, &worker, first as usize, last as usize);
@@ -4067,7 +4090,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     && grid::asks_again(st.views.thumb_asked[i], want)
                 {
                     st.views.thumb_asked[i] = want;
-                    worker.send(crate::rows::thumb_job(&st, i));
+                    crate::rows::ask_shown(&mut st, &worker, i);
                 }
             }
             crate::rows::ask_reframed(&mut st, &worker, first, last);

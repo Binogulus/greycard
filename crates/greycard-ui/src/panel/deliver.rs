@@ -346,6 +346,22 @@ fn remember_exported(st: &State) {
     settings::Settings::change_at(path, |s| s.exported = true);
 }
 
+/// The worker's answer for `frame`, begun at `began`, is the answer to
+/// its latest ask again (`rows::ask_shown`) only when the worker began it
+/// after that ask: one begun before (in hand when a save came) is of
+/// what was there then, a picture or a failure, and the ask still waits
+/// on its own, which a renumber would drop.
+fn answered(st: &mut State, frame: &crate::versions::Key, began: std::time::Instant) {
+    if st
+        .views
+        .asked_again
+        .get(frame)
+        .is_some_and(|&asked| began >= asked)
+    {
+        st.views.asked_again.remove(frame);
+    }
+}
+
 /// One picture from the thumbnails' pool, or word that none could be
 /// made, put on its file's row.
 pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
@@ -359,6 +375,7 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             rgb,
             cached,
             seconds,
+            began,
             picture,
         } => {
             // A thumbnail of a list since replaced by another folder's,
@@ -370,6 +387,7 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             // What it is of, for the tile's marks: the picture that
             // came is the frame's as it stands, behind it or not.
             st.views.saved_since.remove(&frame);
+            answered(st, &frame, began);
             if picture == crate::edited_pictures::Picture::Camera {
                 st.views.pictures.remove(&frame);
             } else {
@@ -408,12 +426,9 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
                 && shown.is_some_and(|(f, l)| (f..=l).contains(&(index as i32)))
             {
                 st.views.thumb_asked[index] = st.views.thumb_want;
-                let job = crate::rows::thumb_job(st, index);
-                WORKER.with(|w| {
-                    if let Some(w) = &*w.borrow() {
-                        w.send(job);
-                    }
-                });
+                if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+                    crate::rows::ask_shown(st, &worker, index);
+                }
             }
             // Shown as its edit turns it: the open file's as the panel
             // has it, another's as its sidecar does.
@@ -421,7 +436,11 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             show_thumb(st, app, index, turns, flip);
             crate::panel::browser::show_picture_marks(st, app, index);
         }
-        Outcome::NoThumbnail { index, frame } if st.key_of(index).as_ref() == Some(&frame) => {
+        Outcome::NoThumbnail {
+            index,
+            frame,
+            began,
+        } if st.key_of(index).as_ref() == Some(&frame) => {
             count_thumb(st, index, None, 0.0);
             // Nothing larger came: what was asked is what is in hand,
             // so the next look at a larger cell asks again.
@@ -429,8 +448,12 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
                 st.views.thumb_made[index].max(crate::worker::THUMB_WIDTH);
             show_no_thumb(st, app, index);
             // Its answer came, a file that cannot be read: nothing of it
-            // is on its way.
+            // is on its way. A failure begun before the latest ask (a read
+            // of a file half written by another app's save) is not that
+            // ask's answer: the tile keeps the picture it has, so only the
+            // note brings the ask back after a renumber.
             st.views.saved_since.remove(&frame);
+            answered(st, &frame, began);
             st.views.pictures.remove(&frame);
             crate::panel::browser::show_picture_marks(st, app, index);
         }

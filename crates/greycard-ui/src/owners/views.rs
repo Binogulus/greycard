@@ -190,6 +190,12 @@ pub(crate) struct Views {
     /// since their picture last came: behind their edit until the next
     /// one does. The tile's marks (`browser::picture_marks`).
     pub(crate) saved_since: std::collections::HashSet<versions::Key>,
+    /// The frames asked for their picture again while they may show one
+    /// (`rows::ask_shown`), and when, until a picture the worker began
+    /// after that comes: by frame, so a list renumbered meanwhile, which
+    /// drops what the pool has queued or in hand, asks for them again
+    /// with the cells that hold none (`roots::owed_thumbnails`).
+    pub(crate) asked_again: HashMap<versions::Key, std::time::Instant>,
     pub(crate) thumb_asked: Vec<u32>,
     pub(crate) thumb_want: u32,
     /// Files whose camera's frame a row told since their pictures were

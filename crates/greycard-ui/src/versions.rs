@@ -646,6 +646,7 @@ pub(crate) fn list(st: &mut State) {
     st.views.thumb_asked = vec![crate::worker::THUMB_WIDTH; count];
     st.views.pictures.clear();
     st.views.saved_since.clear();
+    st.views.asked_again.clear();
 }
 
 #[cfg(test)]
