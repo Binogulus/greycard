@@ -51,6 +51,24 @@ export component LensSection inherits Section {
     in-out property <float> lens-defringe-green-amount;
     callback fetch-lenses();
     callback develop-changed();
+    // The match under Find a lens that Up and Down are on; -1 for none.
+    property <int> lens-pick: -1;
+    // Where in the window the pointer last was over the matches, once
+    // known, so a move the window sends with the pointer at rest is
+    // told apart from one the hand makes.
+    property <length> lens-pointer-x;
+    property <length> lens-pointer-y;
+    property <bool> lens-pointer-known;
+
+    // The match `i` under Find a lens picked: the lens chosen, the
+    // words cleared.
+    function take-match(i: int) {
+        root.lens-pick = -1;
+        root.lens-choice = root.lens-match-keys[i];
+        root.lens-filter = "";
+        root.lens-rows-changed();
+        root.develop-changed();
+    }
 
     title: @tr("LENS");
     icon: @image-url("../icons/aperture.svg");
@@ -80,20 +98,22 @@ export component LensSection inherits Section {
             text <=> root.lens-filter;
             placeholder-text: @tr("Find a lens");
             accessible-label: @tr("Find a lens");
-            edited(t) => { root.lens-rows-changed(); }
-            // Enter picks the first match when searching; Escape clears
-            // the search and gives the keys back to the window.
+            edited(t) => {
+                root.lens-pick = -1;
+                root.lens-rows-changed();
+            }
+            // Enter takes the match Up and Down are on, or the first;
+            // Escape clears the search and gives the keys back to the
+            // window.
             accepted(t) => {
                 if (root.lens-match-labels.length > 0) {
-                    root.lens-choice = root.lens-match-keys[0];
-                    root.lens-filter = "";
-                    root.lens-rows-changed();
-                    root.develop-changed();
+                    root.take-match(max(0, min(root.lens-pick, root.lens-match-labels.length - 1)));
                 }
                 Typing.done += 1;
             }
             key-pressed(e) => {
                 if (e.text == Key.Escape) {
+                    root.lens-pick = -1;
                     if (root.lens-filter != "") {
                         root.lens-filter = "";
                         root.lens-rows-changed();
@@ -101,37 +121,34 @@ export component LensSection inherits Section {
                     Typing.done += 1;
                     return accept;
                 }
+                if (e.text == Key.DownArrow && root.lens-match-labels.length > 0) {
+                    root.lens-pick = min(root.lens-match-labels.length - 1, root.lens-pick + 1);
+                    return accept;
+                }
+                if (e.text == Key.UpArrow && root.lens-match-labels.length > 0) {
+                    root.lens-pick = max(-1, root.lens-pick - 1);
+                    return accept;
+                }
                 return reject;
             }
             changed has-focus => {
                 Typing.box-focus(self.has-focus);
                 Typing.lens-filter = self.has-focus;
-            }
-        }
-        if root.lens-filter != "": Rectangle {
-            width: 22px;
-            height: 22px;
-            border-radius: Theme.radius-sm;
-            background: clear-filter.has-hover ? Theme.hover : transparent;
-            Image {
-                source: @image-url("../icons/x.svg");
-                colorize: Theme.text-secondary;
-                width: 12px;
-                height: 12px;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-            }
-            clear-filter := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    root.lens-filter = "";
-                    root.lens-rows-changed();
-                    Typing.done += 1;
-                }
+                // The keys gone, no row is theirs: the list the window
+                // shows then (one held while typing) has no highlight
+                // left on a row that has moved.
+                root.lens-pick = -1;
             }
         }
     }
+    // The first matches of the words (the Rust side sends a few, the
+    // best first): a click, or Enter on the one highlighted, takes it.
+    // One row is highlighted at most, moved by Up and Down or by the
+    // pointer moving over a row.
     if root.lens-filter != "" && root.lens-match-labels.length > 0: VerticalLayout {
+        // The list just shown, or shown again from none: where the
+        // pointer rests is not known yet.
+        init => { root.lens-pointer-known = false; }
         padding-top: Theme.space-1;
         Rectangle {
             height: min(root.lens-match-labels.length * 24px, 144px) + 2px;
@@ -146,11 +163,18 @@ export component LensSection inherits Section {
                 width: parent.width - 2px;
                 height: parent.height - 2px;
                 content-height: root.lens-match-labels.length * 24px;
+                // The row Up and Down are on kept in view.
+                property <int> pick: root.lens-pick;
+                changed pick => {
+                    if (self.pick >= 0) {
+                        self.content-y = min(max(self.content-y, -self.pick * 24px), self.height - (self.pick + 1) * 24px);
+                    }
+                }
                 for label[i] in root.lens-match-labels: Rectangle {
                     y: i * 24px;
                     width: parent.width;
                     height: 24px;
-                    background: row-ta.has-hover ? Theme.hover : transparent;
+                    background: i == root.lens-pick ? Theme.selection : transparent;
                     Text {
                         x: Theme.space-2;
                         width: parent.width - 2 * Theme.space-2;
@@ -161,13 +185,27 @@ export component LensSection inherits Section {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    row-ta := TouchArea {
+                    match-row := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
+                        // Only the pointer moving takes the highlight:
+                        // the list shown, rows rebuilt by a keystroke, or
+                        // rows scrolled by Down under a pointer at rest
+                        // leave it to the keys. The first move the list
+                        // hears only says where the pointer is.
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.move) {
+                                let x = self.absolute-position.x + self.mouse-x;
+                                let y = self.absolute-position.y + self.mouse-y;
+                                if (root.lens-pointer-known && (x != root.lens-pointer-x || y != root.lens-pointer-y)) {
+                                    root.lens-pick = i;
+                                }
+                                root.lens-pointer-x = x;
+                                root.lens-pointer-y = y;
+                                root.lens-pointer-known = true;
+                            }
+                        }
                         clicked => {
-                            root.lens-choice = root.lens-match-keys[i];
-                            root.lens-filter = "";
-                            root.lens-rows-changed();
-                            root.develop-changed();
+                            root.take-match(i);
                             Typing.done += 1;
                         }
                     }

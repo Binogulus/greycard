@@ -384,6 +384,10 @@ pub(crate) struct Develop {
     /// The frame the LENS filter and Maker row were last set for: a
     /// filter typed is kept while it stays open.
     pub(crate) lens_frame: Option<crate::versions::Key>,
+    /// While Find a lens has words, the maker the Maker row showed when
+    /// they began (none for All): the row goes back to it when they are
+    /// cleared on a maker chosen meanwhile with no lens for the body.
+    pub(crate) lens_search_maker: Option<Option<String>>,
     /// The camera profiles the profile directory holds, and the open
     /// file's camera, for the panel's list and its warning.
     /// Replaced through `panel::assets::set_profiles`, which lets go

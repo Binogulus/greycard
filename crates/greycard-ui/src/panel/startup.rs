@@ -2811,7 +2811,13 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
 /// nothing shows English under another language.
 pub(crate) fn show_unopened(app: &App) {
     crate::panel::edit::show_names(&Edit::default(), app);
-    crate::panel::assets::show_lens_rows(&[], &greycard_edit::LensChoice::FromFile, app);
+    crate::panel::assets::show_lens_rows(
+        &crate::worker::LensReport::Unread,
+        &[],
+        &greycard_edit::LensChoice::FromFile,
+        &[],
+        app,
+    );
 }
 
 /// What the last run painted over the picture, the clipping warnings

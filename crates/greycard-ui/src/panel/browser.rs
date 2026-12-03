@@ -2803,6 +2803,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 lens: _,
                 lens_options: _,
                 lens_options_held: _,
+                lens_search_maker: _,
                 profiles: _,
                 profiles_kept: _,
                 camera: _,

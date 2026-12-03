@@ -1089,6 +1089,7 @@ impl State {
                 lens_options: Vec::new(),
                 lens_options_held: None,
                 lens_frame: None,
+                lens_search_maker: None,
                 profiles: Vec::new(),
                 profiles_kept: Default::default(),
                 camera: (String::new(), String::new()),

@@ -646,20 +646,24 @@ pub(crate) const FROM_THE_FILE: &str = "From the file";
 #[cfg(test)]
 pub(crate) const ALL_MAKERS: &str = "All";
 
-/// The Maker row's entries for `options` under the words `filter`:
-/// All, then alphabetically each maker of the body's lenses and the
-/// profiles, of a lens on another mount the words list (see
-/// [`lens_listed`]), and of the lens `chosen`. The words narrow only
-/// the off-mount makers, so a maker picked stays while its lenses do.
+/// The Maker row's entries for `options` under the words that left
+/// `matched` (see [`lens_matched`]): All, then alphabetically each
+/// maker of the body's lenses and the profiles, of a lens on another
+/// mount the words list, of the lens `chosen`, and `kept`. The words
+/// narrow only the off-mount makers, so a maker picked stays while its
+/// lenses do.
 pub(crate) fn lens_makers(
     options: &[greycard_engine::lens::LensOption],
     chosen: &greycard_edit::LensChoice,
-    filter: &str,
+    matched: &[bool],
+    kept: Option<&str>,
 ) -> Vec<String> {
     let mut makers: Vec<String> = options
         .iter()
-        .filter(|o| !o.off_mount || lens_listed(o, filter) || o.choice == *chosen)
-        .map(|o| o.maker.clone())
+        .zip(matched)
+        .filter(|(o, m)| !o.off_mount || **m || o.choice == *chosen)
+        .map(|(o, _)| o.maker.clone())
+        .chain(kept.map(str::to_owned))
         .filter(|m| !m.is_empty())
         .collect();
     makers.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
@@ -667,26 +671,66 @@ pub(crate) fn lens_makers(
     std::iter::once(all_makers()).chain(makers).collect()
 }
 
-/// Whether the words `filter` let an option be listed, maker aside:
-/// the body's lenses and the profiles when the words match them (no
-/// words match all), a lens on another mount (one on an adapter) only
-/// when words are typed and match it, so every mount's lenses do not
-/// swamp the body's own. An off-mount lens is matched on its name and
-/// maker, never the mounts its label adds: "sony" on a Sony body is
-/// not every lens calibrated on Sony A. An Adobe profile's name is its
-/// label, the lens its file names (its choice is the file's path).
-fn lens_listed(o: &greycard_engine::lens::LensOption, filter: &str) -> bool {
+/// Which of `options` the words `filter` let be listed, maker aside,
+/// one entry an option, worked out once a keystroke: the body's lenses
+/// and the profiles when the words match them (no words match all), a
+/// lens on another mount (one on an adapter) only when words are typed
+/// and match it, so every mount's lenses do not swamp the body's own.
+/// An option is matched on its name, its other names, and its maker,
+/// never the mounts an off-mount lens's label adds: "sony" on a Sony
+/// body is not every lens calibrated on Sony A.
+pub(crate) fn lens_matched(
+    options: &[greycard_engine::lens::LensOption],
+    filter: &str,
+) -> Vec<bool> {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    options
+        .iter()
+        .map(|o| {
+            if o.off_mount && words.is_empty() {
+                return false;
+            }
+            let Some(name) = lens_name(o) else {
+                return false;
+            };
+            // The fields read together, a line each: a word holds no
+            // line break, so one found here is found in one of them.
+            let mut fields = format!("{name}\n{}", o.maker);
+            for a in &o.aliases {
+                fields.push('\n');
+                fields.push_str(a);
+            }
+            let fields = fields.to_lowercase();
+            words.iter().all(|w| fields.contains(w.as_str()))
+        })
+        .collect()
+}
+
+/// Whether `word`, found in `text` at `at`, holds its numbers whole: a
+/// word that starts with a digit does not start inside a run of digits
+/// there, and one that ends with a digit does not end inside one, so
+/// "50" is whole in "50mm", "50-200mm", and "f/1.50" but not in "500mm"
+/// or "150mm". A decimal point is not a digit: "1.8" is whole in
+/// "f/1.8" and not in "f/1.85".
+fn whole_at(text: &str, word: &str, at: usize) -> bool {
+    let digit_at = |i: usize| text.as_bytes().get(i).is_some_and(u8::is_ascii_digit);
+    let first = word.as_bytes().first().is_some_and(u8::is_ascii_digit);
+    let last = word.as_bytes().last().is_some_and(u8::is_ascii_digit);
+    !(first && at > 0 && digit_at(at - 1)) && !(last && digit_at(at + word.len()))
+}
+
+/// The name an option is found and ranked by: the label of a lens on
+/// this body's mount, an off-mount lens's name without the mounts its
+/// label adds, and an Adobe profile's label, the lens its file names
+/// (its choice is the file's path).
+fn lens_name(o: &greycard_engine::lens::LensOption) -> Option<&str> {
     use greycard_edit::LensChoice;
-    let aliases = o.aliases.join(" ");
-    if !o.off_mount {
-        return lens_matches(&format!("{} {} {aliases}", o.label, o.maker), filter);
+    match &o.choice {
+        _ if !o.off_mount => Some(o.label.as_str()),
+        LensChoice::Database(name) => Some(name.as_str()),
+        LensChoice::Lcp(_) => Some(o.label.as_str()),
+        LensChoice::FromFile => None,
     }
-    let name = match &o.choice {
-        LensChoice::Database(name) => name.as_str(),
-        LensChoice::Lcp(_) => o.label.as_str(),
-        LensChoice::FromFile => return false,
-    };
-    !filter.trim().is_empty() && lens_matches(&format!("{name} {} {aliases}", o.maker), filter)
 }
 
 /// Whether a row's `label` holds every word of `filter`, case aside.
@@ -695,6 +739,105 @@ fn lens_matches(label: &str, filter: &str) -> bool {
     filter
         .split_whitespace()
         .all(|w| label.contains(&w.to_lowercase()))
+}
+
+/// The lens the file names, as a row of `options`: the database's
+/// profile the open found, or the row named as the file names it when
+/// the database has none.
+fn file_lens<'a>(
+    report: &LensReport,
+    options: &'a [greycard_engine::lens::LensOption],
+) -> Option<&'a greycard_engine::lens::LensOption> {
+    match report {
+        LensReport::Found { lens, .. } => options
+            .iter()
+            .find(|o| o.choice == greycard_edit::LensChoice::Database(lens.clone())),
+        LensReport::Unknown(name) => options
+            .iter()
+            .find(|o| lens_name(o).is_some_and(|n| n.eq_ignore_ascii_case(name))),
+        _ => None,
+    }
+}
+
+/// How well an option the words matched answers them, lower first: the
+/// file's lens, the lens chosen, a name that is the words, a name with
+/// a word starting with each of the words, and a name that merely holds
+/// them (or an option found by its maker or another name), each of
+/// those last two first with every number typed whole in the name
+/// ([`whole_at`]) and then with one part of a longer number: "10"
+/// lists 10mm and 10-18mm before 100mm and 105mm, and never hides them.
+fn lens_rank(
+    o: &greycard_engine::lens::LensOption,
+    file: Option<&greycard_engine::lens::LensOption>,
+    chosen: &greycard_edit::LensChoice,
+    words: &[String],
+) -> u8 {
+    if file.is_some_and(|f| f.choice == o.choice) {
+        return 0;
+    }
+    if o.choice == *chosen {
+        return 1;
+    }
+    let name = lens_name(o).unwrap_or_default().to_lowercase();
+    if name.split_whitespace().eq(words.iter().map(String::as_str)) {
+        return 2;
+    }
+    // A word of the name starts after a space or a mark other than a
+    // decimal point: "50" starts "ef 50-200mm" and "f/1.8"'s "1.8".
+    let starts = |at: usize| {
+        name[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '.')
+    };
+    // Each word's best place in the name, as (whole, starting a word);
+    // one the name lacks (found by the maker or another name) is whole
+    // and starts none.
+    let (mut whole, mut start, mut whole_start) = (true, true, true);
+    for w in words {
+        let found: Vec<usize> = name.match_indices(w.as_str()).map(|(at, _)| at).collect();
+        if found.is_empty() {
+            start = false;
+            whole_start = false;
+            continue;
+        }
+        whole &= found.iter().any(|&at| whole_at(&name, w, at));
+        start &= found.iter().any(|&at| starts(at));
+        whole_start &= found.iter().any(|&at| starts(at) && whole_at(&name, w, at));
+    }
+    match (whole_start, whole, start) {
+        (true, _, _) => 3,
+        (_, true, _) => 4,
+        (_, _, true) => 5,
+        _ => 6,
+    }
+}
+
+/// The first [`LENS_MATCHES_SHOWN`] of the options `matched` by
+/// `maker` (every maker's for none), best first by [`lens_rank`], the
+/// Lens row's order within a rank (the body's lenses, those on other
+/// mounts, then the Adobe profiles): their keys and labels.
+fn lens_matches_shown(
+    options: &[greycard_engine::lens::LensOption],
+    matched: &[bool],
+    maker: Option<&str>,
+    file: Option<&greycard_engine::lens::LensOption>,
+    chosen: &greycard_edit::LensChoice,
+    filter: &str,
+) -> (Vec<String>, Vec<String>) {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    let mut ranked: Vec<(u8, &greycard_engine::lens::LensOption)> = options
+        .iter()
+        .zip(matched)
+        .filter(|(o, m)| **m && maker.is_none_or(|k| k == o.maker))
+        .map(|(o, _)| (lens_rank(o, file, chosen, &words), o))
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked
+        .into_iter()
+        .take(LENS_MATCHES_SHOWN)
+        .map(|(_, o)| (o.choice.key(), o.label.clone()))
+        .unzip()
 }
 
 /// What the Lens row shows: the keys and labels of its rows, and which
@@ -707,9 +850,8 @@ pub(crate) struct LensRows {
 }
 
 /// The Lens row's rows: From the file, then those of `options` by
-/// `maker` (every maker's for none) whose label and maker between them
-/// hold every word of `filter`, a lens on another mount only when
-/// words are typed (see [`lens_listed`]). The lens `chosen` is always
+/// `maker` (every maker's for none) that the words `filter` left
+/// `matched` (see [`lens_matched`]). The lens `chosen` is always
 /// among them, first after From the file when the maker or the filter
 /// would leave it out; one not among `options` (a preset or a sidecar
 /// from another body or another machine) is listed by its name, after
@@ -718,13 +860,14 @@ pub(crate) fn lens_rows(
     options: &[greycard_engine::lens::LensOption],
     chosen: &greycard_edit::LensChoice,
     maker: Option<&str>,
+    matched: &[bool],
     filter: &str,
 ) -> LensRows {
     use greycard_edit::LensChoice;
     let mut keys = vec![String::new()];
     let mut labels = vec![from_the_file()];
-    for o in options {
-        if maker.is_none_or(|m| m == o.maker) && lens_listed(o, filter) {
+    for (o, m) in options.iter().zip(matched) {
+        if *m && maker.is_none_or(|k| k == o.maker) {
             keys.push(o.choice.key());
             labels.push(o.label.clone());
         }
@@ -803,33 +946,39 @@ fn shown_maker(app: &App) -> Option<String> {
     (index > 0).then(|| maker.to_string())
 }
 
+/// How many matches the list under Find a lens holds at most, the best
+/// first ([`lens_rank`]): one letter matches a thousand lenses, and a
+/// row built for each would be a keystroke's work for none to read.
+/// More words find the rest.
+const LENS_MATCHES_SHOWN: usize = 20;
+
 /// Put the Lens row's rows on the panel for the Maker row and the
-/// filter as they stand, `chosen` among them; its label.
+/// filter as they stand, `chosen` among them, the options the filter
+/// left `matched` (see [`lens_matched`]); its label. Under Find a lens,
+/// the best [`LENS_MATCHES_SHOWN`] of those, the lens the file names
+/// (`report`) first.
 ///
-/// When `Find a lens` has words and the chosen `Maker` matches none
-/// while `All` does, widen `Maker` to `All` so a previous maker pick
-/// does not silently hide search results. Also populate the live
-/// search matches list (`lens_match_labels` / `lens_match_keys`)
-/// while `Find a lens` is non-empty.
+/// Words that match none of the chosen maker's lenses are looked for
+/// among every maker's, the Maker row left as it is: the maker stays
+/// the user's, and is there again when the words are cleared.
 pub(crate) fn show_lens_rows(
+    report: &LensReport,
     options: &[greycard_engine::lens::LensOption],
     chosen: &greycard_edit::LensChoice,
+    matched: &[bool],
     app: &App,
 ) -> String {
     let filter = app.get_lens_filter();
     let filtering = !filter.trim().is_empty();
-    let mut maker = shown_maker(app);
-    if filtering
-        && let Some(m) = maker.as_deref()
-        && !options
-            .iter()
-            .any(|o| o.maker == m && lens_listed(o, &filter))
-        && options.iter().any(|o| lens_listed(o, &filter))
-    {
-        app.set_lens_maker_index(0);
-        maker = None;
-    }
-    let rows = lens_rows(options, chosen, maker.as_deref(), &filter);
+    let shown = shown_maker(app);
+    let maker = shown.filter(|m| {
+        !filtering
+            || options
+                .iter()
+                .zip(matched)
+                .any(|(o, hit)| *hit && o.maker == *m)
+    });
+    let rows = lens_rows(options, chosen, maker.as_deref(), matched, &filter);
     let label = rows.labels[rows.index].clone();
     let model = |v: Vec<String>| {
         ModelRc::new(VecModel::from(
@@ -841,12 +990,9 @@ pub(crate) fn show_lens_rows(
     app.set_lens_choice_keys(model(rows.keys));
     app.set_lens_choice_labels(model(rows.labels));
     app.set_lens_choice_index(rows.index as i32);
-    let (match_keys, match_labels): (Vec<String>, Vec<String>) = if filtering {
-        options
-            .iter()
-            .filter(|o| maker.as_deref().is_none_or(|m| m == o.maker) && lens_listed(o, &filter))
-            .map(|o| (o.choice.key(), o.label.clone()))
-            .unzip()
+    let (match_keys, match_labels) = if filtering {
+        let file = file_lens(report, options);
+        lens_matches_shown(options, matched, maker.as_deref(), file, chosen, &filter)
     } else {
         (Vec::new(), Vec::new())
     };
@@ -855,33 +1001,66 @@ pub(crate) fn show_lens_rows(
     label
 }
 
-/// Put the Maker row's entries on the panel for the filter as it
-/// stands, the maker shown kept while it is among them, All when not:
-/// the words bring lenses on other mounts, and their makers, in and out.
+/// Put the Maker row's entries on the panel for the options the words
+/// left `matched`, showing `maker` (none for All): the words bring
+/// lenses on other mounts, and their makers, in and out, but never take
+/// away the maker shown, which is the user's, a search's words or not.
 fn show_lens_makers(
     options: &[greycard_engine::lens::LensOption],
     chosen: &greycard_edit::LensChoice,
+    matched: &[bool],
+    maker: Option<&str>,
     app: &App,
 ) {
-    let makers = lens_makers(options, chosen, &app.get_lens_filter());
+    let makers = lens_makers(options, chosen, matched, maker);
+    let index = maker
+        .and_then(|m| makers.iter().position(|n| n == m))
+        .unwrap_or(0);
     let shown: Vec<String> = app
         .get_lens_makers()
         .iter()
         .map(|m| m.to_string())
         .collect();
-    if shown == makers {
-        return;
+    if shown != makers {
+        app.set_lens_makers(ModelRc::new(VecModel::from(
+            makers
+                .into_iter()
+                .map(slint::SharedString::from)
+                .collect::<Vec<_>>(),
+        )));
     }
-    let index = shown_maker(app)
-        .and_then(|m| makers.iter().position(|n| *n == m))
-        .unwrap_or(0);
-    app.set_lens_makers(ModelRc::new(VecModel::from(
-        makers
-            .into_iter()
-            .map(slint::SharedString::from)
-            .collect::<Vec<_>>(),
-    )));
     app.set_lens_maker_index(index as i32);
+}
+
+/// The maker the Maker row shows for the words as they stand: the one
+/// shown, kept through a search, except that words cleared on a maker
+/// chosen during it with no lens for the body (one on another mount,
+/// listed only while words found it) give back the maker shown before
+/// the search began, rather than a Lens row with nothing to pick.
+fn searched_maker(
+    st: &mut State,
+    chosen: &greycard_edit::LensChoice,
+    searching: bool,
+    app: &App,
+) -> Option<String> {
+    let shown = shown_maker(app);
+    let d = &mut st.develop;
+    if searching {
+        d.lens_search_maker.get_or_insert_with(|| shown.clone());
+        return shown;
+    }
+    let before = d.lens_search_maker.take();
+    match (before, shown) {
+        (Some(before), Some(m))
+            if !d
+                .lens_options
+                .iter()
+                .any(|o| o.maker == m && (!o.off_mount || o.choice == *chosen)) =>
+        {
+            before
+        }
+        (_, shown) => shown,
+    }
 }
 
 /// Whether the open frame is another than the one the LENS filter and
@@ -890,6 +1069,9 @@ pub(crate) fn another_lens_frame(st: &mut State) -> bool {
     let frame = st.current.and_then(|i| st.key_of(i));
     let another = frame != st.develop.lens_frame;
     st.develop.lens_frame = frame;
+    if another {
+        st.develop.lens_search_maker = None;
+    }
     another
 }
 
@@ -944,7 +1126,11 @@ fn show_lens_as(
     app: &App,
     follow: bool,
 ) {
-    let makers = lens_makers(options, chosen, &app.get_lens_filter());
+    // The maker shown is kept for the frame it was chosen on; another
+    // frame lists its own.
+    let matched = lens_matched(options, &app.get_lens_filter());
+    let kept = shown_maker(app).filter(|_| !follow);
+    let makers = lens_makers(options, chosen, &matched, kept.as_deref());
     let chosen_maker = options
         .iter()
         .find(|o| o.choice == *chosen)
@@ -966,7 +1152,7 @@ fn show_lens_as(
             .collect::<Vec<_>>(),
     )));
     app.set_lens_maker_index(index as i32);
-    let label = show_lens_rows(options, chosen, app);
+    let label = show_lens_rows(report, options, chosen, &matched, app);
     app.set_lens_choice(chosen.key().into());
     app.set_lens_database(!matches!(report, LensReport::NoDatabase));
     // What the profile has, for the switches; all three where there is
@@ -1803,8 +1989,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             }
             let chosen = greycard_edit::LensChoice::from_key(app.get_lens_choice().as_str());
-            show_lens_makers(&st.develop.lens_options, &chosen, &app);
-            show_lens_rows(&st.develop.lens_options, &chosen, &app);
+            let filter = app.get_lens_filter();
+            let maker = searched_maker(&mut st, &chosen, !filter.trim().is_empty(), &app);
+            let d = &st.develop;
+            let matched = lens_matched(&d.lens_options, &filter);
+            show_lens_makers(&d.lens_options, &chosen, &matched, maker.as_deref(), &app);
+            show_lens_rows(&d.lens, &d.lens_options, &chosen, &matched, &app);
         });
     }
     // The LENS section opened: the profile folder walked again behind

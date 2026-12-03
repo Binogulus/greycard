@@ -2,6 +2,31 @@ use greycard_edit::preset::Section;
 
 use super::*;
 
+/// [`super::lens_makers`] under the words `filter`, no maker kept.
+fn lens_makers(
+    options: &[greycard_engine::lens::LensOption],
+    chosen: &greycard_edit::LensChoice,
+    filter: &str,
+) -> Vec<String> {
+    super::lens_makers(options, chosen, &lens_matched(options, filter), None)
+}
+
+/// [`super::lens_rows`] under the words `filter`.
+fn lens_rows(
+    options: &[greycard_engine::lens::LensOption],
+    chosen: &greycard_edit::LensChoice,
+    maker: Option<&str>,
+    filter: &str,
+) -> LensRows {
+    super::lens_rows(
+        options,
+        chosen,
+        maker,
+        &lens_matched(options, filter),
+        filter,
+    )
+}
+
 #[test]
 fn the_lens_profiles_are_offered_once_and_only_without_them() {
     // Every combination: only no database, never declined and
@@ -1852,8 +1877,8 @@ fn a_lens_off_the_mount_is_listed_when_words_find_it() {
 
     // Sigma picked on the Maker row while the words find the
     // Sigma, then words that drop it with another lens chosen: the
-    // Maker row loses Sigma and falls back to All. The body's own
-    // makers stay whatever the words.
+    // Maker row keeps Sigma, the user's, and the words are looked for
+    // past it. The body's own makers stay whatever the words.
     let maker =
         |app: &App| strings(app.get_lens_makers())[app.get_lens_maker_index() as usize].clone();
     show_lens(&report, &options, &from, &app);
@@ -1872,8 +1897,11 @@ fn a_lens_off_the_mount_is_listed_when_words_find_it() {
     );
     app.set_lens_filter("sony".into());
     app.invoke_lens_rows_changed();
-    assert_eq!(app.get_lens_maker_index(), 0);
-    assert_eq!(strings(app.get_lens_makers()), [ALL_MAKERS, "Hand", "Sony"]);
+    assert_eq!(maker(&app), "Sigma");
+    assert_eq!(
+        strings(app.get_lens_makers()),
+        [ALL_MAKERS, "Hand", "Sigma", "Sony"]
+    );
     assert_eq!(
         strings(app.get_lens_choice_labels()),
         [FROM_THE_FILE, "Sony FE 35mm F1.8"]
@@ -2718,8 +2746,11 @@ fn the_no_look_row_says_none_in_the_window_language() {
     assert_eq!(state.borrow().develop.edit.look_lut.lut, LutChoice::None);
 }
 
+/// Find a lens matches lensfun's other names, and words that match none
+/// of the chosen maker's lenses are looked for among every maker's,
+/// the Maker row left as it is: cleared, all is as it was.
 #[test]
-fn find_a_lens_matches_aliases_widens_maker_and_fills_live_matches() {
+fn find_a_lens_matches_aliases_and_looks_past_the_maker_without_changing_it() {
     use greycard_edit::LensChoice;
     use greycard_engine::lens::{Carries, LensOption};
     let app = crate::testing::window(1);
@@ -2748,26 +2779,505 @@ fn find_a_lens_matches_aliases_widens_maker_and_fills_live_matches() {
     let report = LensReport::NoLensName;
     show_lens_opened(&report, &options, &LensChoice::FromFile, &app, true);
     assert!(strings(app.get_lens_match_labels()).is_empty());
-
-    // Narrow Maker to Fujifilm, then search for "viltrox 27 pro"
-    // (which only matches via the Viltrox alias): Maker widens to All
-    // and the live matches list shows AF 27mm f/1.2 XF.
     let fuji = strings(app.get_lens_makers())
         .iter()
         .position(|m| m == "Fujifilm")
-        .unwrap();
-    app.set_lens_maker_index(fuji as i32);
+        .unwrap() as i32;
+    app.set_lens_maker_index(fuji);
+    app.invoke_lens_rows_changed();
+    let rows = strings(app.get_lens_choice_labels());
+    assert_eq!(rows, [FROM_THE_FILE, "XF 35mm f/2 R WR"]);
+
+    // Words the maker's lenses match: its lenses alone.
+    app.set_lens_filter("xf 35".into());
+    app.invoke_lens_rows_changed();
+    assert_eq!(strings(app.get_lens_match_labels()), ["XF 35mm f/2 R WR"]);
+
+    // Words only the Viltrox's other name matches: looked for past
+    // Fujifilm, which stays.
     app.set_lens_filter("viltrox 27 pro".into());
     app.invoke_lens_rows_changed();
-    assert_eq!(app.get_lens_maker_index(), 0, "widened to All");
+    assert_eq!(app.get_lens_maker_index(), fuji, "the maker is the user's");
     assert_eq!(strings(app.get_lens_match_labels()), ["AF 27mm f/1.2 XF"]);
     assert_eq!(
         strings(app.get_lens_match_keys()),
         ["database:AF 27mm f/1.2 XF"]
     );
+    assert!(strings(app.get_lens_choice_labels()).contains(&"AF 27mm f/1.2 XF".to_string()));
 
-    // Clearing the filter empties the live matches list.
+    // Cleared: the matches gone, the maker and its rows as they were.
     app.set_lens_filter("".into());
     app.invoke_lens_rows_changed();
     assert!(strings(app.get_lens_match_labels()).is_empty());
+    assert_eq!(app.get_lens_maker_index(), fuji);
+    assert_eq!(strings(app.get_lens_choice_labels()), rows);
+}
+
+/// The list under Find a lens holds the first few matches in the Lens
+/// row's order, however many the words match.
+#[test]
+fn find_a_lens_shows_the_first_matches_only() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let options: Vec<LensOption> = (0..3 * LENS_MATCHES_SHOWN)
+        .map(|i| {
+            let name = format!("Hand {}mm", 10 + i);
+            LensOption::new(
+                LensChoice::Database(name.clone()),
+                name,
+                "Hand".into(),
+                false,
+                Carries::ALL,
+            )
+        })
+        .collect();
+    state.borrow_mut().develop.lens_options = options.clone();
+    show_lens_opened(
+        &LensReport::NoLensName,
+        &options,
+        &LensChoice::FromFile,
+        &app,
+        true,
+    );
+    app.set_lens_filter("hand".into());
+    app.invoke_lens_rows_changed();
+    let shown: Vec<String> = app
+        .get_lens_match_labels()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let first: Vec<String> = options[..LENS_MATCHES_SHOWN]
+        .iter()
+        .map(|o| o.label.clone())
+        .collect();
+    assert_eq!(shown, first);
+    assert_eq!(app.get_lens_match_keys().row_count(), LENS_MATCHES_SHOWN);
+}
+
+/// Under Find a lens, Down and Up move along the matches and Enter
+/// takes the one they are on; Escape clears the words and leaves the
+/// lens. A lens of another maker than the Maker row's, taken, brings
+/// the Maker row to its maker, as picking it any other way would.
+#[test]
+fn find_a_lens_matches_are_reached_by_the_keys() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    use slint::platform::Key;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../target/scratch/lens-matches-keys-{}",
+        std::process::id()
+    ));
+    crate::testing::remove_dir_retry(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let jpeg = dir.join("IMG_0001.JPG");
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, vec![jpeg.clone()]);
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    let row = |label: &str, maker: &str| {
+        LensOption::new(
+            LensChoice::Lcp(format!("{maker}/{label}.lcp")),
+            label.into(),
+            maker.into(),
+            false,
+            Carries::ALL,
+        )
+    };
+    let options = vec![
+        row("Hand 24mm", "Hand"),
+        row("Other 35mm", "Other"),
+        row("Other 50mm", "Other"),
+        row("Other 85mm", "Other"),
+    ];
+    crate::panel::deliver::deliver(
+        &app,
+        crate::worker::Outcome::Opened {
+            generation,
+            as_shot: (6504.0, 0.0),
+            frame: None,
+            profile: None,
+            lens: LensReport::NoLensName,
+            lens_options: options.clone(),
+            kind: crate::worker::SourceKind::Picture {
+                space: "sRGB".into(),
+                bits: 8,
+            },
+            shot: Default::default(),
+            taken: None,
+            blend: None,
+        },
+    );
+    let makers: Vec<String> = app
+        .get_lens_makers()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let hand = makers.iter().position(|m| m == "Hand").unwrap() as i32;
+    let other = makers.iter().position(|m| m == "Other").unwrap() as i32;
+    app.set_lens_maker_index(hand);
+    app.set_panel_tab("Develop".into());
+    crate::testing::settle(&app);
+    crate::testing::click_id(&app, "LensSection::find-lens");
+    crate::testing::settle(&app);
+
+    // Escape: the words cleared, the lens and the maker as they were.
+    crate::testing::type_text(&app, "other");
+    crate::testing::settle(&app);
+    assert_eq!(app.get_lens_match_labels().row_count(), 3);
+    assert_eq!(app.get_lens_maker_index(), hand);
+    crate::testing::press(&app, Key::Escape);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_lens_filter(), "");
+    assert_eq!(app.get_lens_maker_index(), hand);
+    assert_eq!(
+        state.borrow().develop.edit.lens.chosen,
+        LensChoice::FromFile
+    );
+
+    // The pointer at rest where the third row comes when the list
+    // appears under it, and the window telling the rows where it is:
+    // the highlight stays the keys', none, and Enter takes the first.
+    // Then the same with the pointer at rest over the third row while a
+    // keystroke builds the rows again.
+    let row_at = |app: &App, i: usize| {
+        let rows = crate::testing::all_by_id(app, "LensSection::match-row");
+        let (at, size) = (rows[i].absolute_position(), rows[i].size());
+        slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let pointer = |app: &App, position| {
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+    };
+    crate::testing::click_id(&app, "LensSection::find-lens");
+    crate::testing::settle(&app);
+    crate::testing::type_text(&app, "other");
+    crate::testing::settle(&app);
+    let third = row_at(&app, 2);
+    crate::testing::press(&app, Key::Escape);
+    crate::testing::settle(&app);
+    crate::testing::click_id(&app, "LensSection::find-lens");
+    crate::testing::settle(&app);
+    pointer(&app, third);
+    crate::testing::type_text(&app, "other");
+    pointer(&app, third);
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert_eq!(state.borrow().develop.edit.lens.chosen, options[1].choice);
+
+    crate::testing::click_id(&app, "LensSection::find-lens");
+    crate::testing::settle(&app);
+    crate::testing::type_text(&app, "other");
+    crate::testing::settle(&app);
+    pointer(&app, third);
+    crate::testing::type_text(&app, " mm");
+    pointer(&app, third);
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert_eq!(state.borrow().develop.edit.lens.chosen, options[1].choice);
+
+    // Down twice, Up once, Down: the second match taken.
+    crate::testing::click_id(&app, "LensSection::find-lens");
+    crate::testing::settle(&app);
+    crate::testing::type_text(&app, "other");
+    crate::testing::settle(&app);
+    for key in [Key::DownArrow, Key::DownArrow, Key::UpArrow, Key::DownArrow] {
+        crate::testing::press(&app, key);
+    }
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert_eq!(state.borrow().develop.edit.lens.chosen, options[2].choice);
+    assert_eq!(app.get_lens_filter(), "");
+    assert_eq!(app.get_lens_maker_index(), other, "the lens's maker");
+    let index = app.get_lens_choice_index() as usize;
+    assert_eq!(
+        app.get_lens_choice_labels().row_data(index).unwrap(),
+        "Other 50mm"
+    );
+
+    // The pointer moved over the rows onto the third: Enter takes it.
+    crate::testing::click_id(&app, "LensSection::find-lens");
+    crate::testing::settle(&app);
+    crate::testing::type_text(&app, "other");
+    crate::testing::settle(&app);
+    pointer(&app, row_at(&app, 1));
+    pointer(&app, row_at(&app, 2));
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert_eq!(state.borrow().develop.edit.lens.chosen, options[3].choice);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// More matches than the list holds: the lens the file names and an
+/// Adobe profile named as the words are in it, in that order, though
+/// both come after twenty others in the Lens row; a name with a word
+/// that starts with the words comes before one that only holds them.
+#[test]
+fn find_a_lens_ranks_the_matches_before_it_caps_them() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let lens = |name: String| {
+        LensOption::new(
+            LensChoice::Database(name.clone()),
+            name,
+            "Hand".into(),
+            false,
+            Carries::ALL,
+        )
+    };
+    let mut options: Vec<LensOption> = (0..LENS_MATCHES_SHOWN + 5)
+        .map(|i| lens(format!("Hand Pro50mm {i}")))
+        .collect();
+    options.push(lens("Hand 50mm F2".into()));
+    options.push(lens("Hand Tele50mm F4".into()));
+    options.push(LensOption::new(
+        LensChoice::Lcp("Hand/Hand 50mm.lcp".into()),
+        "Hand 50mm".into(),
+        "Hand".into(),
+        false,
+        Carries::ALL,
+    ));
+    let report = LensReport::Found {
+        lens: "Hand Tele50mm F4".into(),
+        camera: true,
+        smaller_sensor: false,
+        carries: Carries::ALL,
+    };
+    {
+        let mut st = state.borrow_mut();
+        st.develop.lens_options = options.clone();
+        st.develop.lens = report.clone();
+    }
+    show_lens_opened(&report, &options, &LensChoice::FromFile, &app, true);
+    app.set_lens_filter("hand 50mm".into());
+    app.invoke_lens_rows_changed();
+    let shown: Vec<String> = app
+        .get_lens_match_labels()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(shown.len(), LENS_MATCHES_SHOWN);
+    assert_eq!(
+        shown[..4],
+        [
+            "Hand Tele50mm F4",
+            "Hand 50mm",
+            "Hand 50mm F2",
+            "Hand Pro50mm 0"
+        ]
+    );
+    assert_eq!(
+        app.get_lens_match_keys().row_data(1).unwrap(),
+        LensChoice::Lcp("Hand/Hand 50mm.lcp".into()).key()
+    );
+}
+
+/// A maker on another mount, chosen while words list it, stays chosen
+/// when the words change to ones that leave it out: a search never
+/// writes the Maker row while it has words. Cleared, with no lens of
+/// that maker's for the body, the row shows what it did before.
+#[test]
+fn find_a_lens_keeps_an_off_mount_maker_through_a_search() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let options = vec![
+        LensOption::new(
+            LensChoice::Database("Hand 24mm".into()),
+            "Hand 24mm".into(),
+            "Hand".into(),
+            false,
+            Carries::ALL,
+        ),
+        LensOption::new(
+            LensChoice::Database("Sigma 35mm".into()),
+            "Sigma 35mm (Canon EF)".into(),
+            "Sigma".into(),
+            true,
+            Carries::ALL,
+        ),
+    ];
+    state.borrow_mut().develop.lens_options = options.clone();
+    show_lens_opened(
+        &LensReport::NoLensName,
+        &options,
+        &LensChoice::FromFile,
+        &app,
+        true,
+    );
+    let shown_maker = |app: &App| {
+        app.get_lens_makers()
+            .row_data(app.get_lens_maker_index() as usize)
+            .unwrap()
+    };
+    let hand = app
+        .get_lens_makers()
+        .iter()
+        .position(|m| m == "Hand")
+        .unwrap();
+    app.set_lens_maker_index(hand as i32);
+    app.invoke_lens_rows_changed();
+    app.set_lens_filter("sigma".into());
+    app.invoke_lens_rows_changed();
+    let sigma = app
+        .get_lens_makers()
+        .iter()
+        .position(|m| m == "Sigma")
+        .unwrap();
+    app.set_lens_maker_index(sigma as i32);
+    app.invoke_lens_rows_changed();
+    assert_eq!(shown_maker(&app), "Sigma");
+
+    app.set_lens_filter("hand".into());
+    app.invoke_lens_rows_changed();
+    assert_eq!(shown_maker(&app), "Sigma");
+    let matches: Vec<String> = app
+        .get_lens_match_labels()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(matches, ["Hand 24mm"]);
+
+    // Cleared: Sigma has no lens for the body, so the Maker row is
+    // given back as it was before the search, not left on a Lens row
+    // with nothing to pick.
+    app.set_lens_filter("".into());
+    app.invoke_lens_rows_changed();
+    assert_eq!(shown_maker(&app), "Hand");
+    assert_eq!(
+        app.get_lens_choice_labels()
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+        [FROM_THE_FILE, "Hand 24mm"]
+    );
+}
+
+/// A number typed ranks where it is whole first: "50" lists 50mm,
+/// 50-200mm, and f/1.50 before 500mm and 150mm, which it still finds,
+/// as the Lens row does; "1.8" lists f/1.8 before f/1.85; and "10" on
+/// the way to "105" never loses 105mm.
+#[test]
+fn find_a_lens_ranks_a_number_whole_first() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let options: Vec<LensOption> = [
+        "Hand 50mm",
+        "Hand 500mm",
+        "Hand 150mm",
+        "Hand 50-200mm",
+        "Hand 35mm f/1.50",
+        "Hand 85mm f/1.8",
+        "Hand 85mm f/1.85",
+        "Hand 100mm",
+        "Hand 105mm",
+        "Hand 10mm",
+        "Hand 10-18mm",
+    ]
+    .into_iter()
+    .map(|name| {
+        LensOption::new(
+            LensChoice::Database(name.into()),
+            name.into(),
+            "Hand".into(),
+            false,
+            Carries::ALL,
+        )
+    })
+    .collect();
+    state.borrow_mut().develop.lens_options = options.clone();
+    show_lens_opened(
+        &LensReport::NoLensName,
+        &options,
+        &LensChoice::FromFile,
+        &app,
+        true,
+    );
+    let strings = |m: slint::ModelRc<slint::SharedString>| -> Vec<String> {
+        m.iter().map(|s| s.to_string()).collect()
+    };
+    let typed = |words: &str| {
+        app.set_lens_filter(words.into());
+        app.invoke_lens_rows_changed();
+        let shown = strings(app.get_lens_match_labels());
+        // The list and the Lens row find the same lenses.
+        let mut found = shown.clone();
+        let mut rows = strings(app.get_lens_choice_labels())[1..].to_vec();
+        found.sort();
+        rows.sort();
+        assert_eq!(found, rows, "{words}");
+        shown
+    };
+    assert_eq!(
+        typed("50"),
+        [
+            "Hand 50mm",
+            "Hand 50-200mm",
+            "Hand 35mm f/1.50",
+            "Hand 500mm",
+            "Hand 150mm"
+        ]
+    );
+    assert_eq!(typed("1.8"), ["Hand 85mm f/1.8", "Hand 85mm f/1.85"]);
+    assert_eq!(
+        typed("10"),
+        ["Hand 10mm", "Hand 10-18mm", "Hand 100mm", "Hand 105mm"]
+    );
+    assert_eq!(typed("105"), ["Hand 105mm"]);
+}
+
+/// Within a rank, the lenses for the body's mount come first, then
+/// those for other mounts, then the Adobe profiles, as the options
+/// arrive, whatever their names' order.
+#[test]
+fn find_a_lens_lists_the_bodys_mount_first_within_a_rank() {
+    use greycard_edit::LensChoice;
+    use greycard_engine::lens::{Carries, LensOption};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let options = vec![
+        LensOption::new(
+            LensChoice::Database("Zeta 50mm".into()),
+            "Zeta 50mm".into(),
+            "Zeta".into(),
+            false,
+            Carries::ALL,
+        ),
+        LensOption::new(
+            LensChoice::Database("Alpha 50mm".into()),
+            "Alpha 50mm (Nikon F)".into(),
+            "Alpha".into(),
+            true,
+            Carries::ALL,
+        ),
+        LensOption::new(
+            LensChoice::Lcp("Beta/Beta 50mm.lcp".into()),
+            "Beta 50mm".into(),
+            "Beta".into(),
+            false,
+            Carries::ALL,
+        ),
+    ];
+    state.borrow_mut().develop.lens_options = options.clone();
+    show_lens_opened(
+        &LensReport::NoLensName,
+        &options,
+        &LensChoice::FromFile,
+        &app,
+        true,
+    );
+    app.set_lens_filter("50mm".into());
+    app.invoke_lens_rows_changed();
+    let shown: Vec<String> = app
+        .get_lens_match_labels()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(shown, ["Zeta 50mm", "Alpha 50mm (Nikon F)", "Beta 50mm"]);
 }

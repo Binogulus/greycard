@@ -2223,6 +2223,9 @@ clears or a tester asks for it.
 - [ ] Presets given more room on the left: a tab of its own or a
       list dragged taller, judged after the left pane's rework (issue
       133, 2026-11-12)
+- [ ] Find a lens ranks a body's native mount ahead of adapted ones
+      (RF before EF on an RF body), which waits on the mount carried
+      in the picker's options (§795)
 - [ ] The lens picker's list held back while its popup is open, which
       waits on Slint's ComboBox saying so; and "made under" hashing
       the profile folder's subfolders (§725)
