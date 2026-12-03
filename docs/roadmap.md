@@ -1167,6 +1167,11 @@ clears or a tester asks for it.
       hard to see on a bright picture (a tester, 2026-12-02), the
       perspective guide's and the level's with them, thin on a dense
       screen (issue 307)
+- [ ] Other overlays filled only as a frame draws, as the guide's
+      kept line was (issue 307): a mask's picks and boxes when another
+      component row is chosen, and the person boxes when the parts
+      chooser is escaped, may show one event late where no develop
+      follows. Unconfirmed; fill them at the event if so
 - [ ] The perspective guide's two lines kept on the picture with
       ends to drag, the correction following them, until Done: a
       line a little off is nudged, not drawn again (issue 307)

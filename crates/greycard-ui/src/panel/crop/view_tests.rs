@@ -668,3 +668,28 @@ fn the_frames_own_turn_at_fit_stays_fitted_in_the_middle() {
         }
     }
 }
+
+/// The guide's first stroke is on show from its release: the stroke
+/// fills the kept line itself, rather than leaving it to the next
+/// frame's callback, which not every platform draws without another
+/// event (issue 307).
+#[test]
+fn the_guides_first_stroke_is_kept_on_its_release() {
+    let (app, state, _worker) = developed();
+    app.set_panel_tab("Crop".into());
+    app.set_crop_mode(true);
+    app.invoke_crop_toggled();
+    lay_out(&app, &state);
+    app.set_guide_mode("Vertical".into());
+    let (from, to) = ((600.0, 200.0), (640.0, 700.0));
+    app.invoke_guide_stroke(from.0, from.1, to.0, to.1);
+    let kept: Vec<crate::Pt> = slint::Model::iter(&*state.borrow().develop.guide_kept).collect();
+    assert_eq!(kept.len(), 2, "kept with no frame drawn: {kept:?}");
+    for (got, want) in kept.iter().zip([from, to]) {
+        assert!(
+            (got.x - want.0).abs() < 0.5 && (got.y - want.1).abs() < 0.5,
+            "{got:?}, not {want:?}"
+        );
+    }
+    assert_eq!(app.get_guide_mode(), "Vertical", "the tool still in hand");
+}

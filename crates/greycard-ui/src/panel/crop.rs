@@ -4,7 +4,9 @@ use crate::tr;
 use greycard_edit::geometry::{Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_TILT};
 use slint::ComponentHandle;
 
-use crate::panel::viewport::{effective_zoom, view_to_plane, view_to_source};
+use crate::panel::viewport::{
+    effective_zoom, source_known, source_to_view, view_to_plane, view_to_source,
+};
 use crate::worker::Worker;
 use crate::{App, Shared, State, placeholder, settings};
 
@@ -26,6 +28,28 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     }
     app.set_portrait(geometry.portrait);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
+}
+
+/// The guide's kept stroke on the view: held in source pixels and
+/// mapped through the view in force, so a zoom or a pan between the two
+/// strokes moves the line with the picture. Each frame calls this, and
+/// so does the stroke that keeps or drops the line: a model changed
+/// only from the frame's own callback shows a frame late, and nothing
+/// asks for that frame on every platform.
+pub(crate) fn show_guide_kept(st: &State, app: &App) {
+    let kept: Vec<crate::Pt> = match st.develop.guiding.first {
+        Some(ends) if !app.get_guide_mode().is_empty() && source_known(st) => {
+            let sw = st.develop.source_size.0 as f32;
+            ends.iter()
+                .map(|&(x, y)| {
+                    let (vx, vy) = source_to_view(st, app, x / sw, y / sw);
+                    crate::Pt { x: vx, y: vy }
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    crate::panel::startup::sync_rows(&st.develop.guide_kept, kept);
 }
 
 /// An aspect as one string, for the panel to hold what the crop was
@@ -1047,13 +1071,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 };
                 let ends = [at(&st, x0, y0), at(&st, x1, y1)];
                 let camera = crate::panel::viewport::camera_crop(&st);
-                (
-                    sw,
-                    sh,
-                    settled,
-                    camera,
-                    st.develop.guiding.stroke(axis, ends),
-                )
+                let pair = st.develop.guiding.stroke(axis, ends);
+                // The line kept, or let go, from this release on.
+                show_guide_kept(&st, &app);
+                (sw, sh, settled, camera, pair)
             };
             let Some((a, b)) = pair else {
                 // The first of the two: it is drawn from now on.

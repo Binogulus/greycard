@@ -30,7 +30,7 @@ use crate::panel::viewport::{
 use crate::render::{Renderer, View};
 use crate::worker::{Job, WhiteBase, Worker};
 use crate::{
-    App, Cli, MaskBox, MaskPick, Pt, STATE, Shared, State, WORKER, chooser, cull, display, export,
+    App, Cli, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull, display, export,
     files, filter, finder, finish, grid, install_callbacks, instance, log, render, report, scope,
     settings, sheet, tr, worker,
 };
@@ -1334,23 +1334,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     let edit = view_edit(st, &panel);
                     let handles = patch_handles(st, &app, &edit);
                     sync_rows(&st.develop.patch_handles, handles);
-                    // The guide's kept stroke follows the view: it is
-                    // held in source pixels and mapped here, so a zoom
-                    // or a pan between the two strokes moves the line
-                    // with the picture.
-                    let kept: Vec<Pt> = match st.develop.guiding.first {
-                        Some(ends) if !app.get_guide_mode().is_empty() && source_known(st) => {
-                            let sw = st.develop.source_size.0 as f32;
-                            ends.iter()
-                                .map(|&(x, y)| {
-                                    let (vx, vy) = source_to_view(st, &app, x / sw, y / sw);
-                                    Pt { x: vx, y: vy }
-                                })
-                                .collect()
-                        }
-                        _ => Vec::new(),
-                    };
-                    sync_rows(&st.develop.guide_kept, kept);
+                    // The guide's kept stroke follows the view.
+                    crate::panel::crop::show_guide_kept(st, &app);
                     // The filmstrip's picture of this file follows its turns.
                     if let Some(i) = st.current
                         && st.views.thumb_base.get(i).is_some_and(|b| b.is_some())

@@ -158,6 +158,8 @@ design note behind it.
 
 ### Fixes
 
+- The perspective guide's first line stays on the picture while the second is drawn;
+  on Windows it vanished until the next press (issue 307).
 - A TIFF past about 89 megapixels at 16 bits opens: it was refused with a memory
   limit error (issue 320). A JPEG, PNG, or TIFF past 500 megapixels is refused.
 - After **Edit in**, a frame the other app saved again no longer keeps
