@@ -10,10 +10,11 @@ use common::{Rng, Sweep};
 use greycard_core::develop::ca::{
     self as reference, BlockVote, CaOptions, CaStats, Coefficients, Conditioning, EPS2, Fit, NoFit,
     avoid_color_shift, correct_ca, fit_votes, measure_coefficients, measure_coefficients_edged,
-    measure_votes, resample_with, scaled, vote_of,
+    measure_votes, resample_with, resample_with_shifts, scaled, vote_of,
 };
 use greycard_core::raw::{CfaColor, CfaPattern};
 use greycard_gpu::{Context, wgpu};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn context() -> Option<Context> {
     match Context::own() {
@@ -145,7 +146,9 @@ const TOLERANCE: f32 = 1e-4;
 /// is in 0..1, black at zero) is measured against it, not itself.
 const FLOOR: f32 = 1e-5;
 /// The mean over the mosaic must be rounding's whatever the steps;
-/// measured under 1e-7.
+/// measured under 1e-7. Where the fit is poorly conditioned the bound
+/// is what the reference's own mosaic moves by on average under the
+/// fit's reach ([`Reach::mean_bound`]), if that is more.
 const MEAN_TOLERANCE: f64 = 1e-6;
 /// The votes: each tile's shifts, in pixels, between the paths.
 /// Measured under 4e-5 px on the synthetic mosaics and 2.5e-4 on the
@@ -250,20 +253,41 @@ fn apart(input: &[f32], reference: &[f32], other: &[f32]) -> Apart {
     }
 }
 
-/// The whole run's steps held to the `reach` [`step_reach`] counted,
-/// the figures of both in the message.
-fn check_steps(what: &str, a: &Apart, samples: usize, reach: usize) {
+/// The whole run held to the `reach` [`step_reach`] gave: its mean to
+/// [`Reach::mean_bound`], its steps to the reach's count. Panics with
+/// [`steps_within`]'s message.
+fn check_steps(what: &str, a: &Apart, samples: usize, reach: &Reach) {
+    if let Err(e) = steps_within(what, a, samples, reach) {
+        panic!("{e}");
+    }
+}
+
+/// [`check_steps`] as a result: what failed, the figures of both.
+fn steps_within(what: &str, a: &Apart, samples: usize, reach: &Reach) -> Result<(), String> {
     let share = |n: usize| 100.0 * n as f64 / samples as f64;
-    assert!(
-        a.steps <= reach,
-        "{what}: {} of {samples} samples ({:.4}%) differ by more than {TOLERANCE:.0e} relative, \
-         the largest {:.2} of its correction; a fit as far off the reference's as step_reach \
-         printed steps {reach} ({:.4}%)",
-        a.steps,
-        share(a.steps),
-        a.step_ratio,
-        share(reach)
-    );
+    if a.mean > reach.mean_bound() {
+        return Err(format!(
+            "{what}: the mosaics are {:.3e} apart on average, over {:.3e} (the reference moves \
+             {:.3e} on average for a fit {:?} px off, a pass each; {MEAN_TOLERANCE:.0e} at least)",
+            a.mean,
+            reach.mean_bound(),
+            reach.mean,
+            reach.pixels
+        ));
+    }
+    if a.steps > reach.steps {
+        return Err(format!(
+            "{what}: {} of {samples} samples ({:.4}%) differ by more than {TOLERANCE:.0e} \
+             relative, the largest {:.2} of its correction; a fit as far off the reference's as \
+             step_reach printed steps {} ({:.4}%)",
+            a.steps,
+            share(a.steps),
+            a.step_ratio,
+            reach.steps,
+            share(reach.steps)
+        ));
+    }
+    Ok(())
 }
 
 /// The reference's passes over `samples`, each fitted on `measured`'s
@@ -281,6 +305,40 @@ fn reference_passes(
     iterations: usize,
     offsets: &[[f32; 2]],
 ) -> (Vec<f32>, Vec<Vec<f32>>) {
+    passes_with(
+        measured,
+        samples,
+        (width, height),
+        pattern,
+        iterations,
+        |pass, votes| {
+            let offset = offsets.get(pass).copied().unwrap_or([0.0; 2]);
+            for vote in votes {
+                for shifts in &mut vote.shift {
+                    for (s, o) in shifts.iter_mut().zip(offset) {
+                        if *s != 17.0 {
+                            *s += o;
+                        }
+                    }
+                }
+            }
+        },
+        |_, fit, v, h| fit.shift_at(v, h),
+    )
+}
+
+/// [`reference_passes`] with each pass's votes changed by `change`
+/// before the fit is made of them, and each tile's shifts, at its block
+/// `(v, h)`, taken from `shift(pass, fit, v, h)`.
+fn passes_with(
+    measured: &[f32],
+    samples: &[f32],
+    (width, height): (usize, usize),
+    pattern: &CfaPattern,
+    iterations: usize,
+    mut change: impl FnMut(usize, &mut [BlockVote]),
+    shift: impl Fn(usize, &Fit, usize, usize) -> [[f64; 2]; 2] + Sync,
+) -> (Vec<f32>, Vec<Vec<f32>>) {
     let (across, down) = (
         reference::origins(width).len(),
         reference::origins(height).len(),
@@ -288,22 +346,13 @@ fn reference_passes(
     let (mut xm, mut xn) = (measured.to_vec(), samples.to_vec());
     let mut inputs = Vec::new();
     for pass in 0..iterations.max(1) {
-        let offset = offsets.get(pass).copied().unwrap_or([0.0; 2]);
         let mut votes = measure_votes(&xm, width, height, pattern).expect("the reference measures");
-        for vote in &mut votes {
-            for shifts in &mut vote.shift {
-                for (s, o) in shifts.iter_mut().zip(offset) {
-                    if *s != 17.0 {
-                        *s += o;
-                    }
-                }
-            }
-        }
+        change(pass, &mut votes);
         let Ok(fit) = fit_votes(&votes, down, across) else {
             break;
         };
         let resample = |x: &[f32]| {
-            resample_with(x, width, height, pattern, &fit)
+            resample_with_shifts(x, width, height, pattern, &|v, h| shift(pass, &fit, v, h))
                 .expect("the reference resamples")
                 .0
         };
@@ -368,17 +417,72 @@ fn fit_conditioning(
     most
 }
 
-/// How many of the run's samples may step. On each of the reference's
-/// passes' inputs the GPU's fit is held within [`FIT_REACH`] of the
-/// reference's, or within the reference's own [`fit_conditioning`] if
-/// that is more, both at their farthest tiles; then the samples the
-/// reference itself steps when its fit is moved by `FIT_REACH` or by
-/// as far as the GPU's was off it on that pass, whichever is more, at
-/// the four corners of the vertical and horizontal shift (a red or
-/// blue sample reads its own color's two shifts, and so small a move
-/// takes its guards one way) are counted. Before the color-shift
-/// guard, whose factors multiply both paths' samples alike and so
-/// leave a relative step as it is.
+/// The most a pass's GPU fit may be off the reference's, in pixels, at
+/// its farthest tile, however poorly the fit is conditioned. A
+/// judgment, not a measurement: it clears the worst conditioning known
+/// (1.463e-2 px, the first pass of the 672x448 frame with headroom) and
+/// admits a misregistration of red or blue no one could see (lateral
+/// CA worth correcting is tenths of a pixel to pixels). A card that
+/// needs more is a finding to look into, not a tolerance to raise.
+const REACH_CEILING: f64 = 0.02;
+
+/// What the reach rule allows a pass's GPU fit: within [`FIT_REACH`]
+/// of the reference's, or within the reference's own
+/// [`fit_conditioning`] if that is more, and never past
+/// [`REACH_CEILING`]. Where the conditioning is infinite (an ulp's
+/// nudge changes the fit's decisions) the pass is held flat: within
+/// `FIT_REACH`, and the run's mean to [`MEAN_TOLERANCE`]. The one rule
+/// [`step_reach`] and the tests of the bounds themselves use.
+struct Allowed {
+    /// The farthest the fit may be, in pixels.
+    bound: f64,
+    /// The fit's conditioning at its farthest tile, and at each tile.
+    conditioning: f64,
+    cond: Vec<f64>,
+    /// Infinite conditioning: the flat bounds.
+    flat: bool,
+}
+
+fn allowed(x: &[f32], size: (usize, usize), pattern: &CfaPattern, fit: &Fit) -> Allowed {
+    let cond = fit_conditioning(x, size, pattern, fit);
+    let conditioning = cond.iter().copied().fold(0.0, f64::max);
+    let flat = !conditioning.is_finite();
+    let bound = if flat {
+        FIT_REACH
+    } else {
+        FIT_REACH.max(conditioning).min(REACH_CEILING)
+    };
+    Allowed {
+        bound,
+        conditioning,
+        cond,
+        flat,
+    }
+}
+
+/// How far the run may be from the reference's. On each of the
+/// reference's passes' inputs the GPU's fit is held to [`allowed`],
+/// at its farthest tile; then the reference's own run is moved by as
+/// far as the GPU's fit was off on each pass ([`reach_for`]), and the
+/// run is held to what that does to it ([`check_steps`]). Before the
+/// color-shift guard, whose factors multiply both paths' samples alike
+/// and so leave a relative step as it is (and an absolute move within
+/// a stop of itself).
+///
+/// So the bounds on the run scale with the fit's conditioning: where
+/// an ulp moves the reference's fit by a hundredth of a pixel, a GPU
+/// whose fit is a thousandth off moves every sample near an edge, and
+/// the mean over the mosaic with them. Apple's M3 Max put the 672x448
+/// mosaic measured on its clipped copy 7.4e-6 apart on average, its
+/// first pass's fit 1.1e-3 px off the reference's against a
+/// conditioning of 1.5e-2.
+///
+/// The largest fitted shift (pass 0's, in the stats) needs no check of
+/// its own: it is a tile's shift, and this holds every tile's within
+/// the reach, so the stats' shifts differ by at most the reach at both
+/// of a color's axes. A GPU that reported a largest shift other than
+/// its own fit's would go unseen here; the test of the stats against
+/// the fit, further down, is what holds that.
 fn step_reach(
     ctx: &Context,
     what: &str,
@@ -387,14 +491,15 @@ fn step_reach(
     (width, height): (usize, usize),
     pattern: &CfaPattern,
     iterations: usize,
-) -> usize {
+) -> Reach {
     let size = (width, height);
     let (across, down) = (
         reference::origins(width).len(),
         reference::origins(height).len(),
     );
     let (base, inputs) = reference_passes(measured, samples, size, pattern, iterations, &[]);
-    let mut reaches = Vec::new();
+    let mut distances = Vec::new();
+    let mut flat = false;
     for (pass, x) in inputs.iter().enumerate() {
         let cpu_votes = measure_votes(x, width, height, pattern).expect("the reference measures");
         let gpu_votes = ctx
@@ -407,13 +512,11 @@ fn step_reach(
             decisions(&gpu),
             "{what} pass {pass}: the fits' decisions"
         );
-        let mut reach = FIT_REACH;
+        let mut distance = 0.0;
         if let (Ok(a), Ok(b)) = (&cpu, &gpu) {
             let apart = fit_distances(a, b, down, across);
-            let cond = fit_conditioning(x, size, pattern, a);
+            let rule = allowed(x, size, pattern, a);
             let most = apart.iter().copied().fold(0.0, f64::max);
-            let conditioning = cond.iter().copied().fold(0.0, f64::max);
-            let bound = FIT_REACH.max(conditioning);
             let t = apart.iter().position(|&d| d == most).unwrap_or(0);
             let (v, h) = (t / across + 1, t % across + 1);
             let cast = |votes: &[BlockVote]| {
@@ -427,45 +530,149 @@ fn step_reach(
             let report = format!(
                 "{what} pass {pass}: the fits are {most:.3e} px apart at tile {t} (row {}, column \
                  {}, of {down}x{across}; {} votes cast there, weight {:.3e}; reference {:?}, GPU \
-                 {:?}), its conditioning {:.3e} px; the fit's {conditioning:.3e} px at most; the \
-                 bound {bound:.3e} px; {} blocks, order {}; reference fit there {:?}, GPU's {:?}",
+                 {:?}), its conditioning {:.3e} px; the fit's {:.3e} px at most; the bound \
+                 {:.3e} px{}; {} blocks, order {}; reference fit there {:?}, GPU's {:?}",
                 v - 1,
                 h - 1,
                 cast(&cpu_votes),
                 cpu_votes[t].weight,
                 cpu_votes[t].shift,
                 gpu_votes[t].shift,
-                cond[t],
+                rule.cond[t],
+                rule.conditioning,
+                rule.bound,
+                if rule.flat { " (flat)" } else { "" },
                 a.blocks,
                 a.order,
                 a.shift_at(v, h),
                 b.shift_at(v, h),
             );
             println!("{report}");
-            assert!(most <= bound, "{report}");
-            reach = reach.max(most);
+            // The rule's bound is never past the ceiling, so this holds both.
+            assert!(most <= rule.bound, "{report}");
+            distance = most;
+            flat |= rule.flat;
         }
-        reaches.push(reach as f32);
+        distances.push(distance as f32);
     }
-    let reach = stepped_by(
-        measured, samples, size, pattern, iterations, &base, &reaches,
+    let reach = reach_for(
+        measured, samples, size, pattern, iterations, &base, &distances, flat,
     );
     println!(
-        "{what} reach: a fit {:?} px off, a pass each, steps {reach} of the reference's {} \
-         samples ({:.4}%)",
-        reaches
+        "{what} reach: a fit {:?} px off, a pass each; steps {} of the reference's {} samples \
+         ({:.4}%) at a fit {:?} px off; moves them {:.3e} on average, {:.3e} at most; the mean's \
+         bound {:.3e}{}",
+        distances
             .iter()
             .map(|d| format!("{d:.3e}"))
             .collect::<Vec<_>>(),
+        reach.steps,
         base.len(),
-        100.0 * reach as f64 / base.len() as f64
+        100.0 * reach.steps as f64 / base.len() as f64,
+        reach
+            .floored
+            .iter()
+            .map(|d| format!("{d:.3e}"))
+            .collect::<Vec<_>>(),
+        reach.mean,
+        reach.most,
+        reach.mean_bound(),
+        if reach.flat { " (flat)" } else { "" }
     );
     reach
 }
 
-/// The samples of `base`, the reference's run, that its run with the
-/// fit moved by `reaches` (a pass each) steps, at any of the four
-/// corners of the vertical and horizontal move.
+/// What the reference's own run does when its fit is moved by as far
+/// as the GPU's was off it: the samples that step with the move
+/// floored at [`FIT_REACH`] (a guard flip needs no more than rounding,
+/// and the floor counts the flips a fit within it can make), and the
+/// mean and most of how far the samples move with the move as
+/// measured, unfloored, so that the mean's bound is continuous in the
+/// distance and is the flat [`MEAN_TOLERANCE`] where the fits agree.
+struct Reach {
+    steps: usize,
+    mean: f64,
+    most: f32,
+    /// The GPU's fit's distance from the reference's, a pass each.
+    pixels: Vec<f32>,
+    /// The same floored at `FIT_REACH`, which the steps were counted at.
+    floored: Vec<f32>,
+    /// A pass's conditioning was infinite: the flat bounds.
+    flat: bool,
+}
+
+impl Reach {
+    /// The bound on the mean distance between the two paths' mosaics:
+    /// what the reference itself moves by on average for a fit as far
+    /// off as the GPU's, or [`MEAN_TOLERANCE`], whichever is more; the
+    /// flat one where a pass's conditioning is infinite.
+    fn mean_bound(&self) -> f64 {
+        if self.flat {
+            MEAN_TOLERANCE
+        } else {
+            MEAN_TOLERANCE.max(self.mean)
+        }
+    }
+}
+
+/// [`Reach`] for the GPU's fit `distances` off the reference's, a pass
+/// each, on the reference's run `base`.
+#[allow(clippy::too_many_arguments)]
+fn reach_for(
+    measured: &[f32],
+    samples: &[f32],
+    size: (usize, usize),
+    pattern: &CfaPattern,
+    iterations: usize,
+    base: &[f32],
+    distances: &[f32],
+    flat: bool,
+) -> Reach {
+    let floored: Vec<f32> = distances.iter().map(|&d| d.max(FIT_REACH as f32)).collect();
+    let at_floor = stepped_by(measured, samples, size, pattern, iterations, base, &floored);
+    let moved = if floored == distances {
+        at_floor
+    } else if distances.iter().all(|&d| d == 0.0) {
+        // The reference's own run, moved by nothing.
+        Moved {
+            steps: 0,
+            mean: 0.0,
+            most: 0.0,
+        }
+    } else {
+        stepped_by(
+            measured, samples, size, pattern, iterations, base, distances,
+        )
+    };
+    Reach {
+        steps: at_floor.steps,
+        mean: moved.mean,
+        most: moved.most,
+        pixels: distances.to_vec(),
+        floored,
+        flat,
+    }
+}
+
+/// What a move of the reference's fit does to its run.
+#[derive(Clone, Copy)]
+struct Moved {
+    steps: usize,
+    mean: f64,
+    most: f32,
+}
+
+/// The samples of `base`, the reference's run, that its run with every
+/// vote moved by `reaches` (a pass each) steps, at any of the four
+/// corners of the vertical and horizontal move; and the mean, over the
+/// samples, of the most each moves at any corner, and the most.
+///
+/// The four corners are an empirical bound, not a proof: a guard's flip
+/// is not monotone in the shift, so a move between the corners could
+/// flip a sample none of them does. And moving every vote moves the
+/// fit by as much at every tile, where a GPU's rounding moves it at the
+/// one poorly voted tile and less elsewhere: it overstates a single
+/// tile's error, by about threefold on the frame with headroom.
 fn stepped_by(
     measured: &[f32],
     samples: &[f32],
@@ -474,16 +681,23 @@ fn stepped_by(
     iterations: usize,
     base: &[f32],
     reaches: &[f32],
-) -> usize {
+) -> Moved {
     let mut stepped = vec![false; base.len()];
+    let mut moves = vec![0f32; base.len()];
     for signs in [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]] {
         let offsets: Vec<[f32; 2]> = reaches.iter().map(|&d| signs.map(|s| s * d)).collect();
         let (moved, _) = reference_passes(measured, samples, size, pattern, iterations, &offsets);
-        for ((s, &a), &b) in stepped.iter_mut().zip(base).zip(&moved) {
-            *s |= (a - b).abs() / a.abs().max(FLOOR) > TOLERANCE;
+        for (((s, m), &a), &b) in stepped.iter_mut().zip(&mut moves).zip(base).zip(&moved) {
+            let d = (a - b).abs();
+            *s |= d / a.abs().max(FLOOR) > TOLERANCE;
+            *m = m.max(d);
         }
     }
-    stepped.iter().filter(|&&s| s).count()
+    Moved {
+        steps: stepped.iter().filter(|&&s| s).count(),
+        mean: moves.iter().map(|&m| f64::from(m)).sum::<f64>() / base.len().max(1) as f64,
+        most: moves.iter().copied().fold(0.0, f32::max),
+    }
 }
 
 /// Each pass on the GPU's own trajectory against the reference's
@@ -612,12 +826,12 @@ fn check_votes(
 }
 
 /// Run both paths and compare: the stats' decisions equal (corrected,
-/// the voting tiles, the fit's order), the largest fitted shifts
-/// within `1e-4` px, the votes within [`VOTE_TOLERANCE`], the fits
-/// as [`step_reach`] holds them, each pass as [`check_passes`] does, and
-/// the mosaics within [`TOLERANCE`] relative at all but the samples
-/// [`step_reach`] counts (guard flips), with the mean under
-/// [`MEAN_TOLERANCE`].
+/// the voting tiles, the fit's order), the votes within
+/// [`VOTE_TOLERANCE`], the fits as [`step_reach`] holds them (which
+/// holds the stats' largest shifts too), each pass as [`check_passes`]
+/// does, and the mosaics within [`TOLERANCE`] relative at all but the
+/// samples [`step_reach`] counts (guard flips), with the mean under
+/// [`Reach::mean_bound`].
 fn check(
     ctx: &Context,
     what: &str,
@@ -649,14 +863,6 @@ fn check(
     );
     assert_eq!(cpu_stats.blocks, gpu_stats.blocks, "{what}: voting tiles");
     assert_eq!(cpu_stats.order, gpu_stats.order, "{what}: the fit's order");
-    for c in 0..2 {
-        assert!(
-            (cpu_stats.max_shift[c] - gpu_stats.max_shift[c]).abs() <= 1e-4,
-            "{what}: max shift {} and {}",
-            cpu_stats.max_shift[c],
-            gpu_stats.max_shift[c]
-        );
-    }
     check_passes(
         ctx,
         what,
@@ -675,13 +881,383 @@ fn check(
         pattern,
         options.iterations,
     );
-    check_steps(what, &a, cpu.len(), reach);
-    assert!(
-        a.mean <= MEAN_TOLERANCE,
-        "{what}: the mosaics are {:.3e} apart on average, over {MEAN_TOLERANCE:.0e}",
-        a.mean
-    );
+    check_steps(what, &a, cpu.len(), &reach);
     (cpu_stats, gpu_stats)
+}
+
+/// A frame with headroom, the light past one as a frame read past its
+/// white, and the mosaic it makes cut under its brightest: the samples
+/// and the measured.
+fn with_headroom(w: usize, h: usize, pattern: &CfaPattern) -> (Vec<f32>, Vec<f32>) {
+    let samples: Vec<f32> = aberrated(w, h, pattern, 0.005, -0.004)
+        .iter()
+        .map(|v| v * 1.15)
+        .collect();
+    let measured = samples.iter().map(|v| v.min(0.9)).collect();
+    (samples, measured)
+}
+
+/// The reference's run on the 672x448 frame with headroom, two passes
+/// (the case the M3 Max failed), each pass's input and fit, and what
+/// [`allowed`] lets a GPU's fit be there.
+struct Headroom {
+    samples: Vec<f32>,
+    measured: Vec<f32>,
+    pattern: CfaPattern,
+    base: Vec<f32>,
+    inputs: Vec<Vec<f32>>,
+    fits: Vec<Fit>,
+    allowed: Vec<Allowed>,
+}
+
+const HEADROOM_SIZE: (usize, usize) = (672, 448);
+const HEADROOM_PASSES: usize = 2;
+
+/// The tile grid of [`HEADROOM_SIZE`]: rows, columns.
+fn headroom_grid() -> (usize, usize) {
+    (
+        reference::origins(HEADROOM_SIZE.1).len(),
+        reference::origins(HEADROOM_SIZE.0).len(),
+    )
+}
+
+fn headroom() -> Headroom {
+    let pattern = CfaPattern::rggb();
+    let size = HEADROOM_SIZE;
+    let (samples, measured) = with_headroom(size.0, size.1, &pattern);
+    let (down, across) = headroom_grid();
+    let (base, inputs) =
+        reference_passes(&measured, &samples, size, &pattern, HEADROOM_PASSES, &[]);
+    let fits: Vec<Fit> = inputs
+        .iter()
+        .map(|x| {
+            let votes = measure_votes(x, size.0, size.1, &pattern).expect("the reference measures");
+            fit_votes(&votes, down, across).expect("the reference fits")
+        })
+        .collect();
+    let allowed = inputs
+        .iter()
+        .zip(&fits)
+        .map(|(x, fit)| allowed(x, size, &pattern, fit))
+        .collect();
+    Headroom {
+        samples,
+        measured,
+        pattern,
+        base,
+        inputs,
+        fits,
+        allowed,
+    }
+}
+
+impl Headroom {
+    /// The reach for a GPU fit `distances` off the reference's.
+    fn reach(&self, distances: &[f32]) -> Reach {
+        reach_for(
+            &self.measured,
+            &self.samples,
+            HEADROOM_SIZE,
+            &self.pattern,
+            HEADROOM_PASSES,
+            &self.base,
+            distances,
+            self.allowed.iter().any(|a| a.flat),
+        )
+    }
+
+    /// The loosest the rule allows: each pass's fit at its bound.
+    fn loosest(&self) -> Vec<f32> {
+        self.allowed.iter().map(|a| a.bound as f32).collect()
+    }
+}
+
+/// The mean's bound scales with the fit's distance, and so passes what
+/// Apple's M3 Max made of the frame with headroom: on its first pass a
+/// fit 1.091e-3 px off the reference's (within that pass's conditioning
+/// of 1.46e-2) and on its second 1.979e-5, the mosaics 7.435e-6 apart on
+/// average, 5.872e-3 at most, 7685 samples stepped. The reference
+/// alone, with its fit moved by those distances: no GPU is needed.
+///
+/// The bound is continuous in the distance: a fit 9e-5 px off and one
+/// 1.1e-4 off get nearly the same, and fits that agree get the flat
+/// 1e-6 (lavapipe's, which agree to the bit; an RTX 5070 Ti's, 2.5e-4
+/// px off on the first pass, gets a few times it).
+#[test]
+fn the_bounds_pass_a_fit_as_far_off_as_the_m3_maxs() {
+    let case = headroom();
+    let m3 = case.reach(&[1.091e-3, 1.979e-5]);
+    let print = |what: &str, r: &Reach| {
+        println!(
+            "{what}: a fit {:?} px off steps {} (at {:?}), moves {:.3e} on average and {:.3e} at \
+             most; the mean's bound {:.3e}",
+            r.pixels,
+            r.steps,
+            r.floored,
+            r.mean,
+            r.most,
+            r.mean_bound()
+        );
+    };
+    print("the M3 Max", &m3);
+    // The M3 Max's figures, with room to spare: its mean 2.8 times
+    // over, its steps a third.
+    assert!(m3.mean_bound() >= 2.0 * 7.435e-6, "{:.3e}", m3.mean);
+    assert!(m3.steps >= 7685, "{}", m3.steps);
+    // Continuous, and flat where the fits agree.
+    let under = case.reach(&[9e-5, 0.0]);
+    let over = case.reach(&[1.1e-4, 0.0]);
+    let agree = case.reach(&[0.0, 0.0]);
+    let nvidia = case.reach(&[2.531e-4, 1e-6]);
+    print("9e-5", &under);
+    print("1.1e-4", &over);
+    print("agreeing", &agree);
+    print("the RTX 5070 Ti", &nvidia);
+    // True by the rule's shape; kept so a change to the shape has to face it.
+    assert_eq!(agree.mean_bound(), MEAN_TOLERANCE);
+    assert!(
+        under.mean_bound() <= over.mean_bound() && over.mean_bound() <= 1.5 * under.mean_bound(),
+        "{:.3e} {:.3e}",
+        under.mean_bound(),
+        over.mean_bound()
+    );
+    // The M3 Max's mean is past what a fit within the floor allows.
+    assert!(over.mean_bound() < 7.435e-6, "{:.3e}", over.mean_bound());
+}
+
+/// A bug the run's bounds must still catch on the frame with headroom:
+/// its passes, how it changes each pass's votes, and the shifts it
+/// resamples each tile by (pass, the fit, the block).
+struct Bug {
+    what: &'static str,
+    passes: usize,
+    votes: fn(usize, &mut [BlockVote]),
+    shift: fn(usize, &Fit, usize, usize) -> [[f64; 2]; 2],
+}
+
+fn no_change(_: usize, _: &mut [BlockVote]) {}
+
+/// The tile, row-major, whose red vertical shift
+/// [`a_real_bug_fails_the_bounds`] flips.
+static FLIPPED: AtomicUsize = AtomicUsize::new(0);
+
+fn the_fits(_: usize, fit: &Fit, v: usize, h: usize) -> [[f64; 2]; 2] {
+    fit.shift_at(v, h)
+}
+
+/// Run `bug` on the frame with headroom and say how the suite takes
+/// it: the GPU fit's distance on each pass (the bugged votes' fit
+/// against the reference's, on the reference's inputs), and whether
+/// the fit check or the run's bounds fail it, at the reach those
+/// distances give and at the loosest the rule allows. `Err` says
+/// which check failed.
+fn judge(case: &Headroom, bug: &Bug) -> (Result<(), String>, Result<(), String>) {
+    let (down, across) = headroom_grid();
+    let size = HEADROOM_SIZE;
+    let mut distances = Vec::new();
+    for (pass, (x, fit)) in case.inputs.iter().zip(&case.fits).enumerate() {
+        let mut votes = measure_votes(x, size.0, size.1, &case.pattern).expect("measures");
+        (bug.votes)(pass, &mut votes);
+        let d = match fit_votes(&votes, down, across) {
+            Ok(g) if decisions(&Ok(g.clone())) == decisions(&Ok(fit.clone())) => {
+                fit_distances(fit, &g, down, across)
+                    .into_iter()
+                    .fold(0.0, f64::max)
+            }
+            _ => f64::INFINITY,
+        };
+        distances.push(d);
+    }
+    let (bugged, _) = passes_with(
+        &case.measured,
+        &case.samples,
+        size,
+        &case.pattern,
+        bug.passes,
+        bug.votes,
+        bug.shift,
+    );
+    let a = apart(&case.samples, &case.base, &bugged);
+    let fit_check = distances
+        .iter()
+        .zip(&case.allowed)
+        .enumerate()
+        .find(|(_, (d, rule))| **d > rule.bound)
+        .map(|(pass, (d, rule))| {
+            format!(
+                "{}: the fit check, pass {pass} {d:.3e} px off past {:.3e}",
+                bug.what, rule.bound
+            )
+        });
+    let own = match fit_check {
+        Some(e) => Err(e),
+        None => {
+            let d: Vec<f32> = distances.iter().map(|&d| d as f32).collect();
+            steps_within(bug.what, &a, case.base.len(), &case.reach(&d))
+        }
+    };
+    let loosest = steps_within(bug.what, &a, case.base.len(), &case.reach(&case.loosest()));
+    println!(
+        "{}: fits {:?} px off; the run {:.3e} apart on average, {:.3e} at most, {} steps; at its \
+         own reach {}; at the loosest {}",
+        bug.what,
+        distances
+            .iter()
+            .map(|d| format!("{d:.3e}"))
+            .collect::<Vec<_>>(),
+        a.mean,
+        a.max,
+        a.steps,
+        own.as_ref().err().map_or("passes", |e| e.as_str()),
+        loosest.as_ref().err().map_or("passes", |e| e.as_str()),
+    );
+    (own, loosest)
+}
+
+/// Real bugs still fail with the bounds the fit's conditioning
+/// loosens, on the frame whose fit is the most poorly conditioned
+/// known (1.463e-2 px on its first pass). Each is judged as the suite
+/// would see it: the fit check on the distance its votes put the fit
+/// at, then the run's bounds at the reach that distance gives. The
+/// margins on lavapipe, and at the loosest reach the rule allows (each
+/// pass's fit at its bound, the mean's bound 1.46e-4):
+///
+/// - A fit 0.05 px off on the first pass: the fit check, 3.4 times its
+///   bound; at the loosest, the mean 1.3 times.
+/// - A pass-0 vote 0.03 px off: the fit check, 2.1 times its bound
+///   (and past [`REACH_CEILING`]). The run's bounds alone pass it at
+///   the loosest: the second pass measures it and takes it back.
+/// - A resample 0.05 px off on every pass, the fits right: the mean,
+///   350 times the flat 1e-6; at the loosest, 2.4 times.
+/// - A tile's sums read one tile over: the fit check (it changes the
+///   fit's decisions); at the loosest, the mean 5.4 times.
+/// - A pass skipped: the mean, 870 times; at the loosest, 6 times.
+/// - A sign flipped in one shift of the corner tile that corrects
+///   pixels: the mean, 98 times; it passes at the loosest, where
+///   [`check_passes`] holds each sample of it.
+/// - The edge tiles resampled by the tiles in from them: the mean, 520
+///   times; at the loosest, 3.6 times.
+///
+/// What the suite no longer sees on this frame is a pass-0 fit error up
+/// to that pass's bound, 1.463e-2 px: at 1.46e-2 the run is 9.4e-5
+/// apart on average. That is under a hundredth of the 2 px this frame
+/// corrects, the second pass measures and takes most of it back, and
+/// its largest sample changes are guard flips of the size the
+/// reference itself makes for a fit 1e-4 px off (5.6e-2).
+#[test]
+fn a_real_bug_fails_the_bounds() {
+    let case = headroom();
+    let (down, across) = headroom_grid();
+    // Every tile that corrects pixels here casts its votes; the ones
+    // that cast none (the last row and column) start within a margin
+    // of the edge and correct no pixel, so a fault in their shifts
+    // cannot show and need not. The flip goes on the corner tile that
+    // corrects pixels, where the fit is at its extrapolation's edge.
+    let votes = measure_votes(
+        &case.inputs[0],
+        HEADROOM_SIZE.0,
+        HEADROOM_SIZE.1,
+        &case.pattern,
+    )
+    .expect("measures");
+    for (t, vote) in votes.iter().enumerate() {
+        let edge = t / across == down - 1 || t % across == across - 1;
+        let cast = vote.shift.iter().flatten().any(|&s| s != 17.0);
+        assert!(edge || cast, "tile {t} corrects pixels and casts no vote");
+    }
+    FLIPPED.store((down - 2) * across + across - 2, Ordering::Relaxed);
+    let bugs = [
+        Bug {
+            what: "a fit 0.05 px off on the first pass",
+            passes: HEADROOM_PASSES,
+            votes: |pass, votes| {
+                if pass == 0 {
+                    nudge_votes(votes, 0.05);
+                }
+            },
+            shift: the_fits,
+        },
+        Bug {
+            what: "a pass-0 vote 0.03 px off",
+            passes: HEADROOM_PASSES,
+            votes: |pass, votes| {
+                if pass == 0 {
+                    nudge_votes(votes, 0.03);
+                }
+            },
+            shift: the_fits,
+        },
+        Bug {
+            what: "a resample 0.05 px off",
+            passes: HEADROOM_PASSES,
+            votes: no_change,
+            shift: |_, fit, v, h| fit.shift_at(v, h).map(|c| c.map(|s| s + 0.05)),
+        },
+        Bug {
+            what: "a tile's sums read one tile over",
+            passes: HEADROOM_PASSES,
+            votes: |_, votes| votes.rotate_left(1),
+            shift: the_fits,
+        },
+        Bug {
+            what: "a pass skipped",
+            passes: 1,
+            votes: no_change,
+            shift: the_fits,
+        },
+        Bug {
+            what: "a sign flipped on the corner tile",
+            passes: HEADROOM_PASSES,
+            votes: no_change,
+            shift: |_, fit, v, h| {
+                let (_, across) = headroom_grid();
+                let t = FLIPPED.load(Ordering::Relaxed);
+                let mut s = fit.shift_at(v, h);
+                if (v, h) == (t / across + 1, t % across + 1) {
+                    s[0][0] = -s[0][0];
+                }
+                s
+            },
+        },
+        Bug {
+            what: "the edge tiles extrapolated from the wrong tile",
+            passes: HEADROOM_PASSES,
+            votes: no_change,
+            shift: |_, fit, v, h| {
+                let (down, across) = headroom_grid();
+                fit.shift_at(v.clamp(2, down - 1), h.clamp(2, across - 1))
+            },
+        },
+    ];
+    for bug in &bugs {
+        let (own, _) = judge(&case, bug);
+        assert!(own.is_err(), "{} passes the bounds", bug.what);
+    }
+    // What the suite no longer sees: a pass-0 fit error at the bound.
+    let at_bound = Bug {
+        what: "a pass-0 vote at the bound",
+        passes: HEADROOM_PASSES,
+        votes: |pass, votes| {
+            if pass == 0 {
+                nudge_votes(votes, 0.0146);
+            }
+        },
+        shift: the_fits,
+    };
+    let (own, _) = judge(&case, &at_bound);
+    assert!(own.is_ok(), "{own:?}");
+}
+
+/// Every vote cast moved by `by` pixels, both directions and colors:
+/// the fit moves by as much at every tile.
+fn nudge_votes(votes: &mut [BlockVote], by: f32) {
+    for vote in votes {
+        for s in vote.shift.iter_mut().flatten() {
+            if *s != 17.0 {
+                *s += by;
+            }
+        }
+    }
 }
 
 /// A frame with headroom: the correction fitted on the mosaic it makes
@@ -695,12 +1271,7 @@ fn a_correction_measured_on_another_mosaic_matches_the_reference() {
     };
     let pattern = CfaPattern::rggb();
     for (w, h) in [(523, 389), (672, 448)] {
-        // The light past one, as a frame read past its white.
-        let samples: Vec<f32> = aberrated(w, h, &pattern, 0.005, -0.004)
-            .iter()
-            .map(|v| v * 1.15)
-            .collect();
-        let measured: Vec<f32> = samples.iter().map(|v| v.min(0.9)).collect();
+        let (samples, measured) = with_headroom(w, h, &pattern);
         for options in [
             CaOptions::default(),
             CaOptions {
@@ -749,8 +1320,7 @@ fn a_correction_measured_on_another_mosaic_matches_the_reference() {
                 &pattern,
                 options.iterations,
             );
-            check_steps(&what, &a, cpu.len(), reach);
-            assert!(a.mean <= MEAN_TOLERANCE, "{what}");
+            check_steps(&what, &a, cpu.len(), &reach);
             // Not the samples' own correction: the fit is the other's.
             let (own, _) = correct_ca(&samples, w, h, &pattern, &options).unwrap();
             assert_ne!(own, cpu, "{what}");

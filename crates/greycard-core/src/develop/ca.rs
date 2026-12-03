@@ -1492,6 +1492,15 @@ fn one_pass(
 /// tile, kept at or above zero, and each sample's conditioning when
 /// `trace` is set.
 fn resample(image: &Image<'_>, fit: &Fit, trace: bool) -> (Vec<f32>, Vec<Conditioning>) {
+    resample_by(image, &|v, h| fit.shift_at(v, h), trace)
+}
+
+/// [`resample`] with each tile's shifts from `shift_at` at its block.
+fn resample_by(
+    image: &Image<'_>,
+    shift_at: &(dyn Fn(usize, usize) -> [[f64; 2]; 2] + Sync),
+    trace: bool,
+) -> (Vec<f32>, Vec<Conditioning>) {
     let (width, height) = (image.width, image.height);
     let block_of = |t: isize, l: isize| {
         let v = (t + BORDER as isize) as usize / STEP + 1;
@@ -1509,7 +1518,7 @@ fn resample(image: &Image<'_>, fit: &Fit, trace: bool) -> (Vec<f32>, Vec<Conditi
             || Scratch::tracing(trace),
             |scratch, &(t, l)| {
                 let (v, h) = block_of(t, l);
-                scratch.correct(image, t, l, fit.shift_at(v, h))
+                scratch.correct(image, t, l, shift_at(v, h))
             },
         )
         .collect();
@@ -1547,6 +1556,20 @@ pub fn resample_with(
     pattern: &CfaPattern,
     fit: &Fit,
 ) -> Result<(Vec<f32>, Vec<Conditioning>)> {
+    resample_with_shifts(samples, width, height, pattern, &|v, h| fit.shift_at(v, h))
+}
+
+/// [`resample_with`] with each tile's shifts, `[color][direction]`, from
+/// `shift_at` at its block (a tile's index along each axis plus one)
+/// rather than from a fit: for a check that a fault in one tile's
+/// shifts shows. Shared.
+pub fn resample_with_shifts(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    shift_at: &(dyn Fn(usize, usize) -> [[f64; 2]; 2] + Sync),
+) -> Result<(Vec<f32>, Vec<Conditioning>)> {
     if !is_bayer(pattern) {
         return Err(Error::Unsupported(format!(
             "CA correction needs a 2x2 Bayer pattern, got {pattern}"
@@ -1564,7 +1587,7 @@ pub fn resample_with(
         height,
         pattern,
     };
-    Ok(resample(&image, fit, true))
+    Ok(resample_by(&image, shift_at, true))
 }
 
 /// Keep the local average of each of red and blue what it was: the ratio

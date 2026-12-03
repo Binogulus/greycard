@@ -72,6 +72,10 @@ the reasoning lives in `docs/notes.md`.
       sharpen, and making the working set, each one submission still;
       and the shown picture held through a settle after the window let
       it go (about 0.8 GB at 102 MP)
+- [ ] The CA measure on Metal and AMD: which operation parts from the
+      reference by a thousandth of a pixel (§797; the lead is the green
+      interpolation's weights on a clipped plateau); waits on a
+      tester's full log
 - [ ] §753 on Metal: the pan after a Detail move at 102 MP, and what
       making the sharpen's planes costs per adjustment there
 - [ ] The shelf on the laptop it was sized for (§755): rest and peak

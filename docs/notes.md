@@ -808,3 +808,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§794. Crop aspects 7:5 and 16:10](notes/794-crop-aspects-7-5-and-16-10.md) (2026-12-02)
 - [§795. Find a lens shows its matches](notes/795-find-a-lens-shows-its-matches.md) (2026-12-03)
 - [§796. A radius in the sensor's pixels](notes/796-a-radius-in-the-sensors-pixels.md) (2026-12-03)
+- [§797. A bound that scales with the fit](notes/797-a-bound-that-scales-with-the-fit.md) (2026-12-03)
