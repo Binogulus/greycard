@@ -1157,6 +1157,9 @@ clears or a tester asks for it.
       drawn, and a turn of its own for the spiral and the triangles;
       a color and a weight for the lines, thin and white today and
       hard to see on a bright picture (a tester, 2026-12-02)
+- [ ] Delete on the frame menu, for the frames selected: the Delete
+      key and **Delete selection...** do it today, and a right click
+      is where it was looked for (pixls, 2026-12-02)
 - [ ] The metering mode and the exposure compensation beside a
       frame's other capture data, and that data in a tooltip over a
       frame in the Library (a tester, 2026-12-02)
