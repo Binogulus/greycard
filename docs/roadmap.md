@@ -1251,9 +1251,12 @@ clears or a tester asks for it.
       developed preview the thumbnails keep so it costs no second
       develop; a frame menu entry and a key to pin the current frame,
       the compare's split, replaced by pinning another, cleared by the
-      key again, kept across frame changes and not across runs. The
-      full version, the reference redeveloped at the viewport's size
-      and following a proof, waits for someone to ask
+      key again, kept across frame changes and not across runs; the
+      frame's own Original as the reference too, for a before and
+      after side by side. Asked for to match color and exposure
+      across frames (issue 339; pixls, 2026-12-02). The full version,
+      the reference redeveloped at the viewport's size and following
+      a proof, waits for someone to ask
 - [ ] A menu bar: File, Edit, View, Frame and Help through Slint's
       MenuBar, which the winit backend hands to the native bar on
       macOS and Windows (muda, already in the build; SLINT_NO_MUDA
