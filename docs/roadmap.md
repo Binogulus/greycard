@@ -838,7 +838,7 @@ comes across with its ratings and collections.
 - [ ] Lightroom catalog import follow-ups (§337): a catalog row for a
       camera's JPEG beside its raw mapped onto the raw's frame (wants a
       catalog made with JPEGs as separate photos; none held has one); a
-      Flip and the Upright transforms carried, not counted; a camera
+      Flip carried, not counted (the Upright transforms are, §789); a camera
       rule passing some cameras carried once the filter has a union of
       terms; a root guessed from a folder holding part of a shoot
 - [ ] A map: the frames' EXIF GPS on tiles, a click to select them, a
@@ -2189,9 +2189,10 @@ clears or a tester asks for it.
 - [ ] Past 1:1 a block straddling a turned or perspective source's
       edge shows part canvas and part the clamped edge color, where
       the export has nothing (found reviewing issue 180)
-- [ ] A look named by its file, not the .cube's TITLE, and the looks
-      folder read with its subfolders, shown as a tree (pixls,
-      2026-11-18; issues 224 and 262)
+- [ ] A look named by its file, not the .cube's TITLE (pixls,
+      2026-11-18; issue 224)
+- [ ] The walk of the looks folder off the window's thread: it runs
+      at each open of LOOK (§790)
 - [ ] The looks greycard fits from a camera kept in a subfolder of
       their own, so tidying your own LUTs cannot remove them; only a
       comment line in the file tells the two apart today. Those

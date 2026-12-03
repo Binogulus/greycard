@@ -40,6 +40,14 @@ design note behind it.
   tier's X-Trans network
   ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
 
+- A Lightroom import carries the Transform panel: an Upright or the
+  Transform sliders come across as a turn and a perspective, and the
+  crop lands where Lightroom had it. Thanks to @TobiasGrothmann (PR 331, issue 309,
+  [§789](https://github.com/jessolmstead/greycard/blob/master/docs/notes/789-carrying-lightrooms-transform.md))!
+- The looks folder is read with its subfolders, shown as a tree in
+  the LOOK section. Thanks to @jcl4e (PR 332, issues 224 and 262,
+  [§790](https://github.com/jessolmstead/greycard/blob/master/docs/notes/790-looks-in-subfolders.md))!
+
 ### Camera match
 
 - **Fit this camera's look** no longer fails on JPEGs with in-camera grain or a strong film simulation: such pairs were scored as mismatches

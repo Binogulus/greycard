@@ -1,4 +1,4 @@
-# Carrying Lightroom's Transform (2026-12-01)
+# §789. Carrying Lightroom's Transform (2026-12-01)
 
 Issue 309: a frame corrected in Lightroom's Transform panel, with an
 Upright or with its sliders, arrived here uncorrected, and its crop,

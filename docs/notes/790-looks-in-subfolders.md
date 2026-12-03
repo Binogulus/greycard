@@ -1,4 +1,4 @@
-# Looks in subfolders
+# §790. Looks in subfolders (2026-12-02)
 
 The look folder is read with its subfolders, and the LOOK list shows
 them as a tree (issues 224 and 262). A look's group is the folder the
