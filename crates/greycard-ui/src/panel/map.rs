@@ -56,6 +56,8 @@ struct MapRuntime {
     view_refresh_pending: bool,
     /// Coalesces rapid pan/resize events into <= 60fps map renders.
     render_pending: bool,
+    /// Most recently placed/repositioned photo path, kept on top if it joins a cluster.
+    last_placed_path: Option<PathBuf>,
     remembered_cluster_active: HashMap<PathBuf, usize>,
 
     // Dock selection (paths)
@@ -313,6 +315,7 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
         rt.repositioning_row = None;
         rt.undo_stack.clear();
         rt.remembered_cluster_active.clear();
+        rt.last_placed_path = None;
         rt.exif_cache.clear();
         rt.thumb_images.clear();
         app.set_map_repositioning(false);
@@ -489,6 +492,7 @@ fn render_map_and_pins(st: &State, app: &App, rt: &mut MapRuntime) {
         rt.viewport_h,
         &sel_set,
         act.as_deref(),
+        rt.last_placed_path.as_deref(),
         &rt.remembered_cluster_active,
     );
 
@@ -625,6 +629,12 @@ fn apply_gps_to_files(
         if let Some(p) = st.files.get(fi) {
             rt.dock_selected.remove(p);
         }
+    }
+
+    if matches!(edit, GpsEdit::Set(_)) {
+        rt.last_placed_path = loaded_indices
+            .first()
+            .and_then(|&fi| st.files.get(fi).cloned());
     }
 
     if !changed_files.is_empty() {
@@ -764,6 +774,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         last_map_key: None,
         view_refresh_pending: false,
         render_pending: false,
+        last_placed_path: None,
         remembered_cluster_active: HashMap::new(),
         dock_selected: HashSet::new(),
         dock_anchor: None,
@@ -1070,6 +1081,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 let active_member = cluster.members[next_idx];
                 let first_path = rt.geotagged[first_member].path.clone();
                 let row = rt.geotagged[active_member].row_idx as i32;
+                rt.last_placed_path = None;
                 rt.remembered_cluster_active.insert(first_path, next_idx);
                 row
             };
@@ -1101,6 +1113,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 let active_member = cluster.members[next_idx];
                 let first_path = rt.geotagged[first_member].path.clone();
                 let row = rt.geotagged[active_member].row_idx as i32;
+                rt.last_placed_path = None;
                 rt.remembered_cluster_active.insert(first_path, next_idx);
                 row
             };

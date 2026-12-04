@@ -1,7 +1,7 @@
 //! Native interactive Map View & Geotagging engine (ported from RapidRAW).
 //!
 //! Provides Web Mercator math, Slippy Map tile rendering (`tiles`),
-//! screen-space photo clustering (50 px radius, disabled at zoom >= 18),
+//! screen-space photo clustering (30 px radius, disabled at zoom >= 16),
 //! non-destructive GPS undo history, and background EXIF GPS probing with a
 //! persistent disk cache.
 
@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 pub const TILE_SIZE: f64 = 256.0;
 pub const MIN_ZOOM: f64 = 2.0;
 pub const MAX_ZOOM: f64 = 19.0;
-pub const MAX_CLUSTER_RADIUS: f64 = 50.0;
-pub const DISABLE_CLUSTERING_AT_ZOOM: f64 = 18.0;
+pub const MAX_CLUSTER_RADIUS: f64 = 30.0;
+pub const DISABLE_CLUSTERING_AT_ZOOM: f64 = 16.0;
 
 /// Available map tile styles, matching RapidRAW's three layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -214,6 +214,7 @@ pub fn cluster_markers(
     viewport_h: f64,
     selected_paths: &HashSet<PathBuf>,
     active_path: Option<&Path>,
+    preferred_front: Option<&Path>,
     remembered_active: &HashMap<PathBuf, usize>,
 ) -> Vec<MapCluster> {
     let margin = 160.0;
@@ -272,14 +273,20 @@ pub fn cluster_markers(
         .into_iter()
         .enumerate()
         .map(|(cid, (sx, sy, members))| {
-            // Pick active photo index: prefer remembered wheel/stack index,
-            // then active_path, then any selected path, else 0.
+            // Pick active photo index: prefer most recently placed/repositioned photo,
+            // then remembered wheel/stack index, then active_path, then any selected path, else 0.
             let first_key = &items[members[0]].path;
-            let mut active_idx = remembered_active
-                .get(first_key)
-                .copied()
-                .filter(|&i| i < members.len())
+            let mut active_idx = preferred_front
+                .and_then(|pf| members.iter().position(|&m| items[m].path == pf))
                 .unwrap_or(usize::MAX);
+
+            if active_idx == usize::MAX {
+                active_idx = remembered_active
+                    .get(first_key)
+                    .copied()
+                    .filter(|&i| i < members.len())
+                    .unwrap_or(usize::MAX);
+            }
 
             if active_idx == usize::MAX {
                 if let Some(ap) = active_path
@@ -519,13 +526,32 @@ mod tests {
         let empty_rem = HashMap::new();
 
         let merged = cluster_markers(
-            &items, 45.46425, 9.19145, 10.0, 1000.0, 800.0, &empty_sel, None, &empty_rem,
+            &items,
+            45.46425,
+            9.19145,
+            10.0,
+            1000.0,
+            800.0,
+            &empty_sel,
+            None,
+            Some(Path::new("b.arw")),
+            &empty_rem,
         );
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].members.len(), 2);
+        assert_eq!(merged[0].active_idx, 1);
 
         let split = cluster_markers(
-            &items, 45.46425, 9.19145, 18.0, 1000.0, 800.0, &empty_sel, None, &empty_rem,
+            &items,
+            45.46425,
+            9.19145,
+            16.0,
+            1000.0,
+            800.0,
+            &empty_sel,
+            None,
+            None,
+            &empty_rem,
         );
         assert_eq!(split.len(), 2);
     }
