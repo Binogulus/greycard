@@ -2076,11 +2076,13 @@ mod tests {
     /// its own, says on `asked` when a request comes, and holds its
     /// first answer halfway through the body, saying so on `mid`, until
     /// `go`. It counts the most requests it answered at once and the
-    /// whole bodies it sent.
+    /// whole bodies it sent, and says on `served` once it has counted
+    /// an answer: the client may have the last byte before then.
     struct Gated {
         file: File,
         asked: std::sync::mpsc::Receiver<()>,
         mid: std::sync::mpsc::Receiver<()>,
+        served: std::sync::mpsc::Receiver<()>,
         go: std::sync::mpsc::Sender<()>,
         most_at_once: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         whole: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2096,6 +2098,7 @@ mod tests {
         );
         let (asked_tx, asked) = mpsc::channel();
         let (mid_tx, mid) = mpsc::channel();
+        let (served_tx, served) = mpsc::channel();
         let (go, go_rx) = mpsc::channel::<()>();
         let go_rx = Arc::new(Mutex::new(go_rx));
         let now = Arc::new(AtomicUsize::new(0));
@@ -2105,7 +2108,9 @@ mod tests {
         std::thread::spawn(move || {
             for (n, stream) in listener.incoming().enumerate() {
                 let Ok(mut stream) = stream else { return };
-                let (asked_tx, mid_tx, go_rx) = (asked_tx.clone(), mid_tx.clone(), go_rx.clone());
+                let (asked_tx, mid_tx, served_tx) =
+                    (asked_tx.clone(), mid_tx.clone(), served_tx.clone());
+                let go_rx = go_rx.clone();
                 let (now, most, sent) = (now.clone(), most.clone(), sent.clone());
                 std::thread::spawn(move || {
                     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
@@ -2133,6 +2138,7 @@ mod tests {
                     let _ = stream.flush();
                     sent.fetch_add(1, SeqCst);
                     now.fetch_sub(1, SeqCst);
+                    let _ = served_tx.send(());
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 });
             }
@@ -2147,6 +2153,7 @@ mod tests {
             },
             asked,
             mid,
+            served,
             go,
             most_at_once,
             whole,
@@ -2208,6 +2215,8 @@ mod tests {
         gated.go.send(()).unwrap();
         first.join().unwrap().unwrap();
         second.join().unwrap().unwrap();
+        let served = gated.served.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(served.is_ok(), "the server counts its answer");
         assert_eq!(std::fs::read(store.path(model, &file)).unwrap(), body);
         assert_eq!(gated.most_at_once.load(SeqCst), 1);
         assert_eq!(gated.whole.load(SeqCst), 1);
@@ -2259,6 +2268,8 @@ mod tests {
         drop(hold);
         fetcher.join().unwrap().unwrap();
         assert!(gated.asked.try_recv().is_ok());
+        let served = gated.served.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(served.is_ok(), "the server counts its answer");
         assert_eq!(gated.whole.load(SeqCst), 1);
         assert!(store.have(model));
         let locks = std::fs::read_dir(root.join(LOCKS)).unwrap().count();
