@@ -37,7 +37,8 @@ fn every_part_is_marked() {
     let none = specialize(WGSL, Features::NONE).len();
     for (name, part) in Features::NAMES {
         assert!(
-            WGSL.contains(&format!("// #if {name}\n")),
+            // By the line, trimmed: a Windows checkout ends them CRLF.
+            WGSL.lines().any(|l| l.trim() == format!("// #if {name}")),
             "no part is marked {name}"
         );
         assert!(
