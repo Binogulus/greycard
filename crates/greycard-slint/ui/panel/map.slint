@@ -171,6 +171,7 @@ export component MapSheet inherits Rectangle {
     // Dock-to-map drag state
     property <bool> dock-dragging: false;
     property <int> dock-drag-row: -1;
+    property <int> dock-drag-count: 1;
     property <string> dock-drag-label: "";
     property <image> dock-drag-thumb;
     property <bool> dock-drag-has-thumb: false;
@@ -266,8 +267,7 @@ export component MapSheet inherits Rectangle {
             // ============================================================
             for pin in root.pins: Rectangle {
                 property <bool> is-cluster: pin.count > 1;
-                property <color> pin-border: pin.selected ? #38bdf8
-                    : (self.is-cluster ? #0284c7 : (pin.is-raw ? #f59e0b : #0284c7));
+                property <color> pin-border: pin.selected ? #38bdf8 : #0284c7;
 
                 x: root.show-thumbnails
                     ? (pin.x - root.card-size / 2)
@@ -488,24 +488,6 @@ export component MapSheet inherits Rectangle {
                                     parent.y + self.mouse-y,
                                 );
                             }
-                        } else if (e.kind == PointerEventKind.move && self.armed) {
-                            let dx = (self.mouse-x - self.press-x) / 1px;
-                            let dy = (self.mouse-y - self.press-y) / 1px;
-                            if (!self.dragged && (dx * dx + dy * dy) > 16) {
-                                self.dragged = true;
-                                root.pin-dragging = true;
-                                root.pin-drag-row = pin.row;
-                                root.pin-drag-thumb = pin.thumb;
-                                root.pin-drag-has-thumb = pin.has-thumb;
-                                root.pin-drag-count = (pin.selected && root.selected-count > 1)
-                                    ? root.selected-count : 1;
-                                root.pin-drag-grab-x = self.press-x;
-                                root.pin-drag-grab-y = self.press-y;
-                            }
-                            if (self.dragged) {
-                                root.pin-drag-x = parent.x + self.mouse-x - root.pin-drag-grab-x;
-                                root.pin-drag-y = parent.y + self.mouse-y - root.pin-drag-grab-y;
-                            }
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                             if (self.armed && self.dragged && e.kind == PointerEventKind.up) {
                                 let anchor-x = root.show-thumbnails ? root.card-size / 2 : 14px;
@@ -526,6 +508,27 @@ export component MapSheet inherits Rectangle {
                             }
                             self.armed = false;
                             self.dragged = false;
+                        }
+                    }
+
+                    moved => {
+                        if (!self.armed || !self.pressed) { return; }
+                        let dx = (self.mouse-x - self.press-x) / 1px;
+                        let dy = (self.mouse-y - self.press-y) / 1px;
+                        if (!self.dragged && (dx * dx + dy * dy) > 16) {
+                            self.dragged = true;
+                            root.pin-dragging = true;
+                            root.pin-drag-row = pin.row;
+                            root.pin-drag-thumb = pin.thumb;
+                            root.pin-drag-has-thumb = pin.has-thumb;
+                            root.pin-drag-count = (pin.selected && root.selected-count > 1)
+                                ? root.selected-count : 1;
+                            root.pin-drag-grab-x = self.press-x;
+                            root.pin-drag-grab-y = self.press-y;
+                        }
+                        if (self.dragged) {
+                            root.pin-drag-x = parent.x + self.mouse-x - root.pin-drag-grab-x;
+                            root.pin-drag-y = parent.y + self.mouse-y - root.pin-drag-grab-y;
                         }
                     }
 
@@ -563,8 +566,6 @@ export component MapSheet inherits Rectangle {
                         border-color: #38bdf8;
                         background: #0b0f19;
                         clip: true;
-                        drop-shadow-blur: 20px;
-                        drop-shadow-color: #38bdf8b0;
 
                         if root.pin-drag-has-thumb: Image {
                             width: 100%;
@@ -1593,6 +1594,8 @@ export component MapSheet inherits Rectangle {
                             self.dragged = true;
                             root.dock-dragging = true;
                             root.dock-drag-row = picked.row;
+                            root.dock-drag-count = (picked.selected && root.selected-count > 1)
+                                ? root.selected-count : 1;
                             root.dock-drag-thumb = picked.thumb;
                             root.dock-drag-has-thumb = picked.has-thumb;
                             root.dock-drag-label = (picked.selected && root.selected-count > 1)
@@ -1778,52 +1781,108 @@ export component MapSheet inherits Rectangle {
     }
 
     // ============================================================
-    // Floating Dock-to-Map Drag Ghost (no blur FBO for smooth 60fps drag)
+    // Floating Dock-to-Map Drag Ghost (exact pin tile with pointer tip at cursor)
     // ============================================================
     if root.dock-dragging: Rectangle {
-        x: root.dock-drag-x - 28px;
-        y: root.dock-drag-y - 28px;
-        width: min(260px, ghost-row.preferred-width);
-        height: 56px;
-        border-radius: 10px;
-        background: #0f172af0;
-        border-width: 2px;
-        border-color: #38bdf8;
+        x: root.show-thumbnails
+            ? (root.dock-drag-x - root.card-size / 2)
+            : (root.dock-drag-x - 14px);
+        y: root.show-thumbnails
+            ? (root.dock-drag-y - root.card-total-h)
+            : (root.dock-drag-y - 36px);
+        width: root.show-thumbnails ? root.card-size : 28px;
+        height: root.show-thumbnails ? root.card-total-h : 36px;
 
-        ghost-row := HorizontalLayout {
-            padding: 6px;
-            padding-right: 12px;
-            spacing: 8px;
-            alignment: start;
+        if root.show-thumbnails: Rectangle {
+            width: 100%;
+            height: 100%;
 
-            if root.dock-drag-has-thumb: Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: 6px;
+            Rectangle {
+                width: root.card-size;
+                height: root.card-size;
+                border-radius: 12px;
+                border-width: 3px;
+                border-color: #38bdf8;
+                background: #0b0f19;
                 clip: true;
-                Image {
+
+                if root.dock-drag-has-thumb: Image {
                     width: 100%;
                     height: 100%;
                     source: root.dock-drag-thumb;
                     image-fit: cover;
                 }
+
+                if !root.dock-drag-has-thumb: Image {
+                    width: 38px;
+                    height: 38px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("../icons/image.svg");
+                    colorize: #38bdf8;
+                    opacity: 0.7;
+                }
+
+                if root.dock-drag-count > 1: Rectangle {
+                    x: parent.width - self.width - 5px;
+                    y: 5px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: #0284c7;
+                    border-width: 1.5px;
+                    border-color: #38bdf8;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: root.dock-drag-count;
+                            color: #ffffff;
+                            font-size: 11px;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
             }
 
-            Image {
-                width: 14px;
-                height: 14px;
-                source: @image-url("../icons/map-pin.svg");
-                colorize: #38bdf8;
-                vertical-alignment: center;
+            // Bottom pointer triangle (tip sits exactly on cursor drop coordinate)
+            Path {
+                x: (root.card-size - 20px) / 2;
+                y: root.card-size - 1px;
+                width: 20px;
+                height: root.card-tip-h;
+                fill: #38bdf8;
+                MoveTo { x: 0; y: 0; }
+                LineTo { x: 20; y: 0; }
+                LineTo { x: 10; y: 12; }
+                Close { }
             }
+        }
 
-            Text {
-                text: root.dock-drag-label;
-                color: #ffffff;
-                font-size: 12px;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
+        if !root.show-thumbnails: Rectangle {
+            width: 28px;
+            height: 36px;
+            Path {
+                width: 28px;
+                height: 36px;
+                fill: #38bdf8;
+                commands: "M14 0C6.268 0 0 6.268 0 14C0 24.5 14 36 14 36C14 36 28 24.5 28 14C28 6.268 21.732 0 14 0Z";
+            }
+            Rectangle {
+                x: 3px;
+                y: 3px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: #0f172a;
+            }
+            Rectangle {
+                x: 9px;
+                y: 9px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: #38bdf8;
             }
         }
     }
