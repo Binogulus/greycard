@@ -380,32 +380,10 @@ impl NativeGpsCache {
     }
 
     /// Spawn a background `rayon` probe for any paths not yet cached.
-    /// Calls `on_batch_done` when finished so the UI refreshes Map View.
+    /// All filesystem `stat()` checks happen on the background thread so the
+    /// UI thread never stalls on large folders or network/external drives.
     pub fn probe_missing(&self, paths: Vec<PathBuf>, on_batch_done: Arc<dyn Fn() + Send + Sync>) {
-        let to_probe: Vec<PathBuf> = {
-            let entries = self.entries.lock().unwrap();
-            let mut probing = self.probing.lock().unwrap();
-            paths
-                .into_iter()
-                .filter(|p| {
-                    if let Some(cached) = entries.get(p) {
-                        if let Some((sz, mt)) = Self::stat_key(p)
-                            && cached.size == sz
-                            && cached.mtime == mt
-                        {
-                            return false;
-                        }
-                        // If stat failed (offline file), trust cache.
-                        if Self::stat_key(p).is_none() {
-                            return false;
-                        }
-                    }
-                    probing.insert(p.clone())
-                })
-                .collect()
-        };
-
-        if to_probe.is_empty() {
+        if paths.is_empty() {
             return;
         }
 
@@ -417,6 +395,30 @@ impl NativeGpsCache {
             .name("greycard-map-gps-probe".into())
             .spawn(move || {
                 use rayon::prelude::*;
+
+                let to_probe: Vec<PathBuf> = {
+                    let entries_map = entries.lock().unwrap();
+                    let mut probing_set = probing.lock().unwrap();
+                    paths
+                        .into_iter()
+                        .filter(|p| {
+                            if let Some(cached) = entries_map.get(p) {
+                                match Self::stat_key(p) {
+                                    Some((sz, mt)) if cached.size == sz && cached.mtime == mt => {
+                                        return false;
+                                    }
+                                    None => return false,
+                                    _ => {}
+                                }
+                            }
+                            probing_set.insert(p.clone())
+                        })
+                        .collect()
+                };
+
+                if to_probe.is_empty() {
+                    return;
+                }
 
                 for chunk in to_probe.chunks(64) {
                     let results: Vec<(PathBuf, CachedGpsEntry)> = chunk

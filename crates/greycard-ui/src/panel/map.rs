@@ -47,6 +47,15 @@ struct MapRuntime {
     /// Cached Slint `Image` per cell index (keyed by raw RGB slice pointer & len)
     /// so panning/zooming never re-clones or re-uploads thumbnails.
     thumb_images: HashMap<usize, (usize, usize, Image)>,
+    /// Cached EXIF exposure summary per file index so refreshes never re-query SQLite.
+    exif_cache: HashMap<usize, String>,
+    /// Last rendered map viewport key `(style, lat, lon, zoom, w, h, tile_ver)`.
+    /// When unchanged, `render_map_and_pins` skips allocating & uploading the 3MB map texture.
+    last_map_key: Option<(MapStyle, u64, u64, u64, u32, u32, u64)>,
+    /// Coalesces rapid thumbnail/view change notifications into a single debounced refresh.
+    view_refresh_pending: bool,
+    /// Coalesces rapid pan/resize events into <= 60fps map renders.
+    render_pending: bool,
     remembered_cluster_active: HashMap<PathBuf, usize>,
 
     // Dock selection (paths)
@@ -81,7 +90,27 @@ pub(crate) fn notify_view_changed(st: &mut State, app: &App) {
             let folder_changed = {
                 let mut rt_ref = rt.borrow_mut();
                 let changed = current_folder_key(st) != rt_ref.last_folder_key;
-                refresh_all(st, app, &mut rt_ref, changed);
+                if changed {
+                    rt_ref.view_refresh_pending = false;
+                    refresh_all(st, app, &mut rt_ref, true);
+                } else if !rt_ref.view_refresh_pending {
+                    rt_ref.view_refresh_pending = true;
+                    let app_w = app.as_weak();
+                    let rt_w = Rc::downgrade(&rt);
+                    Timer::single_shot(Duration::from_millis(120), move || {
+                        if let Some(rt_rc) = rt_w.upgrade() {
+                            rt_rc.borrow_mut().view_refresh_pending = false;
+                            if let Some(app) = app_w.upgrade()
+                                && app.get_map_open()
+                                && let Some(state) = STATE.with(|s| s.borrow().clone())
+                            {
+                                let mut st = state.borrow_mut();
+                                let mut rt_ref = rt_rc.borrow_mut();
+                                refresh_all(&mut st, &app, &mut rt_ref, false);
+                            }
+                        }
+                    });
+                }
                 changed
             };
             if folder_changed {
@@ -93,6 +122,34 @@ pub(crate) fn notify_view_changed(st: &mut State, app: &App) {
                     .gps_cache
                     .probe_missing(st.files.clone(), on_probe_done);
             }
+        }
+    });
+}
+
+fn schedule_render(app_weak: Weak<App>, rt: &Rc<RefCell<MapRuntime>>) {
+    {
+        let mut rt_ref = rt.borrow_mut();
+        if rt_ref.render_pending {
+            return;
+        }
+        rt_ref.render_pending = true;
+    }
+    let rt_w = Rc::downgrade(rt);
+    Timer::single_shot(Duration::from_millis(16), move || {
+        let Some(rt_rc) = rt_w.upgrade() else {
+            return;
+        };
+        rt_rc.borrow_mut().render_pending = false;
+        let Some(app) = app_weak.upgrade() else {
+            return;
+        };
+        if !app.get_map_open() {
+            return;
+        }
+        if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+            let st = state.borrow();
+            let mut rt_ref = rt_rc.borrow_mut();
+            render_map_and_pins(&st, &app, &mut rt_ref);
         }
     });
 }
@@ -256,6 +313,8 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
         rt.repositioning_row = None;
         rt.undo_stack.clear();
         rt.remembered_cluster_active.clear();
+        rt.exif_cache.clear();
+        rt.thumb_images.clear();
         app.set_map_repositioning(false);
         app.set_map_repositioning_name(SharedString::new());
         app.set_map_menu_open(false);
@@ -366,7 +425,11 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let (thumb, has_thumb) = thumb_image_for_cell(st, &mut rt.thumb_images, cell_idx);
-        let exif_line = exif_summary_for_file(st, cell.file);
+        let exif_line = rt
+            .exif_cache
+            .entry(cell.file)
+            .or_insert_with(|| exif_summary_for_file(st, cell.file))
+            .clone();
         dock_items.push(UnlocatedPhotoItem {
             row: row_idx as i32,
             filename: SharedString::from(filename),
@@ -398,10 +461,22 @@ fn render_map_and_pins(st: &State, app: &App, rt: &mut MapRuntime) {
     let w = (rt.viewport_w.round() as u32).max(1);
     let h = (rt.viewport_h.round() as u32).max(1);
 
-    let img = rt
-        .tiles
-        .render_viewport(rt.style, rt.center_lat, rt.center_lon, rt.zoom, w, h);
-    app.set_map_image(img);
+    let map_key = (
+        rt.style,
+        rt.center_lat.to_bits(),
+        rt.center_lon.to_bits(),
+        rt.zoom.to_bits(),
+        w,
+        h,
+        rt.tiles.version(),
+    );
+    if rt.last_map_key != Some(map_key) {
+        rt.last_map_key = Some(map_key);
+        let img = rt
+            .tiles
+            .render_viewport(rt.style, rt.center_lat, rt.center_lon, rt.zoom, w, h);
+        app.set_map_image(img);
+    }
 
     let sel_set = selected_path_set(st, rt);
     let act = active_path(st);
@@ -671,6 +746,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         unlocated_model,
         pins_model,
         thumb_images: HashMap::new(),
+        exif_cache: HashMap::new(),
+        last_map_key: None,
+        view_refresh_pending: false,
+        render_pending: false,
         remembered_cluster_active: HashMap::new(),
         dock_selected: HashSet::new(),
         dock_anchor: None,
@@ -726,44 +805,44 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
 
-    // 2. Viewport resize
+    // 2. Viewport resize (coalesced to <= 60fps so DragEdge resize never stalls)
     {
-        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        let (rt, app_weak) = (rt.clone(), app.as_weak());
         app.on_map_viewport_resized(move |w, h| {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
             if w <= 1.0 || h <= 1.0 {
                 return;
             }
-            let st = state.borrow();
-            let mut rt = rt.borrow_mut();
-            let nw = f64::from(w);
-            let nh = f64::from(h);
-            if (nw - rt.viewport_w).abs() < 0.5 && (nh - rt.viewport_h).abs() < 0.5 {
-                return;
+            let changed = {
+                let mut rt_ref = rt.borrow_mut();
+                let nw = f64::from(w);
+                let nh = f64::from(h);
+                if (nw - rt_ref.viewport_w).abs() < 0.5 && (nh - rt_ref.viewport_h).abs() < 0.5 {
+                    false
+                } else {
+                    rt_ref.viewport_w = nw;
+                    rt_ref.viewport_h = nh;
+                    true
+                }
+            };
+            if changed {
+                schedule_render(app_weak.clone(), &rt);
             }
-            rt.viewport_w = nw;
-            rt.viewport_h = nh;
-            render_map_and_pins(&st, &app, &mut rt);
         });
     }
 
-    // 3. Pan & Zoom
+    // 3. Pan & Zoom (pan coalesced to <= 60fps so fast mouse moves never hang)
     {
-        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        let (rt, app_weak) = (rt.clone(), app.as_weak());
         app.on_map_pan_by(move |dx, dy| {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let st = state.borrow();
-            let mut rt = rt.borrow_mut();
-            let (cx, cy) = lat_lon_to_world_px(rt.center_lat, rt.center_lon, rt.zoom);
-            let (nlat, nlon) =
-                world_px_to_lat_lon(cx - f64::from(dx), cy - f64::from(dy), rt.zoom);
-            rt.center_lat = clamp_lat(nlat);
-            rt.center_lon = normalize_lon(nlon);
-            render_map_and_pins(&st, &app, &mut rt);
+            {
+                let mut rt_ref = rt.borrow_mut();
+                let (cx, cy) = lat_lon_to_world_px(rt_ref.center_lat, rt_ref.center_lon, rt_ref.zoom);
+                let (nlat, nlon) =
+                    world_px_to_lat_lon(cx - f64::from(dx), cy - f64::from(dy), rt_ref.zoom);
+                rt_ref.center_lat = clamp_lat(nlat);
+                rt_ref.center_lon = normalize_lon(nlon);
+            }
+            schedule_render(app_weak.clone(), &rt);
         });
     }
 
@@ -1577,5 +1656,48 @@ mod tests {
             "photo dragged from bottom strip onto map must become geotagged"
         );
         assert_eq!(app.get_map_unlocated_count(), 0);
+    }
+
+    #[test]
+    fn dragging_from_large_virtualized_strip_with_sidebar_open() {
+        crate::testing::backend();
+        let app = App::new().expect("App::new");
+        app.window().set_size(slint::LogicalSize::new(1400.0, 800.0));
+
+        let files: Vec<PathBuf> = (0..100)
+            .map(|i| PathBuf::from(format!("/tmp/greycard-test-unlocated-{i:03}.arw")))
+            .collect();
+        let mut st = State::empty(files, &app);
+        st.views.shown = (0..100).collect();
+        st.window.write_sidecars = false;
+        let state = Rc::new(Shared::new(st));
+        let worker = Rc::new(crate::worker::Worker::headless(|_| {}));
+        install(&app, &state, &worker);
+
+        app.set_left_hidden(false);
+        app.set_grid_open(true);
+        app.set_map_open(true);
+        app.invoke_map_opened();
+
+        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(1400.0, 800.0),
+        });
+        assert_eq!(app.get_map_unlocated_count(), 100);
+        assert_eq!(app.get_map_geotagged_count(), 0);
+
+        // Left sidebar is ~240-260px wide, so map starts around x=260.
+        // Start on a card in the bottom strip at x=340, y=720, pan slightly right first,
+        // then drag up onto the map at x=650, y=300.
+        crate::testing::drag(
+            &app,
+            &[(340.0, 720.0), (390.0, 720.0), (450.0, 560.0), (650.0, 300.0)],
+        );
+
+        assert_eq!(
+            app.get_map_geotagged_count(),
+            1,
+            "photo dragged from virtualized 100-photo strip with sidebar open must geotag"
+        );
+        assert_eq!(app.get_map_unlocated_count(), 99);
     }
 }

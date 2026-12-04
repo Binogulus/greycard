@@ -4,7 +4,7 @@
 // RapidRAW's 96×96 px) with a 12 px pointer triangle (total 116×128 px).
 
 import { Theme } from "../theme.slint";
-import { DragEdge, HeldKeys, PanelButton, ScrollPane, TipArea } from "../controls.slint";
+import { DragEdge, HeldKeys, PanelButton, TipArea } from "../controls.slint";
 import { MapPinItem, UnlocatedPhotoItem } from "../structs.slint";
 
 component MapIconButton inherits Rectangle {
@@ -235,7 +235,13 @@ export component MapSheet inherits Rectangle {
                         } else if (e.button == PointerEventButton.right) {
                             root.map-context-menu(self.mouse-x, self.mouse-y);
                         }
-                    } else if (e.kind == PointerEventKind.move && self.panning) {
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        self.panning = false;
+                    }
+                }
+
+                moved => {
+                    if (self.panning && self.pressed) {
                         let dx = self.mouse-x - self.last-x;
                         let dy = self.mouse-y - self.last-y;
                         self.last-x = self.mouse-x;
@@ -243,8 +249,6 @@ export component MapSheet inherits Rectangle {
                         if (dx != 0px || dy != 0px) {
                             root.pan-by(dx, dy);
                         }
-                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                        self.panning = false;
                     }
                 }
 
@@ -1463,223 +1467,287 @@ export component MapSheet inherits Rectangle {
                     }
                 }
 
-                if root.unlocated-count > 0: strip-scroll := ScrollPane {
+                if root.unlocated-count > 0: strip-view := Rectangle {
                     vertical-stretch: 1;
-                    property <length> card-side: max(72px, self.visible-height - 22px);
-                    property <length> max-scroll-x: max(0px, self.content-width - self.visible-width);
-                    content-width: max(self.visible-width, root.unlocated.length * (self.card-side + 8px) + 16px);
-                    content-height: self.visible-height;
+                    clip: true;
 
-                    // Background drag & wheel handler for empty areas between/after cards
-                    bg-pan-ta := TouchArea {
-                        width: max(strip-scroll.visible-width, strip-scroll.content-width);
-                        height: strip-scroll.visible-height;
+                    property <length> pad-x: 8px;
+                    property <length> gap: 8px;
+                    property <length> card-side: max(72px, self.height - 24px);
+                    property <length> pitch: self.card-side + self.gap;
+                    property <length> total-w: root.unlocated.length * self.pitch + 2 * self.pad-x
+                        - (root.unlocated.length > 0 ? self.gap : 0px);
+                    property <length> max-scroll: max(0px, self.total-w - self.width);
+                    property <length> scroll-x: 0px;
+
+                    changed max-scroll => {
+                        if (self.scroll-x > self.max-scroll) {
+                            self.scroll-x = self.max-scroll;
+                        }
+                    }
+
+                    // Virtualized window: only instantiate visible cards (+2 margin) even for 10,000+ photos
+                    property <int> first-idx: clamp(
+                        floor((self.scroll-x - self.pad-x) / max(1px, self.pitch)),
+                        0,
+                        max(0, root.unlocated.length - 1),
+                    );
+                    property <int> vis-count: min(
+                        max(0, root.unlocated.length - self.first-idx),
+                        ceil(self.width / max(1px, self.pitch)) + 2,
+                    );
+
+                    for slot in self.vis-count: Rectangle {
+                        property <int> idx: strip-view.first-idx + slot;
+                        property <UnlocatedPhotoItem> item: root.unlocated[self.idx];
+
+                        x: strip-view.pad-x + self.idx * strip-view.pitch - strip-view.scroll-x;
+                        y: 6px;
+                        width: strip-view.card-side;
+                        height: strip-view.card-side;
+                        border-radius: 8px;
+                        background: Theme.base;
+                        border-width: item.selected ? 2px : 1px;
+                        border-color: item.selected ? #38bdf8
+                            : (strip-ta.hovered-idx == self.idx ? Theme.border-strong : Theme.border);
+                        clip: true;
+
+                        if item.has-thumb: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: item.thumb;
+                            image-fit: contain;
+                        }
+
+                        if !item.has-thumb: Image {
+                            width: 26px;
+                            height: 26px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            source: @image-url("../icons/image.svg");
+                            colorize: Theme.text-muted;
+                        }
+
+                        // Bottom overlay with filename & EXIF
+                        Rectangle {
+                            y: parent.height - self.height;
+                            width: 100%;
+                            height: (item.exif-line != "" && strip-view.card-side >= 110px) ? 34px : 22px;
+                            background: #000000aa;
+
+                            VerticalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                padding-top: 3px;
+                                padding-bottom: 3px;
+                                spacing: 1px;
+                                Text {
+                                    text: item.filename;
+                                    color: #ffffff;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                if item.exif-line != "" && strip-view.card-side >= 110px: Text {
+                                    text: item.exif-line;
+                                    color: #d1d5db;
+                                    font-size: 9px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+
+                    // Single permanent TouchArea over the virtualized strip (never inside Flickable
+                    // or a repeater, so pointer grab is never lost during drag-to-map).
+                    strip-ta := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height - (strip-view.max-scroll > 0px ? 12px : 0px);
+                        mouse-cursor: self.panning || self.dragged ? grabbing
+                            : (self.hovered-idx >= 0 ? pointer : default);
+
+                        property <bool> armed: false;
+                        property <bool> dragged: false;
                         property <bool> panning: false;
-                        property <length> start-x;
+                        property <int> pressed-idx: -1;
+                        property <int> hovered-idx: -1;
+                        property <length> press-abs-x;
+                        property <length> press-abs-y;
                         property <length> start-scroll;
+
+                        function card-index-at(mx: length) -> int {
+                            let cx = mx + strip-view.scroll-x - strip-view.pad-x;
+                            if (cx < 0px) { return -1; }
+                            let idx = floor(cx / max(1px, strip-view.pitch));
+                            if (idx < 0 || idx >= root.unlocated.length) { return -1; }
+                            if (cx - idx * strip-view.pitch > strip-view.card-side) { return -1; }
+                            return idx;
+                        }
+
+                        function start-photo-drag(idx: int, cur-x: length, cur-y: length) {
+                            if (idx < 0 || idx >= root.unlocated.length) { return; }
+                            let picked = root.unlocated[idx];
+                            self.panning = false;
+                            self.dragged = true;
+                            root.dock-dragging = true;
+                            root.dock-drag-row = picked.row;
+                            root.dock-drag-thumb = picked.thumb;
+                            root.dock-drag-has-thumb = picked.has-thumb;
+                            root.dock-drag-label = (picked.selected && root.selected-count > 1)
+                                ? @tr("{} photos", root.selected-count)
+                                : picked.filename;
+                            root.dock-drag-x = cur-x - root.absolute-position.x;
+                            root.dock-drag-y = cur-y - root.absolute-position.y;
+                        }
 
                         pointer-event(e) => {
                             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                                self.panning = true;
-                                self.start-x = self.absolute-position.x + self.mouse-x;
-                                self.start-scroll = strip-scroll.content-x;
-                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                self.armed = true;
+                                self.dragged = false;
                                 self.panning = false;
+                                self.pressed-idx = self.card-index-at(self.mouse-x);
+                                self.press-abs-x = self.absolute-position.x + self.mouse-x;
+                                self.press-abs-y = self.absolute-position.y + self.mouse-y;
+                                self.start-scroll = strip-view.scroll-x;
+                            } else if (e.kind == PointerEventKind.up) {
+                                if (self.armed && self.dragged) {
+                                    let gx = self.absolute-position.x + self.mouse-x - root.absolute-position.x;
+                                    let gy = self.absolute-position.y + self.mouse-y - root.absolute-position.y;
+                                    let drop-row = root.dock-drag-row;
+                                    let over = gx >= 0px && gx < map-area.width
+                                        && gy >= 0px && gy < map-area.height;
+                                    root.dock-dragging = false;
+                                    if (over && drop-row >= 0) {
+                                        root.dock-dropped(drop-row, gx, gy);
+                                    }
+                                } else {
+                                    root.dock-dragging = false;
+                                    if (self.armed && !self.dragged && !self.panning
+                                        && self.pressed-idx >= 0 && self.pressed-idx < root.unlocated.length) {
+                                        root.dock-clicked(
+                                            root.unlocated[self.pressed-idx].row,
+                                            HeldKeys.modifiers.control || HeldKeys.modifiers.meta,
+                                            HeldKeys.modifiers.shift,
+                                        );
+                                    }
+                                }
+                                self.armed = false;
+                                self.dragged = false;
+                                self.panning = false;
+                                self.pressed-idx = -1;
+                            } else if (e.kind == PointerEventKind.cancel) {
+                                root.dock-dragging = false;
+                                self.armed = false;
+                                self.dragged = false;
+                                self.panning = false;
+                                self.pressed-idx = -1;
                             }
                         }
 
                         moved => {
-                            if (self.panning && self.pressed) {
-                                let cur-x = self.absolute-position.x + self.mouse-x;
-                                strip-scroll.content-x = clamp(
-                                    self.start-scroll + (cur-x - self.start-x),
-                                    -strip-scroll.max-scroll-x,
+                            if (!self.armed || !self.pressed) {
+                                self.hovered-idx = self.has-hover ? self.card-index-at(self.mouse-x) : -1;
+                                return;
+                            }
+                            let cur-x = self.absolute-position.x + self.mouse-x;
+                            let cur-y = self.absolute-position.y + self.mouse-y;
+                            let dx = (cur-x - self.press-abs-x) / 1px;
+                            let dy = (cur-y - self.press-abs-y) / 1px;
+
+                            if (!self.dragged && !self.panning && (dx * dx + dy * dy) > 25) {
+                                // Horizontal drag inside the strip (or drag on empty gap) pans horizontally;
+                                // upward or diagonal-upward drag on a photo picks it up onto the map.
+                                if (self.pressed-idx < 0
+                                    || (abs(dx) > abs(dy) * 1.8 && strip-view.max-scroll > 0px
+                                        && cur-y >= strip-view.absolute-position.y)) {
+                                    self.panning = true;
+                                } else {
+                                    self.start-photo-drag(self.pressed-idx, cur-x, cur-y);
+                                }
+                            }
+
+                            // If user started panning horizontally on a photo then drags up toward the map,
+                            // seamlessly promote to photo drag-to-map so dropping never fails.
+                            if (self.panning && self.pressed-idx >= 0 && cur-y < strip-view.absolute-position.y) {
+                                self.start-photo-drag(self.pressed-idx, cur-x, cur-y);
+                            }
+
+                            if (self.panning) {
+                                strip-view.scroll-x = clamp(
+                                    self.start-scroll - (cur-x - self.press-abs-x),
                                     0px,
+                                    strip-view.max-scroll,
                                 );
+                            } else if (self.dragged) {
+                                root.dock-drag-x = cur-x - root.absolute-position.x;
+                                root.dock-drag-y = cur-y - root.absolute-position.y;
+                            }
+                        }
+
+                        double-clicked => {
+                            let idx = self.card-index-at(self.mouse-x);
+                            if (idx >= 0 && idx < root.unlocated.length) {
+                                root.photo-activated(root.unlocated[idx].row);
                             }
                         }
 
                         scroll-event(e) => {
                             let delta = e.delta-x != 0px ? e.delta-x : e.delta-y;
                             if (delta != 0px) {
-                                strip-scroll.content-x = clamp(strip-scroll.content-x + delta, -strip-scroll.max-scroll-x, 0px);
+                                strip-view.scroll-x = clamp(strip-view.scroll-x - delta, 0px, strip-view.max-scroll);
                                 return EventResult.accept;
                             }
                             return EventResult.reject;
                         }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 6px;
-                        padding-bottom: 14px;
-                        spacing: 8px;
-                        alignment: start;
+                    // Bottom horizontal scrollbar track & draggable thumb
+                    if strip-view.max-scroll > 0px: Rectangle {
+                        x: 8px;
+                        y: parent.height - 10px;
+                        width: max(0px, parent.width - 16px);
+                        height: 8px;
 
-                        for item in root.unlocated: Rectangle {
-                            width: strip-scroll.card-side;
-                            height: strip-scroll.card-side;
-                            border-radius: 8px;
-                            background: Theme.base;
-                            border-width: item.selected ? 2px : 1px;
-                            border-color: item.selected ? #38bdf8
-                                : (dock-card-ta.has-hover ? Theme.border-strong : Theme.border);
-                            clip: true;
+                        property <length> thumb-w: max(32px, self.width * strip-view.width / max(1px, strip-view.total-w));
+                        property <length> track-room: max(1px, self.width - self.thumb-w);
+                        property <length> thumb-x: self.track-room * (strip-view.scroll-x / max(1px, strip-view.max-scroll));
 
-                            if item.has-thumb: Image {
-                                width: 100%;
-                                height: 100%;
-                                source: item.thumb;
-                                image-fit: contain;
-                            }
+                        Rectangle {
+                            x: parent.thumb-x;
+                            y: 1px;
+                            width: parent.thumb-w;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: bar-ta.pressed ? Theme.text-secondary
+                                : (bar-ta.has-hover ? Theme.text-muted : Theme.border-strong);
+                        }
 
-                            if !item.has-thumb: Image {
-                                width: 26px;
-                                height: 26px;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                source: @image-url("../icons/image.svg");
-                                colorize: Theme.text-muted;
-                            }
+                        bar-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            property <bool> dragging: false;
+                            property <length> start-x;
+                            property <length> start-scroll;
 
-                            // Bottom overlay with filename & EXIF
-                            Rectangle {
-                                y: parent.height - self.height;
-                                width: 100%;
-                                height: (item.exif-line != "" && strip-scroll.card-side >= 110px) ? 34px : 22px;
-                                background: #000000aa;
-
-                                VerticalLayout {
-                                    padding-left: 6px;
-                                    padding-right: 6px;
-                                    padding-top: 3px;
-                                    padding-bottom: 3px;
-                                    spacing: 1px;
-                                    Text {
-                                        text: item.filename;
-                                        color: #ffffff;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        overflow: elide;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                    self.dragging = true;
+                                    self.start-x = self.mouse-x;
+                                    if (self.mouse-x < parent.thumb-x || self.mouse-x > parent.thumb-x + parent.thumb-w) {
+                                        let frac = clamp((self.mouse-x - parent.thumb-w / 2) / parent.track-room, 0, 1);
+                                        strip-view.scroll-x = frac * strip-view.max-scroll;
                                     }
-                                    if item.exif-line != "" && strip-scroll.card-side >= 110px: Text {
-                                        text: item.exif-line;
-                                        color: #d1d5db;
-                                        font-size: 9px;
-                                        overflow: elide;
-                                    }
+                                    self.start-scroll = strip-view.scroll-x;
+                                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                    self.dragging = false;
                                 }
                             }
 
-                            dock-card-ta := TouchArea {
-                                width: 100%;
-                                height: 100%;
-                                mouse-cursor: self.panning || self.dragged ? grabbing : pointer;
-
-                                property <bool> armed: false;
-                                property <bool> dragged: false;
-                                property <bool> panning: false;
-                                property <length> press-abs-x;
-                                property <length> press-abs-y;
-                                property <length> start-scroll-x;
-
-                                function start-photo-drag(cur-x: length, cur-y: length) {
-                                    self.panning = false;
-                                    self.dragged = true;
-                                    root.dock-dragging = true;
-                                    root.dock-drag-row = item.row;
-                                    root.dock-drag-thumb = item.thumb;
-                                    root.dock-drag-has-thumb = item.has-thumb;
-                                    root.dock-drag-label = (item.selected && root.selected-count > 1)
-                                        ? @tr("{} photos", root.selected-count)
-                                        : item.filename;
-                                    root.dock-drag-x = cur-x - root.absolute-position.x;
-                                    root.dock-drag-y = cur-y - root.absolute-position.y;
-                                }
-
-                                pointer-event(e) => {
-                                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                                        self.armed = true;
-                                        self.dragged = false;
-                                        self.panning = false;
-                                        self.press-abs-x = self.absolute-position.x + self.mouse-x;
-                                        self.press-abs-y = self.absolute-position.y + self.mouse-y;
-                                        self.start-scroll-x = strip-scroll.content-x;
-                                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                                        if (self.armed && self.dragged && e.kind == PointerEventKind.up) {
-                                            let gx = self.absolute-position.x + self.mouse-x - root.absolute-position.x;
-                                            let gy = self.absolute-position.y + self.mouse-y - root.absolute-position.y;
-                                            let drop-row = root.dock-drag-row;
-                                            let over = gx >= 0px && gx < map-area.width
-                                                && gy >= 0px && gy < map-area.height;
-                                            root.dock-dragging = false;
-                                            if (over && drop-row >= 0) {
-                                                root.dock-dropped(drop-row, gx, gy);
-                                            }
-                                        } else {
-                                            root.dock-dragging = false;
-                                            if (self.armed && !self.dragged && !self.panning && e.kind == PointerEventKind.up) {
-                                                root.dock-clicked(
-                                                    item.row,
-                                                    HeldKeys.modifiers.control || HeldKeys.modifiers.meta,
-                                                    HeldKeys.modifiers.shift,
-                                                );
-                                            }
-                                        }
-                                        self.armed = false;
-                                        self.dragged = false;
-                                        self.panning = false;
-                                    }
-                                }
-
-                                moved => {
-                                    if (!self.armed || !self.pressed) { return; }
-                                    let cur-x = self.absolute-position.x + self.mouse-x;
-                                    let cur-y = self.absolute-position.y + self.mouse-y;
-                                    let dx = (cur-x - self.press-abs-x) / 1px;
-                                    let dy = (cur-y - self.press-abs-y) / 1px;
-
-                                    if (!self.dragged && !self.panning && (dx * dx + dy * dy) > 25) {
-                                        // Clearly horizontal drag inside the strip pans horizontally;
-                                        // upward or diagonal-upward drag picks up photo(s) onto the map.
-                                        if (abs(dx) > abs(dy) * 1.8 && strip-scroll.max-scroll-x > 0px
-                                            && cur-y >= strip-scroll.absolute-position.y) {
-                                            self.panning = true;
-                                        } else {
-                                            self.start-photo-drag(cur-x, cur-y);
-                                        }
-                                    }
-
-                                    // If user started panning horizontally then drags up toward the map,
-                                    // seamlessly promote to photo drag-to-map so dropping never fails.
-                                    if (self.panning && cur-y < strip-scroll.absolute-position.y) {
-                                        self.start-photo-drag(cur-x, cur-y);
-                                    }
-
-                                    if (self.panning) {
-                                        strip-scroll.content-x = clamp(
-                                            self.start-scroll-x + (cur-x - self.press-abs-x),
-                                            -strip-scroll.max-scroll-x,
-                                            0px,
-                                        );
-                                    } else if (self.dragged) {
-                                        root.dock-drag-x = cur-x - root.absolute-position.x;
-                                        root.dock-drag-y = cur-y - root.absolute-position.y;
-                                    }
-                                }
-
-                                double-clicked => {
-                                    root.photo-activated(item.row);
-                                }
-
-                                scroll-event(e) => {
-                                    let delta = e.delta-x != 0px ? e.delta-x : e.delta-y;
-                                    if (delta != 0px) {
-                                        strip-scroll.content-x = clamp(strip-scroll.content-x + delta, -strip-scroll.max-scroll-x, 0px);
-                                        return EventResult.accept;
-                                    }
-                                    return EventResult.reject;
+                            moved => {
+                                if (self.dragging && self.pressed) {
+                                    let delta = (self.mouse-x - self.start-x) / parent.track-room * strip-view.max-scroll;
+                                    strip-view.scroll-x = clamp(self.start-scroll + delta, 0px, strip-view.max-scroll);
                                 }
                             }
                         }
@@ -1710,7 +1778,7 @@ export component MapSheet inherits Rectangle {
     }
 
     // ============================================================
-    // Floating Dock-to-Map Drag Ghost
+    // Floating Dock-to-Map Drag Ghost (no blur FBO for smooth 60fps drag)
     // ============================================================
     if root.dock-dragging: Rectangle {
         x: root.dock-drag-x - 28px;
@@ -1719,10 +1787,8 @@ export component MapSheet inherits Rectangle {
         height: 56px;
         border-radius: 10px;
         background: #0f172af0;
-        border-width: 1.5px;
+        border-width: 2px;
         border-color: #38bdf8;
-        drop-shadow-blur: 18px;
-        drop-shadow-color: #00000099;
 
         ghost-row := HorizontalLayout {
             padding: 6px;

@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -65,6 +66,7 @@ pub struct TileManager {
     cache_dir: Option<PathBuf>,
     tiles: Arc<Mutex<HashMap<TileKey, CachedTile>>>,
     queue: Arc<(Mutex<FetchQueue>, Condvar)>,
+    version: Arc<AtomicU64>,
     tick: u64,
 }
 
@@ -78,6 +80,7 @@ impl TileManager {
     pub fn new(on_tile_ready: Arc<dyn Fn() + Send + Sync>) -> Self {
         let cache_dir = dirs::cache_dir().map(|d| d.join("greycard").join("map-tiles"));
         let tiles: Arc<Mutex<HashMap<TileKey, CachedTile>>> = Arc::new(Mutex::new(HashMap::new()));
+        let version = Arc::new(AtomicU64::new(0));
         let queue = Arc::new((
             Mutex::new(FetchQueue {
                 pending: VecDeque::new(),
@@ -91,6 +94,7 @@ impl TileManager {
         for idx in 0..WORKER_COUNT {
             let tiles = Arc::clone(&tiles);
             let queue = Arc::clone(&queue);
+            let version = Arc::clone(&version);
             let cache_dir = cache_dir.clone();
             let notify = Arc::clone(&on_tile_ready);
             let _ = std::thread::Builder::new()
@@ -131,6 +135,7 @@ impl TileManager {
                                 },
                             );
                             drop(map);
+                            version.fetch_add(1, Ordering::Release);
                             notify();
                         } else {
                             let (lock, _) = &*queue;
@@ -149,8 +154,14 @@ impl TileManager {
             cache_dir,
             tiles,
             queue,
+            version,
             tick: 0,
         }
+    }
+
+    /// Monotonically increasing counter incremented whenever a new tile is decoded.
+    pub fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
     }
 
     fn request_tile(&self, key: TileKey) {
