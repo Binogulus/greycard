@@ -27,10 +27,11 @@
 //! them. A frame's own title, caption, and location ride with them
 //! ([`Rights::with_frame`]): `dc:title` and `dc:description` (with
 //! `XPTitle` and `ImageDescription` in the EXIF), `photoshop:City`,
-//! `photoshop:State`, `photoshop:Country`, and `Iptc4xmpCore:Location`.
-//! They are what an export with no source's tags still carries
-//! ([`rights_payload`], [`rights_xmp`]): statements the user made, not
-//! details of the exposure.
+//! `photoshop:State`, `photoshop:Country`, and `Iptc4xmpCore:Location`;
+//! and its stars and color label ([`Rights::with_marks`]), `xmp:Rating`
+//! and `xmp:Label`, in the XMP alone. They are what an export with no
+//! source's tags still carries ([`rights_payload`], [`rights_xmp`]):
+//! statements the user made, not details of the exposure.
 
 use std::io::{Cursor, Seek, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -69,11 +70,12 @@ pub struct Provenance<'a> {
 }
 
 /// Who made a picture and who holds its rights, as the user says
-/// them, and what the user says the picture is and where it was taken:
-/// each none when unsaid, and then the camera's tag, if any, stands.
-/// [`Rights::new`] reads typed text as [`statement`] does. The author
-/// and the copyright are the settings' (set once for every export); the
-/// rest are a frame's own ([`Rights::with_frame`]), laid over them by
+/// them, and what the user says the picture is, where it was taken,
+/// and how it is marked: each none when unsaid, and then the camera's
+/// tag, if any, stands. [`Rights::new`] reads typed text as
+/// [`statement`] does. The author and the copyright are the settings'
+/// (set once for every export); the rest are a frame's own
+/// ([`Rights::with_frame`], [`Rights::with_marks`]), laid over them by
 /// [`Rights::over`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rights {
@@ -94,6 +96,11 @@ pub struct Rights {
     pub city: Option<String>,
     pub state: Option<String>,
     pub country: Option<String>,
+    /// XMP `xmp:Rating`: the frame's stars, 1 to 5.
+    pub rating: Option<u8>,
+    /// XMP `xmp:Label`: the frame's color label by name, as Lightroom
+    /// writes it.
+    pub label: Option<String>,
 }
 
 /// No author and no copyright: a picture the user said nothing of,
@@ -107,6 +114,8 @@ pub static NO_RIGHTS: Rights = Rights {
     city: None,
     state: None,
     country: None,
+    rating: None,
+    label: None,
 };
 
 impl Rights {
@@ -134,6 +143,16 @@ impl Rights {
         self
     }
 
+    /// These with a frame's stars and the name of its color label: the
+    /// stars 1 to 5, none for 0 (unrated) or past 5; the label read as
+    /// [`statement`] does, empty for none. A reject is the consumer's
+    /// to leave out: it has no place here, and no `-1`.
+    pub fn with_marks(mut self, stars: u8, label: &str) -> Self {
+        self.rating = (1..=5).contains(&stars).then_some(stars);
+        self.label = statement(label);
+        self
+    }
+
     /// Each field of these, and where one is unsaid, `under`'s: a
     /// frame's words over the settings' author and copyright.
     pub fn over(self, under: &Rights) -> Rights {
@@ -147,6 +166,8 @@ impl Rights {
             city: or(self.city, &under.city),
             state: or(self.state, &under.state),
             country: or(self.country, &under.country),
+            rating: self.rating.or(under.rating),
+            label: or(self.label, &under.label),
         }
     }
 
@@ -169,8 +190,15 @@ impl Rights {
         self.city.is_some() || self.state.is_some() || self.country.is_some()
     }
 
+    /// Whether the stars or the label is said, which are `xmp:`
+    /// properties.
+    fn says_xmp(&self) -> bool {
+        self.rating.is_some() || self.label.is_some()
+    }
+
     /// Only what the EXIF carries: the author, the copyright, the
-    /// title, and the caption. The location has no EXIF tag.
+    /// title, and the caption. The location, the stars, and the label
+    /// are the XMP's alone.
     fn in_exif(&self) -> Rights {
         Rights {
             author: self.author.clone(),
@@ -266,9 +294,11 @@ const DC: &str = "http://purl.org/dc/elements/1.1/";
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 /// IPTC Core's, for the sublocation (`Iptc4xmpCore:Location`).
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+/// XMP basic's, for the stars and the label.
+const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
 
-/// The `dc:` properties for `rights`, at the packet's indent; empty for
-/// none.
+/// The properties for `rights`, at the packet's indent: the `dc:`
+/// ones, the location's, and the stars and the label; empty for none.
 fn dc_properties(rights: &Rights) -> String {
     let mut p = String::new();
     let creators = rights.creators();
@@ -307,11 +337,18 @@ fn dc_properties(rights: &Rights) -> String {
             p.push_str(&format!("   <{name}>{}</{name}>\n", escape(t)));
         }
     }
+    if let Some(r) = rights.rating {
+        p.push_str(&format!("   <xmp:Rating>{r}</xmp:Rating>\n"));
+    }
+    if let Some(l) = &rights.label {
+        p.push_str(&format!("   <xmp:Label>{}</xmp:Label>\n", escape(l)));
+    }
     p
 }
 
 /// The namespaces [`dc_properties`] uses for `rights`, each on a line
-/// of its own at the packet's indent.
+/// of its own at the packet's indent; all but `xmp:`, which [`xmp`]
+/// declares whatever it carries.
 fn rights_namespaces(rights: &Rights) -> String {
     let mut p = String::new();
     if rights.says_dc() {
@@ -326,8 +363,8 @@ fn rights_namespaces(rights: &Rights) -> String {
     p
 }
 
-/// The XMP packet of an export that carries nothing else: the author
-/// and the copyright alone. None when neither is said.
+/// The XMP packet of an export that carries nothing else: what the
+/// user said alone. None when nothing is.
 pub fn rights_xmp(rights: &Rights) -> Option<String> {
     if rights.is_empty() {
         return None;
@@ -337,6 +374,9 @@ pub fn rights_xmp(rights: &Rights) -> Option<String> {
     p.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
     p.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
     p.push_str("  <rdf:Description rdf:about=\"\"");
+    if rights.says_xmp() {
+        p.push_str(&format!("\n    xmlns:xmp=\"{XMP_NS}\""));
+    }
     p.push_str(&rights_namespaces(rights));
     p.push_str(">\n");
     p.push_str(&dc_properties(rights));
@@ -404,7 +444,7 @@ pub fn xmp(provenance: &Provenance<'_>, limit: Option<usize>) -> String {
         p.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
         p.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
         p.push_str("  <rdf:Description rdf:about=\"\"\n");
-        p.push_str("    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"");
+        p.push_str(&format!("    xmlns:xmp=\"{XMP_NS}\""));
         p.push_str(&rights_namespaces(provenance.rights));
         p.push_str(&format!("\n    xmlns:greycard=\"{NAMESPACE}\">\n"));
         p.push_str(&format!(
@@ -1935,5 +1975,110 @@ mod tests {
         assert!(Rights::default().over(&NO_RIGHTS).is_empty());
         assert_eq!(passage(" \r\n "), None);
         assert_eq!(passage("a\r\nb\u{1}").as_deref(), Some("a\nb"));
+    }
+
+    /// The two packets of `r`: the one beside a source's tags and the
+    /// one that carries nothing else, each parsed by a strict reader.
+    fn packets(r: &Rights) -> Vec<String> {
+        let m = metadata();
+        let p = Provenance {
+            rights: r,
+            ..provenance(&m, None)
+        };
+        let mut out = vec![xmp(&p, None)];
+        out.extend(rights_xmp(r));
+        out
+    }
+
+    /// A rated frame's stars are `xmp:Rating`, and its label nothing.
+    #[test]
+    fn a_rated_frame_writes_its_stars() {
+        let r = Rights::default().with_marks(4, "");
+        assert_eq!((r.rating, r.label.as_deref()), (Some(4), None));
+        let all = packets(&r);
+        assert_eq!(all.len(), 2);
+        for packet in all {
+            assert_eq!(
+                property(&packet, XMP_NS, "Rating").as_deref(),
+                Some("4"),
+                "{packet}"
+            );
+            assert_eq!(property(&packet, XMP_NS, "Label"), None, "{packet}");
+            assert_eq!(packet.matches("xmlns:xmp=").count(), 1, "{packet}");
+        }
+        // The stars are the XMP's alone: no EXIF for them.
+        assert!(rights_payload(&r).unwrap().is_none());
+        for stars in 1..=5 {
+            assert_eq!(Rights::default().with_marks(stars, "").rating, Some(stars));
+        }
+    }
+
+    /// An unrated frame, or one whose stars are past five, writes no
+    /// `xmp:Rating`; with nothing else said, no packet at all.
+    #[test]
+    fn an_unrated_frame_writes_no_rating() {
+        for stars in [0, 6, u8::MAX] {
+            let r = Rights::default().with_marks(stars, " ");
+            assert!(r.is_empty(), "{stars}");
+            assert!(rights_xmp(&r).is_none(), "{stars}");
+            for packet in packets(&r) {
+                assert!(!packet.contains("Rating") && !packet.contains("Label"));
+            }
+        }
+    }
+
+    /// A rejected frame comes in as its stars alone (the consumer says no
+    /// reject): unrated, nothing, and never Bridge's `-1`.
+    #[test]
+    fn a_rejected_frame_writes_no_minus_one() {
+        let r = Rights::new("Jo Doe", "").with_marks(0, "");
+        for packet in packets(&r) {
+            assert_eq!(property(&packet, XMP_NS, "Rating"), None, "{packet}");
+            assert!(!packet.contains("Rating"), "{packet}");
+        }
+    }
+
+    /// A label's name is `xmp:Label`, escaped, in both packets; alone it
+    /// makes no EXIF, and a packet of it declares `xmp:` once.
+    #[test]
+    fn a_labeled_frame_writes_its_label() {
+        let r = Rights::default().with_marks(0, " Purple ");
+        assert_eq!((r.rating, r.label.as_deref()), (None, Some("Purple")));
+        for packet in packets(&r) {
+            assert_eq!(
+                property(&packet, XMP_NS, "Label").as_deref(),
+                Some("Purple"),
+                "{packet}"
+            );
+            assert_eq!(property(&packet, XMP_NS, "Rating"), None, "{packet}");
+            assert_eq!(packet.matches("xmlns:xmp=").count(), 1, "{packet}");
+        }
+        assert!(rights_payload(&r).unwrap().is_none());
+        let odd = Rights::default().with_marks(0, "Red & <Blue>");
+        for packet in packets(&odd) {
+            assert_eq!(
+                property(&packet, XMP_NS, "Label").as_deref(),
+                Some("Red & <Blue>")
+            );
+        }
+    }
+
+    /// Stars and a label together, beside a frame's words and the
+    /// settings' author; the settings never say either, so the frame's
+    /// stand over them.
+    #[test]
+    fn a_rated_and_labeled_frame_writes_both() {
+        let r = framed()
+            .with_marks(5, "Green")
+            .over(&Rights::new("Someone Else", "© Them"));
+        for packet in packets(&r) {
+            assert_eq!(property(&packet, XMP_NS, "Rating").as_deref(), Some("5"));
+            assert_eq!(property(&packet, XMP_NS, "Label").as_deref(), Some("Green"));
+            assert_eq!(property(&packet, DC, "creator").as_deref(), Some("Jo Doe"));
+            assert_eq!(property(&packet, DC, "title"), r.title);
+        }
+        let under = Rights::default().with_marks(2, "Red");
+        let over = Rights::default().with_marks(0, "").over(&under);
+        assert_eq!((over.rating, over.label.as_deref()), (Some(2), Some("Red")));
     }
 }

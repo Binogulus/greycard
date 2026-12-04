@@ -2195,11 +2195,12 @@ fn time_shift_of(st: &State, source: &Path) -> i64 {
     }
 }
 
-/// The title, caption, and location of the file at `source`, as an
-/// export carries them (`export::said_of`): the meta the window holds
-/// for a file it lists and has read, and otherwise the sidecar beside
-/// it, since a row standing in for an unread sidecar carries no title,
-/// caption, or location. Taken as the set starts, as the shift is.
+/// The title, caption, location, stars, and label of the file at
+/// `source`, as an export carries them (`export::said_of`): the meta
+/// the window holds for a file it lists and has read, and otherwise the
+/// sidecar beside it, since a row standing in for an unread sidecar
+/// carries no title, caption, or location. Taken as the set starts, as
+/// the shift is.
 fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
     let read = |f: usize| st.from_row.get(f).is_none_or(|r| r.read);
     match st.file_by_path(source) {

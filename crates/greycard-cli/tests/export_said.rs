@@ -1,7 +1,9 @@
 //! `greycard export` of a frame whose sidecar holds a title, a caption,
-//! and a location: what exiv2 reads of each format's export, with no
-//! flag asked for them, and that Metadata None writes none of them. The
-//! source is a small TIFF of the test's own writing.
+//! a location, stars, and a color label: what exiv2 reads of each
+//! format's export, with no flag asked for them, what greycard's own
+//! XMP reader takes back of the stars and the label, and that Metadata
+//! None writes none of them. The source is a small TIFF of the test's
+//! own writing.
 //!
 //! Wants `exiv2` on the path; without it it says SKIPPED and passes.
 //! With `--nocapture` it prints what exiv2 read of each.
@@ -11,7 +13,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use greycard_core::exif::{Tags, write_rgb16_tiff_tagged};
-use greycard_edit::meta::Text;
+use greycard_edit::meta::{Label, Text};
 
 /// A folder of the test's own, gone when the test is, however it ends.
 struct Scratch(PathBuf);
@@ -41,7 +43,12 @@ fn said() -> Vec<(Text, String)> {
     ]
 }
 
-/// A 32 by 24 TIFF beside its sidecar, which holds [`said`].
+/// The frame's stars and label.
+const STARS: u8 = 4;
+const LABEL: Label = Label::Purple;
+
+/// A 32 by 24 TIFF beside its sidecar, which holds [`said`], [`STARS`],
+/// and [`LABEL`].
 fn source(path: &Path) {
     let (w, h) = (32u32, 24u32);
     let data: Vec<u16> = (0..w * h * 3)
@@ -54,6 +61,8 @@ fn source(path: &Path) {
     for (field, text) in said() {
         sidecar.meta.set_text(field, &text);
     }
+    sidecar.meta.set_rating(STARS);
+    sidecar.meta.label = LABEL;
     sidecar.save(path).unwrap();
 }
 
@@ -123,8 +132,16 @@ fn value(printed: &str, key: &str) -> String {
     out
 }
 
+/// The XMP packet in `bytes`, from its `xpacket` opening to its close.
+fn packet(bytes: &[u8]) -> Option<String> {
+    let find = |what: &[u8]| bytes.windows(what.len()).position(|w| w == what);
+    let start = find(b"<?xpacket begin")?;
+    let end = find(b"<?xpacket end=\"w\"?>")? + b"<?xpacket end=\"w\"?>".len();
+    Some(String::from_utf8_lossy(&bytes[start..end]).into_owned())
+}
+
 /// Every key in exiv2's lines that are for one of the frame's words.
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 10] = [
     "Exif.Image.ImageDescription",
     "Exif.Image.XPTitle",
     "Xmp.dc.title",
@@ -133,10 +150,12 @@ const KEYS: [&str; 8] = [
     "Xmp.photoshop.City",
     "Xmp.photoshop.State",
     "Xmp.photoshop.Country",
+    "Xmp.xmp.Rating",
+    "Xmp.xmp.Label",
 ];
 
 #[test]
-fn exiv2_reads_the_frames_title_caption_and_location_in_every_format() {
+fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
     if Command::new("exiv2").arg("--version").output().is_err() {
         println!("SKIPPED: the frame's words: exiv2 is not on the path");
         return;
@@ -196,6 +215,17 @@ fn exiv2_reads_the_frames_title_caption_and_location_in_every_format() {
             of(Text::Country),
             "{name}"
         );
+        assert_eq!(value(&px, "Xmp.xmp.Rating"), STARS.to_string(), "{name}");
+        assert_eq!(value(&px, "Xmp.xmp.Label"), LABEL.name(), "{name}");
+        // greycard's own reading of the packet takes back what the
+        // sidecar holds.
+        let xml = packet(&std::fs::read(&out).unwrap()).expect("a packet");
+        let back = greycard_edit_io::xmp::read(&xml).unwrap();
+        assert_eq!(
+            (back.meta.rating, back.meta.label),
+            (STARS, LABEL),
+            "{name}"
+        );
     }
 
     // Metadata None: none of them, in any format.
@@ -218,7 +248,9 @@ fn exiv2_reads_the_frames_title_caption_and_location_in_every_format() {
             assert_eq!(value(printed, key), "", "{name}: {key}");
         }
         let bytes = std::fs::read(&out).unwrap();
-        for word in ["Fish", "Boats", "Bryggen", "Bergen", "Vestland", "Norge"] {
+        for word in [
+            "Fish", "Boats", "Bryggen", "Bergen", "Vestland", "Norge", "Rating", "Purple",
+        ] {
             assert!(
                 !bytes.windows(word.len()).any(|w| w == word.as_bytes()),
                 "{name}: {word}"

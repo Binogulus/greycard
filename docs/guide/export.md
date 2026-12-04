@@ -73,6 +73,9 @@ shows shifted tones.
 - **None**: nothing but the color profile. The camera, the time, any
   location, and your author and copyright are left out.
 
+Under **All** and **No edit**, the frame's star rating and color label
+go in too, as Lightroom writes them; a reject is not written.
+
 ### Watermark
 
 Choose **Text** to type a line, such as "© Your Name", and pick

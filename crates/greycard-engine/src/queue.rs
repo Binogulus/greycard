@@ -34,10 +34,10 @@ pub struct Frame {
     /// the export's EXIF and XMP dates are moved by, so the picture says
     /// when it was taken rather than what a wrong clock said.
     pub time_shift: i64,
-    /// The frame's own title, caption, and location from its meta
-    /// (`export::said_of`), written into the export over the sheet's
-    /// author and copyright, under the sheet's Metadata. Boxed: a set's
-    /// job carries its frame, and most frames say nothing.
+    /// The frame's own title, caption, location, stars, and label from
+    /// its meta (`export::said_of`), written into the export over the
+    /// sheet's author and copyright, under the sheet's Metadata. Boxed:
+    /// a set's job carries its frame, and most frames say nothing.
     pub said: Box<greycard_render::export::Rights>,
     /// A raw with no sidecar yet: its learned-denoiser blend is seeded
     /// from its ISO, as its first open would.
