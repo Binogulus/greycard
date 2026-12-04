@@ -280,8 +280,11 @@ impl Neighbors {
 /// stage to wait out and work thrown away.
 #[cfg(not(any(test, feature = "testing")))]
 pub(super) const QUIET: Duration = crate::reduced::IDLE;
+// Under test, long enough that a loaded runner's stalls (36 ms seen on
+// GitHub's Windows machines, between moves a few ms apart) stay inside
+// it, and short enough that a test waiting it out stays quick.
 #[cfg(any(test, feature = "testing"))]
-pub(super) const QUIET: Duration = Duration::from_millis(30);
+pub(super) const QUIET: Duration = Duration::from_millis(120);
 
 /// What the idle worker does about the neighbors.
 #[derive(Debug)]
