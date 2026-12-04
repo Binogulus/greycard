@@ -278,8 +278,11 @@ fn each_variant_draws_the_full_shaders_picture() {
             );
             assert!(variants.holds(case.parts), "{}", case.name);
             drop(variants);
-            let differ = whole.iter().zip(&part).filter(|(a, b)| a != b).count();
-            assert_eq!(differ, 0, "{} at {zoom}: {differ} bytes differ", case.name);
+            super::variants::assert_the_same_picture(
+                &part,
+                &whole,
+                &format!("{} at {zoom}", case.name),
+            );
         }
     }
 }

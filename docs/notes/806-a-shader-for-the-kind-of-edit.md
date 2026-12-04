@@ -38,6 +38,10 @@ up to 2.9 ms at 1:1, likely for its indexed weights.
   GPU-against-CPU suite, and new cases for the mask overlay, the scope
   taps, the layers, tiles, and the camera JPEG. 163 pass on lavapipe
   and on an RTX 5070 Ti.
+  Both give the same bytes. Mesa 25.2's lavapipe, on GitHub's runner,
+  compiles a variant and the full shader apart on a few bytes of a
+  frame, so the comparison allows a byte one level and one byte in a
+  hundred.
 - A default edit's frame on lavapipe at 1:1: 6.2 to 7.4 ms before, 4.6
   to 5.4 ms after. At fit the gain is within the noise.
 

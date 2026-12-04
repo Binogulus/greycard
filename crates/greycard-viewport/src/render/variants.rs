@@ -365,6 +365,32 @@ pub(super) fn build(
     Some(pipeline)
 }
 
+/// A variant's draw against the full shader's, in a test. The two are
+/// one arithmetic, and on the cards we develop on they are the same
+/// bytes. A driver is free to compile them apart (a multiply and an
+/// add fused in one and not the other), which Mesa 25's lavapipe does
+/// on a handful of pixels: a value on a rounding edge lands a level
+/// either side. So a byte may differ by one level, and one byte in a
+/// hundred at most; a part left out or put in wrongly moves far more
+/// than that.
+#[cfg(test)]
+pub(crate) fn assert_the_same_picture(drawn: &[u8], full: &[u8], what: &str) {
+    assert_eq!(drawn.len(), full.len(), "{what}: another size");
+    let (mut differ, mut worst) = (0usize, 0u8);
+    for (a, b) in drawn.iter().zip(full) {
+        let d = a.abs_diff(*b);
+        if d > 0 {
+            differ += 1;
+            worst = worst.max(d);
+        }
+    }
+    assert!(
+        worst <= 1 && differ * 100 <= drawn.len(),
+        "{what} differs from the full shader's in {differ} of {} bytes, by {worst} levels at most",
+        drawn.len()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
