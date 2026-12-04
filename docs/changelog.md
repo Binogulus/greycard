@@ -176,6 +176,8 @@ design note behind it.
 
 ### Fixes
 
+- Switching frames no longer makes the last frame's AI masks on the new one, drops the new
+  frame's cached masks, or blanks the masks of the picture still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in
   blotches; edits with weights set render a little differently
   ([§802](https://github.com/jessolmstead/greycard/blob/master/docs/notes/802-a-black-and-white-weight-read-from-a-wide-mean.md), issue 369).

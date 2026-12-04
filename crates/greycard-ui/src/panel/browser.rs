@@ -2837,6 +2837,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 hint: _,
                 peek: _,
                 held: _,
+                held_masks: _,
                 status_kept: _,
                 view_kept: _,
                 show_mask_kept: _,

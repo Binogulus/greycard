@@ -1059,21 +1059,27 @@ pub(crate) mod tests {
             .mask
             .components
             .push(Component {
-                shape: Shape::Part {
-                    phrase: "lips".into(),
-                    route: Route::Mouth,
-                    person: Some(greycard_edit::mask::Person {
-                        signature: greycard_edit::mask::Signature {
-                            kind: "colors-1".into(),
-                            values: vec![7.0; 22],
-                        },
-                        at: [0.9, 0.9],
-                        picture: Some("her portrait".into()),
-                    }),
-                },
+                shape: her_lips(),
                 ..Default::default()
             });
         st.current = Some(0);
+    }
+
+    /// The lips shape [`made_for_her`] adds: what the worker is asked
+    /// for, and so the shape its answer carries.
+    fn her_lips() -> Shape {
+        Shape::Part {
+            phrase: "lips".into(),
+            route: Route::Mouth,
+            person: Some(greycard_edit::mask::Person {
+                signature: greycard_edit::mask::Signature {
+                    kind: "colors-1".into(),
+                    values: vec![7.0; 22],
+                },
+                at: [0.9, 0.9],
+                picture: Some("her portrait".into()),
+            }),
+        }
     }
 
     /// A part whose person is not on the open picture, as the worker
@@ -1086,7 +1092,7 @@ pub(crate) mod tests {
         };
         Outcome::Mask {
             key: (1, 0),
-            shape: Shape::of_kind("Part:lips"),
+            shape: her_lips(),
             file: Some(file),
             raster: Arc::new(Raster::from_data(1.0, 4, vec![0; 16])),
             provider: Some("CPU"),
@@ -1197,7 +1203,7 @@ pub(crate) mod tests {
             &app,
             Outcome::Mask {
                 key: (1, 0),
-                shape: Shape::of_kind("Part:lips"),
+                shape: her_lips(),
                 file: Some(open),
                 raster: Arc::new(Raster::from_data(1.0, 4, vec![0; 16])),
                 provider: Some("CPU"),

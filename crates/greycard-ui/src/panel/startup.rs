@@ -20,7 +20,7 @@ use crate::panel::cull::{cull_frame, develop_landed, show_filter, standing_in};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
-use crate::panel::mask::{ask_for, bake_locals, chosen_shape, show_shape};
+use crate::panel::mask::{ask_for, chosen_shape, show_shape};
 use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
@@ -1499,19 +1499,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     sync_rows(&st.develop.person_boxes, people);
                     let st = &mut *st;
                     let shift = crate::panel::color::local_white_shift(st, white_key);
-                    let (mut locals, mut wants) = bake_locals(
-                        &edit,
-                        &mut st.develop.rasters,
-                        &mut st.develop.learned,
-                        sh / sw.max(1.0),
-                        shift.as_ref(),
-                    );
-                    let depth = crate::panel::mask::depth_held(st);
-                    wants.extend(crate::panel::mask::depth_locals(
-                        &edit,
-                        &mut locals,
-                        depth.as_ref(),
-                    ));
+                    let (mut locals, wants) =
+                        crate::panel::mask::bake_drawn(st, &edit, sh / sw.max(1.0), shift.as_ref());
                     // The refined masks, against the picture of the
                     // open frame's own develop at its turn; asked of
                     // the worker when that develop came without one.

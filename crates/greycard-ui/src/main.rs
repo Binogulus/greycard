@@ -1121,6 +1121,7 @@ impl State {
                 peek: None,
                 original: Default::default(),
                 held: None,
+                held_masks: Default::default(),
                 status_kept: None,
                 view_kept: None,
                 show_mask_kept: None,

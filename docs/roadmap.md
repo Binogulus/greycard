@@ -1217,9 +1217,6 @@ clears or a tester asks for it.
 - [ ] The perspective guide's two lines kept on the picture with
       ends to drag, the correction following them, until Done: a
       line a little off is nudged, not drawn again (issue 307)
-- [ ] Delete on the frame menu, for the frames selected: the Delete
-      key and **Delete selection...** do it today, and a right click
-      is where it was looked for (pixls, 2026-12-02)
 - [ ] The metering mode and the exposure compensation beside a
       frame's other capture data, and that data in a tooltip over a
       frame in the Library (a tester, 2026-12-02)
@@ -2096,10 +2093,6 @@ clears or a tester asks for it.
 - [ ] An export batch timed in the window's own queue and on a small
       or integrated GPU, where a tester's job took days (discussion
       59, 2026-11-06); a batch from the command line is timed (§761)
-- [ ] An aarch64 Linux package for the ARM laptops and Asahi Macs:
-      a release leg on GitHub's ARM runner, ONNX Runtime's
-      linux-aarch64 build in the registry, the AppImage tooling for
-      ARM (issue 105, 2026-11-09)
 - [ ] Low: a window listing all of a file's metadata, the maker
       notes' named values among it (whether the flash fired cannot be
       told from METADATA today); read-only first, the editable fields
