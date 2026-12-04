@@ -122,6 +122,12 @@ design note behind it.
 
 ### The window
 
+- In Sharpen, Lens, Noise, and Light, the switches line up where the slider tracks start,
+  their labels in the label column. Thanks to @TobiasGrothmann (PR 366,
+  [§809](https://github.com/jessolmstead/greycard/blob/master/docs/notes/809-switches-on-the-label-column.md))!
+- Settings is tidier: headed groups on every page, a page for Export, the canvas and color
+  management under Interface, and a bar for how full the cache is. Thanks to @TobiasGrothmann (PR 366,
+  [§810](https://github.com/jessolmstead/greycard/blob/master/docs/notes/810-the-settings-sheet-tidied.md))!
 - The Dutch translation was reviewed by a native speaker and reads
   more naturally. Thanks to @edbaak (PR 308)!
 - Ctrl+Q quits on Linux and Windows, for a window manager that draws no close button (issue 300).

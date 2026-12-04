@@ -364,7 +364,6 @@ window shows a picture's colors as its export does. Before the cut:
 - [ ] A hand run on a Mac and on Windows: Metal and DX12 have not
       drawn §806's shader variants
 - [ ] The strings still owed a sign-off
-- [ ] PR 366, the Settings sheet regrouped
 - [ ] The fuzz lockfile and the version bumped together
 
 
