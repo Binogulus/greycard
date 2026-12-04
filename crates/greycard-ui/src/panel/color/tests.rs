@@ -698,32 +698,23 @@ fn the_guide_is_the_held_hues_line_or_the_held_amounts_circle() {
         crate::WheelGuide::default()
     );
 
-    // Shift: center to rim along 90 degrees, up the picture, broken
-    // at the marker by its rim.
+    // Shift: unbroken ray from center to rim along 90 degrees, up the
+    // picture (`WheelMarker` sits above the guide).
     let g = wheel_guide(Hold::Hue, (90.0, 0.5), n);
-    let m = marker(90.0, 0.5);
     assert_eq!(g.kind, 1);
     assert_eq!((g.x0, g.y0), (0.5, 0.5));
-    assert!(near((g.x3, g.y3), (0.5, 0.5 - rim)) < 1e-5);
-    for p in [(g.x1, g.y1), (g.x2, g.y2)] {
-        assert!((p.0 - 0.5).abs() < 1e-5, "on the ray: {g:?}");
-        assert!((near(p, m) - MARKER_RIM).abs() < 1e-5, "{g:?}");
-    }
-    assert!(g.y1 > m.1 && m.1 > g.y2, "the marker between: {g:?}");
-    // At nothing the marker covers the center: no inner stroke.
+    assert!(near((g.x1, g.y1), (0.5, 0.5 - rim)) < 1e-5, "{g:?}");
+    // At nothing the ray still runs from center to rim along the hue.
     let g = wheel_guide(Hold::Hue, (0.0, 0.0), n);
-    assert_eq!((g.x0, g.y0), (g.x1, g.y1));
+    assert_eq!((g.x0, g.y0), (0.5, 0.5));
+    assert!(near((g.x1, g.y1), (0.5 + rim, 0.5)) < 1e-5, "{g:?}");
 
-    // Ctrl: the circle through the marker, its gap the marker's.
+    // Ctrl: full circle through the marker.
     let g = wheel_guide(Hold::Amount, (210.0, 0.6), n);
     let m = marker(210.0, 0.6);
     assert_eq!(g.kind, 2);
     assert!((g.r - near(m, (0.5, 0.5))).abs() < 1e-5, "{g:?}");
-    for p in [(g.x0, g.y0), (g.x1, g.y1)] {
-        assert!((near(p, (0.5, 0.5)) - g.r).abs() < 1e-5, "{g:?}");
-        assert!((near(p, m) - MARKER_RIM).abs() < 1e-5, "{g:?}");
-    }
-    // At nothing the marker covers the whole circle: none drawn.
+    // At nothing no circle is drawn.
     assert_eq!(wheel_guide(Hold::Amount, (210.0, 0.0), n).r, 0.0);
 }
 
@@ -1987,5 +1978,33 @@ fn capture_the_wheel_guides() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_vector_marker_matches_the_former_raster_dot_position_at_every_size() {
+    // The former rasterizer drew the dot centered on pixel index
+    // `(cx, cy)` where pixel `i` has center `(i + 0.5) / n`. Verify
+    // `wheel_marker` lands on the exact same pixel coordinates across
+    // 1x and 2x wheel widths.
+    for n in [86usize, 96, 172, 176, 256, 352, 512] {
+        let radius = n as f32 / 2.0 - 1.0;
+        let center = (n as f32 - 1.0) / 2.0;
+        for (hue, strength) in [(0.0, 0.0), (0.0, 1.0), (90.0, 0.5), (215.0, 0.75)] {
+            let (mx, my) = wheel::place(hue, strength);
+            let old_cx = center + (2.0 * mx - 1.0) * radius;
+            let old_cy = center - (2.0 * my - 1.0) * radius;
+            let m = wheel_marker(hue, strength, n);
+            // Normalized coordinate `m.x` maps to pixel center `m.x * n - 0.5`.
+            let new_cx = m.x * n as f32 - 0.5;
+            let new_cy = m.y * n as f32 - 0.5;
+            assert!(
+                (new_cx - old_cx).abs() < 1e-4 && (new_cy - old_cy).abs() < 1e-4,
+                "n={n} ({hue}, {strength}): old=({old_cx}, {old_cy}) new=({new_cx}, {new_cy})"
+            );
+        }
+        let img = hue_circle_backdrop(n);
+        assert_eq!(img.size().width, n as u32);
+        assert_eq!(img.size().height, n as u32);
     }
 }

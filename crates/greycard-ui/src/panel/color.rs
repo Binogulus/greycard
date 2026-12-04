@@ -220,14 +220,21 @@ fn hand_values(app: &App, hand: i32) -> (f32, f32) {
     )
 }
 
-/// Wheel `hand`'s picture, pixels across, as it is drawn now.
+/// Clamp a physical pixel width reported by Slint to a valid backdrop
+/// dimension, falling back before layout or in headless tests.
+fn wheel_px(raw: f32, fallback: usize) -> usize {
+    let n = raw.round() as usize;
+    if n >= 16 { n.min(2048) } else { fallback }
+}
+
+/// Wheel `hand`'s picture, physical pixels across, as it is drawn now.
 fn hand_size(app: &App, hand: i32) -> usize {
     if hand == TINT_HAND {
-        RING
+        wheel_px(app.get_tint_ring_px(), RING)
     } else if app.get_grade_big() == hand {
-        WHEEL_BIG
+        wheel_px(app.get_grade_big_px(), WHEEL_BIG)
     } else {
-        WHEEL_SMALL
+        wheel_px(app.get_grade_small_px(), WHEEL_SMALL)
     }
 }
 
@@ -304,75 +311,41 @@ fn drag_released(app: &App, drag: &std::cell::Cell<Option<WheelDrag>>) {
     app.set_wheel_guide(crate::WheelGuide::default());
 }
 
-/// The marker's outer radius in a hue circle's picture, as a fraction
-/// of its width: [`draw_hue_circle`]'s dark rim, a thirty-second of
-/// the picture and half again.
-const MARKER_RIM: f32 = 1.5 / 32.0;
-
 /// The guide a held drag draws in a wheel `n` pixels across whose hue
 /// and amount are `(hue, amount)`: under Shift, the hue's line from
 /// the center to the rim; under Ctrl, the circle the amount's radius
 /// draws; none for a free drag. In the picture's coordinates, 0 to 1
-/// across and down, on [`draw_hue_circle`]'s center and radius, and
-/// broken where the marker sits, so the marker reads as over it.
+/// across and down, on [`hue_circle_backdrop`]'s center and radius.
+/// `WheelMarker` sits above the guide, so neither breaks for the
+/// marker.
 pub(crate) fn wheel_guide(hold: Hold, (hue, amount): (f32, f32), n: usize) -> crate::WheelGuide {
     let n = n as f32;
     // The picture's center and rim, its pixels' centers at (i + 0.5) / n.
     let rim = 0.5 - 1.0 / n;
     let (mx, my) = wheel::place(hue, amount);
     // The marker's distance from the center.
-    let t = ((2.0 * mx - 1.0).hypot(2.0 * my - 1.0)) * rim;
+    let t = (2.0 * mx - 1.0).hypot(2.0 * my - 1.0) * rim;
     let (s, c) = hue.to_radians().sin_cos();
     let at = |d: f32| (0.5 + d * c, 0.5 - d * s);
-    let g = MARKER_RIM;
     match hold {
         Hold::Free => crate::WheelGuide::default(),
         Hold::Hue => {
-            // Center to the marker's near rim, and its far rim to the
-            // wheel's; a stroke the marker covers whole is none.
-            let near = (t - g).max(0.0);
-            let far = (t + g).min(rim);
             let (x0, y0) = at(0.0);
-            let (x1, y1) = at(near);
-            let (x2, y2) = at(far);
-            let (x3, y3) = at(rim);
+            let (x1, y1) = at(rim);
             crate::WheelGuide {
                 kind: 1,
                 x0,
                 y0,
                 x1,
                 y1,
-                x2,
-                y2,
-                x3,
-                y3,
                 r: 0.0,
             }
         }
-        Hold::Amount => {
-            // The arc's ends where the circle meets the marker's rim:
-            // a chord of `g` either side of the marker. A circle the
-            // marker covers whole is none.
-            let r = if g < 2.0 * t { t } else { 0.0 };
-            let off = if r > 0.0 {
-                2.0 * (g / (2.0 * t)).asin()
-            } else {
-                0.0
-            };
-            let on = |a: f32| (0.5 + r * a.cos(), 0.5 - r * a.sin());
-            let a = hue.to_radians();
-            let (x0, y0) = on(a + off);
-            let (x1, y1) = on(a - off);
-            crate::WheelGuide {
-                kind: 2,
-                x0,
-                y0,
-                x1,
-                y1,
-                r,
-                ..Default::default()
-            }
-        }
+        Hold::Amount => crate::WheelGuide {
+            kind: 2,
+            r: if amount > 0.0 { t } else { 0.0 },
+            ..Default::default()
+        },
     }
 }
 
@@ -482,7 +455,11 @@ pub(crate) fn show_tint(app: &App) {
         .map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8);
     app.set_tint_color(slint::Color::from_rgb_u8(c[0], c[1], c[2]));
     app.set_tint_hue_text(format!("{:.1}\u{b0}", tint.hue).into());
-    app.set_tint_image(draw_hue_circle(tint.hue, tint.amount, RING));
+    let n = wheel_px(app.get_tint_ring_px(), RING);
+    if app.get_tint_image().size().width != n as u32 {
+        app.set_tint_image(hue_circle_backdrop(n));
+    }
+    app.set_tint_marker(wheel_marker(tint.hue, tint.amount, n));
 }
 
 /// The grading as the panel shows it.
@@ -503,36 +480,46 @@ pub(crate) fn read_grading(app: &App) -> Grading {
     grading
 }
 
-/// Redraw the three wheels' pictures, the enlarged one at its size.
+/// Update the three wheels' vector markers, and populate or resize
+/// their cached backdrops when the enlarged wheel or display size
+/// changes.
 pub(crate) fn draw_wheels(app: &App) {
     let grading = read_grading(app);
     let big = app.get_grade_big();
-    let images: Vec<slint::Image> = Range::ALL
+    let small_px = wheel_px(app.get_grade_small_px(), WHEEL_SMALL);
+    let big_px = wheel_px(app.get_grade_big_px(), WHEEL_BIG);
+    let sizes: [usize; 3] = [0, 1, 2].map(|i| if big == i { big_px } else { small_px });
+    let existing = app.get_grade_images();
+    let needs_images = existing.row_count() != 3
+        || (0..3).any(|i| {
+            existing
+                .row_data(i)
+                .is_none_or(|img| img.size().width != sizes[i] as u32)
+        });
+    if needs_images {
+        let images: Vec<slint::Image> = sizes.iter().map(|&n| hue_circle_backdrop(n)).collect();
+        app.set_grade_images(ModelRc::new(VecModel::from(images)));
+    }
+    let markers: Vec<crate::WheelPoint> = Range::ALL
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            let n = if big == i as i32 {
-                WHEEL_BIG
-            } else {
-                WHEEL_SMALL
-            };
             let w = grading.wheel(*r);
-            draw_hue_circle(w.hue, w.saturation, n)
+            wheel_marker(w.hue, w.saturation, sizes[i])
         })
         .collect();
-    app.set_grade_images(ModelRc::new(VecModel::from(images)));
+    app.set_grade_markers(ModelRc::new(VecModel::from(markers)));
 }
 
-/// The wheels' pictures, pixels across: in the row, and enlarged.
+/// Fallback backdrop widths before layout or in headless tests.
+/// Once laid out, each wheel is rasterized at its own physical pixel
+/// width (`CurveEditor::resized`), so 1x edges stay smooth without
+/// downscaling and 2x stays crisp.
 pub(crate) const WHEEL_SMALL: usize = 96;
 
-pub(crate) const WHEEL_BIG: usize = 320;
+pub(crate) const WHEEL_BIG: usize = 256;
 
-/// The tint ring's picture, pixels across. It is shown at 176 and
-/// redrawn on every move of either slider, so it is drawn nearer the
-/// size it is seen at than the enlarged wheel is: enough over 176 to
-/// stay crisp at a display scale of one and a half, and no more.
-pub(crate) const RING: usize = 256;
+pub(crate) const RING: usize = 176;
 
 /// The Oklab lightness and chroma a hue circle is painted at, the
 /// grading wheels' and the tint ring's rim: the same numbers the
@@ -542,14 +529,42 @@ pub(crate) const CIRCLE_LIGHTNESS: f32 = 0.72;
 
 pub(crate) const CIRCLE_CHROMA: f32 = 0.13;
 
-/// A hue circle's picture: Oklab's hues around, chroma outward to
-/// the sliders' own, at one lightness, with a marker where a hue and
-/// a strength put it. Y up, so the marker's angle is the hue as
-/// `grading.rs` and `tint.rs` both have it. The three grading wheels
-/// and the tint's ring are this one picture; all that differs is
-/// what each calls the two numbers. `GREYCARD_UI_WHEEL=FILE` dumps
-/// the last one drawn.
-pub(crate) fn draw_hue_circle(hue: f32, strength: f32, n: usize) -> slint::Image {
+/// Where a hue and a strength put the vector marker in normalized 0..1
+/// widget coordinates (y down), matching the hue circle's rim.
+pub(crate) fn wheel_marker(hue: f32, strength: f32, n: usize) -> crate::WheelPoint {
+    let rim = 0.5 - 1.0 / n as f32;
+    let (mx, my) = wheel::place(hue, strength);
+    crate::WheelPoint {
+        x: 0.5 + (2.0 * mx - 1.0) * rim,
+        y: 0.5 - (2.0 * my - 1.0) * rim,
+    }
+}
+
+/// A cached hue circle backdrop of `n` pixels across: Oklab's hues
+/// around, chroma outward to the sliders' own, at one lightness, with
+/// an anti-aliased outer edge and no marker baked in.
+pub(crate) fn hue_circle_backdrop(n: usize) -> slint::Image {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<usize, slint::SharedPixelBuffer<slint::Rgba8Pixel>>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(buf) = map.get(&n) {
+        return slint::Image::from_rgba8(buf.clone());
+    }
+    let buf = render_hue_circle(n);
+    if map.len() >= 32 {
+        map.clear();
+    }
+    map.insert(n, buf.clone());
+    slint::Image::from_rgba8(buf)
+}
+
+/// Rasterize the static Oklab hue circle backdrop (`n` pixels across).
+/// `GREYCARD_UI_WHEEL=FILE` dumps the backdrop (without the marker)
+/// once per newly rasterized size.
+fn render_hue_circle(n: usize) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
     let radius = n as f32 / 2.0 - 1.0;
     let center = (n as f32 - 1.0) / 2.0;
     let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(n as u32, n as u32);
@@ -575,42 +590,13 @@ pub(crate) fn draw_hue_circle(hue: f32, strength: f32, n: usize) -> slint::Image
             };
         }
     }
-    // The marker: where the hue and the strength are, a white dot
-    // with a dark rim.
-    let (mx, my) = wheel::place(hue, strength);
-    let (cx, cy) = (
-        center + (2.0 * mx - 1.0) * radius,
-        center - (2.0 * my - 1.0) * radius,
-    );
-    for y in 0..n {
-        for x in 0..n {
-            let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
-            let p = &mut px[y * n + x];
-            let dot = n as f32 / 32.0;
-            if d < dot {
-                *p = slint::Rgba8Pixel {
-                    r: 255,
-                    g: 255,
-                    b: 255,
-                    a: 255,
-                };
-            } else if d < dot * 1.5 {
-                *p = slint::Rgba8Pixel {
-                    r: 0x14,
-                    g: 0x14,
-                    b: 0x14,
-                    a: 255,
-                };
-            }
-        }
-    }
     if let Some(path) = std::env::var_os("GREYCARD_UI_WHEEL")
         && let Some(img) = image::RgbaImage::from_raw(n as u32, n as u32, buf.as_bytes().to_vec())
         && let Err(e) = img.save(&path)
     {
         tracing::warn!("wheel {}: {e}", Path::new(&path).display());
     }
-    slint::Image::from_rgba8(buf)
+    buf
 }
 
 /// The panel's white balance: as shot, temperature, tint.
@@ -1378,6 +1364,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             show_grade_range(&app);
             draw_wheels(&app);
             app.invoke_view_changed();
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_wheel_resized(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if app.get_grade_images().row_count() > 0 {
+                draw_wheels(&app);
+            }
+            if app.get_tint_image().size().width > 0 {
+                show_tint(&app);
+            }
         });
     }
     // The tint: a hue and an amount, off at nothing, the last thing

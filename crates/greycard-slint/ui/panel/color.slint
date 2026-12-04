@@ -3,7 +3,7 @@
 
 import { Theme } from "../theme.slint";
 import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, CurveEditor, Swatches } from "../controls.slint";
-import { WheelGuide } from "../structs.slint";
+import { WheelPoint, WheelGuide } from "../structs.slint";
 
 // The mixer's eight bands, red round to magenta, in words: what a
 // screen reader says for each swatch of the mixer and the black and
@@ -528,9 +528,10 @@ export component BlackWhiteSection inherits Section {
 // in `panel::color::wheel_guide`): the held hue's line from the center
 // to the rim, or the held strength's circle. A hairline in the ink of
 // a ring round a light swatch: the wheel's picture is the same light
-// ground in every theme, so its ink is the same too. It stops short
-// of the marker, which so reads as drawn over it. Sized to the
-// picture it lies on; it takes no pointer and moves nothing.
+// ground in every theme, so its ink is the same too. Sized to the
+// picture it lies on; `WheelMarker` sits above it so the marker reads
+// cleanly over the guide at any size. Takes no pointer and moves
+// nothing.
 component WheelGuideLines inherits Rectangle {
     in property <WheelGuide> guide;
     property <float> w: self.width / 1px;
@@ -545,27 +546,40 @@ component WheelGuideLines inherits Rectangle {
         stroke-width: 1px;
         MoveTo { x: root.guide.x0 * root.w; y: root.guide.y0 * root.w; }
         LineTo { x: root.guide.x1 * root.w; y: root.guide.y1 * root.w; }
-        MoveTo { x: root.guide.x2 * root.w; y: root.guide.y2 * root.w; }
-        LineTo { x: root.guide.x3 * root.w; y: root.guide.y3 * root.w; }
     }
-    if root.guide.kind == 2 && root.guide.r > 0: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: root.w;
-        viewbox-height: root.w;
-        stroke: Theme.over-plate-dense;
-        stroke-width: 1px;
-        MoveTo { x: root.guide.x0 * root.w; y: root.guide.y0 * root.w; }
-        ArcTo {
-            x: root.guide.x1 * root.w;
-            y: root.guide.y1 * root.w;
-            radius-x: root.guide.r * root.w;
-            radius-y: root.guide.r * root.w;
-            large-arc: true;
-            sweep: false;
-        }
+    if root.guide.kind == 2 && root.guide.r > 0: Rectangle {
+        // Slint draws a Rectangle's border inside its bounds, so adding
+        // 1 px centers the 1 px stroke on radius `r * parent.width`.
+        width: 2 * root.guide.r * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: Theme.over-plate-dense;
+    }
+}
+
+// The marker dot on a hue circle: a vector circle drawn at native
+// display resolution over the wheel backdrop and its guide lines,
+// centered on `(marker.x, marker.y)` in normalized 0..1 coordinates
+// (y down). Proportions match the former raster dot: inner white
+// radius `width / 32`, outer dark rim radius `1.5 * width / 32`.
+// Takes no pointer and moves nothing.
+component WheelMarker inherits Rectangle {
+    in property <WheelPoint> marker: { x: 0.5, y: 0.5 };
+    in property <bool> enabled: true;
+    property <length> dot-size: self.width * 3 / 32;
+    Rectangle {
+        width: root.dot-size;
+        height: root.dot-size;
+        x: root.marker.x * parent.width - self.width / 2;
+        y: root.marker.y * parent.height - self.height / 2;
+        border-radius: self.width / 2;
+        background: #ffffff;
+        border-width: max(1px, root.dot-size / 6);
+        border-color: #141414;
+        opacity: root.enabled ? 1 : 0.4;
     }
 }
 
@@ -585,6 +599,7 @@ component HandRing inherits Rectangle {
 // sliders act on.
 component GradeWheel inherits Rectangle {
     in property <image> picture;
+    in property <WheelPoint> marker: { x: 0.5, y: 0.5 };
     in property <bool> enabled: true;
     in property <bool> chosen;
     in property <bool> in-hand;
@@ -597,6 +612,7 @@ component GradeWheel inherits Rectangle {
     callback keyed(bool, bool);
     callback released();
     callback double-clicked(float, float);
+    callback resized(float);
     height: self.width;
     accessible-role: image;
     // The ring sits just outside the wheel's rim, a gap
@@ -622,6 +638,7 @@ component GradeWheel inherits Rectangle {
         picture: root.picture;
         enabled: root.enabled;
         background: transparent;
+        resized(w) => { root.resized(w); }
         pressed(x, y) => { root.pressed(x, y, self.modifiers.shift, self.modifiers.control); }
         moved(x, y) => { root.moved(x, y, self.modifiers.shift, self.modifiers.control); }
         keys-changed => { root.keyed(self.modifiers.shift, self.modifiers.control); }
@@ -637,6 +654,14 @@ component GradeWheel inherits Rectangle {
         // drag that ended some other way is never drawn.
         guide: editor.held ? root.guide : { kind: 0 };
     }
+    WheelMarker {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: self.width;
+        marker: root.marker;
+        enabled: root.enabled;
+    }
 }
 
 export component GradingSection inherits Section {
@@ -648,6 +673,10 @@ export component GradingSection inherits Section {
     in-out property <float> grade-saturation;
     in-out property <float> grade-balance;
     in property <[image]> grade-images;
+    in property <[WheelPoint]> grade-markers;
+    in-out property <float> grade-small-px;
+    in-out property <float> grade-big-px;
+    callback wheel-resized();
     in-out property <int> grade-big;
     // The wheel in hand: 0 to 2 a grading wheel, 3 the tint's, -1
     // none.
@@ -680,6 +709,7 @@ export component GradingSection inherits Section {
     // nothing.
     if root.grade-big >= 0 && root.grade-big < root.grade-images.length: big-wheel := GradeWheel {
         picture: root.grade-images[root.grade-big];
+        marker: root.grade-big < root.grade-markers.length ? root.grade-markers[root.grade-big] : { x: 0.5, y: 0.5 };
         enabled: root.grading-enabled;
         chosen: root.grade-range == root.grade-big;
         in-hand: root.wheel-hand == root.grade-big;
@@ -691,6 +721,12 @@ export component GradingSection inherits Section {
         keyed(shift, control) => { root.grade-keys(root.grade-big, shift, control); }
         released => { root.grade-release(); }
         double-clicked(x, y) => { root.grade-double(root.grade-big); }
+        resized(w) => {
+            if (w > 0 && abs(w - root.grade-big-px) >= 1) {
+                root.grade-big-px = w;
+                root.wheel-resized();
+            }
+        }
     }
     HorizontalLayout {
         spacing: Theme.space-2;
@@ -701,6 +737,7 @@ export component GradingSection inherits Section {
                 // Its key, for automation: the range, 0 the shadows.
                 accessible-id: i;
                 picture: root.grade-images[i];
+                marker: i < root.grade-markers.length ? root.grade-markers[i] : { x: 0.5, y: 0.5 };
                 enabled: root.grading-enabled;
                 chosen: root.grade-range == i;
                 in-hand: root.wheel-hand == i;
@@ -712,6 +749,12 @@ export component GradingSection inherits Section {
                 keyed(shift, control) => { root.grade-keys(i, shift, control); }
                 released => { root.grade-release(); }
                 double-clicked(x, y) => { root.grade-double(i); }
+                resized(w) => {
+                    if (w > 0 && abs(w - root.grade-small-px) >= 1) {
+                        root.grade-small-px = w;
+                        root.wheel-resized();
+                    }
+                }
             }
             wheel-name := Rectangle {
                 height: 2 * Theme.font-xs + 8px;
@@ -817,6 +860,9 @@ export component TintSection inherits Section {
     in-out property <float> tint-amount;
     in property <color> tint-color;
     in property <image> tint-image;
+    in property <WheelPoint> tint-marker: { x: 0.5, y: 0.5 };
+    in-out property <float> tint-ring-px;
+    callback wheel-resized();
     in property <string> tint-hue-text;
     callback tint-press(float, float, bool, bool);
     callback tint-move(float, float, bool, bool);
@@ -859,6 +905,12 @@ export component TintSection inherits Section {
                 picture: root.tint-image;
                 enabled: root.tint-enabled;
                 background: transparent;
+                resized(w) => {
+                    if (w > 0 && abs(w - root.tint-ring-px) >= 1) {
+                        root.tint-ring-px = w;
+                        root.wheel-resized();
+                    }
+                }
                 pressed(x, y) => { root.tint-press(x, y, self.modifiers.shift, self.modifiers.control); }
                 moved(x, y) => { root.tint-move(x, y, self.modifiers.shift, self.modifiers.control); }
                 keys-changed => { root.tint-keys(self.modifiers.shift, self.modifiers.control); }
@@ -872,6 +924,14 @@ export component TintSection inherits Section {
                 width: parent.width;
                 height: self.width;
                 guide: ring.held ? root.guide : { kind: 0 };
+            }
+            WheelMarker {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: self.width;
+                marker: root.tint-marker;
+                enabled: root.tint-enabled;
             }
             HandRing {
                 x: 0;

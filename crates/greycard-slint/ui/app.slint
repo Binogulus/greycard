@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
-import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
+import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
@@ -2135,9 +2135,15 @@ export component App inherits Window {
     in-out property <float> grade-balance: 0;
     in-out property <[float]> grade-hues: [0, 0, 0];
     in-out property <[float]> grade-saturations: [0, 0, 0];
-    // The wheels' pictures, shadows, mid-tones, highlights; and which
-    // one is enlarged, none at -1.
+    // The wheels' backdrops, shadows, mid-tones, highlights; their
+    // vector markers in normalized 0..1 coordinates; their physical
+    // pixel widths from layout; and which wheel is enlarged, none at -1.
     in property <[image]> grade-images: [];
+    in property <[WheelPoint]> grade-markers: [{ x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }];
+    in-out property <float> grade-small-px: 0;
+    in-out property <float> grade-big-px: 0;
+    in-out property <float> tint-ring-px: 0;
+    callback wheel-resized();
     in-out property <int> grade-big: -1;
     // The last two, Shift and Ctrl (⌘ on a Mac) as they stand at the
     // press and at each move: Shift keeps the wheel's hue, Ctrl its
@@ -2165,6 +2171,7 @@ export component App inherits Window {
     // hue to a tenth of a degree, which the window formats because
     // Slint cannot hold a trailing zero.
     in property <image> tint-image;
+    in property <WheelPoint> tint-marker: { x: 0.5, y: 0.5 };
     in property <string> tint-hue-text: "0.0\u{00b0}";
     callback tint-press(float, float, bool, bool);
     callback tint-move(float, float, bool, bool);
@@ -5136,6 +5143,10 @@ export component App inherits Window {
                                     grade-saturation <=> root.grade-saturation;
                                     grade-balance <=> root.grade-balance;
                                     grade-images: root.grade-images;
+                                    grade-markers: root.grade-markers;
+                                    grade-small-px <=> root.grade-small-px;
+                                    grade-big-px <=> root.grade-big-px;
+                                    wheel-resized => { root.wheel-resized(); }
                                     grade-big <=> root.grade-big;
                                     wheel-hand: root.wheel-hand;
                                     wheel-guide: root.wheel-guide;
@@ -5171,6 +5182,9 @@ export component App inherits Window {
                                     tint-amount <=> root.tint-amount;
                                     tint-color: root.tint-color;
                                     tint-image: root.tint-image;
+                                    tint-marker: root.tint-marker;
+                                    tint-ring-px <=> root.tint-ring-px;
+                                    wheel-resized => { root.wheel-resized(); }
                                     tint-hue-text: root.tint-hue-text;
                                     in-hand: root.wheel-hand == 3;
                                     guide: root.wheel-hand == 3 ? root.wheel-guide : { kind: 0 };
