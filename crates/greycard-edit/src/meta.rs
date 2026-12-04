@@ -622,6 +622,22 @@ pub struct Facts {
     pub turn: u8,
 }
 
+impl Facts {
+    /// Short fingerprint of the fields in `Facts` that an export writes
+    /// (`rating`, `keywords`, `title`, `caption`, `sublocation`, `city`,
+    /// `state`, `country`, `turn % 4`, and `time_shift` — excluding
+    /// culling `flag` and color `label`): blake3 of their serialized
+    /// values, first 16 hex characters.
+    pub fn export_hash(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        for field in Field::EXPORTED {
+            hasher.update(field.value_hash(self).as_bytes());
+            hasher.update(b"\n");
+        }
+        hasher.finalize().to_hex()[..16].to_string()
+    }
+}
+
 /// When each field of the [`Facts`] was last set, and by which save:
 /// the sidecar's `meta_at`, beside the meta rather than inside it so
 /// that two metas saying the same thing are equal whenever they were
@@ -692,6 +708,21 @@ impl Field {
         Field::Rating,
         Field::Flag,
         Field::Label,
+        Field::Keywords,
+        Field::Title,
+        Field::Caption,
+        Field::Sublocation,
+        Field::City,
+        Field::State,
+        Field::Country,
+        Field::Turn,
+        Field::TimeShift,
+    ];
+
+    /// The subset of [`Self::ALL`] that an export writes into the output
+    /// file (excluding culling [`Self::Flag`] and color [`Self::Label`]).
+    pub const EXPORTED: [Field; 10] = [
+        Field::Rating,
         Field::Keywords,
         Field::Title,
         Field::Caption,

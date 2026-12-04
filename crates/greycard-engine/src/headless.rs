@@ -123,6 +123,8 @@ pub struct Plan {
     /// placed on it waits on a shape nothing can measure (§724). Each
     /// is a frame that failed, as one that will not decode is.
     pub waiting: Vec<(String, String)>,
+    /// Per-frame export fingerprints captured at plan time.
+    pub fingerprints: Vec<Option<String>>,
 }
 
 /// What came of a run.
@@ -300,6 +302,7 @@ pub fn plan(
     rows.dedup();
 
     let mut frames = Vec::with_capacity(rows.len());
+    let mut sidecars = Vec::with_capacity(rows.len());
     let mut waiting = Vec::new();
     for &i in &rows {
         let source = files[i].clone();
@@ -395,9 +398,11 @@ pub fn plan(
             time_shift: sidecar.meta.time_shift,
             said: Box::new(export::said_of(&sidecar.meta)),
             seed_blend: seed,
+            unchanged: false,
             out: PathBuf::new(),
             moved_from: None,
         });
+        sidecars.push(sidecar);
     }
 
     let (folder, settings, preset_name) = if into_folder {
@@ -438,16 +443,30 @@ pub fn plan(
         }
         (None, settings, preset_name)
     };
+    let on_exists = sheet.on_exists();
+    let mut fingerprints = Vec::with_capacity(frames.len());
+    for (frame, sidecar) in frames.iter_mut().zip(&sidecars) {
+        let fp = queue::export_fingerprint(&frame.edit, &sidecar.export_facts_hash(), &settings);
+        if on_exists == export::OnExists::OverwriteIfChanged {
+            frame.unchanged = sidecar.matches_export(
+                frame.version.as_ref().map(|v| v.id.as_str()),
+                &frame.out,
+                &fp,
+            );
+        }
+        fingerprints.push(Some(fp));
+    }
     Ok(Plan {
         frames,
         folder,
         settings,
-        on_exists: sheet.on_exists(),
+        on_exists,
         preset: preset_name,
         placement: write_sidecars.then_some(placement),
         xmp: req.xmp_sidecars || remembered.xmp_sidecars,
         index,
         waiting,
+        fingerprints,
     })
 }
 
@@ -515,11 +534,16 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
         xmp,
         index,
         waiting,
+        fingerprints,
     } = plan;
     tracing::info!("{}", lent_line(&lent));
     let total = frames.len();
     let single = folder.is_none().then(|| frames[0].out.clone());
-    let set = Arc::new(queue::Set::new(total, folder, settings, on_exists).with_preset(preset));
+    let set = Arc::new(
+        queue::Set::new(total, folder, settings, on_exists)
+            .with_preset(preset)
+            .with_fingerprints(fingerprints),
+    );
     tracing::info!(
         "exporting {} with no window: {}",
         match &single {
@@ -611,6 +635,8 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
                                 file: path.to_string_lossy().into_owned(),
                                 preset: set.preset.clone(),
                                 at: now(),
+                                fingerprint: set.fingerprint(index).map(str::to_string),
+                                bytes: std::fs::metadata(&path).ok().map(|m| m.len()),
                             };
                             if greycard_library::export_record::record_export_on_disk(
                                 &source,

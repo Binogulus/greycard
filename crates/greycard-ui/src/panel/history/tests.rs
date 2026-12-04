@@ -1194,6 +1194,8 @@ fn launched(
             file: "/out/earlier.jpg".into(),
             preset: None,
             at: 1,
+            fingerprint: None,
+            bytes: None,
         },
     );
     kept.save(&raws[0]).unwrap();

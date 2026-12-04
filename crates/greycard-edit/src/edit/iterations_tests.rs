@@ -68,6 +68,8 @@ fn an_old_state_keeps_twenty_its_bytes_and_its_export() {
             file: "/out/b.jpg".into(),
             preset: None,
             at: 1_800_000_100,
+            fingerprint: None,
+            bytes: None,
         },
     );
     assert_eq!(s.line.current_id, id);

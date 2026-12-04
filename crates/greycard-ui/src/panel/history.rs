@@ -160,6 +160,7 @@ fn lens_seeded(st: &mut State, app: &App, on: bool) {
 /// history (one undone and replaced since, or the command line's
 /// overrides, which are never the frame's), or the sidecar will not
 /// read.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record_export(
     st: &mut State,
     app: &App,
@@ -168,11 +169,15 @@ pub(crate) fn record_export(
     version: Option<&str>,
     written: &Path,
     preset: Option<String>,
+    fingerprint: Option<String>,
+    bytes: Option<u64>,
 ) {
     let exported = Exported {
         file: written.to_string_lossy().into_owned(),
         preset,
         at: now(),
+        fingerprint,
+        bytes,
     };
     record(st, app, source, edit, version, Record::Export(exported));
 }

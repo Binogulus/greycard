@@ -42,6 +42,10 @@ pub struct Frame {
     /// A raw with no sidecar yet: its learned-denoiser blend is seeded
     /// from its ISO, as its first open would.
     pub seed_blend: bool,
+    /// Whether the destination file at `out` already matches this frame's
+    /// export fingerprint and byte size; used by
+    /// [`OnExists::OverwriteIfChanged`].
+    pub unchanged: bool,
     /// The name asked for; the policy may write another beside it.
     pub out: PathBuf,
     /// When naming the set moved `out` off a file already on disk
@@ -110,6 +114,9 @@ pub struct Set {
     /// The export preset the sheet was when the set began, for each
     /// frame's history; none when the sheet was not one as saved.
     pub preset: Option<String>,
+    /// Per-frame export fingerprints captured when the set started,
+    /// stored on each frame's `Exported` record when it finishes.
+    fingerprints: Vec<Option<String>>,
     pub started: std::time::Instant,
     canceled: Stop,
     tally: Mutex<Tally>,
@@ -129,6 +136,7 @@ impl Set {
             settings,
             on_exists,
             preset: None,
+            fingerprints: Vec::new(),
             started: std::time::Instant::now(),
             canceled: Stop::new(),
             tally: Mutex::new(Tally::default()),
@@ -144,6 +152,19 @@ impl Set {
     /// no folder of its own.
     pub fn with_sub(self, sub: Option<PathBuf>) -> Self {
         Self { sub, ..self }
+    }
+
+    /// The set, with per-frame fingerprints captured when the export started.
+    pub fn with_fingerprints(self, fingerprints: Vec<Option<String>>) -> Self {
+        Self {
+            fingerprints,
+            ..self
+        }
+    }
+
+    /// The export fingerprint captured at start for frame `index`, if any.
+    pub fn fingerprint(&self, index: usize) -> Option<&str> {
+        self.fingerprints.get(index).and_then(|f| f.as_deref())
     }
 
     /// Where the frames go, for the status line and the log: "to
@@ -218,12 +239,36 @@ pub fn label_of(source: &Path, version: Option<&Version>) -> String {
     }
 }
 
+/// Short `blake3` fingerprint of everything that goes into an exported
+/// file: the edit sent to the worker, the frame's exported metadata and
+/// quarter turns (`Facts::export_hash`, excluding culling `Flag` and
+/// color `Label`), and the export settings (format, quality, long edge,
+/// color space, profile embedding, sharpening, metadata mode, border,
+/// watermark, dithering, and author/copyright rights).
+///
+/// Computed when the export starts so later edits or metadata changes
+/// while a long set runs never taint the record written when the frame
+/// finishes.
+pub fn export_fingerprint(edit: &Edit, facts_hash: &str, settings: &Settings) -> String {
+    let mut normalized = edit.clone();
+    normalized.placed_under = 0;
+    let edit_json = serde_json::to_string(&normalized).expect("an edit serializes");
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"export-fp-v1\n");
+    hasher.update(edit_json.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(facts_hash.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(format!("{settings:?}").as_bytes());
+    hasher.finalize().to_hex()[..16].to_string()
+}
+
 /// What the set's policy makes of frame's name at the moment of
 /// writing, with a name [`named`] moved off a file on disk told as
 /// the policy tells a name taken then: the file was there already and
 /// this one is written beside it.
 pub fn resolve(set: &Set, frame: &Frame) -> Resolved {
-    let resolved = set.on_exists.resolve(&frame.out);
+    let resolved = set.on_exists.resolve_for(&frame.out, frame.unchanged);
     match (resolved, &frame.moved_from) {
         (Resolved::Free(path), Some(asked)) => Resolved::Renamed {
             path,
@@ -919,6 +964,7 @@ mod tests {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            unchanged: false,
             out: dir.join("X-1.jpg"),
             moved_from: Some(dir.join("X.jpg")),
         };
@@ -1138,5 +1184,132 @@ mod tests {
             Path::new("/out\\2026\\Canon"),
             Path::new("/out/2026/Canon")
         ));
+    }
+
+    #[test]
+    fn export_fingerprint_covers_edit_exported_meta_settings_and_rights_not_flag_or_label() {
+        let edit = Edit::default();
+        let mut s = greycard_edit::Sidecar::default();
+        let settings = Settings::default();
+        let base = export_fingerprint(&edit, &s.export_facts_hash(), &settings);
+
+        // Culling flag and color label are not written into exports.
+        s.meta.flag = greycard_edit::meta::Flag::Pick;
+        s.meta.label = greycard_edit::meta::Label::Red;
+        assert_eq!(
+            export_fingerprint(&edit, &s.export_facts_hash(), &settings),
+            base,
+            "flag and label must not change the export fingerprint"
+        );
+
+        // Exported metadata, turn, edit, settings, and rights must change it.
+        let mut rated = s.clone();
+        rated.meta.set_rating(4);
+        assert_ne!(
+            export_fingerprint(&edit, &rated.export_facts_hash(), &settings),
+            base
+        );
+
+        let mut titled = s.clone();
+        titled.meta.set_title("Sunset");
+        assert_ne!(
+            export_fingerprint(&edit, &titled.export_facts_hash(), &settings),
+            base
+        );
+
+        let mut turned = s.clone();
+        turned.turn = 1;
+        assert_ne!(
+            export_fingerprint(&edit, &turned.export_facts_hash(), &settings),
+            base
+        );
+
+        let mut edited = edit.clone();
+        edited.light.exposure = 0.5;
+        assert_ne!(
+            export_fingerprint(&edited, &s.export_facts_hash(), &settings),
+            base
+        );
+
+        let mut smaller = settings.clone();
+        smaller.long_edge = Some(2048);
+        assert_ne!(
+            export_fingerprint(&edit, &s.export_facts_hash(), &smaller),
+            base
+        );
+
+        let mut authored = settings.clone();
+        authored.rights.author = Some("Photographer".into());
+        assert_ne!(
+            export_fingerprint(&edit, &s.export_facts_hash(), &authored),
+            base
+        );
+    }
+
+    #[test]
+    fn matches_export_checks_path_fingerprint_and_file_size() {
+        let dir =
+            std::env::temp_dir().join(format!("greycard-matches-export-{}", std::process::id()));
+        greycard_core::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(dir.join("print")).unwrap();
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let print_out = dir.join("print").join("IMG_0001.jpg");
+        let web_out = dir.join("web").join("IMG_0001.jpg");
+        std::fs::write(&print_out, b"1234567890").unwrap();
+        std::fs::write(&web_out, b"old-web").unwrap();
+
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        let fp = export_fingerprint(&edit, &s.export_facts_hash(), &Settings::default());
+
+        // Legacy record without fingerprint/bytes counts as changed.
+        s.record_export(
+            &edit,
+            greycard_edit::Exported {
+                file: print_out.to_string_lossy().into_owned(),
+                preset: None,
+                at: 100,
+                fingerprint: None,
+                bytes: None,
+            },
+        );
+        assert!(!s.matches_export(None, &print_out, &fp));
+        assert!(s.has_export_for_path(None, &print_out));
+
+        // Record with matching fingerprint and exact byte size matches print_out, not web_out.
+        s.record_export(
+            &edit,
+            greycard_edit::Exported {
+                file: print_out.to_string_lossy().into_owned(),
+                preset: None,
+                at: 200,
+                fingerprint: Some(fp.clone()),
+                bytes: Some(10),
+            },
+        );
+        assert!(s.matches_export(None, &print_out, &fp));
+        assert!(!s.matches_export(None, &web_out, &fp));
+        assert!(!s.has_export_for_path(None, &web_out));
+
+        // Truncated file (crash) does not match.
+        std::fs::write(&print_out, b"1234").unwrap();
+        assert!(!s.matches_export(None, &print_out, &fp));
+
+        // Restored byte size matches again; newer export to same path supersedes it.
+        std::fs::write(&print_out, b"1234567890").unwrap();
+        assert!(s.matches_export(None, &print_out, &fp));
+        s.record_export(
+            &edit,
+            greycard_edit::Exported {
+                file: print_out.to_string_lossy().into_owned(),
+                preset: None,
+                at: 300,
+                fingerprint: Some("different-fp".into()),
+                bytes: Some(10),
+            },
+        );
+        assert!(!s.matches_export(None, &print_out, &fp));
+
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

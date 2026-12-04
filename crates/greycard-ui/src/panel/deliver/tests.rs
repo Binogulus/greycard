@@ -1886,6 +1886,103 @@ fn overwrite_asks_about_a_version_s_file() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+#[test]
+fn overwrite_if_changed_skips_own_matching_overwrites_own_changed_and_asks_for_stranger() {
+    let dir = crate::testing::scratch_dir("overwrite-if-changed-ui");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files = [
+        dir.join("IMG_0000.CR3"),
+        dir.join("IMG_0001.CR3"),
+        dir.join("IMG_0002.CR3"),
+    ];
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let out0 = dir.join("export").join("IMG_0000.jpg");
+    let out1 = dir.join("export").join("IMG_0001.jpg");
+    let out2 = dir.join("export").join("IMG_0002.jpg");
+    std::fs::write(&out0, b"exact-bytes").unwrap();
+    std::fs::write(&out1, b"old-export").unwrap();
+    std::fs::write(&out2, b"stranger-file").unwrap();
+
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, files.to_vec());
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    let settings = export::Settings {
+        rights: state.borrow().window.rights(),
+        ..read_sheet(&app).settings()
+    };
+
+    // Frame 0: own export matching current edit, settings, and byte size -> skipped, no prompt.
+    // Frame 1: own export with older fingerprint -> overwritten directly, no prompt.
+    // Frame 2: stranger's file at destination (no export record) -> must prompt.
+    {
+        let mut st = state.borrow_mut();
+        let e0 = st.sidecars[0].current().clone();
+        let fp0 = queue::export_fingerprint(&e0, &st.sidecars[0].export_facts_hash(), &settings);
+        st.sidecars[0].record_export(
+            &e0,
+            greycard_edit::Exported {
+                file: out0.to_string_lossy().into_owned(),
+                preset: None,
+                at: 1_800_000_000,
+                fingerprint: Some(fp0),
+                bytes: Some(b"exact-bytes".len() as u64),
+            },
+        );
+        let e1 = st.sidecars[1].current().clone();
+        st.sidecars[1].record_export(
+            &e1,
+            greycard_edit::Exported {
+                file: out1.to_string_lossy().into_owned(),
+                preset: None,
+                at: 1_800_000_000,
+                fingerprint: Some("older-fingerprint".into()),
+                bytes: Some(b"old-export".len() as u64),
+            },
+        );
+    }
+
+    // Select frames 0 and 1 only: neither is a stranger -> starts immediately without modal.
+    app.invoke_select(0);
+    app.invoke_step(1, true);
+    app.invoke_export();
+    assert!(!app.get_overwrite_open());
+    let set = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started immediately for own files");
+    assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
+    state.borrow_mut().work.exporting = None;
+
+    // Now select frame 2 as well: stranger's file opens OverwriteSheet listing ONLY IMG_0002.jpg.
+    app.invoke_step(1, true);
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    assert_eq!(app.get_overwrite_title(), "IMG_0002.jpg is there already");
+    let listed: Vec<String> = app
+        .get_overwrite_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    assert_eq!(listed, vec![out2.display().to_string()]);
+    // Confirming Overwrite (2) preserves OverwriteIfChanged rather than switching to Overwrite.
+    app.invoke_overwrite_answered(2);
+    assert!(!app.get_overwrite_open());
+    let confirmed = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started after confirmation");
+    assert_eq!(confirmed.on_exists, export::OnExists::OverwriteIfChanged);
+
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// `{date}` and `{camera}` come from the index's row and read
 /// nothing from a file it holds; a file it does not hold is read
 /// once while the sheet is up, however often the line asks.

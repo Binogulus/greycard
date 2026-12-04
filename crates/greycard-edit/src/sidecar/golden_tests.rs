@@ -48,6 +48,8 @@ fn golden_made() -> Sidecar {
             file: "/out/frame.jpg".into(),
             preset: Some("Web".into()),
             at: 1_800_000_000,
+            fingerprint: None,
+            bytes: None,
         },
     );
     s.take_snapshot("Before the spot", 1_800_000_100);

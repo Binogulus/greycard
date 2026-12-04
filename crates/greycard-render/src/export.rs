@@ -4272,6 +4272,47 @@ mod tests {
         );
         crate::testing::remove_dir_retry(&dir);
     }
+
+    #[test]
+    fn overwrite_if_changed_skips_unchanged_and_replaces_changed_or_missing() {
+        let dir = scratch("overwrite-if-changed");
+        let asked = dir.join("frame.jpg");
+        assert_eq!(
+            OnExists::from_name("overwrite if changed"),
+            Some(OnExists::OverwriteIfChanged)
+        );
+        assert_eq!(
+            OnExists::from_name("overwrite-if-changed"),
+            Some(OnExists::OverwriteIfChanged)
+        );
+        assert_eq!(
+            OnExists::ALL,
+            [
+                OnExists::Increment,
+                OnExists::Overwrite,
+                OnExists::OverwriteIfChanged,
+                OnExists::Skip,
+            ]
+        );
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, true),
+            Resolved::Free(asked.clone())
+        );
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, false),
+            Resolved::Free(asked.clone())
+        );
+        touch(&asked);
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, true),
+            Resolved::Skipped(asked.clone())
+        );
+        assert_eq!(
+            OnExists::OverwriteIfChanged.resolve_for(&asked, false),
+            Resolved::Replaced(asked.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
 }
 
 #[cfg(test)]

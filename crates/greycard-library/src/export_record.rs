@@ -349,6 +349,8 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
         };
         assert!(!record_export_on_disk(
             &raw,
@@ -384,6 +386,8 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
         };
         let recorded = record_export_on_disk(
             &raw,
@@ -424,6 +428,8 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
         };
         assert!(record_export_on_disk(
             &raw,
@@ -465,6 +471,8 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
         };
         assert!(record_export_on_disk(
             &raw,
@@ -525,6 +533,8 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
         };
         assert!(record_export_on_disk(
             &raw,

@@ -44,6 +44,7 @@ fn run_fake_set(
                 time_shift: 0,
                 said: Default::default(),
                 seed_blend: false,
+                unchanged: false,
                 moved_from: None,
                 out: dir.join("out").join(format!("{n}.jpg")),
             }
@@ -7716,6 +7717,7 @@ fn a_set_short_by_the_engines_own_sets_waits_for_nothing() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            unchanged: false,
             out: dir.join(format!("waits-none-{i}.jpg")),
             moved_from: None,
         }
@@ -7789,6 +7791,7 @@ fn a_set_short_of_the_card_waits_once() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            unchanged: false,
             out: dir.join(format!("waits-once-{i}.jpg")),
             moved_from: None,
         }
@@ -8134,6 +8137,7 @@ fn a_set_short_of_the_card_gives_it_back_once() {
         time_shift: 0,
         said: Default::default(),
         seed_blend: false,
+        unchanged: false,
         out: dir.join(format!("short-set-{i}.jpg")),
         moved_from: None,
     };
@@ -8196,6 +8200,7 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         time_shift: 0,
         said: Default::default(),
         seed_blend: false,
+        unchanged: false,
         out: dir.join(format!("short-set-big-{i}.jpg")),
         moved_from: None,
     };
@@ -8268,6 +8273,7 @@ fn a_canceled_set_is_not_tried_again_at_512() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            unchanged: false,
             out: dir.join("short-set-cancel.jpg"),
             moved_from: None,
         }],
@@ -10169,6 +10175,7 @@ fn a_set_queued_behind_another_sees_its_last_file() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            unchanged: false,
             out: out.clone(),
             moved_from: None,
         };
@@ -10244,6 +10251,7 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
                 time_shift: 0,
                 said: Default::default(),
                 seed_blend: false,
+                unchanged: false,
                 out: dir.join(format!("beside-{i}.jpg")),
                 moved_from: None,
             })

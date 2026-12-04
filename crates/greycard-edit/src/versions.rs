@@ -502,6 +502,8 @@ mod tests {
                 file: "/out/IMG_0001.jpg".into(),
                 preset: None,
                 at: 1_700_000_100,
+                fingerprint: None,
+                bytes: None,
             },
         );
         s
@@ -761,6 +763,8 @@ mod tests {
                 file: "/out/IMG_0001-Version 2.jpg".into(),
                 preset: None,
                 at: 1_700_000_300,
+                fingerprint: None,
+                bytes: None,
             },
         ));
         assert!(line.undo());

@@ -1185,6 +1185,23 @@ pub struct Exported {
     /// When it was written, seconds since the Unix epoch.
     #[serde(default, deserialize_with = "meta::loose")]
     pub at: u64,
+    /// Fingerprint of everything that went into this export (the edit,
+    /// exported metadata and turn, export settings, and author/copyright),
+    /// taken when the export started.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub fingerprint: Option<String>,
+    /// Size in bytes of the file written, to catch a file cut short by
+    /// a crash or replaced externally.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub bytes: Option<u64>,
 }
 
 impl Exported {
@@ -1199,6 +1216,16 @@ impl Exported {
     /// What the history panel's row says: [`history::export_label`].
     pub fn label(&self) -> String {
         history::export_label(self.file_name(), self.preset.as_deref())
+    }
+}
+
+fn same_export_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
     }
 }
 
@@ -2531,6 +2558,55 @@ impl Line {
         }
     }
 
+    fn all_exports(&self) -> impl Iterator<Item = &Exported> {
+        self.history
+            .iter()
+            .flat_map(|s| s.exports.iter())
+            .chain(self.current_exports.iter())
+            .chain(self.redo.iter().flat_map(|s| s.exports.iter()))
+            .chain(self.last_export.iter())
+    }
+
+    /// Whether any export record on this line names `path`.
+    pub fn has_export_for_path(&self, path: &Path) -> bool {
+        self.all_exports()
+            .any(|e| same_export_path(Path::new(&e.file), path))
+    }
+
+    /// The most recent export record on this line whose `file` names
+    /// `path`, by timestamp (breaking ties by later appearance).
+    pub fn latest_export_for_path(&self, path: &Path) -> Option<&Exported> {
+        let mut best: Option<&Exported> = None;
+        for e in self.all_exports() {
+            if !same_export_path(Path::new(&e.file), path) {
+                continue;
+            }
+            if best.is_none_or(|b| e.at >= b.at) {
+                best = Some(e);
+            }
+        }
+        best
+    }
+
+    /// Whether the destination file at `path` already matches this line's
+    /// most recent export to `path` with `fingerprint` and exact file
+    /// size (`bytes`). A record without `fingerprint` or `bytes` counts
+    /// as changed.
+    pub fn matches_export(&self, path: &Path, fingerprint: &str) -> bool {
+        let Some(latest) = self.latest_export_for_path(path) else {
+            return false;
+        };
+        if latest.fingerprint.as_deref() != Some(fingerprint) {
+            return false;
+        }
+        let Some(expected_bytes) = latest.bytes else {
+            return false;
+        };
+        std::fs::metadata(path)
+            .ok()
+            .is_some_and(|m| m.is_file() && m.len() == expected_bytes)
+    }
+
     /// The state at `index` among [`Self::states`], oldest first.
     pub fn state(&self, index: usize) -> Option<&Edit> {
         self.state_and_label(index).map(|(edit, _)| edit)
@@ -3741,6 +3817,8 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: Some("Web".into()),
             at: 1_790_000_000,
+            fingerprint: None,
+            bytes: None,
         };
         let mut sidecar = Sidecar::default();
         sidecar.record(exposed(1.0));
@@ -3787,6 +3865,8 @@ mod tests {
                 file: "a.jpg".into(),
                 preset: None,
                 at: 0,
+                fingerprint: None,
+                bytes: None,
             }]
         );
     }
@@ -3813,6 +3893,8 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: None,
             at: 30,
+            fingerprint: None,
+            bytes: None,
         };
         assert!(sidecar.record_export(&exposed(1.0), web.clone()));
         let without = serde_json::to_value(&sidecar).unwrap();
@@ -4544,6 +4626,8 @@ mod tests {
             file: "out.jpg".into(),
             preset: None,
             at: 1,
+            fingerprint: None,
+            bytes: None,
         };
         assert!(s.record_export(&edit, out));
         assert!(rest(&mut s, flip_lens));

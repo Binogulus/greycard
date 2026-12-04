@@ -962,6 +962,31 @@ impl Sidecar {
         self.line.record_export(edit, exported)
     }
 
+    /// Short fingerprint of the fields of this sidecar's [`meta::Facts`]
+    /// that an export writes (exported metadata + `turn`, excluding
+    /// culling `flag` and color `label`).
+    pub fn export_facts_hash(&self) -> String {
+        meta::Facts {
+            meta: self.meta.clone(),
+            turn: self.turn,
+        }
+        .export_hash()
+    }
+
+    /// Whether any export record on `version` (none for version 0) names
+    /// `path`.
+    pub fn has_export_for_path(&self, version: Option<&str>, path: &Path) -> bool {
+        self.line(version)
+            .is_some_and(|l| l.has_export_for_path(path))
+    }
+
+    /// Whether the destination file at `path` already matches `version`'s
+    /// most recent export to `path` with `fingerprint` and exact file size.
+    pub fn matches_export(&self, version: Option<&str>, path: &Path, fingerprint: &str) -> bool {
+        self.line(version)
+            .is_some_and(|l| l.matches_export(path, fingerprint))
+    }
+
     /// [`Line::record_handed`] on version 0.
     pub fn record_handed(&mut self, edit: &Edit, handed: HandedOver) -> bool {
         self.line.record_handed(edit, handed)
@@ -2923,6 +2948,8 @@ mod before_versions {
                 file: "/shoot/IMG_0001.jpg".into(),
                 preset: Some("Web".into()),
                 at: 1_700_000_200,
+                fingerprint: None,
+                bytes: None,
             },
         );
         s.record_as(exposed(1.5), Some("Sync from IMG_0002.CR3".into()));
@@ -2932,6 +2959,8 @@ mod before_versions {
                 file: "/shoot/IMG_0001-1.jpg".into(),
                 preset: None,
                 at: 1_700_000_300,
+                fingerprint: None,
+                bytes: None,
             },
         );
         s.meta.rating = 3;
