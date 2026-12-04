@@ -110,6 +110,46 @@ pub fn lift(stops: Option<f32>) -> Option<f32> {
         .map(|s| s.min(4.0))
 }
 
+/// What a frame gives a new edit of it: its capture's lift ([`lift`])
+/// and whether its file carries its own render (a phone's DNG,
+/// `RawFrame::own_render`). Read from the index row, the file's head,
+/// or a probe, and laid on a start by [`FrameStart::start`], the one
+/// way every maker of a frame's first state takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FrameStart {
+    pub lift: Option<f32>,
+    pub own_render: bool,
+}
+
+impl FrameStart {
+    /// A frame's start with a lift alone, as every frame but a phone's
+    /// DNG has.
+    pub fn lifted(stops: Option<f32>) -> Self {
+        FrameStart {
+            lift: stops,
+            own_render: false,
+        }
+    }
+
+    /// `edit` as the frame starts it: its lift as [`lift`] holds it,
+    /// and the file's own render on where the file carries one
+    /// ([`crate::Edit::own_render`]), none otherwise.
+    pub fn start(self, mut edit: crate::Edit) -> crate::Edit {
+        edit.lift = lift(self.lift);
+        edit.own_render = self.own_render.then_some(true);
+        edit
+    }
+
+    /// The fact a start holds (a line nobody developed): its lift, and
+    /// whether it carries the file's own render, on or off.
+    pub fn of(edit: &crate::Edit) -> Self {
+        FrameStart {
+            lift: edit.lift,
+            own_render: edit.own_render.is_some(),
+        }
+    }
+}
+
 /// The stops below our baseline that a raw carrying no
 /// `BaselineExposure` of its maker's (every format but DNG) is read at
 /// under a camera profile's own tone curve, since Adobe's own numbers
@@ -233,6 +273,51 @@ mod tests {
         let mut off = Edit::raw_without_lens();
         off.lift = dr400.lift;
         assert!(Edit::raw_defaults().iter().any(|d| off.develops_as(d)));
+    }
+
+    /// The file's own render is the frame's as the lift is: a preset, a
+    /// paste, or a sync of the whole edit's sections, or of the camera
+    /// alone, from an ordinary raw onto a phone's frame keeps the
+    /// phone's own render, on or off, and one from the phone's frame onto
+    /// an ordinary raw gives it none and so no level of it. On is a
+    /// frame's start and no develop; off is a develop.
+    #[test]
+    fn no_preset_paste_or_sync_carries_a_frames_own_render() {
+        use crate::preset::Choice;
+        use crate::{Edit, Preset, Section};
+        let ordinary = Edit::default();
+        for own in [Some(true), Some(false)] {
+            let phone = Edit {
+                own_render: own,
+                ..Edit::default()
+            };
+            for sections in [Section::ALL, &[Section::Camera][..]] {
+                let preset = Preset::from_edit("Look", &ordinary, sections);
+                assert_eq!(preset.applied(&phone).own_render, own, "{sections:?}");
+                let choice = Choice::whole(sections);
+                let across = Preset::between_frames(&ordinary, &choice).applied(&phone);
+                assert_eq!(across.own_render, own, "{sections:?}");
+                let back = Preset::between_frames(&phone, &choice).applied(&ordinary);
+                assert_eq!(back.own_render, None, "{sections:?}");
+                assert!(crate::levels::write_floor([&back]) < 17, "{sections:?}");
+                let made = Preset::from_edit("Phone", &phone, sections);
+                let laid = made.applied(&ordinary);
+                assert_eq!(laid.own_render, None, "{sections:?}");
+                assert!(crate::levels::write_floor([&laid]) < 17, "{sections:?}");
+            }
+        }
+        let start = FrameStart {
+            lift: None,
+            own_render: true,
+        }
+        .start(Edit::default());
+        assert!(start.wants_own_render());
+        assert!(Edit::raw_defaults().iter().any(|d| start.develops_as(d)));
+        let mut off = start.clone();
+        off.own_render = Some(false);
+        assert!(!Edit::raw_defaults().iter().any(|d| off.develops_as(d)));
+        assert!(!off.develops_as(&start) && !start.develops_as(&off));
+        assert_eq!(FrameStart::of(&start), FrameStart::of(&off));
     }
 
     /// A lift a file holds is read by the same rule: none for zero,

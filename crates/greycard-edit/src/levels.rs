@@ -83,6 +83,14 @@ pub const LEVELS: &[Level] = &[
         name: "geometry.shear",
         holds: |e| e.geometry.shear != 0.0,
     },
+    // 2026-12-03: the file's own render, on or off (`Edit::own_render`,
+    // a phone's DNG). A build at 16 draws the frame without it and
+    // would drop it.
+    Level {
+        level: 17,
+        name: "own_render",
+        holds: |e| e.own_render.is_some(),
+    },
 ];
 
 /// The highest level this build reads and writes under: the table's
@@ -201,6 +209,23 @@ mod tests {
 
     /// A stretch holds level 15 and a shear 16, each alone and the two
     /// together; a frame with only its tilts holds neither.
+    /// The file's own render, on or off, holds level 17; an edit of a
+    /// frame that carries none, or a DCP's tone curve, holds nothing.
+    #[test]
+    fn the_files_own_render_holds_level_17() {
+        let mut edit = Edit {
+            own_render: Some(true),
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 17);
+        edit.own_render = Some(false);
+        assert_eq!(write_floor([&edit]), 17);
+        edit.own_render = None;
+        edit.camera.tone_curve = true;
+        edit.camera.profile = crate::camera::ProfileChoice::Named("Natural".into());
+        assert!(write_floor([&edit]) < 17);
+    }
+
     #[test]
     fn a_stretch_holds_level_15_and_a_shear_16() {
         let mut edit = Edit::default();

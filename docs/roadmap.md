@@ -365,8 +365,6 @@ window shows a picture's colors as its export does. Before the cut:
       drawn §806's shader variants
 - [ ] The strings still owed a sign-off
 - [ ] PR 366, the Settings sheet regrouped
-- [ ] ProRAW's own render (issue 284), if it reviews clean by the
-      cut; else 0.15.0
 - [ ] The fuzz lockfile and the version bumped together
 
 
@@ -582,19 +580,12 @@ ask for first.
       a steeper top shoulder to try; and that body at ISO 80 to 100
       (where it writes black 64, not 1024) opens 0.4 stops over its
       JPEG, cause unknown. No DR200 frame was measured
-- [ ] The rest of a phone's DNG (§474, §513; issue 284): the file's
-      `BaselineExposure` applied as our neutral plus its value, once
-      the neutral is measured from one Adobe-converted DNG of a
-      reference body; the 3 MB ProfileGainTableMap, the phone's local
-      tone mapping, most of the gap left to its own picture;
-      `WarpFisheye` and `FixVignetteRadial`. Test set: three Pixel 9
-      DNGs, and one iPhone 12 Pro ProRAW (2026-11-29): since 0.13.0's
-      linearization table it opens 0.45 EV over its preview where
-      0.12.0 opened it 6 EV under; its gain table map (a 6x8 grid of
-      257 levels, lifting shadows one to two stops) and the sky are
-      what is left. A 48 MP ProRAW and a JPEG XL one are unseen:
-      rawler decodes JPEG XL tiles, and asserts where a stream's size
-      and its tile disagree
+- [ ] The rest of a phone's DNG (§474, §513, §808): `WarpFisheye`
+      and `FixVignetteRadial`. A 48 MP ProRAW and a JPEG XL one are
+      unseen: rawler decodes JPEG XL tiles, and asserts where a
+      stream's size and its tile disagree
+- [ ] Depth's fill pixels laid in without the file's gain map, as
+      the depth picture is made (§808)
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate
@@ -698,7 +689,8 @@ ask for first.
       old edit can take it without choosing another profile and back;
       new words (§639)
 - [ ] A DNG's own embedded hue map and look table on the embedded
-      route, which reads the matrices only (§639)
+      route, which reads the matrices only (§639); a Pixel 9's own
+      render stays 9 to 13 ΔE00 from its preview without it (§808)
 - [ ] An Adobe lens profile's off-center optic and its green-channel
       and tangential chromatic terms, unmapped in §497 (a center field
       in core's LensCorrection first)

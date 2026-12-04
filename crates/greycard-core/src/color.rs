@@ -191,9 +191,16 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The profile the file itself carries: its calibrations, no map.
+    /// The profile the file itself carries: its calibrations, no map,
+    /// and a DNG's `ProfileToneCurve` when it has one, which the file's
+    /// own render takes ([`RawFrame::own_render`]). Its
+    /// `ProfileHueSatMap` and `ProfileLookTable` are not read, so a
+    /// phone's own color (a Pixel's look table) is not applied.
     pub fn from_frame(frame: &RawFrame) -> Result<Self> {
-        Ok(Self::embedded(profile_from_frame(frame)?))
+        Ok(Profile {
+            tone_curve: frame.dng.tone_curve.clone(),
+            ..Self::embedded(profile_from_frame(frame)?)
+        })
     }
 
     /// A profile with no map, from calibrations already resolved.

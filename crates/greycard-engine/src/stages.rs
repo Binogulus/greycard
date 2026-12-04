@@ -161,6 +161,10 @@ pub enum InputKind {
         /// camera profile's look table is read at under the profile's
         /// own tone curve; none for any other raw and for one of ours.
         makers: Option<f32>,
+        /// The file carries its own render (`RawFrame::own_render`): a
+        /// gain table map and a tone curve, which the edit's switch
+        /// takes on the file's own profile.
+        own_render: bool,
         /// A merge whose lens was corrected in the merge (a
         /// panorama): it is in no one frame's geometry, and the lens
         /// profile stands down on it.
@@ -231,6 +235,7 @@ impl Facts {
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
+                own_render: frame.own_render(),
                 lens_corrected: frame.dng.merged.as_ref().is_some_and(|m| m.lens_corrected),
                 monochrome: frame.layout == SensorLayout::Monochrome,
             },
@@ -467,6 +472,7 @@ impl PartialEq for PrepareOptions {
             hot_pixels,
             orientation,
             clip_codes,
+            gain_table,
         } = &self.settings;
         let b = &other.settings;
         same_profile(profile, &b.profile)
@@ -482,6 +488,7 @@ impl PartialEq for PrepareOptions {
             && *hot_pixels == b.hot_pixels
             && *orientation == b.orientation
             && *clip_codes == b.clip_codes
+            && *gain_table == b.gain_table
             && self.measure_noise == other.measure_noise
             && self.clip == other.clip
             && self.ca_follows == other.ca_follows
@@ -566,6 +573,10 @@ pub enum Stage {
         /// The baseline it is read at
         /// ([`DevelopSettings::look_baseline`]).
         look_baseline: f32,
+        /// The file's gain table map, read at these stops
+        /// ([`DevelopSettings::gain_table`]): the file's own render,
+        /// asked for and offered ([`own_render_at`]).
+        gain_table: Option<f32>,
         orientation: Orientation,
     },
     /// The learned pair blended by strength: the luminance's, then
@@ -1100,6 +1111,27 @@ fn look_read_at(edit: &Edit, facts: &Facts, profile_curve: bool) -> f32 {
     }
 }
 
+/// The stops the file's own render reads its gain table map at, when
+/// the edit asks for that render (`Edit::wants_own_render`) and the
+/// frame offers one (`RawFrame::own_render`): its `BaselineExposure`,
+/// where its tone curve reads the picture too (`baseline::adobe_lift`
+/// over our baseline), and not the user's exposure, which the file's
+/// render puts after the map. `None` otherwise: no map.
+fn own_render_at(edit: &Edit, facts: &Facts) -> Option<f32> {
+    let InputKind::Raw {
+        own_render: true,
+        makers,
+        ..
+    } = facts.input
+    else {
+        return None;
+    };
+    edit.wants_own_render().then(|| {
+        let ours = edit.look_baseline(&facts.identity.make, &facts.identity.model, 0.0);
+        ours + greycard_edit::baseline::adobe_lift(ours, makers)
+    })
+}
+
 /// The profile and look directories a list reads its camera profile
 /// through, and an export its look: the user's, or in a test the ones it
 /// set (`TEST_STORES`).
@@ -1249,6 +1281,7 @@ pub fn stages(
                 profile: settings.profile.clone().map(ProfileRef),
                 profile_look: settings.profile_look,
                 look_baseline: settings.look_baseline,
+                gain_table: own_render_at(edit, facts),
                 orientation: facts.orientation().expect("a raw's orientation"),
             });
             if learned.is_some() {
@@ -1709,12 +1742,57 @@ mod tests {
                 merged: false,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
             identity: identity(),
             turn,
         }
+    }
+
+    /// The file's own render goes into the move into the working space
+    /// only where the edit asks for it and the frame offers it, read at
+    /// the file's `BaselineExposure`; an edit made before (the switch
+    /// off) and a frame with nothing to offer list what they did, the
+    /// prepare the same either way.
+    #[test]
+    fn the_files_own_render_is_the_moves_alone() {
+        let gain_table = |edit: &Edit, facts: &Facts| {
+            let list = stages(edit, &Purpose::Viewport, facts, None);
+            let into = list.ops().find_map(|o| match o {
+                Stage::IntoWorking { gain_table, .. } => Some(*gain_table),
+                _ => None,
+            });
+            let prepare = list.ops().find_map(|o| match o {
+                Stage::Prepare(p) => Some(p.clone()),
+                _ => None,
+            });
+            (
+                into.expect("a raw's move"),
+                prepare.expect("a raw's prepare"),
+            )
+        };
+        let mut phone = raw(0);
+        if let InputKind::Raw {
+            makers, own_render, ..
+        } = &mut phone.input
+        {
+            *makers = Some(3.34);
+            *own_render = true;
+        }
+        let before = Edit::default();
+        let new = Edit {
+            own_render: Some(true),
+            ..Edit::default()
+        };
+        assert!(new.wants_own_render());
+        let (off, prepare_off) = gain_table(&before, &phone);
+        let (on, prepare_on) = gain_table(&new, &phone);
+        assert_eq!(off, None);
+        assert!((on.unwrap() - 3.34).abs() < 1e-5, "{on:?}");
+        assert_eq!(prepare_off, prepare_on);
+        assert_eq!(gain_table(&new, &raw(0)).0, None);
     }
 
     fn xtrans() -> Facts {
@@ -1727,6 +1805,7 @@ mod tests {
                 merged: false,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -1808,6 +1887,7 @@ mod tests {
                 merged: true,
                 headroom: 2.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -1843,6 +1923,7 @@ mod tests {
                 merged: true,
                 headroom,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -3224,6 +3305,7 @@ mod tests {
                 merged,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },

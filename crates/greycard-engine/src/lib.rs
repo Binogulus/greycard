@@ -50,5 +50,8 @@ pub mod version_key;
 pub mod walk;
 pub mod worker;
 
+#[cfg(test)]
+mod own_render_tests;
+
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

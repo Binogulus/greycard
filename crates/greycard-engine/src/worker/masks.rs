@@ -19,6 +19,7 @@ pub(super) fn learned_masks(
     let Some(b) = base else {
         return (Rasters::new(), left_out);
     };
+    ai.frame_curve(b.meta.own_curve.clone());
     let (rasters, masks) = learned_rasters(
         edit,
         ai,

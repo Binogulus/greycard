@@ -1660,16 +1660,20 @@ impl Line {
         self.current != was
     }
 
-    /// The start of a line nobody developed given its frame's capture
-    /// lift ([`Edit::lift`]): part of the start as the frame makes it,
-    /// not a seed, so the seed flag is left as it is. A line with a
-    /// recorded state is never touched. True when the start changed.
-    pub fn lift_start(&mut self, lift: Option<f32>) -> bool {
-        let lift = crate::baseline::lift(lift);
-        if self.recorded || self.current.lift == lift {
+    /// The start of a line nobody developed given its frame's start
+    /// fact (`baseline::FrameStart`: its capture's lift, its file's own
+    /// render): part of the start as the frame makes it, not a seed, so
+    /// the seed flag is left as it is. A line with a recorded state is
+    /// never touched. True when the start changed.
+    pub fn frame_start(&mut self, start: crate::baseline::FrameStart) -> bool {
+        if self.recorded {
             return false;
         }
-        self.current.lift = lift;
+        let now = start.start(self.current.clone());
+        if now == self.current {
+            return false;
+        }
+        self.current = now;
         true
     }
 

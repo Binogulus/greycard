@@ -40,11 +40,9 @@ pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
     if greycard_core::picture::is_picture_path(path) {
         return Some(Edit::for_picture());
     }
-    let mut edit = Edit {
-        // The frame's own lift, as its start has it (`on_disk::frame_lift`).
-        lift: greycard_edit_io::on_disk::frame_lift(path),
-        ..Edit::default()
-    };
+    // The frame's own lift and own render, as its start has them
+    // (`on_disk::frame_start`).
+    let mut edit = greycard_edit_io::on_disk::frame_start(path).start(Edit::default());
     edit.noise.learned_strength = match iso {
         Some(iso) => greycard_edit::Noise::blend_for_iso(iso),
         None => first.noise.learned_strength,

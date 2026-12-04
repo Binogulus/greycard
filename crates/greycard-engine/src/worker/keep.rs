@@ -263,6 +263,7 @@ pub(super) fn keep_open(
             ),
             edit: keep.edit,
             camera,
+            own_curve: base.meta.own_curve.clone(),
         },
     };
     let (on, deliver) = (edited.clone(), deliver.clone());

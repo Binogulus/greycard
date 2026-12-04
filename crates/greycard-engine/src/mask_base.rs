@@ -172,6 +172,11 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
     // table at Adobe's exposure, so it no longer shares the base's
     // first stages and develops them itself.
     base.camera.tone_curve = false;
+    // The file's own render's gain table map is applied on the way into
+    // the working space, before the masks' tap, so a base under it is
+    // another picture; its curve is the finish's, as the switch's is.
+    // Off and unset are one base.
+    base.own_render = edit.wants_own_render().then_some(true);
     if size == Size::Reduced {
         base.geometry = edit.geometry.clone();
         base.detail = edit.detail;
@@ -195,6 +200,7 @@ mod tests {
                 merged: false,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -324,6 +330,29 @@ mod tests {
             assert_eq!(base_edit(&on, size), base_edit(&edit, size));
             assert!(!base_edit(&on, size).camera.wants_tone_curve());
         }
+    }
+
+    /// The file's own render moves the base, which its map is applied
+    /// on the way into: a raster made with it on is not read with it
+    /// off. Turned off and never on are one base.
+    #[test]
+    fn the_files_own_render_moves_the_base() {
+        let mut on = Edit {
+            own_render: Some(true),
+            ..Edit::default()
+        };
+        let mut off = on.clone();
+        off.own_render = Some(false);
+        for size in [Size::Full, Size::Reduced] {
+            assert_ne!(print(None, &on, 0, size), print(None, &off, 0, size));
+            assert_eq!(
+                print(None, &off, 0, size),
+                print(None, &Edit::default(), 0, size)
+            );
+        }
+        // Under a profile other than the file's own, no map is applied.
+        on.camera.profile = greycard_edit::camera::ProfileChoice::Named("Natural".into());
+        assert_eq!(base_edit(&on, Size::Full).own_render, None);
     }
 
     /// The trimmed edit makes the base the whole edit makes, op for op,

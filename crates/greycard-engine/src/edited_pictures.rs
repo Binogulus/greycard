@@ -1364,6 +1364,8 @@ pub struct Finish {
     /// The camera's frame on the developed picture
     /// (`stages::Facts::camera`), which frames an edit with no crop.
     pub camera: Option<greycard_edit::geometry::Crop>,
+    /// The frame's own render's curve (`walk::Meta::own_curve`).
+    pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
 }
 
 /// The pictures of an edit, as they are kept: the larger one and each
@@ -1509,7 +1511,10 @@ pub fn make(
         frame_width,
         full_width,
         edit,
-        &greycard_edit_io::Stores::user(),
+        &greycard_edit::ForFrame {
+            stores: &greycard_edit_io::Stores::user(),
+            own_curve: finish.own_curve.clone(),
+        },
         finish.source,
         &settings,
         &finish.rasters,
@@ -1944,6 +1949,7 @@ pub mod tests {
                 white: None,
                 detail: None,
                 camera: None,
+                own_curve: None,
             };
             let big = make(&reduced, &finish).unwrap().big;
             assert_eq!((big.width, big.height), (w as u32, h as u32));

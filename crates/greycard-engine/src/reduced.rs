@@ -227,6 +227,8 @@ pub struct Developed {
     pub detail: Option<Arc<greycard_render::detail::DetailPlanes>>,
     /// The camera's frame on the picture (`Facts::camera`).
     pub camera: Option<greycard_edit::geometry::Crop>,
+    /// The frame's own render's curve (`walk::Meta::own_curve`).
+    pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     /// How long each step took, seconds: the decode, the develop to
     /// the binned picture, the rest to the finish.
     pub decode: f64,
@@ -495,6 +497,7 @@ fn walk_reduced(
         white,
         detail: walked.taps.planes,
         camera: facts.camera(),
+        own_curve: walked.meta.own_curve.clone(),
         decode,
         develop,
         rest,
@@ -1209,6 +1212,7 @@ impl Reducer {
             white: developed.white.clone(),
             detail: developed.detail.clone(),
             camera: developed.camera,
+            own_curve: developed.own_curve.clone(),
         };
         aside.now();
         let made = self

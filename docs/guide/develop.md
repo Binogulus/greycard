@@ -210,8 +210,12 @@ develop with.
 A DNG can carry more, and greycard applies some of it: the forward
 matrix made for the camera, and a phone's correction for its lens's
 dark corners. Not yet applied: a DNG's correction for lens
-distortion, and a phone's local tone mapping and exposure baseline,
-so a phone's DNG opens a little darker than the phone's own picture.
+distortion, and a phone's own color tables (a Pixel's look table),
+so the color is greycard's rather than the phone's. A phone's DNG
+that carries its own tone rendering (its local tone mapping and tone
+curve, at its own exposure) opens with it on, under the switch
+**Profile tone curve** below **Embedded**; off, or in an edit made
+before greycard read it, the frame develops as any raw.
 
 A DCP profile gives Adobe's rendering of your camera, or a profile
 made for your own copy of it. Put `.dcp` files in the folder the

@@ -23,6 +23,14 @@
 //!
 //! The specification's `DefaultBlackRender` Auto asks for a black
 //! subtraction, which the develop never does; it is left out.
+//!
+//! The file's own render (`Edit::wants_own_render`, a phone's DNG)
+//! is its own `ProfileToneCurve` here, read at its own
+//! `BaselineExposure` as a DCP's curve is, its gain table map already
+//! on in the develop. A negative exposure is not a gain in that
+//! render but a ramp before the curve that keeps white at one
+//! (`ToneCurve::after_negative_exposure`), as rawler renders it; the
+//! picture is read at the develop's scale and the user's exposure.
 
 use std::sync::{Arc, LazyLock};
 
@@ -42,6 +50,9 @@ const MID_GREY: f32 = 0.18;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileTone {
     curve: Arc<ToneCurve>,
+    /// The file's own render's curve ([`ProfileTone::own`]): `curve`
+    /// is this one after a negative exposure's ramp, once placed.
+    own: Option<Arc<ToneCurve>>,
     /// `BaselineExposureOffset`, stops.
     offset: f32,
     /// `2^(offset + lift)`: the lift is Adobe's `BaselineExposure`
@@ -59,8 +70,17 @@ impl ProfileTone {
             .unwrap_or(0.0);
         ProfileTone {
             curve,
+            own: None,
             offset,
             gain: offset.exp2(),
+        }
+    }
+
+    /// The file's own render's curve, the frame's `ProfileToneCurve`.
+    pub fn own(curve: Arc<ToneCurve>) -> ProfileTone {
+        ProfileTone {
+            own: Some(curve.clone()),
+            ..ProfileTone::new(curve, None)
         }
     }
 
@@ -70,8 +90,23 @@ impl ProfileTone {
     /// ([`crate::finish::Source::adobe_lift`]). The finish, the
     /// dropper, and the viewport each place the curve they are handed.
     pub fn placed(&self, source: crate::finish::Source, light: &greycard_edit::Light) -> Self {
+        let lift = self.offset + source.adobe_lift(light);
+        let Some(own) = &self.own else {
+            return ProfileTone {
+                gain: lift.exp2(),
+                ..self.clone()
+            };
+        };
+        // The file's own exposure, under zero a ramp in the curve
+        // rather than a gain before it.
+        let ev = (source.baseline(light) - source.headroom() + lift).min(0.0);
         ProfileTone {
-            gain: (self.offset + source.adobe_lift(light)).exp2(),
+            curve: if ev < 0.0 {
+                Arc::new(own.after_negative_exposure(ev))
+            } else {
+                own.clone()
+            },
+            gain: (lift - ev).exp2(),
             ..self.clone()
         }
     }
@@ -80,6 +115,9 @@ impl ProfileTone {
     /// switch on, and the profile it names, read through `loader`,
     /// carrying one. `None` otherwise, which is the display curve.
     pub fn of(edit: &greycard_edit::Edit, loader: &dyn greycard_edit::Loader) -> Option<Self> {
+        if edit.wants_own_render() {
+            return loader.own_curve().map(ProfileTone::own);
+        }
         if !edit.camera.wants_tone_curve() {
             return None;
         }
@@ -245,6 +283,32 @@ mod tests {
             assert!(t.apply([white * 0.9; 3])[1] < top - 1e-3);
             assert!((t.apply([white * 1.5; 3])[1] - top).abs() < 1e-4);
         }
+    }
+
+    /// The file's own render reads its curve at the file's exposure
+    /// over ours, as a DCP's is; under a negative one, the picture at
+    /// the develop's scale through the ramp and the curve, white kept.
+    #[test]
+    fn the_files_own_render_ramps_a_negative_exposure() {
+        use crate::finish::{Baseline, Source};
+        let curve = Arc::new(ToneCurve::new(&[[0.0, 0.0], [0.3, 0.55], [1.0, 1.0]]).unwrap());
+        let own = ProfileTone::own(curve.clone());
+        let light = greycard_edit::Light::default();
+        let at = |dng: f32| Source::Scene(Baseline::of_stops(0.8).with_dng(Some(dng)));
+        // Over zero: a gain of the file's exposure less ours, the curve.
+        let up = own.placed(at(1.2), &light);
+        let dcp = ProfileTone::new(curve.clone(), None).placed(at(1.2), &light);
+        assert_eq!((up.table(), up.gain()), (dcp.table(), dcp.gain()));
+        assert!((up.gain() - 0.4f32.exp2()).abs() < 1e-6);
+        // Under: the develop's scale, then the ramp in the curve.
+        let down = own.placed(at(-0.3), &light);
+        assert!((down.gain() - (-0.8f32).exp2()).abs() < 1e-6);
+        let ramped = curve.after_negative_exposure(-0.3);
+        for v in [0.01f32, 0.1, 0.5, 1.0, 1.74, 3.0] {
+            let want = ramped.at(v * (-0.8f32).exp2());
+            assert!((down.apply([v; 3])[1] - want).abs() < 2e-5, "{v}");
+        }
+        assert!((down.apply([0.8f32.exp2(); 3])[1] - 1.0).abs() < 1e-5);
     }
 
     /// Nothing comes out that is not a number, whatever comes in.

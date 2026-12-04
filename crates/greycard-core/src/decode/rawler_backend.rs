@@ -1093,7 +1093,8 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     let mut frame = frame_from_rawler(image)?;
     judge_rows(&frame, up_front)?;
     frame.dng = dng;
-    if !frame.dng.mosaic.is_empty() || !frame.dng.warps.is_empty() {
+    if !frame.dng.mosaic.is_empty() || !frame.dng.warps.is_empty() || frame.dng.gain_table.is_some()
+    {
         frame.dng.opcode_area = active_area;
     }
     let forward = forward_matrices(decoder.as_ref(), source);
@@ -1102,7 +1103,25 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         frame.as_shot_coefficients = Some(gains);
     }
     if let Some(stops) = frame.dng.baseline_exposure {
-        log::info!("BaselineExposure {stops:.2} EV carried, not applied");
+        log::info!("BaselineExposure {stops:.2} EV carried");
+    }
+    if let Some(map) = &frame.dng.gain_table {
+        log::info!(
+            "ProfileGainTableMap {} by {} by {}, ProfileToneCurve {}: the file's own render {}",
+            map.points_v,
+            map.points_h,
+            map.points_n,
+            if frame.dng.tone_curve.is_some() {
+                "read"
+            } else {
+                "none"
+            },
+            if frame.own_render() {
+                "offered"
+            } else {
+                "not offered"
+            }
+        );
     }
     if !forward.is_empty() || frame.dng.opcode_area.is_some() {
         log::info!(
@@ -1275,6 +1294,62 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
                     .and_then(|e| e.value.as_string().cloned())
             })
             .is_some_and(|s| crate::raw::is_ours(&s));
+    // The gain table map: the own profile's `ProfileGainTableMap2` on
+    // IFD 0, else the raw image's `ProfileGainTableMap`, in the file's
+    // byte order (rawler's `effective_gain_table_map`, for the profile
+    // a file is shot with). One that will not read is left, said.
+    let gain_table = |ifd: Option<&::rawler::formats::tiff::IFD>, tag: DngTag, second: bool| {
+        let ifd = ifd?;
+        let e = ifd.get_entry(tag)?;
+        let bytes = match &e.value {
+            ::rawler::formats::tiff::Value::Undefined(b)
+            | ::rawler::formats::tiff::Value::Byte(b) => b,
+            _ => return None,
+        };
+        let big = matches!(ifd.endian, ::rawler::bits::Endian::Big);
+        match crate::gain_table::GainTableMap::parse(bytes, big, second) {
+            Ok(map) => Some(std::sync::Arc::new(map)),
+            Err(e) => {
+                log::warn!("{tag:?} left: {e}");
+                None
+            }
+        }
+    };
+    // The raw image's own IFD, not rawler's virtual one, which leaves the
+    // map out and has no byte order of the file's.
+    let raw_ifd = dng_ifd(decoder, source, WellKnownIFD::Raw);
+    let gain_table = gain_table(root.as_deref(), DngTag::ProfileGainTableMap2, true)
+        .or_else(|| gain_table(raw_ifd.as_deref(), DngTag::ProfileGainTableMap, false));
+    // `ProfileToneCurve`: pairs of floats, the own profile's on IFD 0.
+    let tone_curve = root
+        .as_ref()
+        .and_then(|ifd| ifd.get_entry(DngTag::ProfileToneCurve))
+        .and_then(|e| {
+            let n = e.count() as usize;
+            (n >= 4 && n.is_multiple_of(2) && n / 2 <= crate::tone_curve::MAX_POINTS)
+                .then(|| {
+                    (0..n / 2)
+                        .map(|i| {
+                            Some([
+                                e.value.get_f32(2 * i).ok().flatten()?,
+                                e.value.get_f32(2 * i + 1).ok().flatten()?,
+                            ])
+                        })
+                        .collect::<Option<Vec<[f32; 2]>>>()
+                })
+                .flatten()
+        })
+        .and_then(|points| {
+            let curve = crate::tone_curve::ToneCurve::new(&points);
+            if curve.is_none() {
+                log::warn!(
+                    "ProfileToneCurve of {} points left: not a curve",
+                    points.len()
+                );
+            }
+            curve
+        })
+        .map(std::sync::Arc::new);
     DngTags {
         baseline_exposure,
         ours,
@@ -1283,6 +1358,8 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
         opcode_area: None,
         noise_profile,
         merged,
+        gain_table,
+        tone_curve,
     }
 }
 
@@ -1516,6 +1593,20 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         exposure_lift: None,
         pixels_per_site: None,
     }
+}
+
+/// [`Probe::own_render`] of `source`: a DNG's, read from its IFDs;
+/// false for any other file, or one whose IFDs will not read (said in
+/// the log).
+fn own_render_of(source: &RawSource) -> bool {
+    let buf = source.buf();
+    if !(buf.starts_with(b"II") || buf.starts_with(b"MM")) {
+        return false;
+    }
+    super::style::own_render_stream(std::io::Cursor::new(buf)).unwrap_or_else(|e| {
+        log::debug!("the file's own render: {e}");
+        false
+    })
 }
 
 /// [`Shot::exposure_lift`] of `source`: a RAF's, read from its head;
@@ -2708,6 +2799,38 @@ mod tests {
             let e = e.expect_err("a panic is an error").to_string();
             assert!(e.contains("gave up"), "{e}");
         }
+    }
+
+    /// A DNG's own render read through the decoder wherever the file
+    /// keeps its map (the first tag on the raw image's SubIFD, as an
+    /// iPhone does, or the second on IFD 0), in the file's order, with
+    /// IFD 0's tone curve; every probe says it is offered, the head's
+    /// ends alone too. A file that carries none says none.
+    #[test]
+    fn a_dngs_own_render_is_read_where_the_file_keeps_it() {
+        use crate::testing::own_render::{MapAt, map, own_render_dng};
+        let dir = std::env::temp_dir().join(format!("greycard-own-render-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for at in [MapAt::RawImage, MapAt::Profile] {
+            let bytes = own_render_dng(at);
+            let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+            assert!(frame.own_render(), "{at:?}");
+            assert_eq!(frame.dng.gain_table.as_deref(), Some(&map()), "{at:?}");
+            let curve = frame.dng.tone_curve.as_ref().expect("the curve");
+            assert!((curve.at(0.3) - 0.55).abs() < 1e-3, "{at:?}");
+            let path = dir.join(format!("{at:?}.dng"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(probe_path(&path).unwrap().own_render, "{at:?}");
+            assert!(probe_ends_path(&path).unwrap().own_render, "{at:?}");
+            assert!(crate::decode::own_render_path(&path), "{at:?}");
+        }
+        let plain = dng_bytes(
+            &a_mosaic(::rawler::rawimage::BlackLevel::new(&[100u16], 1, 1, 1)),
+            |_| {},
+        );
+        let frame = RawlerDecoder.decode_bytes(&plain).unwrap();
+        assert!(!frame.own_render() && frame.dng.gain_table.is_none());
+        crate::testing::remove_dir_retry(&dir);
     }
 
     /// A 12x10 RGGB mosaic of rawler's, to be written as a DNG by
@@ -5673,6 +5796,9 @@ pub struct Probe {
     /// camera's rendering, where the file says; see
     /// [`Shot::exposure_lift`].
     pub exposure_lift: Option<f32>,
+    /// The file carries its own render (`RawFrame::own_render`), as its
+    /// IFDs say (`style::own_render_stream`): a phone's DNG.
+    pub own_render: bool,
 }
 
 impl Probe {
@@ -5712,14 +5838,17 @@ impl Probe {
                 .and_then(Orientation::from_exif)
                 .unwrap_or_default(),
             exposure_lift: None,
+            own_render: false,
         }
     }
 
     /// [`Probe::from_metadata`] of a raw, with what its head says
-    /// beside the metadata ([`Probe::exposure_lift`]).
+    /// beside the metadata ([`Probe::exposure_lift`],
+    /// [`Probe::own_render`]).
     fn of_source(metadata: &RawMetadata, source: &RawSource) -> Probe {
         Probe {
             exposure_lift: exposure_lift_of(source),
+            own_render: own_render_of(source),
             ..Probe::from_metadata(metadata)
         }
     }

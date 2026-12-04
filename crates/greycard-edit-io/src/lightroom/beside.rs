@@ -674,6 +674,24 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A Lightroom edit beside a phone's DNG was made over Adobe's render
+    /// of the same gain table map and curve, so its import starts with
+    /// the file's own render on, as a new edit of the frame does.
+    #[test]
+    fn an_import_beside_a_phones_dng_starts_with_its_own_render() {
+        use greycard_core::testing::own_render::{MapAt, own_render_dng};
+        let dir = folder("own-render");
+        let raw = dir.join("IMG_0001.DNG");
+        std::fs::write(&raw, own_render_dng(MapAt::RawImage)).unwrap();
+        std::fs::write(xmp::short_path(&raw), PACKET).unwrap();
+        let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
+        assert_eq!(label(&sidecar), Some("Imported from Lightroom"));
+        let edit = sidecar.line.current();
+        assert!((edit.light.exposure - 1.0).abs() < 1e-6);
+        assert!(edit.wants_own_render());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A take over a frame with no `.gcd` whose sidecar holds stars (the
     /// camera's, as an open lays them) and a label: an XMP silent on the
     /// rating leaves the stars; one that writes 0, as Lightroom writes a
@@ -765,7 +783,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 17}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 18}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);

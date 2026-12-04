@@ -1956,6 +1956,7 @@ mod tests {
             profile: None,
             profile_look: false,
             look_baseline: 0.0,
+            gain_table: None,
             orientation: Orientation::Normal,
         };
         let steps = crate::stages::Steps {

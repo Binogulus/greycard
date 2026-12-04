@@ -2143,6 +2143,7 @@ pub(super) fn run(
                         }
                     }
                     Some(b) => {
+                        ai.frame_curve(b.meta.own_curve.clone());
                         match ai.raster_retouched(
                             b.base(),
                             &b.image,
@@ -2278,9 +2279,11 @@ pub(super) fn run(
                     crate::ai::part_on_cpu(&greycard_edit::mask::Route::Whole),
                 );
                 let offers = match &base {
-                    Some(b) => ai
-                        .landscape(b.stamp, &b.image, &b.edit, b.meta.source)
-                        .map(|(found, provider, seconds)| (found, provider.label(), seconds)),
+                    Some(b) => {
+                        ai.frame_curve(b.meta.own_curve.clone());
+                        ai.landscape(b.stamp, &b.image, &b.edit, b.meta.source)
+                            .map(|(found, provider, seconds)| (found, provider.label(), seconds))
+                    }
                     None => Err("nothing developed yet".into()),
                 };
                 open_frame_masks_done(&mut ai);

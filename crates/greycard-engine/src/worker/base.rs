@@ -708,6 +708,7 @@ impl crate::walk::Models for WorkerModels<'_> {
         // models, when the mask may run on the CPU instead
         // (`Ai::set_cpu_fallback`).
         self.ai.take_short();
+        self.ai.frame_curve(meta.own_curve.clone());
         let (rasters, left_out) = super::masks::learned_rasters(&self.edit, self.ai, &on);
         if let Some(why) = self.ai.take_short()
             && self.patient

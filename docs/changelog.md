@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- An iPhone ProRAW or other phone DNG opens with the file's own tone rendering, close to the
+  phone's picture and no longer three stops dark; existing edits are unchanged (issue 284,
+  [§808](https://github.com/jessolmstead/greycard/blob/master/docs/notes/808-a-phones-dng-opens-with-its-own-render.md)).
 - **PERSPECTIVE** has a **Stretch** and a **Shear**, to give a building its own proportions back
   after a strong correction. Thanks to @TobiasGrothmann (PR 336, discussion 149,
   [§803](https://github.com/jessolmstead/greycard/blob/master/docs/notes/803-a-stretch-and-a-shear-beside-the-tilts.md))!

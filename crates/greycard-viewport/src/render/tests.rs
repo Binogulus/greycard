@@ -3950,6 +3950,25 @@ fn a_profile_tone_curve_on_the_gpu_is_the_cpus() {
     }
 }
 
+/// The file's own render on the GPU is the CPU's: its curve read at
+/// the file's exposure, and under a negative one the ramp before it.
+#[test]
+fn the_files_own_render_on_the_gpu_is_the_cpus() {
+    let points: Vec<[f32; 2]> = (0..64)
+        .map(|i| {
+            let x = i as f32 / 63.0;
+            [x, (x * (2.0 - x)).powf(0.8)]
+        })
+        .collect();
+    let curve = std::sync::Arc::new(greycard_core::tone_curve::ToneCurve::new(&points).unwrap());
+    let tone = greycard_render::profile_tone::ProfileTone::own(curve);
+    display_curve_parity(
+        greycard_edit::DisplayCurve::default(),
+        Some(tone),
+        "the file's own render",
+    );
+}
+
 /// A frame of saturated lights: each column a hue between the working
 /// space's primaries, each row a stop brighter, from a twentieth of
 /// display white to eight times it, so the gamut op meets every part of
@@ -5397,12 +5416,17 @@ fn display_curve_parity(
     // At the default baseline and at a body's own, whose display white
     // and AgX's fit reach the shader through its uniforms; and with a
     // DR400 frame's lift (`Edit::lift`), two stops on the body's zero,
-    // which reaches it through the source the edit lifts.
+    // which reaches it through the source the edit lifts; and a DNG's
+    // own negative `BaselineExposure`, which the file's own render
+    // takes as a ramp in its curve rather than a gain.
     let (make, model) = greycard_render::testing::GFX;
+    let dng =
+        Source::Scene(greycard_render::finish::Baseline::of_body(make, model).with_dng(Some(-0.3)));
     for (source, zero) in [
         (Source::SCENE, None),
         (Source::raw(make, model), None),
         (Source::raw(make, model), Some(2.0)),
+        (dng, None),
     ] {
         edit.lift = zero;
         let mut worst = (0.0f32, [0.0f32; 3], [0.0f32; 3], [0.0f32; 3], 0.0f32);
@@ -8382,6 +8406,10 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // (`Source::lifted`), as the window's view and the export both
         // take it; covered by `display_curve_parity`.
         lift: _,
+        // Its map is the develop's, before the finish; its curve
+        // reaches the finish as the case's profile tone, covered by
+        // `the_files_own_render_on_the_gpu_is_the_cpus`.
+        own_render: _,
         // Where a state as written was placed; a copy shown has none.
         placed_under: _,
         // A mark on a copy that waits on the frame's shape, never

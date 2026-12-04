@@ -31,6 +31,8 @@ pub struct FinishInput {
     /// A picture whose file had 8 bits a sample, exported in 8 bits
     /// rounded rather than dithered (`walk::Meta::eight_bit`).
     pub eight_bit: bool,
+    /// The frame's own render's curve (`walk::Meta::own_curve`).
+    pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
 }
 
 impl Walked {
@@ -53,6 +55,7 @@ impl Walked {
             kind: self.meta.source,
             camera: None,
             eight_bit: self.meta.eight_bit,
+            own_curve: self.meta.own_curve.clone(),
         }
     }
 }
@@ -135,7 +138,10 @@ pub fn render(
         own,
         own,
         edit,
-        &crate::stages::stores(),
+        &greycard_edit::ForFrame {
+            stores: &crate::stages::stores(),
+            own_curve: input.own_curve.clone(),
+        },
         input.source,
         settings,
         &input.rasters,
@@ -195,6 +201,7 @@ mod tests {
             kind: Source::Display,
             camera: None,
             eight_bit: false,
+            own_curve: None,
         }
     }
 

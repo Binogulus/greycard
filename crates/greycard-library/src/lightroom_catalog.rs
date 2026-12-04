@@ -5518,6 +5518,23 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 
+    /// A catalog's edit of a phone's DNG, and a RawTherapee profile's,
+    /// is laid over the frame's start with its own render on: Lightroom's
+    /// edit was made over Adobe's render of the same map and curve.
+    #[test]
+    fn a_phones_dng_is_imported_over_its_own_render() {
+        use greycard_core::testing::own_render::{MapAt, own_render_dng};
+        let dir = scratch("lrcat-own-render");
+        let raw = dir.join("IMG_0001.DNG");
+        std::fs::write(&raw, own_render_dng(MapAt::RawImage)).unwrap();
+        assert!(
+            FrameRead::of(&raw).starting.wants_own_render(),
+            "the catalog's"
+        );
+        assert!(starting_edit(&raw).0.wants_own_render(), "RawTherapee's");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// [`cropped_shoot`] with every frame only cropped as `settings` hold
     /// (no develop adjustment to Lightroom), the master at `orientation`;
     /// with `copy`, the copy cropped alone and the master not at all.

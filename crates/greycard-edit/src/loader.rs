@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use greycard_core::color::Profile;
 use greycard_core::lut;
+use greycard_core::tone_curve::ToneCurve;
 
 use crate::DisplayCurve;
 
@@ -21,6 +22,35 @@ pub trait Loader {
     /// finishes through it ([`crate::LookLut::look_under`]), or `None`
     /// for no look.
     fn look(&self, name: &str, strength: f32, curve: DisplayCurve) -> Option<lut::Look>;
+
+    /// The tone curve of the file's own render
+    /// (`Edit::wants_own_render`) on the frame at hand, when the
+    /// frame offers one (`RawFrame::own_render`): none from a loader
+    /// that knows no frame ([`ForFrame`] knows one).
+    fn own_curve(&self) -> Option<Arc<ToneCurve>> {
+        None
+    }
+}
+
+/// `stores` for one frame: the profiles and looks they read, and the
+/// curve of the frame's own render beside them.
+pub struct ForFrame<'a> {
+    pub stores: &'a dyn Loader,
+    pub own_curve: Option<Arc<ToneCurve>>,
+}
+
+impl Loader for ForFrame<'_> {
+    fn profile(&self, name: &str) -> Option<Arc<Profile>> {
+        self.stores.profile(name)
+    }
+
+    fn look(&self, name: &str, strength: f32, curve: DisplayCurve) -> Option<lut::Look> {
+        self.stores.look(name, strength, curve)
+    }
+
+    fn own_curve(&self) -> Option<Arc<ToneCurve>> {
+        self.own_curve.clone()
+    }
 }
 
 /// No profile and no look directory: every profile is the file's own

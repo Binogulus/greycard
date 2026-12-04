@@ -85,7 +85,7 @@ pub use line::{
     Exported, HISTORY, HandedOver, HeadAt, Line, Measured, Order, Row, Snapshot, Step, TOMBSTONES,
     Written,
 };
-pub use loader::{Loader, NoStores};
+pub use loader::{ForFrame, Loader, NoStores};
 pub use migration::migrate;
 pub use sections::{
     Demosaic, Detail, DisplayCurve, LEARNED_CHROMA, Learned, Light, Noise, STRUCTURE, Sharpen,

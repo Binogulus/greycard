@@ -852,6 +852,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     // Global, as the black and white is: the curve under every look.
     edit.display_curve = greycard_edit::DisplayCurve::from_name(app.get_display_curve().as_str())
         .unwrap_or_default();
+    let was_embedded = edit.camera.profile.is_embedded();
     edit.camera
         .choose(greycard_edit::camera::ProfileChoice::from_name(
             app.get_camera_profile().as_str(),
@@ -861,6 +862,15 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.camera.tone_curve = app.get_camera_tone_curve()
         && app.get_camera_profile_has_curve()
         && !edit.camera.profile.is_embedded();
+    // On the file's own profile, shown, the switch is the frame's own
+    // render (`assets::tone_switch`); written only where it moved, so
+    // an edit that never had the render keeps none.
+    if was_embedded && edit.camera.profile.is_embedded() && app.get_camera_profile_has_curve() {
+        let on = app.get_camera_tone_curve();
+        if on != edit.wants_own_render() {
+            edit.own_render = Some(on);
+        }
+    }
     edit.look_lut.lut = greycard_edit::look::LutChoice::from_name(app.get_look_name().as_str());
     edit.look_lut.strength = app.get_look_strength().clamp(0.0, 1.0);
     edit.retouch.enabled = app.get_retouch_enabled();
@@ -1168,7 +1178,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     // The list and its warning follow the choice, so an undo or a
     // preset that brings another camera's profile says so at once.
     show_profiles(st, &edit.camera, app);
-    app.set_camera_tone_curve(edit.camera.tone_curve);
+    app.set_camera_tone_curve(crate::panel::assets::tone_switch(edit));
     // The list, its note and the strength follow the choice, so an
     // undo or a preset that brings a look says so at once.
     show_looks(st, &edit.look_lut, app);

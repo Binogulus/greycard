@@ -7,7 +7,7 @@ use std::path::Path;
 
 use greycard_edit::Sidecar;
 use greycard_edit_io::on_disk::{
-    CameraStars, FrameShape, Fresh, Lift, Trouble, load_sidecar_stars,
+    CameraStars, FrameShape, FrameStart, Fresh, Lift, Trouble, load_sidecar_stars,
 };
 
 use crate::RowMeta;
@@ -72,10 +72,10 @@ pub struct FromRow {
     /// The versions the row says the sidecar keeps, each with its own
     /// marks and key: what a version's cell stands in with.
     pub versions: Vec<crate::VersionRow>,
-    /// The frame's capture lift as the row has it (`RowMeta::lift`),
-    /// `None` for a row not read for it: what a read of the sidecar
-    /// gives its lines with no state, or reads for itself.
-    pub lift: Option<Option<f32>>,
+    /// The frame's start as the row has it (`RowMeta::start`), `None`
+    /// for a row not read for it: what a read of the sidecar gives its
+    /// lines with no state, or reads for itself.
+    pub start: Option<FrameStart>,
     /// The camera's stars as the row has them ([`RowMeta::camera_stars`]):
     /// a load of a raw with no `.gcd` takes them from here, with no read
     /// of the raw.
@@ -96,15 +96,15 @@ impl FromRow {
             unread: None,
             develop_key: None,
             versions: Vec::new(),
-            lift: None,
+            start: None,
             camera_stars: None,
         }
     }
 
-    /// What a read of the frame's sidecar knows of its lift: the row's,
-    /// or none, to read from the file.
+    /// What a read of the frame's sidecar knows of its start: the
+    /// row's, or none, to read from the file.
     pub fn lift(&self) -> Lift {
-        self.lift.map_or(Lift::Read, Lift::Known)
+        self.start.map_or(Lift::Read, Lift::Known)
     }
 
     /// What a read of the frame's sidecar knows of its camera's stars:
@@ -134,7 +134,7 @@ impl FromRow {
             unread: None,
             develop_key: row.develop_key.filter(|&k| k != 0),
             versions: row.versions.clone(),
-            lift: row.lift,
+            start: row.start,
             camera_stars: row.camera_stars,
         }
     }
@@ -216,14 +216,14 @@ pub fn from_row(path: &Path, row: &RowMeta, write_sidecars: bool, fresh: Fresh) 
         // row has them, or the raw's head when it has none yet: never
         // the row's rating, which may be a sidecar's.
         let knows = Knows {
-            lift: row.lift.map_or(Lift::Read, Lift::Known),
+            lift: row.start.map_or(Lift::Read, Lift::Known),
             stars: stars_of(row.camera_stars),
         };
         return from_disk_knowing(path, None, fresh, |_, _| None, knows);
     }
     // The start as the row knows it, its capture's lift and all: a
     // listing opens no raw.
-    let lift = Lift::Known(row.lift.flatten());
+    let lift = Lift::Known(row.start.unwrap_or_default());
     let default = || greycard_edit_io::on_disk::fresh_sidecar_lifted(path, fresh, lift).line;
     Held {
         sidecar: Sidecar {

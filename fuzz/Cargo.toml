@@ -143,3 +143,10 @@ path = "fuzz_targets/maker_note_lens.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "gain_table"
+path = "fuzz_targets/gain_table.rs"
+test = false
+doc = false
+bench = false

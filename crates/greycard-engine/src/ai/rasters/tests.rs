@@ -1051,3 +1051,53 @@ fn a_region_is_the_previews_rendering_of_its_pixels() {
     );
     assert_eq!((past.width, past.height), (14, 8));
 }
+
+/// The models' preview of a frame that carries its own render is
+/// finished under the file's own curve where the edit asks for that
+/// render, as the window finishes it, and under the display curve where
+/// it does not.
+#[test]
+fn the_models_see_a_frames_own_render_as_the_window_does() {
+    let mut image = WorkingImage::new(64, 48);
+    for (i, v) in image.data.iter_mut().enumerate() {
+        *v = ((i * 37) % 101) as f32 / 400.0;
+    }
+    let kind = greycard_render::finish::Source::SCENE;
+    let curve = Arc::new(
+        greycard_core::tone_curve::ToneCurve::new(&[[0.0, 0.0], [0.3, 0.7], [1.0, 1.0]]).unwrap(),
+    );
+    let own = Edit {
+        own_render: Some(true),
+        ..Edit::default()
+    };
+    let mut ai = Ai::new();
+    ai.forget(Some(PathBuf::from("IMG_0001.DNG")));
+    let mut seen = |edit: &Edit, curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>| {
+        ai.frame_curve(curve);
+        ai.preview_of(1, &image, edit, kind);
+        let data = ai.preview.as_ref().unwrap().1.data.clone();
+        // The next is made afresh whatever its edit: the preview is
+        // kept by its develop's stamp, which a test does not move.
+        ai.preview = None;
+        data
+    };
+    let display = preview(&image, &own, kind).data;
+    let under_own = seen(&own, Some(curve.clone()));
+    assert_ne!(under_own, display, "the file's curve");
+    assert_eq!(seen(&own, None), display, "no curve");
+    assert_eq!(seen(&own, Some(curve.clone())), under_own);
+    // Its own render off, the frame is finished under the display curve.
+    let mut off = own.clone();
+    off.own_render = Some(false);
+    assert_eq!(
+        seen(&off, Some(curve.clone())),
+        preview(&image, &off, kind).data
+    );
+    // Another curve under one develop's stamp makes the preview again.
+    ai.frame_curve(Some(curve));
+    ai.preview_of(1, &image, &own, kind);
+    assert_eq!(ai.preview.as_ref().unwrap().1.data, under_own);
+    ai.frame_curve(None);
+    ai.preview_of(1, &image, &own, kind);
+    assert_eq!(ai.preview.as_ref().unwrap().1.data, display);
+}
