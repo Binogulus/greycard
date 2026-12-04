@@ -417,6 +417,73 @@ mod keystone {
         );
     }
 
+    /// A stretch and a shear resample as the keystone does, each frame
+    /// pixel from where `to_source` puts it; a stretch alone keeps the
+    /// frame's size and shows that much less of the source across it.
+    #[test]
+    fn a_stretch_and_a_shear_resample_where_to_source_says() {
+        let (w, h) = (96usize, 64usize);
+        let mut image = WorkingImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let k = (y * w + x) * 3;
+                image.data[k] = x as f32;
+                image.data[k + 1] = y as f32;
+            }
+        }
+        for g in [
+            Geometry {
+                stretch: 25.0,
+                ..Default::default()
+            },
+            Geometry {
+                shear: -9.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: 4.0,
+                vertical: 12.0,
+                stretch: -30.0,
+                shear: 6.0,
+                ..Default::default()
+            },
+        ] {
+            let out = apply(&image, &g).unwrap();
+            let f = g.frame(w as f32, h as f32, None);
+            assert_eq!((out.width as f32, out.height as f32), f.size, "{g:?}");
+            for (oy, ox) in [
+                (5usize, 5usize),
+                (out.height / 2, out.width / 3),
+                (out.height - 6, out.width - 6),
+            ] {
+                let r = (f.origin.0 + ox as f32 + 0.5, f.origin.1 + oy as f32 + 0.5);
+                let s = g.to_source(r, w as f32, h as f32);
+                let k = (oy * out.width + ox) * 3;
+                assert!(
+                    (out.data[k] - (s.0 - 0.5)).abs() < 0.05
+                        && (out.data[k + 1] - (s.1 - 0.5)).abs() < 0.05,
+                    "{g:?} at {ox},{oy}: {:?} vs {s:?}",
+                    &out.data[k..k + 3]
+                );
+            }
+        }
+        // A quarter wider: the same frame, four fifths of the source's
+        // columns across it and every row down it.
+        let wide = Geometry {
+            stretch: 25.0,
+            ..Default::default()
+        };
+        let out = apply(&image, &wide).unwrap();
+        assert_eq!((out.width, out.height), (w, h));
+        let row = (h / 2) * w * 3;
+        let across = out.data[row + (w - 1) * 3] - out.data[row];
+        assert!((across - (w - 1) as f32 / 1.25).abs() < 0.05, "{across}");
+        let down = out.data[((h - 1) * w + w / 2) * 3 + 1] - out.data[(w / 2) * 3 + 1];
+        assert!((down - (h - 1) as f32).abs() < 0.05, "{down}");
+    }
+
     /// A frame is held up to its limit and refused one pixel past it,
     /// with its size and the limit; one whose pixels overflow is too.
     #[test]

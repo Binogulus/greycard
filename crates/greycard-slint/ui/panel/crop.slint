@@ -382,9 +382,14 @@ export component PerspectiveSection inherits Section {
     in-out property <bool> collapsed-perspective;
     in-out property <float> geo-vertical;
     in-out property <float> geo-horizontal;
-    /// The Vertical or the Horizontal slider being set, as the Angle
-    /// slider's `angle-moving`: the viewport lays its grid on.
+    in-out property <float> geo-stretch;
+    in-out property <float> geo-shear;
+    /// One of the section's sliders being set, as the Angle slider's
+    /// `angle-moving`: the viewport lays its grid on.
     in-out property <bool> perspective-moving;
+    function moved() {
+        root.perspective-moving = vertical.moving || horizontal.moving || stretch.moving || shear.moving;
+    }
     callback geometry-settled();
     callback crop-toggled();
     callback geometry-changed();
@@ -440,11 +445,11 @@ export component PerspectiveSection inherits Section {
                 value <=> root.geo-vertical;
                 text: (root.geo-vertical >= 0 ? "+" : "") + round(root.geo-vertical * 10) / 10 + "°";
                 changed(v) => {
-                    root.perspective-moving = self.moving || horizontal.moving;
+                    root.moved();
                     root.geometry-changed();
                 }
                 changed moving => {
-                    root.perspective-moving = self.moving || horizontal.moving;
+                    root.moved();
                     if (!root.perspective-moving) { root.geometry-settled(); }
                 }
             }
@@ -459,11 +464,51 @@ export component PerspectiveSection inherits Section {
                 value <=> root.geo-horizontal;
                 text: (root.geo-horizontal >= 0 ? "+" : "") + round(root.geo-horizontal * 10) / 10 + "°";
                 changed(v) => {
-                    root.perspective-moving = self.moving || vertical.moving;
+                    root.moved();
                     root.geometry-changed();
                 }
                 changed moving => {
-                    root.perspective-moving = self.moving || vertical.moving;
+                    root.moved();
+                    if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
+            // What a strong tilt leaves out of proportion: one axis
+            // longer, and the picture drawn out along a diagonal.
+            stretch := EditSlider {
+                // Perspective section: the slider
+                label: @tr("Stretch");
+                minimum: -140;
+                maximum: 140;
+                default: 0;
+                step: 0.1;
+                steps: Steps.tenths;
+                value <=> root.geo-stretch;
+                text: (root.geo-stretch >= 0 ? "+" : "") + round(root.geo-stretch * 10) / 10 + "%";
+                changed(v) => {
+                    root.moved();
+                    root.geometry-changed();
+                }
+                changed moving => {
+                    root.moved();
+                    if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
+            shear := EditSlider {
+                // Perspective section: the slider
+                label: @tr("Shear");
+                minimum: -20;
+                maximum: 20;
+                default: 0;
+                step: 0.1;
+                steps: Steps.tenths;
+                value <=> root.geo-shear;
+                text: (root.geo-shear >= 0 ? "+" : "") + round(root.geo-shear * 10) / 10 + "°";
+                changed(v) => {
+                    root.moved();
+                    root.geometry-changed();
+                }
+                changed moving => {
+                    root.moved();
                     if (!root.perspective-moving) { root.geometry-settled(); }
                 }
             }

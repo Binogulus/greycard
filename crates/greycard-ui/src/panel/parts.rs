@@ -501,13 +501,22 @@ pub(crate) fn boxes(st: &State, app: &App) -> Vec<PersonBox> {
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let (x0, y0) = source_to_view(st, app, p.face[0], p.face[1]);
-            let (x1, y1) = source_to_view(st, app, p.face[2], p.face[3]);
+            // All four corners: a turn, a shear, or a keystone leaves
+            // the box's sides off the view's.
+            let [x0, y0, x1, y1] = p.face;
+            let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .map(|(u, v)| source_to_view(st, app, u, v));
+            let low = corners
+                .iter()
+                .fold((f32::MAX, f32::MAX), |m, c| (m.0.min(c.0), m.1.min(c.1)));
+            let high = corners
+                .iter()
+                .fold((f32::MIN, f32::MIN), |m, c| (m.0.max(c.0), m.1.max(c.1)));
             PersonBox {
-                x: x0.min(x1),
-                y: y0.min(y1),
-                w: (x1 - x0).abs(),
-                h: (y1 - y0).abs(),
+                x: low.0,
+                y: low.1,
+                w: high.0 - low.0,
+                h: high.1 - low.1,
                 guess: choosing.ask.guess == Some(i),
             }
         })

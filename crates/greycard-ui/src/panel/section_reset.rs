@@ -145,11 +145,13 @@ pub(crate) fn reset_section(
             back.angle = o.angle;
             *g = back;
         }
-        // What a new edit has, no keystone, reads the same whichever
-        // way the picture is turned.
+        // What a new edit has, no keystone, stretch, or shear, reads
+        // the same whichever way the picture is turned.
         "perspective" => {
             g.vertical = o.vertical;
             g.horizontal = o.horizontal;
+            g.stretch = o.stretch;
+            g.shear = o.shear;
         }
         _ => return false,
     }
@@ -207,7 +209,12 @@ pub(crate) fn section_at_reset(
         }
         "crop" => g.crop == o.crop && g.aspect == o.aspect && g.portrait == o.portrait,
         "rotate" => g.turns == o.turns && g.flip == o.flip && g.angle == o.angle,
-        "perspective" => g.vertical == o.vertical && g.horizontal == o.horizontal,
+        "perspective" => {
+            g.vertical == o.vertical
+                && g.horizontal == o.horizontal
+                && g.stretch == o.stretch
+                && g.shear == o.shear
+        }
         _ => true,
     }
 }

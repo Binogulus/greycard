@@ -245,7 +245,7 @@ export component Viewport inherits Rectangle {
     in property <int> crop-overlay-turn;
     /// The spiral's path at a turn, on a tall crop or not.
     pure callback crop-spiral(int, bool) -> string;
-    /// The Angle, Vertical, or Horizontal slider being set: the grid
+    /// The Angle slider or one of the perspective's being set: the grid
     /// is laid on, over the crop when the crop is in hand, else over
     /// the whole view.
     in property <bool> geo-moving;

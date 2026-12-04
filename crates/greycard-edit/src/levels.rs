@@ -69,6 +69,20 @@ pub const LEVELS: &[Level] = &[
         name: "look_lut.lut in a folder",
         holds: |e| crate::look::folder_part(e.look_lut.lut.name()).is_some(),
     },
+    // 2026-12-02: a stretch of one axis beside the perspective's tilts.
+    // A build at 14 draws the frame unstretched, its crop over another
+    // part of the picture, and would drop the field.
+    Level {
+        level: 15,
+        name: "geometry.stretch",
+        holds: |e| e.geometry.stretch != 0.0,
+    },
+    // 2026-12-02: a shear beside it, read and dropped the same way.
+    Level {
+        level: 16,
+        name: "geometry.shear",
+        holds: |e| e.geometry.shear != 0.0,
+    },
 ];
 
 /// The highest level this build reads and writes under: the table's
@@ -183,5 +197,22 @@ mod tests {
             edit.look_lut.lut = LutChoice::from_name(top);
             assert_eq!(write_floor([&edit]), VERSION, "{top}");
         }
+    }
+
+    /// A stretch holds level 15 and a shear 16, each alone and the two
+    /// together; a frame with only its tilts holds neither.
+    #[test]
+    fn a_stretch_holds_level_15_and_a_shear_16() {
+        let mut edit = Edit::default();
+        edit.geometry.vertical = 10.0;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.geometry.stretch = -8.0;
+        assert_eq!(write_floor([&edit]), 15);
+        assert!((LEVELS[4].holds)(&edit) && !(LEVELS[5].holds)(&edit));
+        edit.geometry.shear = 2.0;
+        assert_eq!(write_floor([&Edit::default(), &edit]), 16);
+        edit.geometry.stretch = 0.0;
+        assert_eq!(write_floor([&edit]), 16);
+        assert!(!(LEVELS[4].holds)(&edit) && (LEVELS[5].holds)(&edit));
     }
 }

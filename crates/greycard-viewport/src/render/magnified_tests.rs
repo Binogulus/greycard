@@ -476,6 +476,94 @@ fn a_free_crops_blocks_are_the_exports_pixels() {
     assert_eq!(cases, 24);
 }
 
+/// Under a stretch and a shear no frame pixel lands on a source pixel,
+/// and the export resamples. The 1:1 draw of the source through the
+/// same geometry is that export, to two levels: ramps, which every
+/// filter reads alike, so what is compared is where each pixel is read
+/// from. The frame's last pixels are left out, where the two filters
+/// meet the picture's end differently.
+#[test]
+fn a_stretched_and_sheared_draw_is_the_exports_pixels() {
+    use greycard_edit::geometry::Geometry;
+    let Some((device, queue)) = device("a stretch and a shear at 100%") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (96usize, 64usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [
+                    0.05 + 0.9 * x as f32 / w as f32,
+                    0.05 + 0.9 * y as f32 / h as f32,
+                    0.5,
+                ]
+            })
+            .collect(),
+    };
+    let (sw, sh) = (w as f32, h as f32);
+    for g in [
+        Geometry {
+            stretch: 30.0,
+            ..Geometry::default()
+        },
+        Geometry {
+            shear: 8.0,
+            ..Geometry::default()
+        },
+        Geometry {
+            turns: 1,
+            flip: true,
+            angle: 4.0,
+            vertical: 10.0,
+            stretch: -20.0,
+            shear: -6.0,
+            ..Geometry::default()
+        },
+    ] {
+        let frame = g.frame(sw, sh, None);
+        let export = greycard_render::geometry::apply(&image, &g).unwrap();
+        let (fw, fh) = (export.width, export.height);
+        assert_eq!((fw as f32, fh as f32), frame.size, "{g:?}");
+        renderer.upload(&Halves::from_image(&export, None));
+        let center = (fw as f32 / 2.0, fh as f32 / 2.0);
+        let at_one = shot(
+            &mut renderer,
+            fw as u32,
+            fh as u32,
+            &view_of(fw, fh, 1.0, center),
+        );
+        renderer.upload(&Halves::from_image(&image, None));
+        let v = View {
+            matrix: g.matrix(),
+            persp: g.perspective(sw, sh),
+            plane: g.plane_size(sw, sh),
+            cubic: g.resamples(),
+            frame_origin: frame.origin,
+            frame_size: frame.size,
+            ..view_of(w, h, 1.0, center)
+        };
+        assert!(v.cubic);
+        let s = shot(&mut renderer, fw as u32, fh as u32, &v);
+        let (mut worst, mut span) = (0u8, (255u8, 0u8));
+        for y in 3..s.height() - 3 {
+            for x in 3..s.width() - 3 {
+                let (a, b) = (s.get_pixel(x, y), at_one.get_pixel(x, y));
+                for k in 0..3 {
+                    worst = worst.max(a[k].abs_diff(b[k]));
+                }
+                span = (span.0.min(b[0]), span.1.max(b[0]));
+            }
+        }
+        assert!(worst <= 2, "{g:?}: {worst} levels from the export");
+        // And the export it is held to is a picture, not a flat field.
+        assert!(span.1 - span.0 > 60, "{g:?}: {span:?}");
+    }
+}
+
 /// The loupe's copy half the size of the picture it stands for, at
 /// 200% of the picture: the blocks are the picture's pixels, two
 /// target pixels a side, read from the copy between its texels, not

@@ -171,6 +171,19 @@ pub struct Geometry {
     /// positive for a camera that looked to the right, whose
     /// horizontals converge there.
     pub horizontal: f32,
+    /// The picture stretched along one axis, percent: positive that
+    /// much wider, negative that much taller, the other axis as it
+    /// was. What a strong tilt stretches out of proportion, this
+    /// takes back. ±[`MAX_STRETCH`]. Left out of a state at zero, as
+    /// the shear is, so a state from before them reads, writes, and
+    /// is keyed as it was.
+    #[serde(skip_serializing_if = "unset")]
+    pub stretch: f32,
+    /// The picture sheared along its diagonals, as the lean of each
+    /// axis toward the other in degrees: positive draws it out toward
+    /// the top right and the bottom left. ±[`MAX_SHEAR`].
+    #[serde(skip_serializing_if = "unset")]
+    pub shear: f32,
     /// The crop, none for the whole frame (the largest that fits, when
     /// turned). Read leniently: a crop with a null or infinite side,
     /// which a build before §585 wrote from a fit into an unknown
@@ -182,6 +195,11 @@ pub struct Geometry {
     pub portrait: bool,
 }
 
+/// Whether a stretch or a shear is none.
+fn unset(v: &f32) -> bool {
+    *v == 0.0
+}
+
 impl Default for Geometry {
     fn default() -> Self {
         Self {
@@ -190,6 +208,8 @@ impl Default for Geometry {
             angle: 0.0,
             vertical: 0.0,
             horizontal: 0.0,
+            stretch: 0.0,
+            shear: 0.0,
             crop: None,
             aspect: Aspect::Free,
             portrait: false,
@@ -202,6 +222,13 @@ pub const MAX_ANGLE: f32 = 45.0;
 /// The largest keystone allowed, degrees of tilt: the far edge of the
 /// plane shown at nearly six times the near one.
 pub const MAX_TILT: f32 = 40.0;
+/// The largest stretch allowed, percent: one axis 2.4 times as long.
+/// Lightroom's Vertical or Horizontal at its end stretches the picture
+/// by up to 131 percent, and the strongest Transform in the Lightroom
+/// test catalog by 138.
+pub const MAX_STRETCH: f32 = 140.0;
+/// The largest shear allowed, degrees.
+pub const MAX_SHEAR: f32 = 20.0;
 /// Where a plane point is taken as beyond the horizon: the
 /// perspective's divisor is held above this, so the point lands far
 /// outside the source rather than nowhere or, worse, mirrored back
@@ -223,6 +250,17 @@ pub const MIN_CROP: f32 = 0.02;
 /// shorter side ([`Geometry::crop_laid`]): ten times what a fit at its
 /// made-up size may overshoot, so it fits at any real size.
 const LAID_MARGIN: f32 = 1e-4;
+
+/// The product of two matrices, rows.
+fn times(a: &[[f32; 2]; 2], b: &[[f32; 2]; 2]) -> [[f32; 2]; 2] {
+    let mut m = [[0.0f32; 2]; 2];
+    for i in 0..2 {
+        for j in 0..2 {
+            m[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j];
+        }
+    }
+    m
+}
 
 /// A rectangle of the leveled plane in source pixels: what the
 /// viewport shows or the export writes.
@@ -334,7 +372,8 @@ pub fn framed_by_camera(uncropped: bool, by_ratio: bool, camera: Option<Crop>) -
 
 impl Geometry {
     /// Whether the geometry leaves a source `w` by `h` as it is: no
-    /// turn, mirror, angle, keystone, or crop, and no aspect that fits
+    /// turn, mirror, angle, keystone, stretch, shear, or crop, and no
+    /// aspect that fits
     /// a crop of its own ([`Geometry::effective_crop`]) to less than
     /// the whole of it. A ratio over no crop frames the picture as a
     /// crop does, so the size is needed to say: 3:2 over a 4:3 source
@@ -346,6 +385,7 @@ impl Geometry {
             || self.flip
             || self.angle != 0.0
             || self.keystoned()
+            || self.skewed()
             || self.crop.is_some()
         {
             return false;
@@ -374,10 +414,10 @@ impl Geometry {
     }
 
     /// Whether a plane pixel lands between source pixels: the fine
-    /// angle and the keystone do that; quarter turns and the mirror
-    /// land on them.
+    /// angle, the keystone, the stretch, and the shear do that;
+    /// quarter turns and the mirror land on them.
     pub fn resamples(&self) -> bool {
-        self.angle != 0.0 || self.keystoned()
+        self.angle != 0.0 || self.keystoned() || self.skewed()
     }
 
     /// Whether the perspective does anything.
@@ -385,13 +425,55 @@ impl Geometry {
         self.vertical != 0.0 || self.horizontal != 0.0
     }
 
+    /// Whether the stretch or the shear does anything.
+    pub fn skewed(&self) -> bool {
+        self.stretch != 0.0 || self.shear != 0.0
+    }
+
+    /// The stretch and the shear as one matrix, rows: where a point of
+    /// the plane about its center stands before the perspective and
+    /// the turn take it to the source. The stretched axis reads less
+    /// of the source and the other all it did, so a stretch only ever
+    /// magnifies; the shear is its tangent off the diagonal. Symmetric,
+    /// so the plane turned a quarter or mirrored has one of the same
+    /// kind ([`Geometry::turned`], [`Geometry::flipped`]), and a
+    /// stretch moves no vanishing point: a line the tilts stood up
+    /// stays up.
+    fn skew(&self) -> [[f32; 2]; 2] {
+        let s = self.stretch.clamp(-MAX_STRETCH, MAX_STRETCH) / 100.0;
+        let c = self.shear.clamp(-MAX_SHEAR, MAX_SHEAR).to_radians().tan();
+        let (ax, ay) = if s >= 0.0 {
+            (1.0 / (1.0 + s), 1.0)
+        } else {
+            (1.0, 1.0 / (1.0 - s))
+        };
+        [[ax, c], [c, ay]]
+    }
+
     /// The perspective's row: the divisor for a plane point about
     /// the center is one plus this dotted with the point, in plane
     /// pixels. Tangents of the tilts over the half sides, so the
     /// plane's edges sit at one plus or minus the tangent: the far
     /// edge (the top for a camera that looked up) divides by more
-    /// and so reaches less of the source, spreading it out.
+    /// and so reaches less of the source, spreading it out. The tilts
+    /// act on the point the stretch and the shear leave
+    /// ([`Self::skew`]), so under those the row is theirs taken back
+    /// through that matrix.
     pub fn perspective(&self, w: f32, h: f32) -> [f32; 2] {
+        let k = self.tilts(w, h);
+        if !self.skewed() {
+            return k;
+        }
+        let a = self.skew();
+        [
+            a[0][0] * k[0] + a[1][0] * k[1],
+            a[0][1] * k[0] + a[1][1] * k[1],
+        ]
+    }
+
+    /// The tilts' own row, for a point the stretch and the shear have
+    /// placed.
+    fn tilts(&self, w: f32, h: f32) -> [f32; 2] {
         let (pw, ph) = self.plane_size(w, h);
         let kh = self
             .horizontal
@@ -409,9 +491,36 @@ impl Geometry {
     }
 
     /// The matrix taking a point of the plane, about its center, to
-    /// the source about its center: the fine turn, then the quarter
-    /// turns (exact), then the mirror. Rows.
+    /// the source about its center: the stretch and the shear, the
+    /// fine turn, then the quarter turns (exact), then the mirror.
+    /// Rows.
     pub fn matrix(&self) -> [[f32; 2]; 2] {
+        let m = self.rigid();
+        if !self.skewed() {
+            return m;
+        }
+        times(&m, &self.skew())
+    }
+
+    /// What undoes [`Self::matrix`]: the turns' transpose, they being
+    /// orthogonal, after the stretch and the shear undone.
+    fn unmatrix(&self) -> [[f32; 2]; 2] {
+        let m = self.rigid();
+        let back = [[m[0][0], m[1][0]], [m[0][1], m[1][1]]];
+        if !self.skewed() {
+            return back;
+        }
+        let a = self.skew();
+        let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+        let unskew = [
+            [a[1][1] / det, -a[0][1] / det],
+            [-a[1][0] / det, a[0][0] / det],
+        ];
+        times(&unskew, &back)
+    }
+
+    /// The matrix's turns and mirror alone, which keep every length.
+    fn rigid(&self) -> [[f32; 2]; 2] {
         let (s, c) = self.angle.to_radians().sin_cos();
         // The fine turn as `to_source` had it.
         let r = [[c, -s], [s, c]];
@@ -421,12 +530,7 @@ impl Geometry {
             2 => [[-1.0, 0.0], [0.0, -1.0]],
             _ => [[0.0, 1.0], [-1.0, 0.0]],
         };
-        let mut m = [[0.0f32; 2]; 2];
-        for i in 0..2 {
-            for j in 0..2 {
-                m[i][j] = q[i][0] * r[0][j] + q[i][1] * r[1][j];
-            }
-        }
+        let mut m = times(&q, &r);
         if self.flip {
             m[0] = [-m[0][0], -m[0][1]];
         }
@@ -459,16 +563,15 @@ impl Geometry {
     }
 
     /// The point of the leveled plane over a source point: the
-    /// inverse of `to_source`, the matrix's transpose since it is
-    /// orthogonal, then the perspective undone (its inverse has the
-    /// row negated). A source point beyond the plane's horizon lands
-    /// far out in the plane.
+    /// inverse of `to_source`, the matrix undone, then the
+    /// perspective (its inverse has the row negated). A source point
+    /// beyond the plane's horizon lands far out in the plane.
     pub fn to_plane(&self, s: (f32, f32), w: f32, h: f32) -> (f32, f32) {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix();
+        let m = self.unmatrix();
         let k = self.perspective(w, h);
         let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
-        let (ux, uy) = (m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy);
+        let (ux, uy) = (m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy);
         let d = (1.0 - k[0] * ux - k[1] * uy).max(HORIZON);
         (pw / 2.0 + ux / d, ph / 2.0 + uy / d)
     }
@@ -478,12 +581,12 @@ impl Geometry {
     /// direction measured by mapping a second point instead goes wrong
     /// once that point passes the horizon, where the divisor is held.
     pub fn plane_jacobian(&self, s: (f32, f32), w: f32, h: f32) -> [[f32; 2]; 2] {
-        let m = self.matrix();
+        let m = self.unmatrix();
         let k = self.perspective(w, h);
         let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
-        let u = [m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy];
+        let u = [m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy];
         let d = (1.0 - k[0] * u[0] - k[1] * u[1]).max(HORIZON);
-        // r = u / d: dr/du = (I d + u kᵀ) / d², then du/ds = Mᵀ.
+        // r = u / d: dr/du = (I d + u kᵀ) / d², then du/ds = M⁻¹.
         let mut a = [[0.0f32; 2]; 2];
         for (i, row) in a.iter_mut().enumerate() {
             for (j, v) in row.iter_mut().enumerate() {
@@ -491,13 +594,7 @@ impl Geometry {
                 *v = (id + u[i] * k[j]) / (d * d);
             }
         }
-        let mut out = [[0.0f32; 2]; 2];
-        for i in 0..2 {
-            for j in 0..2 {
-                out[i][j] = a[i][0] * m[j][0] + a[i][1] * m[j][1];
-            }
-        }
-        out
+        times(&a, &m)
     }
 
     /// The geometry turned by `quarters` more quarter turns
@@ -521,6 +618,13 @@ impl Geometry {
             2 => (zeroed(-kh), zeroed(-kv)),
             _ => (kv, zeroed(-kh)),
         };
+        // So do the stretch and the shear: on its side the wider
+        // picture is the taller, and the diagonal it was drawn out
+        // along is the other one.
+        if q % 2 == 1 {
+            g.stretch = zeroed(-self.stretch);
+            g.shear = zeroed(-self.shear);
+        }
         if let Some(c) = self.crop {
             g.crop = Some(match q {
                 0 => c,
@@ -715,8 +819,9 @@ impl Geometry {
         g.portrait = laid.portrait;
         // A keystone acts on the leveled picture, so another angle under
         // it would turn its axis and lean the verticals it stood up:
-        // a frame with one keeps its own angle.
-        if !onto.keystoned() {
+        // a frame with one keeps its own angle. So does one with a
+        // stretch or a shear, which act on the leveled picture too.
+        if !onto.keystoned() && !onto.skewed() {
             g.angle = laid.angle;
         }
         let Some(c) = g.crop else {
@@ -872,12 +977,14 @@ impl Geometry {
         g.flip = !self.flip;
         g.angle = -self.angle;
         g.turns = (4 - self.turns + if vertical { 2 } else { 0 }) % 4;
-        // A mirror reverses the keystone along its own axis.
+        // A mirror reverses the keystone along its own axis, and
+        // swaps the diagonals a shear draws along.
         if vertical {
             g.vertical = -self.vertical;
         } else {
             g.horizontal = -self.horizontal;
         }
+        g.shear = -self.shear;
         if let Some(c) = self.crop {
             g.crop = Some(if vertical {
                 Crop {
@@ -989,7 +1096,9 @@ impl Geometry {
     /// exactly by a distance-preserving map. A keystone bends that a
     /// little, the source's edges no longer straight lines in the
     /// plane, but the clamp still lands on the source, which is what
-    /// a fresh crop needs before it needs to be the nearest.
+    /// a fresh crop needs before it needs to be the nearest. A
+    /// stretch or a shear does the same, the two axes no longer
+    /// measured alike.
     ///
     /// The nearest point can be a corner of the turned source itself,
     /// where no upright rectangle of even [`MIN_CROP`] fits any way
@@ -1212,13 +1321,16 @@ impl Geometry {
             }
         }
         let mut crop = at(lo);
-        if self.angle == 0.0 {
+        if self.angle == 0.0 && self.shear == 0.0 {
             // Unturned, the fit is against the source's own edges:
             // land on them exactly rather than a hair inside or out.
-            let x1 = (crop.x + crop.w).min(1.0);
-            let y1 = (crop.y + crop.h).min(1.0);
-            crop.x = crop.x.max(0.0);
-            crop.y = crop.y.max(0.0);
+            // A stretch puts them that much past the plane's.
+            let a = self.skew();
+            let (rx, ry) = (0.5 / a[0][0], 0.5 / a[1][1]);
+            let x1 = (crop.x + crop.w).min(0.5 + rx);
+            let y1 = (crop.y + crop.h).min(0.5 + ry);
+            crop.x = crop.x.max(0.5 - rx);
+            crop.y = crop.y.max(0.5 - ry);
             crop.w = x1 - crop.x;
             crop.h = y1 - crop.y;
         }
@@ -1383,12 +1495,12 @@ impl Geometry {
     /// those reaches the corners as it always did.
     pub fn bounds(&self, w: f32, h: f32) -> Frame {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix();
+        let m = self.unmatrix();
         let k = self.perspective(w, h);
         // The divisor `to_plane` takes for a source point: linear in it.
         let divisor = |s: (f32, f32)| {
             let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
-            let (ux, uy) = (m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy);
+            let (ux, uy) = (m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy);
             1.0 - k[0] * ux - k[1] * uy
         };
         let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
@@ -1423,9 +1535,25 @@ impl Geometry {
     /// on the screen: the nearer of horizontal and vertical is taken,
     /// and the result added to the turn in force, within its limit.
     pub fn leveled_by(&self, degrees: f32) -> f32 {
-        let mut d = degrees.rem_euclid(360.0);
+        let line = degrees.rem_euclid(360.0);
+        let mut d = line;
         while d > 45.0 {
             d -= 90.0;
+        }
+        if self.skewed() {
+            // A stretch or a shear leans a line on the screen, so the
+            // turn is what lies between the line and its axis where
+            // those two place them, not between the pair as drawn.
+            let a = self.skew();
+            let placed = |degrees: f32| {
+                // Counter-clockwise on a screen whose y runs down.
+                let (s, c) = degrees.to_radians().sin_cos();
+                (a[1][0] * c - a[1][1] * s)
+                    .atan2(a[0][0] * c - a[0][1] * s)
+                    .to_degrees()
+            };
+            let off = (placed(line - d) - placed(line)).rem_euclid(360.0);
+            d = if off > 180.0 { off - 360.0 } else { off };
         }
         (self.angle - d).clamp(-MAX_ANGLE, MAX_ANGLE)
     }
@@ -1446,8 +1574,15 @@ impl Geometry {
     /// not a correction to the one in force, so the tool run twice on
     /// its own result says the same thing.
     ///
+    /// A stretch or a shear in force is kept: the plane's axis is taken
+    /// where they place it ([`Self::skew`]), and since a shear leans
+    /// that axis into the other, the other axis's tilt comes into the
+    /// answer too.
+    ///
     /// The turns and the mirror are read from `self`, which is where
-    /// the matrix's fixed part comes from; nothing else is. `None` when
+    /// the matrix's fixed part comes from, and under a stretch or a
+    /// shear those two and the other axis's tilt; nothing else is.
+    /// `None` when
     /// a stroke is shorter than a pixel, when the two lie on one line,
     /// or when they cross within a pixel of the center, where the
     /// answer would be a tilt of a quarter turn.
@@ -1501,26 +1636,39 @@ impl Geometry {
             2 => (-vx, -v[1]),
             _ => (-v[1], vx),
         };
-        // The turn that puts the point on the plane's own axis, taken
-        // the way round that turns least: a line is the same line
-        // either way up.
-        let mut t = match axis {
-            Guide::Vertical => (-wx).atan2(wy),
-            Guide::Horizontal => wy.atan2(wx),
+        // The plane's axis where the stretch and the shear place it:
+        // the axis itself with neither.
+        let skew = self.skew().map(|row| row.map(f64::from));
+        let (ax, ay) = match axis {
+            Guide::Vertical => (skew[0][1], skew[1][1]),
+            Guide::Horizontal => (skew[0][0], skew[1][0]),
         };
-        if t > std::f64::consts::FRAC_PI_2 {
+        // The turn that puts the point on that axis, taken the way
+        // round that turns least: a line is the same line either way
+        // up.
+        let mut t = match axis {
+            Guide::Vertical => (-wx).atan2(wy) - (-ax).atan2(ay),
+            Guide::Horizontal => wy.atan2(wx) - ay.atan2(ax),
+        };
+        while t > std::f64::consts::FRAC_PI_2 {
             t -= std::f64::consts::PI;
-        } else if t <= -std::f64::consts::FRAC_PI_2 {
+        }
+        while t <= -std::f64::consts::FRAC_PI_2 {
             t += std::f64::consts::PI;
         }
         let (s, c) = t.sin_cos();
-        // What is left of the point along the other axis: the whole of
-        // it, since the turn zeroed the one axis and the turn is rigid.
-        // The tilt is the one whose `perspective` row has this for its
-        // reciprocal, half a side and a sign apart.
+        // The point with the turn undone lies along the placed axis,
+        // the turn being rigid, at that axis over the row's dot with
+        // it: so the dot is the axis's square over its dot with the
+        // point.
+        let (ux, uy) = (c * wx + s * wy, c * wy - s * wx);
+        let dot = (ax * ax + ay * ay) * v[2] / (ax * ux + ay * uy);
+        // The tilt is the one whose row gives that dot with the other
+        // axis's tilt held, half a side and a sign apart.
+        let held = self.tilts(w, h).map(f64::from);
         let tan = match axis {
-            Guide::Vertical => -f64::from(ph) / 2.0 * v[2] / (c * wy - s * wx),
-            Guide::Horizontal => f64::from(pw) / 2.0 * v[2] / (c * wx + s * wy),
+            Guide::Vertical => -f64::from(ph) / 2.0 * (dot - held[0] * ax) / ay,
+            Guide::Horizontal => f64::from(pw) / 2.0 * (dot - held[1] * ay) / ax,
         };
         Some(Guided {
             angle: (t.to_degrees() as f32).clamp(-MAX_ANGLE, MAX_ANGLE),
@@ -1871,6 +2019,15 @@ mod tests {
             },
             Geometry {
                 vertical: -40.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 3,
+                angle: -5.0,
+                vertical: 12.0,
+                horizontal: 20.0,
+                stretch: -30.0,
+                shear: 11.0,
                 ..Default::default()
             },
         ] {
@@ -4447,5 +4604,386 @@ mod tests {
         // Without one, the angle goes.
         let laid = from.crop_laid(at, &Geometry::default(), at).unwrap();
         assert_eq!(laid.angle, 3.0);
+    }
+
+    /// Geometries with a stretch and a shear among everything else a
+    /// frame can hold.
+    fn skewed() -> [Geometry; 5] {
+        [
+            Geometry {
+                stretch: 30.0,
+                ..Default::default()
+            },
+            Geometry {
+                shear: -12.0,
+                ..Default::default()
+            },
+            Geometry {
+                angle: 6.0,
+                stretch: -18.0,
+                shear: 7.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: -9.0,
+                vertical: 22.0,
+                horizontal: -14.0,
+                stretch: 40.0,
+                shear: -5.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 2,
+                vertical: -30.0,
+                stretch: -MAX_STRETCH,
+                shear: 20.0,
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn a_stretch_widens_one_axis_and_a_shear_draws_out_a_diagonal() {
+        let (cx, cy) = (W / 2.0, H / 2.0);
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05;
+        // A quarter wider: what stood 1000 px right of the center is
+        // shown 1250 right of it, and nothing moves up or down.
+        let wide = Geometry {
+            stretch: 25.0,
+            ..Default::default()
+        };
+        assert!(near(
+            wide.to_plane((cx + 1000.0, cy + 700.0), W, H),
+            (cx + 1250.0, cy + 700.0)
+        ));
+        // A quarter taller is the other axis, by as much.
+        let tall = Geometry {
+            stretch: -25.0,
+            ..Default::default()
+        };
+        assert!(near(
+            tall.to_plane((cx + 1000.0, cy + 700.0), W, H),
+            (cx + 1000.0, cy + 875.0)
+        ));
+        // A positive shear draws the top right and the bottom left out
+        // along their diagonal, and the other two corners in along
+        // theirs.
+        let sheared = Geometry {
+            shear: 10.0,
+            ..Default::default()
+        };
+        let out = |s: (f32, f32)| {
+            let p = sheared.to_plane((cx + s.0, cy + s.1), W, H);
+            (
+                (p.0 - cx).hypot(p.1 - cy),
+                (p.0 - cx) * s.1 - (p.1 - cy) * s.0,
+            )
+        };
+        for s in [(1000.0f32, -1000.0f32), (-1000.0, 1000.0)] {
+            let (far, off) = out(s);
+            assert!(far > 1600.0 && off.abs() < 1.0, "{s:?}: {far} {off}");
+        }
+        for s in [(1000.0f32, 1000.0f32), (-1000.0, -1000.0)] {
+            let (far, off) = out(s);
+            assert!(far < 1250.0 && off.abs() < 1.0, "{s:?}: {far} {off}");
+        }
+        // Each resamples, and none is the identity.
+        for g in [&wide, &tall, &sheared] {
+            assert!(g.resamples() && !g.is_identity_on(W, H, None), "{g:?}");
+        }
+        // Stretched alone, the frame with no crop is still the plane,
+        // the picture reaching past it along the stretch.
+        for g in [&wide, &tall] {
+            let f = g.frame(W, H, None);
+            assert_eq!(f.size, (W, H), "{g:?}");
+            assert!(f.origin.0.abs() < 0.5 && f.origin.1.abs() < 0.5, "{f:?}");
+        }
+        let b = wide.bounds(W, H);
+        assert!(
+            (b.size.0 - 1.25 * W).abs() <= 1.0 && (b.size.1 - H).abs() <= 1.0,
+            "{b:?}"
+        );
+        // Sheared, it is smaller: the corners drawn in are off the
+        // plane's own.
+        let c = sheared.effective_crop(W, H, None);
+        assert!(sheared.fits(&c, W, H) && c.w < 0.95 && c.w > 0.5, "{c:?}");
+    }
+
+    /// The stretch moves no vanishing point: the lines the tilts stand
+    /// up are the same lines of the source with it as without.
+    #[test]
+    fn a_stretch_leaves_the_tilts_lines_standing() {
+        let tilted = Geometry {
+            angle: 3.0,
+            vertical: 20.0,
+            horizontal: -8.0,
+            ..Default::default()
+        };
+        for stretch in [-40.0f32, 35.0] {
+            let g = Geometry {
+                stretch,
+                ..tilted.clone()
+            };
+            // A plumb line and a level one of the stretched plane are
+            // plumb and level in the unstretched one too.
+            for (a, b) in [
+                ((2000.0f32, 500.0f32), (2000.0f32, 3500.0f32)),
+                ((500.0, 1200.0), (5500.0, 1200.0)),
+            ] {
+                let p = tilted.to_plane(g.to_source(a, W, H), W, H);
+                let q = tilted.to_plane(g.to_source(b, W, H), W, H);
+                let off = if a.0 == b.0 { p.0 - q.0 } else { p.1 - q.1 };
+                assert!(off.abs() < 0.05, "{stretch}: {p:?} {q:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stretch_and_a_shear_come_back_through_to_plane() {
+        for g in skewed() {
+            for (w, h) in [(W, H), (H, W)] {
+                let (pw, ph) = g.plane_size(w, h);
+                for (u, v) in [(0.1f32, 0.15f32), (0.5, 0.5), (0.85, 0.3), (0.3, 0.9)] {
+                    let p = (u * pw, v * ph);
+                    assert!(g.in_front(p, w, h), "{g:?}");
+                    let back = g.to_plane(g.to_source(p, w, h), w, h);
+                    assert!(
+                        (back.0 - p.0).abs() < 0.05 && (back.1 - p.1).abs() < 0.05,
+                        "{g:?}: {p:?} came back {back:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_stretch_and_the_shear_turn_and_mirror_with_the_picture() {
+        let g = Geometry {
+            angle: 4.0,
+            vertical: 18.0,
+            horizontal: -9.0,
+            stretch: 20.0,
+            shear: 6.0,
+            ..Default::default()
+        };
+        let close =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-1 && (a.1 - b.1).abs() < 1e-1;
+        let points = [(100.0f32, 300.0f32), (2000.0, 2500.0), (3900.0, 150.0)];
+        // On its side the wider picture is the taller, drawn out along
+        // the other diagonal: each point is the old plane's a quarter
+        // clockwise of it.
+        let t = g.turned(1);
+        assert_eq!((t.stretch, t.shear, t.angle), (-20.0, -6.0, 4.0));
+        for p in points {
+            let old = (W - p.1, p.0);
+            assert!(close(t.to_source(p, W, H), g.to_source(old, W, H)), "{p:?}");
+        }
+        let t2 = g.turned(2);
+        assert_eq!((t2.stretch, t2.shear), (20.0, 6.0));
+        for p in points {
+            let old = (W - p.0, H - p.1);
+            assert!(
+                close(t2.to_source(p, W, H), g.to_source(old, W, H)),
+                "{p:?}"
+            );
+        }
+        assert_eq!(g.turned(1).turned(3), g);
+        assert_eq!(g.under_turned_source(1).under_turned_source(-1), g);
+        // A mirror either way swaps the diagonals and leaves the
+        // stretch.
+        for vertical in [false, true] {
+            let m = g.flipped(vertical);
+            assert_eq!((m.stretch, m.shear), (20.0, -6.0));
+            for p in points {
+                let old = if vertical {
+                    (p.0, H - p.1)
+                } else {
+                    (W - p.0, p.1)
+                };
+                assert!(close(m.to_source(p, W, H), g.to_source(old, W, H)), "{p:?}");
+            }
+            assert_eq!(m.flipped(vertical), g);
+        }
+        // With neither, a turn leaves a zero a file reads as it wrote.
+        let plain = Geometry::default().turned(1);
+        assert!(plain.stretch.is_sign_positive() && plain.shear.is_sign_positive());
+    }
+
+    /// The guide solves the turn and its axis's tilt with a stretch, a
+    /// shear, and the other axis's tilt in force, and the lines then
+    /// run true.
+    #[test]
+    fn a_guide_keeps_a_stretch_and_a_shear_in_force() {
+        for (turns, flip) in [(0, false), (1, false), (3, true)] {
+            for (stretch, shear) in [(30.0f32, 0.0f32), (0.0, 9.0), (-22.0, -14.0)] {
+                for axis in [Guide::Vertical, Guide::Horizontal] {
+                    for &turn in &[-10.0f32, -1.0, 6.5] {
+                        for &tilt in &[-30.0f32, -5.0, 0.0, 18.0] {
+                            let held = Geometry {
+                                turns,
+                                flip,
+                                vertical: if axis == Guide::Vertical { 0.0 } else { 12.0 },
+                                horizontal: if axis == Guide::Vertical { 12.0 } else { 0.0 },
+                                stretch,
+                                shear,
+                                ..Default::default()
+                            };
+                            let mut g = held.clone();
+                            g.angle = turn;
+                            match axis {
+                                Guide::Vertical => g.vertical = tilt,
+                                Guide::Horizontal => g.horizontal = tilt,
+                            }
+                            let (a, b) = strokes(&g, axis, W, H);
+                            let got = held.guided_by(a, b, axis, W, H).expect("a solution");
+                            assert!(
+                                (got.angle - turn).abs() < 0.05 && (got.tilt - tilt).abs() < 0.05,
+                                "{axis:?} turn {turn} tilt {tilt} gave {got:?} under {held:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A line drawn on a stretched and sheared picture is level, or
+    /// plumb, once the picture is turned by what the level tool says.
+    #[test]
+    fn a_line_is_leveled_under_a_stretch_and_a_shear() {
+        let (cx, cy) = (W / 2.0, H / 2.0);
+        for g in [
+            Geometry {
+                angle: 5.0,
+                stretch: 30.0,
+                shear: 8.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: -3.0,
+                stretch: -45.0,
+                shear: -15.0,
+                ..Default::default()
+            },
+        ] {
+            // Lines of the source a few degrees off each axis.
+            for degrees in [4.0f32, -7.0, 86.0, 97.0] {
+                let (s, c) = degrees.to_radians().sin_cos();
+                let ends = [
+                    (cx - 900.0 * c, cy - 900.0 * s),
+                    (cx + 900.0 * c, cy + 900.0 * s),
+                ];
+                let shown = |g: &Geometry| {
+                    let (p, q) = (g.to_plane(ends[0], W, H), g.to_plane(ends[1], W, H));
+                    (q.0 - p.0, q.1 - p.1)
+                };
+                // Its angle counter-clockwise on the screen.
+                let (dx, dy) = shown(&g);
+                let drawn = (-dy).atan2(dx).to_degrees();
+                let leveled = Geometry {
+                    angle: g.leveled_by(drawn),
+                    ..g.clone()
+                };
+                let (dx, dy) = shown(&leveled);
+                let off = dx.abs().min(dy.abs()) / dx.hypot(dy);
+                assert!(off < 1e-3, "{g:?}: a line at {degrees} left {off} off true");
+            }
+        }
+    }
+
+    /// At every stretch and shear, with tilts, turns, and mirrors: the
+    /// bounds are finite and hold the frame, and the frame with no crop
+    /// lies on the picture.
+    #[test]
+    fn the_frame_holds_at_every_stretch_and_shear() {
+        let steps =
+            |lo: f32, hi: f32, n: i32| (0..=n).map(move |i| lo + (hi - lo) * i as f32 / n as f32);
+        let mut seen = 0;
+        for (w, h) in [(W, H), (H, W)] {
+            for stretch in steps(-MAX_STRETCH, MAX_STRETCH, 8) {
+                for shear in steps(-MAX_SHEAR, MAX_SHEAR, 8) {
+                    for (vertical, horizontal) in [(0.0, 0.0), (25.0, -15.0), (-40.0, 40.0)] {
+                        for angle in [-45.0, -10.0, 0.0, 30.0] {
+                            for turns in 0..4 {
+                                for flip in [false, true] {
+                                    let g = Geometry {
+                                        turns,
+                                        flip,
+                                        angle,
+                                        vertical,
+                                        horizontal,
+                                        stretch,
+                                        shear,
+                                        ..Default::default()
+                                    };
+                                    let (pw, ph) = g.plane_size(w, h);
+                                    let b = g.bounds(w, h);
+                                    assert!(
+                                        b.origin.0.is_finite()
+                                            && b.origin.1.is_finite()
+                                            && b.size.0 >= 1.0
+                                            && b.size.1 >= 1.0
+                                            && b.size.0 <= BOUNDS_REACH * pw + 1.0
+                                            && b.size.1 <= BOUNDS_REACH * ph + 1.0,
+                                        "{g:?}: {b:?}"
+                                    );
+                                    let c = g.effective_crop(w, h, None);
+                                    assert!(g.fits(&c, w, h), "{g:?}: {c:?}");
+                                    let f = g.frame(w, h, None);
+                                    assert!(
+                                        f.origin.0 >= b.origin.0 - 0.5
+                                            && f.origin.1 >= b.origin.1 - 0.5
+                                            && f.origin.0 + f.size.0 <= b.origin.0 + b.size.0 + 1.0
+                                            && f.origin.1 + f.size.1 <= b.origin.1 + b.size.1 + 1.0,
+                                        "{g:?}: the frame {f:?} outside the bounds {b:?}"
+                                    );
+                                    seen += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 10_000);
+    }
+
+    #[test]
+    fn a_frame_with_a_stretch_or_a_shear_keeps_them_and_its_own_angle() {
+        let at = stood(1.5, Facing::default());
+        let from = Geometry {
+            crop: Some(Crop::of([0.3, 0.3, 0.4, 0.4])),
+            angle: 3.0,
+            stretch: 25.0,
+            shear: 4.0,
+            ..Geometry::default()
+        };
+        for onto in [
+            Geometry {
+                stretch: -10.0,
+                angle: -1.0,
+                ..Geometry::default()
+            },
+            Geometry {
+                shear: 2.0,
+                angle: -1.0,
+                ..Geometry::default()
+            },
+        ] {
+            let laid = from.crop_laid(at, &onto, at).unwrap();
+            assert_eq!(
+                (laid.angle, laid.stretch, laid.shear),
+                (-1.0, onto.stretch, onto.shear)
+            );
+            assert!(laid.crop.is_some());
+        }
+        // And a crop laid from a frame that has them brings neither.
+        let laid = from.crop_laid(at, &Geometry::default(), at).unwrap();
+        assert_eq!((laid.angle, laid.stretch, laid.shear), (3.0, 0.0, 0.0));
     }
 }

@@ -1986,8 +1986,8 @@ export component App inherits Window {
     in-out property <float> vignette-roundness: 0;
     in-out property <string> vignette-place: "Scene";
     in-out property <float> geo-angle: 0;
-    // The Angle slider being set, and the Vertical or the Horizontal
-    // one; either lays the viewport's grid on.
+    // The Angle slider being set, and one of the perspective's;
+    // either lays the viewport's grid on.
     in-out property <bool> angle-moving: false;
     in-out property <bool> perspective-moving: false;
     // Only a slider's own `changed moving` clears these, so a slider
@@ -2017,6 +2017,8 @@ export component App inherits Window {
     changed crop-order => { root.turn-sliders-gone(); }
     in-out property <float> geo-vertical: 0;
     in-out property <float> geo-horizontal: 0;
+    in-out property <float> geo-stretch: 0;
+    in-out property <float> geo-shear: 0;
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -5588,6 +5590,8 @@ export component App inherits Window {
                                     collapsed-perspective <=> root.collapsed-perspective;
                                     geo-vertical <=> root.geo-vertical;
                                     geo-horizontal <=> root.geo-horizontal;
+                                    geo-stretch <=> root.geo-stretch;
+                                    geo-shear <=> root.geo-shear;
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }

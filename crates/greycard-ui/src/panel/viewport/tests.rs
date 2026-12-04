@@ -5081,13 +5081,24 @@ fn a_one_and_a_half_ui_scale_at_100_is_not_past_1_to_1() {
 
 /// The source pixel under a point of the leveled plane, in f64 and
 /// written from the geometry's own description rather than its code:
-/// the keystone about the plane's center, then the fine turn, the
-/// quarter turns, and the mirror, about the source's center.
+/// the stretch and the shear about the plane's center, the keystone,
+/// then the fine turn, the quarter turns, and the mirror, about the
+/// source's center.
 fn plane_to_source(g: &Geometry, (w, h): (f64, f64), r: (f64, f64)) -> (f64, f64) {
     let (pw, ph) = if g.turns % 2 == 1 { (h, w) } else { (w, h) };
     let kh = f64::from(g.horizontal).to_radians().tan() / (pw / 2.0);
     let kv = -f64::from(g.vertical).to_radians().tan() / (ph / 2.0);
     let (dx, dy) = (r.0 - pw / 2.0, r.1 - ph / 2.0);
+    // The stretched axis reads that much less of the source; the
+    // shear is its tangent off the diagonal.
+    let stretch = f64::from(g.stretch) / 100.0;
+    let (ax, ay) = if stretch >= 0.0 {
+        (1.0 / (1.0 + stretch), 1.0)
+    } else {
+        (1.0, 1.0 / (1.0 - stretch))
+    };
+    let lean = f64::from(g.shear).to_radians().tan();
+    let (dx, dy) = (ax * dx + lean * dy, lean * dx + ay * dy);
     let d = 1.0 + kh * dx + kv * dy;
     let (x, y) = (dx / d, dy / d);
     let (s, c) = f64::from(g.angle).to_radians().sin_cos();
@@ -5103,7 +5114,8 @@ fn plane_to_source(g: &Geometry, (w, h): (f64, f64), r: (f64, f64)) -> (f64, f64
 }
 
 /// A view's center carried from one frame laid out to another, under
-/// random turns, mirrors, angles, keystones, and crops, shown cropped
+/// random turns, mirrors, angles, keystones, stretches, shears, and
+/// crops, shown cropped
 /// or whole: wherever the new frame holds it unclamped, it is over
 /// the same source pixel, measured by [`plane_to_source`].
 #[test]
@@ -5127,6 +5139,8 @@ fn a_carried_center_stays_over_the_same_source_pixel() {
             angle: rnd(-45.0, 45.0),
             vertical: rnd(-20.0, 20.0),
             horizontal: rnd(-20.0, 20.0),
+            stretch: rnd(-30.0, 30.0),
+            shear: rnd(-10.0, 10.0),
             crop: (rnd(0.0, 1.0) < 0.5).then(|| Crop {
                 x: rnd(0.0, 1.0 - w),
                 y: rnd(0.0, 1.0 - h),

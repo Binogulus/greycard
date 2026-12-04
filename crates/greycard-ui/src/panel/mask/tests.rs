@@ -2967,6 +2967,48 @@ fn shift_on_a_strong_keystone_keeps_the_end_near_the_pointer() {
     }
 }
 
+/// A radial's outline runs through its four handles under a stretch
+/// and a shear, which leave its radii off square on the view: the
+/// ellipse drawn is the one the two are conjugate radii of. Turned
+/// only, the radii are its axes as they were.
+#[test]
+fn a_radials_outline_runs_through_its_handles_under_a_stretch_and_a_shear() {
+    let radial = Shape::Radial {
+        center: [0.5, 0.375],
+        radius: [0.2, 0.08],
+        angle: 25.0,
+        feather: 0.5,
+    };
+    let (app, state, _worker, _base) = body_setup(radial);
+    for (turn, stretch, shear) in [
+        (0.0f32, 0.0f32, 0.0f32),
+        (7.0, 35.0, 0.0),
+        (-4.0, -20.0, 12.0),
+    ] {
+        app.set_geo_angle(turn);
+        app.set_geo_stretch(stretch);
+        app.set_geo_shear(shear);
+        show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
+        let handles: Vec<Pt> = app.get_mask_handles().iter().collect();
+        assert_eq!(handles.len(), 5);
+        let (rx, ry) = (app.get_mask_rx(), app.get_mask_ry());
+        let (s, c) = app.get_mask_angle().to_radians().sin_cos();
+        for h in &handles[1..] {
+            let (dx, dy) = (h.x - handles[0].x, h.y - handles[0].y);
+            let (along, across) = (dx * c + dy * s, dy * c - dx * s);
+            let on = (along / rx).powi(2) + (across / ry).powi(2);
+            assert!(
+                (on - 1.0).abs() < 2e-3,
+                "{turn} {stretch} {shear}: a handle {on} off the outline"
+            );
+        }
+        // The first half axis is the one along the first radius.
+        let first = (handles[1].x - handles[0].x).hypot(handles[1].y - handles[0].y);
+        let second = (handles[3].x - handles[0].x).hypot(handles[3].y - handles[0].y);
+        assert_eq!(rx > ry, first > second, "{turn} {stretch} {shear}");
+    }
+}
+
 /// A linear of no length draws its lines upright, as it always has.
 #[test]
 fn a_linear_of_no_length_draws_its_lines_upright() {

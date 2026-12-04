@@ -349,7 +349,11 @@ fn geometry(b: &Edit, a: &Edit) -> String {
     if x.angle != y.angle {
         moved.push(format!("Straighten {:+.1}°", y.angle));
     }
-    if x.vertical != y.vertical || x.horizontal != y.horizontal {
+    if x.vertical != y.vertical
+        || x.horizontal != y.horizontal
+        || x.stretch != y.stretch
+        || x.shear != y.shear
+    {
         moved.push("Perspective".to_string());
     }
     // A turn, a straighten or a perspective refits the crop, so a

@@ -2028,9 +2028,9 @@ fn wheel(app: &App, id: &str, value: Value) {
     assert!(value(app) > before, "{id}: the wheel set it");
 }
 
-/// Each of the Crop tab's turn sliders, Angle, Vertical, and
-/// Horizontal, lays the grid over the picture while the wheel sets
-/// it, and the grid goes once the slider rests.
+/// Each of the Crop tab's turn sliders, Angle, Vertical, Horizontal,
+/// Stretch, and Shear, lays the grid over the picture while the wheel
+/// sets it, and the grid goes once the slider rests.
 #[test]
 fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     let (app, _state, _worker) = crop_tab();
@@ -2038,6 +2038,8 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
         ("RotateSection::angle", App::get_geo_angle as Value),
         ("PerspectiveSection::vertical", App::get_geo_vertical),
         ("PerspectiveSection::horizontal", App::get_geo_horizontal),
+        ("PerspectiveSection::stretch", App::get_geo_stretch),
+        ("PerspectiveSection::shear", App::get_geo_shear),
     ];
     for (id, value) in sliders {
         assert_eq!(grids(&app), 0, "{id}: no grid before the slider moves");
@@ -2050,24 +2052,39 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     }
 }
 
-/// Vertical resting while Horizontal still moves leaves the grid
-/// on; it goes when both rest.
+/// One perspective slider resting while another still moves leaves
+/// the grid on; it goes when both rest.
 #[test]
 fn the_grid_stays_while_either_perspective_slider_moves() {
     let (app, _state, _worker) = crop_tab();
-    wheel(&app, "PerspectiveSection::vertical", App::get_geo_vertical);
-    wait(1500);
-    wheel(
-        &app,
-        "PerspectiveSection::horizontal",
-        App::get_geo_horizontal,
-    );
-    assert_eq!(grids(&app), 1);
-    // Vertical has rested by now, Horizontal not yet.
-    wait(1000);
-    assert_eq!(grids(&app), 1, "the grid while Horizontal moves");
-    wait(2500);
-    assert_eq!(grids(&app), 0, "the grid goes when both rest");
+    let pairs = [
+        (
+            (
+                "PerspectiveSection::vertical",
+                App::get_geo_vertical as Value,
+            ),
+            (
+                "PerspectiveSection::horizontal",
+                App::get_geo_horizontal as Value,
+            ),
+        ),
+        (
+            ("PerspectiveSection::shear", App::get_geo_shear),
+            ("PerspectiveSection::stretch", App::get_geo_stretch),
+        ),
+    ];
+    for ((first, first_value), (second, second_value)) in pairs {
+        wheel(&app, first, first_value);
+        wait(1500);
+        wheel(&app, second, second_value);
+        assert_eq!(grids(&app), 1);
+        // The first has rested by now, the second not yet.
+        wait(1000);
+        assert_eq!(grids(&app), 1, "the grid while {second} moves");
+        wait(2500);
+        assert_eq!(grids(&app), 0, "the grid goes when both rest");
+        crate::testing::press(&app, slint::platform::Key::Escape);
+    }
 }
 
 /// A slider dropped while it moves, its timer with it, leaves no

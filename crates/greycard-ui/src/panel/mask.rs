@@ -27,6 +27,44 @@ use crate::{App, Pt, Shared, State, WORKER};
 // export with no window picks the same file.
 pub(crate) use greycard_engine::ai::{Step, edge_offer, step};
 
+/// The ellipse a round shape's two radii make as the view shows them:
+/// its turn in degrees, then its half axes, the first the one nearer
+/// the first radius. Square to each other on the view, as a turn
+/// leaves them, the radii are the axes. A stretch, a shear, or a
+/// keystone leans one into the other, and the axes are those of the
+/// ellipse the two are conjugate radii of, which runs through both
+/// handles.
+fn ellipse_of(a: (f32, f32), b: (f32, f32)) -> (f32, f32, f32) {
+    let (la, lb) = (a.0.hypot(a.1), b.0.hypot(b.1));
+    if (a.0 * b.0 + a.1 * b.1).abs() <= 1e-4 * la * lb {
+        return (a.1.atan2(a.0).to_degrees(), la, lb);
+    }
+    // The radii as a matrix's columns, times its transpose: the axes
+    // are that product's own directions, their lengths its values'
+    // roots.
+    let (xx, xy, yy) = (
+        a.0 * a.0 + b.0 * b.0,
+        a.0 * a.1 + b.0 * b.1,
+        a.1 * a.1 + b.1 * b.1,
+    );
+    let turn = 0.5 * (2.0 * xy).atan2(xx - yy);
+    let (mid, spread) = ((xx + yy) / 2.0, ((xx - yy) / 2.0).hypot(xy));
+    let (long, short) = ((mid + spread).sqrt(), (mid - spread).max(0.0).sqrt());
+    let (s, c) = turn.sin_cos();
+    let (along, across) = (a.0 * c + a.1 * s, a.1 * c - a.0 * s);
+    if along.abs() >= across.abs() {
+        let turn = if along < 0.0 {
+            turn + std::f32::consts::PI
+        } else {
+            turn
+        };
+        (turn.to_degrees(), long, short)
+    } else {
+        let quarter = std::f32::consts::FRAC_PI_2.copysign(across);
+        ((turn + quarter).to_degrees(), short, long)
+    }
+}
+
 /// The chosen shape's handles and outline on the view, at every frame.
 ///
 /// None until the open frame's size is known ([`source_known`]).
@@ -76,9 +114,7 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
             let (cx, cy) = (handles[0].x, handles[0].y);
             let (ax, ay) = (handles[1].x - cx, handles[1].y - cy);
             let (bx, by) = (handles[3].x - cx, handles[3].y - cy);
-            angle = ay.atan2(ax).to_degrees();
-            rx = (ax * ax + ay * ay).sqrt();
-            ry = (bx * bx + by * by).sqrt();
+            (angle, rx, ry) = ellipse_of((ax, ay), (bx, by));
         }
         Shape::Brush { .. }
         | Shape::Subject {}
