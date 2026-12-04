@@ -504,13 +504,12 @@ impl CacheShown {
     }
 }
 
-/// The sheet's line about the thumbnail cache: what it holds against
-/// its cap, the previews against theirs, or that it is off, or that
-/// there is none.
+/// The sheet's words about the thumbnail cache where there is nothing
+/// to measure: that it is off, still counted, or that there is none.
+/// None for a cache that is on, which `thumb_cache_lines` shows.
 pub(crate) fn thumb_cache_words(shown: CacheShown) -> String {
     let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
     let one = |b: u64| format!("{:.1}", mb(b));
-    let whole = |b: u64| format!("{:.0}", mb(b));
     match shown {
         CacheShown::Missing => tr!("No cache folder: thumbnails are rebuilt each time."),
         CacheShown::Counting => tr!("Counting..."),
@@ -525,41 +524,82 @@ pub(crate) fn thumb_cache_words(shown: CacheShown) -> String {
                 mb = one(all.bytes)
             )
         }
-        CacheShown::Known {
-            usage,
-            cap,
-            preview_cap,
-        } => {
-            let thumbs = tr!(
-                "{n} thumbnail kept, {mb} MB of {cap} MB."
-                    | "{n} thumbnails kept, {mb} MB of {cap} MB." % usage.thumbs.entries,
-                mb = one(usage.thumbs.bytes),
-                cap = whole(cap)
-            );
-            match (preview_cap, usage.previews.entries) {
-                (0, 0) => thumbs,
-                (0, n) => tr!(
-                    "{thumbs} {n} preview from before, {mb} MB."
-                        | "{thumbs} {n} previews from before, {mb} MB." % n,
-                    thumbs = thumbs,
-                    mb = one(usage.previews.bytes)
-                ),
-                (pcap, n) => tr!(
-                    "{thumbs} {n} local preview, {mb} MB of {cap} MB."
-                        | "{thumbs} {n} local previews, {mb} MB of {cap} MB." % n,
-                    thumbs = thumbs,
-                    mb = one(usage.previews.bytes),
-                    cap = whole(pcap)
-                ),
-            }
-        }
+        // On: `thumb_cache_lines` says it, a line a kind.
+        CacheShown::Known { .. } => String::new(),
     }
+}
+
+/// The cache as a line a kind, each with how full its cap is: none
+/// while the cache is off, missing or still counted, where the words
+/// say so.
+pub(crate) fn thumb_cache_lines(shown: CacheShown) -> Vec<crate::CacheLine> {
+    let CacheShown::Known {
+        usage,
+        cap,
+        preview_cap,
+    } = shown
+    else {
+        return Vec::new();
+    };
+    if cap == 0 {
+        return Vec::new();
+    }
+    let size = |b: u64| {
+        let mb = b as f64 / (1024.0 * 1024.0);
+        if mb >= 1024.0 {
+            format!("{:.1} GB", mb / 1024.0)
+        } else if mb >= 100.0 || b == 0 {
+            format!("{mb:.0} MB")
+        } else {
+            format!("{mb:.1} MB")
+        }
+    };
+    let line = |name: String, entries: usize, bytes: u64, cap: u64| crate::CacheLine {
+        name: name.into(),
+        words: if cap == 0 {
+            // Cache: a kind's count and size, its cap now off
+            tr!("{n} · {size}, from before", n = entries, size = size(bytes))
+        } else {
+            // Cache: a kind's count, its size, its cap and how full
+            tr!(
+                "{n} · {size} of {cap} · {pct}%",
+                n = entries,
+                size = size(bytes),
+                cap = size(cap),
+                pct = (bytes as f64 / cap as f64 * 100.0).round().min(100.0) as u32
+            )
+        }
+        .into(),
+        fill: if cap == 0 {
+            0.0
+        } else {
+            (bytes as f64 / cap as f64) as f32
+        },
+    };
+    let mut lines = vec![line(
+        tr!("Thumbnails"),
+        usage.thumbs.entries,
+        usage.thumbs.bytes,
+        cap,
+    )];
+    if preview_cap > 0 || usage.previews.entries > 0 {
+        lines.push(line(
+            tr!("Local previews"),
+            usage.previews.entries,
+            usage.previews.bytes,
+            preview_cap,
+        ));
+    }
+    lines
 }
 
 fn apply_thumb_cache(app: &App, shown: CacheShown) {
     app.set_thumb_cache_on(shown != CacheShown::Missing);
     app.set_thumb_cache_entries(shown.entries().min(i32::MAX as usize) as i32);
     app.set_thumb_cache_words(thumb_cache_words(shown).into());
+    app.set_thumb_cache_lines(slint::ModelRc::new(slint::VecModel::from(
+        thumb_cache_lines(shown),
+    )));
 }
 
 /// The cache's line from the count the cache keeps, without touching
@@ -665,26 +705,48 @@ fn poll_minutes(st: &State) -> u64 {
         .map_or(0, |every| every.as_secs().div_ceil(60))
 }
 
-/// The network roots' minutes as typed in the sheet: kept and put to
-/// work when they are a whole number and changed, the field put back
-/// when they are not a number.
+/// The minutes the sheet's field offers while the passes are off and
+/// it holds none of its own.
+const POLL_MINUTES_OFFERED: u64 = 10;
+
+/// The sheet's switch and field as the window runs the passes now.
+/// Off, the field keeps the minutes it last held, else offers ten, for
+/// the switch turned back on.
+fn show_network_poll(st: &State, app: &App) {
+    let kept = poll_minutes(st);
+    app.set_network_poll_on(kept > 0);
+    if kept > 0 {
+        app.set_network_poll_minutes(kept.to_string().into());
+    } else if !matches!(cap_typed(&app.get_network_poll_minutes()), Some(m) if m > 0) {
+        app.set_network_poll_minutes(POLL_MINUTES_OFFERED.to_string().into());
+    }
+}
+
+/// The network roots' switch flipped or their minutes typed in the
+/// sheet: kept and put to work when changed. The switch off is zero,
+/// as the settings file keeps it, and a zero typed turns the switch
+/// off; minutes that are no whole number put the field back.
 pub(crate) fn network_poll_changed(st: &mut State, app: &App) {
     let kept = poll_minutes(st);
-    let Some(minutes) = cap_typed(&app.get_network_poll_minutes()) else {
-        app.set_network_poll_minutes(kept.to_string().into());
-        return;
+    let back = if kept > 0 { kept } else { POLL_MINUTES_OFFERED };
+    let wanted = if app.get_network_poll_on() {
+        cap_typed(&app.get_network_poll_minutes()).unwrap_or(back)
+    } else {
+        0
     };
+    app.set_network_poll_on(wanted > 0);
+    // Off, the field keeps the last minutes for the switch turned on.
+    let shown = if wanted > 0 { wanted } else { back };
+    app.set_network_poll_minutes(shown.to_string().into());
     // The sheet closing asks too, changed or not.
-    if minutes == kept {
-        app.set_network_poll_minutes(kept.to_string().into());
+    if wanted == kept {
         return;
     }
-    app.set_network_poll_minutes(minutes.to_string().into());
-    keep(st, |s| s.network_poll_minutes = minutes);
-    st.views.library.poll_every = crate::roots::poll_every(minutes);
+    keep(st, |s| s.network_poll_minutes = wanted);
+    st.views.library.poll_every = crate::roots::poll_every(wanted);
     tracing::info!(
         "library: network roots passed over {}",
-        match minutes {
+        match wanted {
             0 => "at launch only".to_string(),
             m => format!("every {m} min"),
         }
@@ -964,7 +1026,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_thumb_cache_cap(mb.to_string().into());
             app.set_preview_cache_cap(preview_cap_mb(&worker).to_string().into());
             let st = state.borrow();
-            app.set_network_poll_minutes(poll_minutes(&st).to_string().into());
+            show_network_poll(&st, &app);
             show_grid_cell(&app);
             app.set_sidecar_placement(placement_name(st.window.placement).into());
             app.set_xmp_sidecars(st.window.xmp_sidecars);

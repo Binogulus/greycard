@@ -27,7 +27,7 @@ pan and zoom straight away.
   or a right-click on it, offers Fit, 25%, 33%, 50%, 100%, 200%, and
   400%; under them, **Full screen** (**F11**). Past 100% the picture
   is magnified smoothly. To see each pixel as a crisp block, as an
-  export writes it, turn on **Settings > Editing > Show actual pixels
+  export writes it, turn on **Settings > Interface > Show actual pixels
   at 200% and above**: the blocks show at whole zooms (200%, 300%,
   400%, and so on), and zooms in between, such as 250%, stay smooth,
   since blocks there would come out uneven. While it is on, the mouse

@@ -1176,6 +1176,7 @@ msgctxt "watermark place"
 msgid "Bottom right"
 msgstr "Unten rechts"
 
+#. Settings: the category names on the sheet's left
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Export"
 msgstr "Exportieren"
@@ -2936,8 +2937,8 @@ msgid "Settings"
 msgstr "Einstellungen"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "INTERFACE"
-msgstr "OBERFLÄCHE"
+msgid "APPEARANCE"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Type and controls, on top of the system's own scaling."
@@ -3005,6 +3006,14 @@ msgstr "Breit"
 msgid "Language"
 msgstr "Sprache"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "WORKSPACE"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Show actual pixels at 200% and above"
+msgstr "Tatsächliche Pixel ab 200 % anzeigen"
+
 #. Interface: the develop panel's sections
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "One section open at a time"
@@ -3016,8 +3025,13 @@ msgid "Reset section order"
 msgstr "Abschnittsreihenfolge zurücksetzen"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "LIBRARY"
-msgstr "BIBLIOTHEK"
+#, fuzzy
+msgid "COLOR MANAGEMENT"
+msgstr "COLOR GRADING"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "STARTUP"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Start in"
@@ -3031,10 +3045,14 @@ msgstr "Gewählter Ordner"
 msgid "Last folder"
 msgstr "Letzter Ordner"
 
-#. that picks the view greycard opens in, Loupe or Library
+#. Library: the view a launch opens on, Loupe or Library
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Start view"
 msgstr "Startansicht"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "GRID"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Show the filter bar"
@@ -3116,17 +3134,29 @@ msgstr "XMP-Filialdateien schreiben"
 msgid "Rating, label and keywords, for Lightroom and darktable."
 msgstr "Bewertung, Farbmarke und Stichwörter, für Lightroom und darktable."
 
+#. Raw+JPEG: what the camera's JPEG beside a raw is
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Treat a JPEG beside its raw as a separate frame"
-msgstr "Ein JPEG neben seinem Raw als eigenes Bild behandeln"
+#, fuzzy
+msgid "JPEG beside a raw"
+msgstr "neben ihre Raws"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "IMG_0001.JPG is a frame of its own, with its own rating."
-msgstr "IMG_0001.JPG ist ein eigenes Bild mit eigener Bewertung."
+#, fuzzy
+msgid "One frame"
+msgstr "{n} Bild"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Separate frames"
+msgstr "alle Bilder"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG."
 msgstr "IMG_0001.JPG gehört zu IMG_0001.CR3: ein Bild, markiert mit +JPEG."
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "IMG_0001.JPG is a frame of its own, with its own rating."
+msgstr "IMG_0001.JPG ist ein eigenes Bild mit eigener Bewertung."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "THUMBNAILS"
@@ -3155,6 +3185,15 @@ msgstr ""
 msgid "NETWORK FOLDERS"
 msgstr "NETZWERKORDNER"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Rescan network folders"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Shares can't be watched, so they're rescanned."
+msgstr ""
+"Freigaben lassen sich nicht überwachen, daher werden sie neu eingelesen."
+
 #. Network folders: before the minutes field
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Rescan every"
@@ -3166,13 +3205,8 @@ msgid "minutes, 0 for never"
 msgstr "Minuten, 0 für nie"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Shares can't be watched, so they're rescanned."
+msgid "NEW EDITS"
 msgstr ""
-"Freigaben lassen sich nicht überwachen, daher werden sie neu eingelesen."
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Show actual pixels at 200% and above"
-msgstr "Tatsächliche Pixel ab 200 % anzeigen"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Lens corrections on new edits"
@@ -3215,8 +3249,8 @@ msgid "Restores removed built-in presets."
 msgstr "Stellt entfernte eingebaute Presets wieder her."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "EXPORT"
-msgstr "EXPORT"
+msgid "DEFAULTS"
+msgstr ""
 
 #. Edit in: the name an app goes by, blank for its own
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -3273,25 +3307,21 @@ msgid "Copyright"
 msgstr "Copyright"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "MODELS"
-msgstr "MODELLE"
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "KEYS"
-msgstr "TASTENKÜRZEL"
+msgid "DOWNLOADS"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset to defaults"
 msgstr "Auf Standards zurücksetzen"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "UPDATES"
+msgstr "UPDATES"
+
 #. About: the version row
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
 msgstr "Version"
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "UPDATES"
-msgstr "UPDATES"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
@@ -7776,23 +7806,24 @@ msgid_plural "Off. {n} pictures from before, {mb} MB."
 msgstr[0] "Aus. {n} Bild von früher, {mb} MB."
 msgstr[1] "Aus. {n} Bilder von früher, {mb} MB."
 
+#. Cache: a kind's count and size, its cap now off
 #: crates/greycard-ui/src/panel/prefs.rs
-msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
-msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
-msgstr[0] "{n} Miniatur behalten, {mb} MB von {cap} MB."
-msgstr[1] "{n} Miniaturen behalten, {mb} MB von {cap} MB."
+msgid "{n} · {size}, from before"
+msgstr ""
+
+#. Cache: a kind's count, its size, its cap and how full
+#: crates/greycard-ui/src/panel/prefs.rs
+msgid "{n} · {size} of {cap} · {pct}%"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/prefs.rs
-msgid "{thumbs} {n} preview from before, {mb} MB."
-msgid_plural "{thumbs} {n} previews from before, {mb} MB."
-msgstr[0] "{thumbs} {n} Vorschau von früher, {mb} MB."
-msgstr[1] "{thumbs} {n} Vorschauen von früher, {mb} MB."
+msgid "Thumbnails"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/prefs.rs
-msgid "{thumbs} {n} local preview, {mb} MB of {cap} MB."
-msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
-msgstr[0] "{thumbs} {n} lokale Vorschau, {mb} MB von {cap} MB."
-msgstr[1] "{thumbs} {n} lokale Vorschauen, {mb} MB von {cap} MB."
+#, fuzzy
+msgid "Local previews"
+msgstr "Kameravorschau"
 
 #: crates/greycard-ui/src/panel/prefs.rs
 #, fuzzy
@@ -9490,6 +9521,39 @@ msgstr "Wird geprüft..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "die Release-Seite ist im Browser geöffnet: {url}"
+
+#~ msgid "INTERFACE"
+#~ msgstr "OBERFLÄCHE"
+
+#~ msgid "LIBRARY"
+#~ msgstr "BIBLIOTHEK"
+
+#~ msgid "Treat a JPEG beside its raw as a separate frame"
+#~ msgstr "Ein JPEG neben seinem Raw als eigenes Bild behandeln"
+
+#~ msgid "EXPORT"
+#~ msgstr "EXPORT"
+
+#~ msgid "MODELS"
+#~ msgstr "MODELLE"
+
+#~ msgid "KEYS"
+#~ msgstr "TASTENKÜRZEL"
+
+#~ msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
+#~ msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
+#~ msgstr[0] "{n} Miniatur behalten, {mb} MB von {cap} MB."
+#~ msgstr[1] "{n} Miniaturen behalten, {mb} MB von {cap} MB."
+
+#~ msgid "{thumbs} {n} preview from before, {mb} MB."
+#~ msgid_plural "{thumbs} {n} previews from before, {mb} MB."
+#~ msgstr[0] "{thumbs} {n} Vorschau von früher, {mb} MB."
+#~ msgstr[1] "{thumbs} {n} Vorschauen von früher, {mb} MB."
+
+#~ msgid "{thumbs} {n} local preview, {mb} MB of {cap} MB."
+#~ msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
+#~ msgstr[0] "{thumbs} {n} lokale Vorschau, {mb} MB von {cap} MB."
+#~ msgstr[1] "{thumbs} {n} lokale Vorschauen, {mb} MB von {cap} MB."
 
 #~ msgid "the engine's denoise: the learned one failed ({message})"
 #~ msgstr "das Entrauschen der Engine: das gelernte schlug fehl ({message})"

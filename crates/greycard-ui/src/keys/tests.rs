@@ -1465,7 +1465,7 @@ fn the_settings_categories_step_by_the_keys() {
     app.set_settings_category("Editing".into());
     app.invoke_settings_asked();
     assert_eq!(
-        crate::testing::count_id(&app, "SettingsSheet::crop-heading"),
+        crate::testing::count_id(&app, "SettingsSheet::new-edits-heading"),
         1
     );
     assert_eq!(
@@ -1473,9 +1473,19 @@ fn the_settings_categories_step_by_the_keys() {
         0
     );
     press(&app, Key::DownArrow);
+    assert_eq!(app.get_settings_category(), "Export");
+    assert_eq!(
+        crate::testing::count_id(&app, "SettingsSheet::new-edits-heading"),
+        0
+    );
+    assert_eq!(
+        crate::testing::count_id(&app, "SettingsSheet::export-heading"),
+        1
+    );
+    press(&app, Key::DownArrow);
     assert_eq!(app.get_settings_category(), "Models");
     assert_eq!(
-        crate::testing::count_id(&app, "SettingsSheet::crop-heading"),
+        crate::testing::count_id(&app, "SettingsSheet::export-heading"),
         0
     );
     assert_eq!(
@@ -1484,9 +1494,12 @@ fn the_settings_categories_step_by_the_keys() {
     );
     press(&app, Key::DownArrow);
     assert_eq!(app.get_settings_category(), "Keys");
+    // The Keys page has no heading of its own, only its groups': its
+    // chords say it is shown.
+    assert!(crate::testing::count_id(&app, "SettingsSheet::bind-chip") > 0);
     assert_eq!(
-        crate::testing::count_id(&app, "SettingsSheet::keys-heading"),
-        1
+        crate::testing::count_id(&app, "SettingsSheet::models-heading"),
+        0
     );
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);

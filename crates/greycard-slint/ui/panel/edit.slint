@@ -2,7 +2,7 @@
 // light, noise, detail, sharpening, the output sharpen, the vignette,
 // grain, the demosaic.
 
-import { Theme } from "../theme.slint";
+import { Theme, LabelColumn } from "../theme.slint";
 import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
 
 export component LightSection inherits Section {
@@ -109,6 +109,7 @@ export component LightSection inherits Section {
     if root.show-highlight-fill: highlight-fill-switch := Toggle {
         // Light: the learned fill of clipped highlights
         label: @tr("Highlight fill");
+        column: LabelColumn.width;
         enabled: root.highlight-fill-takes;
         checked <=> root.highlight-fill;
         toggled => { root.develop-changed(); }
@@ -305,8 +306,9 @@ export component NoiseSection inherits Section {
             clicked => { root.merge-again(); }
         }
     }
-    Toggle {
+    denoise-toggle := Toggle {
         label: @tr("Denoise");
+        column: LabelColumn.width;
         enabled: root.unavailable == "" && root.denoise-learned == "off";
         checked <=> root.denoise;
         toggled => { root.develop-changed(); }
@@ -530,8 +532,9 @@ export component SharpenSection inherits Section {
     switchable: true;
     on <=> root.sharpen;
     switched => { root.develop-changed(); }
-    Toggle {
+    auto-radius-toggle := Toggle {
         label: @tr("Auto radius");
+        column: LabelColumn.width;
         enabled: root.sharpen;
         checked <=> root.sharpen-auto-radius;
         toggled => { root.develop-changed(); }
@@ -563,8 +566,9 @@ export component SharpenSection inherits Section {
         text: round(root.sharpen-iterations);
         changed(v) => { root.develop-changed(); }
     }
-    Toggle {
+    auto-threshold-toggle := Toggle {
         label: @tr("Auto threshold");
+        column: LabelColumn.width;
         enabled: root.sharpen;
         checked <=> root.sharpen-auto-threshold;
         toggled => { root.develop-changed(); }
@@ -584,9 +588,10 @@ export component SharpenSection inherits Section {
             : round(root.sharpen-threshold * 100) + "%";
         changed(v) => { root.develop-changed(); }
     }
-    Toggle {
+    show-mask-toggle := Toggle {
         // Sharpen: show where the sharpen lands
         label: @tr("Show mask");
+        column: LabelColumn.width;
         enabled: root.sharpen;
         checked <=> root.show-sharpen-mask;
         toggled => { root.view-changed(); }

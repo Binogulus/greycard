@@ -237,7 +237,9 @@ pub struct Settings {
     /// SMB, sshfs), which is not watched, is passed over for what
     /// changed on it. Zero for never: the pass at launch and the list's
     /// reads as the index reports are then all it gets. A local root is
-    /// watched and never passed over on a timer.
+    /// watched and never passed over on a timer. The sheet shows it as
+    /// a switch and the minutes, but a zero stays on disk for off, which
+    /// a build before the switch reads as it always has.
     pub network_poll_minutes: u64,
     /// The import sheet as it was last started: written when an
     /// import begins, not gathered when the window closes.
@@ -344,7 +346,15 @@ pub struct Settings {
 
 /// The Settings sheet's categories, top to bottom, by the names the
 /// sheet shows.
-pub const CATEGORIES: [&str; 6] = ["Interface", "Library", "Editing", "Models", "Keys", "About"];
+pub const CATEGORIES: [&str; 7] = [
+    "Interface",
+    "Library",
+    "Editing",
+    "Export",
+    "Models",
+    "Keys",
+    "About",
+];
 
 /// The category `name` names, or the first for a name that is none.
 pub fn category_named(name: &str) -> &'static str {
@@ -1849,6 +1859,37 @@ mod tests {
             ..tiff("/opt/pureraw")
         };
         assert_eq!(through(&[tiff("/b/gimp"), named, raw]), [tiff("/b/gimp")]);
+    }
+
+    /// The network roots' rescan switched off is a zero on disk, never
+    /// a null: 0.13.1 reads the field as a plain number and, on
+    /// anything else, drops the whole file and starts on the defaults.
+    /// A file from before, a zero or a number, reads as it did.
+    #[test]
+    fn the_rescan_off_is_a_zero_an_older_build_reads() {
+        // The field as 0.13.1 has it, in a struct that takes a default
+        // for a field the file lacks, as its `Settings` does.
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Older {
+            network_poll_minutes: u64,
+        }
+        for minutes in [0, 25] {
+            let here = Settings {
+                network_poll_minutes: minutes,
+                ..Settings::default()
+            };
+            let written = serde_json::to_string(&here).unwrap();
+            let older: Older = serde_json::from_str(&written).expect("0.13.1 reads it");
+            assert_eq!(older.network_poll_minutes, minutes);
+        }
+        // What the field as an option wrote for off, which 0.13.1 refuses.
+        assert!(serde_json::from_str::<Older>(r#"{"network_poll_minutes": null}"#).is_err());
+        for minutes in [0, 10, 30] {
+            let old = format!(r#"{{"network_poll_minutes": {minutes}}}"#);
+            let read: Settings = serde_json::from_str(&old).unwrap();
+            assert_eq!(read.network_poll_minutes, minutes);
+        }
     }
 
     #[test]

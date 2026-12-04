@@ -2136,9 +2136,12 @@ export component RangeSlider inherits Rectangle {
     }
 }
 
-// A switch with a label. With `follows`, `checked` is the owner's
-// binding to keep: a click or a key only asks, through `toggled`, and
-// the switch shows whatever the owner's state comes to.
+// A switch with a label: the switch a gap after the label, or at the
+// row's right edge with the label against it (`switch-at-end`), or
+// where a label column ends, as a slider's track starts (`column`).
+// With `follows`, `checked` is the owner's binding to keep: a click or
+// a key only asks, through `toggled`, and the switch shows whatever
+// the owner's state comes to.
 export component Toggle inherits Rectangle {
     in property <string> label;
     in-out property <bool> checked: false;
@@ -2167,22 +2170,37 @@ export component Toggle inherits Rectangle {
     /// pointer after a rest, greyed or not, and to a screen reader.
     in property <string> tip;
     accessible-description: root.tip;
-    height: Theme.control-height;
+    // A label wrapped on a column makes the row as tall as its lines.
+    height: root.on-column ? max(Theme.control-height, lbl.preferred-height) : Theme.control-height;
     property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus);
     /// The switch at the row's right edge, the label up against it on
     /// its left, rather than the switch beside the label at the left.
     /// With no label the switch keeps the right edge either way.
     in property <bool> switch-at-end: false;
+    /// The label's column, in a section whose sliders share one: the
+    /// switch starts where it ends, as an `EditSlider`'s track does,
+    /// and a label longer than it wraps onto a second line rather than
+    /// lose its words (only a word wider than the column is cut). None
+    /// at 0, and none with `switch-at-end` or without a label.
+    in property <length> column: 0px;
+    property <bool> on-column: root.column > 0 && !root.switch-at-end && root.label != "";
     // Where the parts landed, for the tests to read.
     out property <length> label-x: lbl.x;
     out property <length> label-width: lbl.width;
+    // The label's width uncut, for rows that share a column of their own:
+    // measured on one line apart from the label, whose wrapping follows
+    // the column such a row sets from it.
+    out property <length> label-preferred: measure.preferred-width;
     out property <length> switch-x: knob-track.x;
     out property <length> target-x: ta.x;
     out property <length> target-width: ta.width;
     property <length> gap: root.label == "" ? 0 : Theme.space-2;
     // The room the label has: the row less the switch and the gap, so
-    // a label too long for it is cut and the switch never leaves it.
-    property <length> room: max(0, root.width - knob-track.width - root.gap);
+    // a label too long for it is cut and the switch never leaves it;
+    // on a column, the column less the gap, as a slider's label has.
+    property <length> room: max(0, (root.on-column
+        ? min(root.column, root.width - knob-track.width)
+        : root.width - knob-track.width) - root.gap);
 
     lbl := Text {
         accessible-role: none;
@@ -2193,12 +2211,20 @@ export component Toggle inherits Rectangle {
         color: root.enabled ? Theme.text : Theme.text-muted;
         font-size: Theme.font-sm;
         vertical-alignment: center;
+        wrap: root.on-column ? word-wrap : no-wrap;
         overflow: elide;
         height: 100%;
     }
+    measure := Text {
+        accessible-role: none;
+        visible: false;
+        width: 0;
+        text: root.label;
+        font-size: Theme.font-sm;
+    }
     knob-track := Rectangle {
         x: root.switch-at-end || root.label == "" ? max(0, root.width - self.width)
-            : min(lbl.width + root.gap, max(0, root.width - self.width));
+            : min(root.on-column ? root.column : lbl.width + root.gap, max(0, root.width - self.width));
         y: (root.height - self.height) / 2;
         width: 34px;
         height: 18px;
@@ -2400,6 +2426,25 @@ export component PanelButton inherits Rectangle {
                 root.clicked();
             }
         }
+    }
+}
+
+// How full something is, or how far along: a track on `ground`, filled
+// from the left by `fill`, 0 to 1; anything above nothing shows at
+// least a dot. The settings' cache lines and `LoadingCard` draw theirs.
+export component Meter inherits Rectangle {
+    in property <float> fill;
+    in property <brush> ground: Theme.border;
+    height: 6px;
+    border-radius: self.height / 2;
+    background: root.ground;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: root.fill <= 0 ? 0 : max(root.height, root.width * min(1, root.fill));
+        height: root.height;
+        border-radius: root.border-radius;
+        background: Theme.accent;
     }
 }
 

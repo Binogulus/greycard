@@ -1,31 +1,34 @@
 // The settings sheet: what belongs to the installation rather than to a
-// picture, over everything until closed, in five categories down its
-// left side, one shown at a time. Interface: the scale, which applies
-// at the next start, the theme, the scroll bars, and whether opening a
-// panel section folds the rest. Library: the folder a launch opens and
-// whether the filter bar shows; where the sidecars go and whether an
-// XMP goes beside them; with frames open, the move that puts their
-// sidecars where the setting says now, since flipping it moves nothing
-// by itself; whether the camera's JPEG beside a raw is a frame of its
-// own; the thumbnail cache; and the network folders' rescan. Editing:
-// the canvas, the monitor's profile, and the soft proof's, the same
-// choices the panel's MONITOR and SOFT PROOF sections make, bound to
-// the window's own properties so a change in either place shows in
-// both; whether a raw's new edit starts with its lens corrections on;
-// the aspect an uncropped frame's crop opens at; the shipped
-// presets put back; the export sheet's format and color space,
-// bound the same way; the apps Edit in hands a frame to; and the
-// author and copyright every export carries. Models:
-// every model the registry knows, its size and where it stands, and
-// Fetch all, which fetches those this machine runs. Keys:
-// each rebindable action of the key table (`keys.rs`), a click on its
-// chord to press a new one, Backspace or Delete for none, Escape to
-// keep the old. About: the check
-// for a newer release, the version, and where greycard keeps its
-// files.
+// picture, over everything until closed, in seven categories down its
+// left side, one shown at a time. Each is headings with their rows
+// stood in under them, a rule before every heading but the first.
+// Interface: the scale, which applies at the next start, the theme
+// and the scroll bars; the language; the canvas, the monitor's
+// profile and the soft proof's, the same choices the panel's MONITOR
+// and SOFT PROOF sections make, bound to the window's own properties
+// so a change in either place shows in both, with whether opening a
+// panel section folds the rest beside the canvas. Library: the folder a launch opens
+// and the view it opens in; the grid's filter bar and cell size;
+// where the sidecars go and whether an XMP goes beside them, and with
+// frames open the move that puts their sidecars where the setting
+// says now, since flipping it moves nothing by itself; whether the
+// camera's JPEG beside a raw is a frame of its own; the cache, a line
+// and a bar for the thumbnails and for the previews, and their caps;
+// and the network folders' rescan. Editing: whether a raw's new edit
+// starts with its lens corrections on, the aspect an uncropped
+// frame's crop opens at, and the shipped presets put back. Export:
+// the export sheet's format and color space, bound the same way; the
+// apps Edit in hands a frame to; and the author and copyright every
+// export carries. AI models: every model the registry knows under
+// what it is for, its size and where it stands, and Fetch all, which
+// fetches those this machine runs. Keys: each rebindable action of
+// the key table (`keys.rs`), a click on its chord to press a new one,
+// Backspace or Delete for none, Escape to keep the old. About: the
+// version, the check for a newer release, and where greycard keeps
+// its files.
 import { Theme } from "../theme.slint";
-import { BindRow, ModelLine } from "../structs.slint";
-import { Toggle, PanelButton, Segmented, ScrollPane } from "../controls.slint";
+import { BindRow, CacheLine, ModelLine } from "../structs.slint";
+import { Toggle, PanelButton, Segmented, ScrollPane, Meter } from "../controls.slint";
 import { ComboBox, LineEdit } from "std-widgets.slint";
 
 // The Language row's first choice, in the window's language: the Rust
@@ -74,6 +77,23 @@ component BindChip inherits Rectangle {
     }
 }
 
+// A section's heading within a category.
+component Heading inherits VerticalLayout {
+    in property <string> text <=> words.text;
+    padding-bottom: 2px;
+    words := Text {
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+        color: Theme.text-secondary;
+    }
+}
+
+// The break before a heading within a category: room, a rule, room.
+component Rule inherits VerticalLayout {
+    padding-top: Theme.space-2;
+    Rectangle { height: 1px; background: Theme.border; }
+}
+
 export component SettingsSheet inherits Rectangle {
     in-out property <bool> settings-open;
     /// The interface's scale, percent of the system's: as typed, taken
@@ -102,6 +122,23 @@ export component SettingsSheet inherits Rectangle {
     callback language-changed();
     // The Interface rows' labels, wide enough for "Scroll bar size".
     property <length> interface-label-w: 96px;
+    // The room between a category's rows, and the height its segmented
+    // rows, fields, and boxes share.
+    property <length> row-gap: Theme.space-3;
+    // The room between a heading and its rows, and a category's
+    // spacing: a `Rule` adds its own above the next heading.
+    property <length> section-gap: Theme.space-2;
+    // The Library's filter bar, cell size, and wheel rows: one label
+    // width, the longest of the three, so their controls line up.
+    property <length> grid-label-w: max(root.label-w, filter-bar-toggle.label-preferred, wheel-resizes-toggle.label-preferred);
+    // The label column of a row with a control beside it, and a number
+    // field's width.
+    property <length> label-w: 68px;
+    property <length> field-w: 96px;
+    property <length> control-h: 30px;
+    property <length> segmented-h: 32px;
+    // How far a section's rows stand in from its heading.
+    property <length> indent: Theme.space-4;
     /// Opening one of the panel's sections folds the others.
     in-out property <bool> one-section;
     callback one-section-changed();
@@ -219,6 +256,9 @@ export component SettingsSheet inherits Rectangle {
     in property <bool> thumb-cache-on;
     in property <int> thumb-cache-entries;
     in property <string> thumb-cache-words;
+    /// The same as a line a kind with a bar; none while there is nothing
+    /// to measure, and the words say why.
+    in property <[CacheLine]> thumb-cache-lines;
     /// The cap in megabytes as typed; taken on Enter or Done.
     in-out property <string> thumb-cache-cap;
     callback thumb-cache-clear();
@@ -231,6 +271,8 @@ export component SettingsSheet inherits Rectangle {
     /// watched, is passed over, in minutes as typed; taken on Enter or
     /// Done. Zero for never.
     in-out property <string> network-poll-minutes;
+    /// Whether they are rescanned on a timer at all.
+    in-out property <bool> network-poll-on;
     callback network-poll-changed();
     /// How many of the shipped presets the store is without,
     /// and which, in words; and the button that puts them back.
@@ -256,7 +298,7 @@ export component SettingsSheet inherits Rectangle {
     // A model line's two columns: the name and what it is for, and the
     // size and where it stands.
     property <length> models-status-w: 152px;
-    property <length> models-text-w: root.pane-w - 2 * Theme.space-5 - Theme.scrollbar-band
+    property <length> models-text-w: root.pane-w - root.indent - 2 * Theme.space-5 - Theme.scrollbar-band
         - root.models-status-w - Theme.space-2;
     /// The keys: each action and its chord, under its group's heading;
     /// a press taken as the listening action's chord (Backspace or
@@ -307,13 +349,13 @@ export component SettingsSheet inherits Rectangle {
     /// A folder clicked, by its row (0 settings, 1 library, 2 caches,
     /// 3 log): the host opens it in the file manager.
     callback dir-clicked(int);
-    property <[string]> categories: ["Interface", "Library", "Editing", "Models", "Keys", "About"];
+    property <[string]> categories: ["Interface", "Library", "Editing", "Export", "Models", "Keys", "About"];
     /// The categories in words, by index: the names above are what is
     /// kept and compared.
     // Settings: the category names on the sheet's left
-    property <[string]> category-words: [@tr("Interface"), @tr("Library"), @tr("Editing"), @tr("Models"), @tr("Keys"), @tr("About")];
+    property <[string]> category-words: [@tr("Interface"), @tr("Library"), @tr("Editing"), @tr("Export"), @tr("Models"), @tr("Keys"), @tr("About")];
     property <length> column-w: 132px;
-    property <length> pane-w: 440px;
+    property <length> pane-w: 456px;
     /// The focus goes to the column: a row left focused in the category
     /// hidden would take the next key and do nothing with it.
     function choose(name: string) {
@@ -329,9 +371,10 @@ export component SettingsSheet inherits Rectangle {
         let n = root.categories.length;
         let at = root.category == "Library" ? 1
             : root.category == "Editing" ? 2
-            : root.category == "Models" ? 3
-            : root.category == "Keys" ? 4
-            : root.category == "About" ? 5
+            : root.category == "Export" ? 3
+            : root.category == "Models" ? 4
+            : root.category == "Keys" ? 5
+            : root.category == "About" ? 6
             : 0;
         let next = wrap ? Math.mod(at + by + n, n) : Math.clamp(at + by, 0, n - 1);
         root.choose(root.categories[next]);
@@ -350,13 +393,14 @@ export component SettingsSheet inherits Rectangle {
         // bottom edge only and the column stays under the pointer.
         property <length> tallest: min(
             max(column.preferred-height, interface.preferred-height, library.preferred-height,
-                editing.preferred-height, models.preferred-height, keys.preferred-height,
+                editing.preferred-height, export.preferred-height, models.preferred-height, keys.preferred-height,
                 about.preferred-height)
                 + done-row.preferred-height,
             root.height - 2 * Theme.space-5);
         height: min(
             max(column.preferred-height, root.category == "Library" ? library.preferred-height
                 : root.category == "Editing" ? editing.preferred-height
+                : root.category == "Export" ? export.preferred-height
                 : root.category == "Models" ? models.preferred-height
                 : root.category == "Keys" ? keys.preferred-height
                 : root.category == "About" ? about.preferred-height
@@ -508,6 +552,7 @@ export component SettingsSheet inherits Rectangle {
                         content-width: root.pane-w;
                         content-height: root.category == "Library" ? library.preferred-height
                             : root.category == "Editing" ? editing.preferred-height
+                            : root.category == "Export" ? export.preferred-height
                             : root.category == "Models" ? models.preferred-height
                             : root.category == "Keys" ? keys.preferred-height
                             : root.category == "About" ? about.preferred-height
@@ -521,111 +566,246 @@ export component SettingsSheet inherits Rectangle {
                             padding: Theme.space-5;
                             padding-right: Theme.space-5 + Theme.scrollbar-band;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
-                            interface-heading := Text {
-                                text: @tr("INTERFACE");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                scale-words := Text { accessible-role: none; text: @tr("Scale"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: scale-words.text;
-                                    width: 96px;
-                                    text <=> root.ui-scale;
-                                    input-type: number;
-                                    accepted => { root.ui-scale-changed(); }
+                            spacing: root.section-gap;
+                            interface-heading := Heading { text: @tr("APPEARANCE"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        scale-words := Text { accessible-role: none; text: @tr("Scale"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        LineEdit {
+                                            height: root.control-h;
+                                            accessible-label: scale-words.text;
+                                            width: root.field-w;
+                                            text <=> root.ui-scale;
+                                            input-type: number;
+                                            accepted => { root.ui-scale-changed(); }
+                                        }
+                                        Text { text: "%"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: @tr("Type and controls, on top of the system's own scaling.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.ui-scale-by-hand: scale-by-hand-note := Text {
+                                        text: @tr("SLINT_SCALE_FACTOR is set, and wins over this.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    if !root.ui-scale-by-hand && root.ui-scale-percent != root.ui-scale-started: scale-next-start := Text {
+                                        text: @tr("Applies at the next start.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
                                 }
-                                Text { text: "%"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
-                            }
-                            Text {
-                                text: @tr("Type and controls, on top of the system's own scaling.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            if root.ui-scale-by-hand: scale-by-hand-note := Text {
-                                text: @tr("SLINT_SCALE_FACTOR is set, and wins over this.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-secondary;
-                                wrap: word-wrap;
-                            }
-                            if !root.ui-scale-by-hand && root.ui-scale-percent != root.ui-scale-started: scale-next-start := Text {
-                                text: @tr("Applies at the next start.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-secondary;
-                                wrap: word-wrap;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                theme-words := Text { accessible-role: none; text: @tr("Theme"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                theme-row := Segmented {
-                                    name: theme-words.text;
-                                    options: ["Charcoal", "Grey", "Light", "Lambda"];
-                                    labels: [@tr("Charcoal"), @tr("Grey"), @tr("theme" => "Light"), "Lambda"];
-                                    current <=> root.theme;
-                                    selected => { root.theme-changed(); }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    theme-words := Text { accessible-role: none; text: @tr("Theme"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    theme-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: theme-words.text;
+                                        options: ["Charcoal", "Grey", "Light", "Lambda"];
+                                        labels: [@tr("Charcoal"), @tr("Grey"), @tr("theme" => "Light"), "Lambda"];
+                                        current <=> root.theme;
+                                        selected => { root.theme-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    scroll-bars-words := Text { accessible-role: none; text: @tr("Scroll bars"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    scroll-bars-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: scroll-bars-words.text;
+                                        options: ["Fade", "Stay"];
+                                        // Scroll bars: fade when idle, or stay
+                                        labels: [@tr("Fade"), @tr("Stay")];
+                                        current <=> root.scroll-bars;
+                                        selected => { root.scroll-bars-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    scroll-bar-size-words := Text { accessible-role: none; text: @tr("Scroll bar size"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    scroll-bar-size-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: scroll-bar-size-words.text;
+                                        options: ["Thin", "Medium", "Wide"];
+                                        // Scroll bar size
+                                        labels: [@tr("Thin"), @tr("Medium"), @tr("Wide")];
+                                        current <=> root.scroll-bar-size;
+                                        selected => { root.scroll-bar-size-changed(); }
+                                    }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                scroll-bars-words := Text { accessible-role: none; text: @tr("Scroll bars"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                scroll-bars-row := Segmented {
-                                    name: scroll-bars-words.text;
-                                    options: ["Fade", "Stay"];
-                                    // Scroll bars: fade when idle, or stay
-                                    labels: [@tr("Fade"), @tr("Stay")];
-                                    current <=> root.scroll-bars;
-                                    selected => { root.scroll-bars-changed(); }
+                            Rule { }
+                            Heading { text: @tr("Language").to-uppercase(); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        language-words := Text { accessible-role: none; text: @tr("Language"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        language-box := ComboBox {
+                                            height: root.control-h;
+                                            width: 160px;
+                                            accessible-label: language-words.text;
+                                            model: root.languages;
+                                            current-index <=> root.language-index;
+                                            selected => { root.language-changed(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    language-next-start := Text {
+                                        text: @tr("Applies at the next start.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                scroll-bar-size-words := Text { accessible-role: none; text: @tr("Scroll bar size"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                scroll-bar-size-row := Segmented {
-                                    name: scroll-bar-size-words.text;
-                                    options: ["Thin", "Medium", "Wide"];
-                                    // Scroll bar size
-                                    labels: [@tr("Thin"), @tr("Medium"), @tr("Wide")];
-                                    current <=> root.scroll-bar-size;
-                                    selected => { root.scroll-bar-size-changed(); }
+                            Rule { }
+                            Heading { text: @tr("WORKSPACE"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    canvas-words := Text { accessible-role: none; text: @tr("Canvas"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    canvas-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: canvas-words.text;
+                                        options: root.canvas-names;
+                                        current: root.canvas-names[root.canvas-choice];
+                                        picks: false;
+                                        selected(c) => {
+                                            root.canvas-choice = c == root.canvas-names[4] ? 4
+                                                : c == root.canvas-names[3] ? 3
+                                                : c == root.canvas-names[2] ? 2
+                                                : c == root.canvas-names[1] ? 1
+                                                : 0;
+                                            root.canvas-changed();
+                                        }
+                                    }
+                                }
+                                actual-pixels-toggle := Toggle {
+                                    label: @tr("Show actual pixels at 200% and above");
+                                    checked <=> root.actual-pixels;
+                                    toggled => { root.actual-pixels-changed(); }
+                                }
+                                Toggle {
+                                    // Interface: the develop panel's sections
+                                    label: @tr("One section open at a time");
+                                    checked <=> root.one-section;
+                                    toggled => { root.one-section-changed(); }
+                                }
+                                HorizontalLayout {
+                                    reset-order-button := PanelButton {
+                                        // Interface: every view's sections back in
+                                        // their first order, after dragging them
+                                        text: @tr("Reset section order");
+                                        enabled: root.section-order-moved;
+                                        clicked => { root.section-order-reset(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                language-words := Text { accessible-role: none; text: @tr("Language"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                language-box := ComboBox {
-                                    width: 160px;
-                                    accessible-label: language-words.text;
-                                    model: root.languages;
-                                    current-index <=> root.language-index;
-                                    selected => { root.language-changed(); }
+                            Rule { }
+                            Heading { text: @tr("COLOR MANAGEMENT"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Editing: the monitor profile row
+                                    monitor-words := Text { accessible-role: none; text: @tr("Monitor"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    monitor-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: monitor-words.text;
+                                        options: ["System", "sRGB", "Adobe RGB", "Display P3", "File"];
+                                        labels: [@tr("System"), "sRGB", "Adobe RGB", "Display P3", @tr("File")];
+                                        current <=> root.display-profile;
+                                        selected(p) => { root.display-changed(); }
+                                    }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                            language-next-start := Text {
-                                text: @tr("Applies at the next start.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            Toggle {
-                                // Interface: the develop panel's sections
-                                label: @tr("One section open at a time");
-                                checked <=> root.one-section;
-                                toggled => { root.one-section-changed(); }
-                            }
-                            HorizontalLayout {
-                                reset-order-button := PanelButton {
-                                    // Interface: every view's sections back in
-                                    // their first order, after dragging them
-                                    text: @tr("Reset section order");
-                                    enabled: root.section-order-moved;
-                                    clicked => { root.section-order-reset(); }
+                                if root.display-profile == "System" && root.monitors.length > 1: HorizontalLayout {
+                                    padding-left: root.label-w + Theme.space-2;
+                                    Segmented {
+                                        height: root.segmented-h;
+                                        // Which of several monitors: under the Monitor row,
+                                        // named by its label, told apart by its value.
+                                        name: monitor-words.text;
+                                        options: root.monitors;
+                                        current <=> root.display-monitor;
+                                        selected(m) => { root.display-changed(); }
+                                    }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
+                                if root.display-profile == "File": HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    padding-left: root.label-w + Theme.space-2;
+                                    display-file-text := Text {
+                                        text: root.display-file == "" ? @tr("No profile chosen") : root.display-file;
+                                        font-size: Theme.font-xs;
+                                        color: root.display-file == "" ? Theme.text-muted : Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        wrap: char-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                    PanelButton {
+                                        text: @tr("Choose...");
+                                        clicked => { root.choose-display-file(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Editing: the soft proof row
+                                    soft-proof-words := Text { accessible-role: none; text: @tr("Soft proof"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    proof-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: soft-proof-words.text;
+                                        options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", "File"];
+                                        labels: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", @tr("File")];
+                                        current <=> root.proof-profile;
+                                        selected(p) => { root.proof-changed(); }
+                                    }
+                                }
+                                if root.proof-profile == "File": HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    padding-left: root.label-w + Theme.space-2;
+                                    Text {
+                                        text: root.proof-file == "" ? @tr("No profile chosen") : root.proof-file;
+                                        font-size: Theme.font-xs;
+                                        color: root.proof-file == "" ? Theme.text-muted : Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        wrap: char-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                    PanelButton {
+                                        text: @tr("Choose...");
+                                        clicked => { root.choose-proof-file(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: root.label-w + Theme.space-2;
+                                    intent-row := Segmented {
+                                        height: root.segmented-h;
+                                        // Spoken by a screen reader: the soft proof's rendering intent,
+                                        // Perceptual or Relative
+                                        name: @tr("Intent");
+                                        options: ["Perceptual", "Relative"];
+                                        labels: [@tr("Perceptual"), @tr("Relative")];
+                                        current <=> root.proof-intent;
+                                        selected(i) => { root.proof-changed(); }
+                                    }
+                                }
                             }
                         }
                         library := VerticalLayout {
@@ -637,258 +817,309 @@ export component SettingsSheet inherits Rectangle {
                             padding: Theme.space-5;
                             padding-right: Theme.space-5 + Theme.scrollbar-band;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
-                            Text {
-                                text: @tr("LIBRARY");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                start-in-words := Text { accessible-role: none; text: @tr("Start in"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                start-in-row := Segmented {
-                                    name: start-in-words.text;
-                                    options: ["Last folder", "Chosen folder"];
-                                    labels: [@tr("Last folder"), @tr("Chosen folder")];
-                                    current: root.start-choice;
-                                    picks: false;
-                                    selected(c) => { root.start-picked(c); }
+                            spacing: root.section-gap;
+                            Heading { text: @tr("STARTUP"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        start-in-words := Text { accessible-role: none; text: @tr("Start in"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        start-in-row := Segmented {
+                                            height: root.segmented-h;
+                                            name: start-in-words.text;
+                                            options: ["Last folder", "Chosen folder"];
+                                            labels: [@tr("Last folder"), @tr("Chosen folder")];
+                                            current: root.start-choice;
+                                            picks: false;
+                                            selected(c) => { root.start-picked(c); }
+                                        }
+                                    }
+                                    if root.start-choice == "Chosen folder": start-folder-text := Text {
+                                        text: root.start-folder;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
                                 }
-                            }
-                            if root.start-choice == "Chosen folder": start-folder-text := Text {
-                                text: root.start-folder;
-                                font-size: Theme.font-xs;
-                                color: Theme.text-secondary;
-                                wrap: word-wrap;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Rectangle { width: 68px; }
-                                start-view-row := Segmented {
-                                    // Spoken by a screen reader: the row under Start in
-                                    // that picks the view greycard opens in, Loupe or Library
-                                    name: @tr("Start view");
-                                    options: ["Loupe", "Library"];
-                                    labels: [@tr("Loupe"), @tr("Library")];
-                                    current <=> root.start-view;
-                                    selected => { root.start-view-changed(); }
-                                }
-                            }
-                            Toggle {
-                                label: @tr("Show the filter bar");
-                                checked <=> root.filter-bar;
-                                toggled => { root.filter-bar-changed(); }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                cell-size-words := Text { accessible-role: none; text: @tr("Cell size"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: cell-size-words.text;
-                                    width: 96px;
-                                    text <=> root.grid-cell-typed;
-                                    input-type: number;
-                                    accepted => { root.grid-cell-typed-changed(); }
-                                }
-                                Text { text: "px"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
-                            }
-                            Toggle {
-                                label: @tr("Resize with the wheel");
-                                checked <=> root.wheel-resizes;
-                                toggled => { root.wheel-resizes-changed(); }
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            sidecars-heading := Text {
-                                text: @tr("SIDECARS");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                edits-go-words := Text { accessible-role: none; text: @tr("Edits go"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                Segmented {
-                                    name: edits-go-words.text;
-                                    options: ["Beside the raw", "Hidden folder"];
-                                    labels: [@tr("Beside the raw"), @tr("Hidden folder")];
-                                    current <=> root.sidecar-placement;
-                                    selected => {
-                                        root.confirming = false;
-                                        root.placement-changed();
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Library: the view a launch opens on, Loupe or Library
+                                    start-view-words := Text { accessible-role: none; text: @tr("Start view"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    start-view-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: start-view-words.text;
+                                        options: ["Loupe", "Library"];
+                                        labels: [@tr("Loupe"), @tr("Library")];
+                                        current <=> root.start-view;
+                                        selected => { root.start-view-changed(); }
                                     }
                                 }
                             }
-                            Text {
-                                text: root.sidecar-placement == "Hidden folder"
-                                    ? @tr("In a hidden .greycard folder.")
-                                    : @tr("IMG_0001.CR3.gcd, beside the raw.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-secondary;
-                                wrap: word-wrap;
+                            Rule { }
+                            Heading { text: @tr("GRID"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                filter-bar-toggle := Toggle {
+                                    label: @tr("Show the filter bar");
+                                    column: root.grid-label-w + Theme.space-2;
+                                    checked <=> root.filter-bar;
+                                    toggled => { root.filter-bar-changed(); }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    cell-size-words := Text { accessible-role: none; text: @tr("Cell size"); width: root.grid-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    LineEdit {
+                                        height: root.control-h;
+                                        accessible-label: cell-size-words.text;
+                                        width: root.field-w;
+                                        text <=> root.grid-cell-typed;
+                                        input-type: number;
+                                        accepted => { root.grid-cell-typed-changed(); }
+                                    }
+                                    Text { text: "px"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
+                                }
+                                wheel-resizes-toggle := Toggle {
+                                    label: @tr("Resize with the wheel");
+                                    column: root.grid-label-w + Theme.space-2;
+                                    checked <=> root.wheel-resizes;
+                                    toggled => { root.wheel-resizes-changed(); }
+                                }
                             }
-                            Text {
-                                text: @tr("Sidecars move when next saved.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            if root.open-frames > 0: VerticalLayout {
-                                spacing: Theme.space-2;
-                                Text {
-                                    text: !root.sidecars-written
-                                        ? @tr("Sidecars are not written this run (--no-sidecars), so none are moved.")
-                                        : root.sidecars-elsewhere < 0
-                                        ? @tr("Counting the sidecars of {}...", root.frames-words)
-                                        : root.sidecars-elsewhere == 0
-                                        ? @tr("Every sidecar of {} is in the chosen place.", root.frames-words)
-                                        : @tr("{} of {} is in the other place." | "{} of {} are in the other place." % root.sidecars-elsewhere, root.elsewhere-words, root.frames-words);
+                            Rule { }
+                            sidecars-heading := Heading { text: @tr("SIDECARS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        edits-go-words := Text { accessible-role: none; text: @tr("Edits go"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        Segmented {
+                                            height: root.segmented-h;
+                                            name: edits-go-words.text;
+                                            options: ["Beside the raw", "Hidden folder"];
+                                            labels: [@tr("Beside the raw"), @tr("Hidden folder")];
+                                            current <=> root.sidecar-placement;
+                                            selected => {
+                                                root.confirming = false;
+                                                root.placement-changed();
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.sidecar-placement == "Hidden folder"
+                                            ? @tr("In a hidden .greycard folder.")
+                                            : @tr("IMG_0001.CR3.gcd, beside the raw.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: @tr("Sidecars move when next saved.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                if root.open-frames > 0: VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Text {
+                                        text: !root.sidecars-written
+                                            ? @tr("Sidecars are not written this run (--no-sidecars), so none are moved.")
+                                            : root.sidecars-elsewhere < 0
+                                            ? @tr("Counting the sidecars of {}...", root.frames-words)
+                                            : root.sidecars-elsewhere == 0
+                                            ? @tr("Every sidecar of {} is in the chosen place.", root.frames-words)
+                                            : @tr("{} of {} is in the other place." | "{} of {} are in the other place." % root.sidecars-elsewhere, root.elsewhere-words, root.frames-words);
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    if !root.confirming: PanelButton {
+                                        text: root.open-frames == 1 ? @tr("Move the open frame's sidecar") : @tr("Move the open frames' sidecars");
+                                        icon: @image-url("../icons/folder-open.svg");
+                                        enabled: root.sidecars-written && root.sidecars-elsewhere > 0;
+                                        clicked => { root.confirming = true; }
+                                    }
+                                    if root.confirming: HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        PanelButton {
+                                            text: @tr("Cancel");
+                                            clicked => { root.confirming = false; }
+                                        }
+                                        PanelButton {
+                                            text: @tr("Move {}", root.elsewhere-words);
+                                            primary: true;
+                                            clicked => {
+                                                root.confirming = false;
+                                                root.sidecars-move();
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.settings-note != "": Text {
+                                    text: root.settings-note;
                                     font-size: Theme.font-xs;
                                     color: Theme.text-secondary;
                                     wrap: word-wrap;
                                 }
-                                if !root.confirming: PanelButton {
-                                    text: root.open-frames == 1 ? @tr("Move the open frame's sidecar") : @tr("Move the open frames' sidecars");
-                                    icon: @image-url("../icons/folder-open.svg");
-                                    enabled: root.sidecars-written && root.sidecars-elsewhere > 0;
-                                    clicked => { root.confirming = true; }
-                                }
-                                if root.confirming: HorizontalLayout {
-                                    spacing: Theme.space-2;
-                                    PanelButton {
-                                        text: @tr("Cancel");
-                                        clicked => { root.confirming = false; }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    Toggle {
+                                        label: @tr("Write XMP sidecars");
+                                        checked <=> root.xmp-sidecars;
+                                        toggled => { root.xmp-changed(); }
                                     }
-                                    PanelButton {
-                                        text: @tr("Move {}", root.elsewhere-words);
-                                        primary: true;
-                                        clicked => {
-                                            root.confirming = false;
-                                            root.sidecars-move();
+                                    Text {
+                                        text: @tr("Rating, label and keywords, for Lightroom and darktable.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Rule { }
+                            Heading { text: "RAW+JPEG"; }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Raw+JPEG: what the camera's JPEG beside a raw is
+                                    jpeg-words := Text { accessible-role: none; text: @tr("JPEG beside a raw"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    jpeg-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: jpeg-words.text;
+                                        options: ["together", "apart"];
+                                        labels: [@tr("One frame"), @tr("Separate frames")];
+                                        tips: [
+                                            @tr("IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG."),
+                                            @tr("IMG_0001.JPG is a frame of its own, with its own rating."),
+                                        ];
+                                        // The host keeps the choice as a switch.
+                                        picks: false;
+                                        current: root.jpegs-apart ? "apart" : "together";
+                                        selected(c) => {
+                                            root.jpegs-apart = c == "apart";
+                                            root.jpegs-apart-changed();
                                         }
                                     }
                                 }
                             }
-                            if root.settings-note != "": Text {
-                                text: root.settings-note;
-                                font-size: Theme.font-xs;
-                                color: Theme.text-secondary;
-                                wrap: word-wrap;
-                            }
-                            Toggle {
-                                label: @tr("Write XMP sidecars");
-                                checked <=> root.xmp-sidecars;
-                                toggled => { root.xmp-changed(); }
-                            }
-                            Text {
-                                text: @tr("Rating, label and keywords, for Lightroom and darktable.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            Text {
-                                text: "RAW+JPEG";
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            Toggle {
-                                label: @tr("Treat a JPEG beside its raw as a separate frame");
-                                checked <=> root.jpegs-apart;
-                                toggled => { root.jpegs-apart-changed(); }
-                            }
-                            Text {
-                                text: root.jpegs-apart
-                                    ? @tr("IMG_0001.JPG is a frame of its own, with its own rating.")
-                                    : @tr("IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            Text {
-                                text: @tr("THUMBNAILS");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Text {
-                                    text: root.thumb-cache-words;
-                                    font-size: Theme.font-sm;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                    horizontal-stretch: 1;
+                            Rule { }
+                            Heading { text: @tr("THUMBNAILS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                for line in root.thumb-cache-lines: VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        Text { text: line.name; font-size: Theme.font-sm; color: Theme.text; }
+                                        Text { text: line.words; font-size: Theme.font-sm; color: Theme.text-secondary; horizontal-alignment: right; horizontal-stretch: 1; }
+                                    }
+                                    Meter { fill: line.fill; }
                                 }
-                                if root.thumb-cache-entries > 0: PanelButton {
-                                    text: @tr("Clear");
-                                    width: 96px;
-                                    clicked => { root.thumb-cache-clear(); }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    Text {
+                                        text: root.thumb-cache-lines.length > 0 ? "" : root.thumb-cache-words;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                    if root.thumb-cache-entries > 0: PanelButton {
+                                        text: @tr("Clear");
+                                        width: 96px;
+                                        clicked => { root.thumb-cache-clear(); }
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    // The two caps, their labels one width so the fields line up.
+                                    if root.thumb-cache-on: VerticalLayout {
+                                        spacing: root.row-gap;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            // Thumbnails: before the size field
+                                            keep-up-to-words := Text { accessible-role: none; text: @tr("Keep up to"); width: max(keep-up-to-words.preferred-width, previews-up-to-words.preferred-width); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                            LineEdit {
+                                                height: root.control-h;
+                                                accessible-label: keep-up-to-words.text;
+                                                width: root.field-w;
+                                                text <=> root.thumb-cache-cap;
+                                                placeholder-text: "300";
+                                                input-type: number;
+                                                accepted => { root.thumb-cache-cap-changed(); }
+                                            }
+                                            // Thumbnails: after the size field
+                                            Text { text: @tr("MB, 0 for none"); color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            previews-up-to-words := Text { accessible-role: none; text: @tr("Previews up to"); width: max(keep-up-to-words.preferred-width, previews-up-to-words.preferred-width); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                            LineEdit {
+                                                height: root.control-h;
+                                                accessible-label: previews-up-to-words.text;
+                                                width: root.field-w;
+                                                text <=> root.preview-cache-cap;
+                                                placeholder-text: "8192";
+                                                input-type: number;
+                                                accepted => { root.preview-cache-cap-changed(); }
+                                            }
+                                            Text { text: @tr("MB, 0 for none"); color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
+                                        }
+                                    }
+                                    Text {
+                                        text: @tr("Previews let you cull offline drives; about 0.5 MB a frame.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
                                 }
                             }
-                            if root.thumb-cache-on: HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Thumbnails: before the size field
-                                keep-up-to-words := Text { accessible-role: none; text: @tr("Keep up to"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: keep-up-to-words.text;
-                                    width: 96px;
-                                    text <=> root.thumb-cache-cap;
-                                    placeholder-text: "300";
-                                    input-type: number;
-                                    accepted => { root.thumb-cache-cap-changed(); }
+                            Rule { }
+                            Heading { text: @tr("NETWORK FOLDERS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    rescan-toggle := Toggle {
+                                        label: @tr("Rescan network folders");
+                                        checked <=> root.network-poll-on;
+                                        toggled => { root.network-poll-changed(); }
+                                    }
+                                    Text {
+                                        text: @tr("Shares can't be watched, so they're rescanned.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.network-poll-on: HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        // Network folders: before the minutes field
+                                        rescan-every-words := Text { accessible-role: none; text: @tr("Rescan every"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        LineEdit {
+                                            height: root.control-h;
+                                            accessible-label: rescan-every-words.text;
+                                            width: root.field-w;
+                                            text <=> root.network-poll-minutes;
+                                            placeholder-text: "10";
+                                            input-type: number;
+                                            accepted => { root.network-poll-changed(); }
+                                        }
+                                        // Network folders: after the minutes field
+                                        Text { text: @tr("minutes, 0 for never"); color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
+                                    }
                                 }
-                                // Thumbnails: after the size field
-                                Text { text: @tr("MB, 0 for none"); color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
-                            }
-                            if root.thumb-cache-on: HorizontalLayout {
-                                spacing: Theme.space-2;
-                                previews-up-to-words := Text { accessible-role: none; text: @tr("Previews up to"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: previews-up-to-words.text;
-                                    width: 96px;
-                                    text <=> root.preview-cache-cap;
-                                    placeholder-text: "8192";
-                                    input-type: number;
-                                    accepted => { root.preview-cache-cap-changed(); }
-                                }
-                                Text { text: @tr("MB, 0 for none"); color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
-                            }
-                            Text {
-                                text: @tr("Previews let you cull offline drives; about 0.5 MB a frame.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            Text {
-                                text: @tr("NETWORK FOLDERS");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Network folders: before the minutes field
-                                rescan-every-words := Text { accessible-role: none; text: @tr("Rescan every"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: rescan-every-words.text;
-                                    width: 96px;
-                                    text <=> root.network-poll-minutes;
-                                    placeholder-text: "10";
-                                    input-type: number;
-                                    accepted => { root.network-poll-changed(); }
-                                }
-                                // Network folders: after the minutes field
-                                Text { text: @tr("minutes, 0 for never"); color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; }
-                            }
-                            Text {
-                                text: @tr("Shares can't be watched, so they're rescanned.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
                             }
                         }
                         editing := VerticalLayout {
@@ -900,241 +1131,144 @@ export component SettingsSheet inherits Rectangle {
                             padding: Theme.space-5;
                             padding-right: Theme.space-5 + Theme.scrollbar-band;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                canvas-words := Text { accessible-role: none; text: @tr("Canvas"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                canvas-row := Segmented {
-                                    name: canvas-words.text;
-                                    options: root.canvas-names;
-                                    current: root.canvas-names[root.canvas-choice];
-                                    picks: false;
-                                    selected(c) => {
-                                        root.canvas-choice = c == root.canvas-names[4] ? 4
-                                            : c == root.canvas-names[3] ? 3
-                                            : c == root.canvas-names[2] ? 2
-                                            : c == root.canvas-names[1] ? 1
-                                            : 0;
-                                        root.canvas-changed();
+                            spacing: root.section-gap;
+                            new-edits-heading := Heading { text: @tr("NEW EDITS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                lens-on-new-toggle := Toggle {
+                                    label: @tr("Lens corrections on new edits");
+                                    checked <=> root.lens-on-new;
+                                    toggled => { root.lens-on-new-changed(); }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        aspect-words := Text { accessible-role: none; text: @tr("Crop"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        Segmented {
+                                            height: root.segmented-h;
+                                            name: aspect-words.text;
+                                            options: ["Original", "Last used", "Free"];
+                                            // Editing: the aspect a new crop opens at
+                                            labels: [@tr("aspect" => "Original"), @tr("Last used"), @tr("Free")];
+                                            current <=> root.crop-start;
+                                            selected => { root.crop-start-changed(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.crop-start == "Last used"
+                                            ? @tr("An uncropped frame's crop opens at the aspect last picked.")
+                                            : root.crop-start == "Free"
+                                            ? @tr("An uncropped frame's crop opens free, any shape.")
+                                            : @tr("An uncropped frame's crop opens at the frame's own shape.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    fill-words := Text { accessible-role: none; text: @tr("Retouch"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    fill-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: fill-words.text;
+                                        options: ["Patch", "Fast", "Best"];
+                                        labels: [@tr("Patch"), @tr("Fast"), @tr("Best")];
+                                        tips: [@tr("From the picture around it, at once"), @tr("The remove in four steps: quicker, rougher on large areas"), @tr("The remove in full")];
+                                        why-not: root.fill-why-not;
+                                        current <=> root.fill-choice;
+                                        picks: false;
+                                        selected(c) => { root.fill-chosen(c); }
                                     }
                                 }
                             }
-                            actual-pixels-toggle := Toggle {
-                                label: @tr("Show actual pixels at 200% and above");
-                                checked <=> root.actual-pixels;
-                                toggled => { root.actual-pixels-changed(); }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Editing: the monitor profile row
-                                monitor-words := Text { accessible-role: none; text: @tr("Monitor"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                monitor-row := Segmented {
-                                    name: monitor-words.text;
-                                    options: ["System", "sRGB", "Adobe RGB", "Display P3", "File"];
-                                    labels: [@tr("System"), "sRGB", "Adobe RGB", "Display P3", @tr("File")];
-                                    current <=> root.display-profile;
-                                    selected(p) => { root.display-changed(); }
+                            Rule { }
+                            Heading { text: @tr("PRESETS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        Text {
+                                            text: root.presets-missing-words;
+                                            font-size: Theme.font-sm;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if root.presets-missing > 0: PanelButton {
+                                            text: @tr("Restore");
+                                            width: 96px;
+                                            clicked => { root.presets-restore(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: @tr("Restores removed built-in presets.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
                                 }
                             }
-                            if root.display-profile == "System" && root.monitors.length > 1: HorizontalLayout {
-                                padding-left: 68px + Theme.space-2;
-                                Segmented {
-                                    // Which of several monitors: under the Monitor row,
-                                    // named by its label, told apart by its value.
-                                    name: monitor-words.text;
-                                    options: root.monitors;
-                                    current <=> root.display-monitor;
-                                    selected(m) => { root.display-changed(); }
+                        }
+                        export := VerticalLayout {
+                            visible: root.category == "Export";
+                            x: 0;
+                            y: 0;
+                            width: root.pane-w;
+                            height: self.preferred-height;
+                            padding: Theme.space-5;
+                            padding-right: Theme.space-5 + Theme.scrollbar-band;
+                            padding-bottom: Theme.space-2;
+                            spacing: root.section-gap;
+                            export-heading := Heading { text: @tr("DEFAULTS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    format-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: format-words.text;
+                                        options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"];
+                                        labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"];
+                                        current <=> root.export-format;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    color-words := Text { accessible-role: none; text: @tr("Color"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    space-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: color-words.text;
+                                        options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB"];
+                                        enters: true;
+                                        current <=> root.export-space;
+                                    }
+                                }
+                                // The spaces the row above has no room for.
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    Rectangle { width: root.label-w; }
+                                    more-space-row := Segmented {
+                                        height: root.segmented-h;
+                                        name: color-words.text;
+                                        options: ["ProPhoto RGB", "Gray Gamma 2.2"];
+                                        enters: true;
+                                        current <=> root.export-space;
+                                    }
                                 }
                             }
-                            if root.display-profile == "File": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                padding-left: 68px + Theme.space-2;
-                                display-file-text := Text {
-                                    text: root.display-file == "" ? @tr("No profile chosen") : root.display-file;
-                                    font-size: Theme.font-xs;
-                                    color: root.display-file == "" ? Theme.text-muted : Theme.text-secondary;
-                                    vertical-alignment: center;
-                                    wrap: char-wrap;
-                                    horizontal-stretch: 1;
-                                }
-                                PanelButton {
-                                    text: @tr("Choose...");
-                                    clicked => { root.choose-display-file(); }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Editing: the soft proof row
-                                soft-proof-words := Text { accessible-role: none; text: @tr("Soft proof"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                proof-row := Segmented {
-                                    name: soft-proof-words.text;
-                                    options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", "File"];
-                                    labels: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", @tr("File")];
-                                    current <=> root.proof-profile;
-                                    selected(p) => { root.proof-changed(); }
-                                }
-                            }
-                            if root.proof-profile == "File": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                padding-left: 68px + Theme.space-2;
-                                Text {
-                                    text: root.proof-file == "" ? @tr("No profile chosen") : root.proof-file;
-                                    font-size: Theme.font-xs;
-                                    color: root.proof-file == "" ? Theme.text-muted : Theme.text-secondary;
-                                    vertical-alignment: center;
-                                    wrap: char-wrap;
-                                    horizontal-stretch: 1;
-                                }
-                                PanelButton {
-                                    text: @tr("Choose...");
-                                    clicked => { root.choose-proof-file(); }
-                                }
-                            }
-                            HorizontalLayout {
-                                padding-left: 68px + Theme.space-2;
-                                intent-row := Segmented {
-                                    // Spoken by a screen reader: the soft proof's rendering intent,
-                                    // Perceptual or Relative
-                                    name: @tr("Intent");
-                                    options: ["Perceptual", "Relative"];
-                                    labels: [@tr("Perceptual"), @tr("Relative")];
-                                    current <=> root.proof-intent;
-                                    selected(i) => { root.proof-changed(); }
-                                }
-                            }
-                            lens-on-new-toggle := Toggle {
-                                label: @tr("Lens corrections on new edits");
-                                checked <=> root.lens-on-new;
-                                toggled => { root.lens-on-new-changed(); }
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            crop-heading := Text {
-                                text: @tr("CROP");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                aspect-words := Text { accessible-role: none; text: @tr("Aspect"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                Segmented {
-                                    name: aspect-words.text;
-                                    options: ["Original", "Last used", "Free"];
-                                    // Editing: the aspect a new crop opens at
-                                    labels: [@tr("aspect" => "Original"), @tr("Last used"), @tr("Free")];
-                                    current <=> root.crop-start;
-                                    selected => { root.crop-start-changed(); }
-                                }
-                            }
-                            Text {
-                                text: root.crop-start == "Last used"
-                                    ? @tr("An uncropped frame's crop opens at the aspect last picked.")
-                                    : root.crop-start == "Free"
-                                    ? @tr("An uncropped frame's crop opens free, any shape.")
-                                    : @tr("An uncropped frame's crop opens at the frame's own shape.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            Text {
-                                text: @tr("RETOUCH");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                fill-words := Text { accessible-role: none; text: @tr("Fill"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                fill-row := Segmented {
-                                    name: fill-words.text;
-                                    options: ["Patch", "Fast", "Best"];
-                                    labels: [@tr("Patch"), @tr("Fast"), @tr("Best")];
-                                    tips: [@tr("From the picture around it, at once"), @tr("The remove in four steps: quicker, rougher on large areas"), @tr("The remove in full")];
-                                    why-not: root.fill-why-not;
-                                    current <=> root.fill-choice;
-                                    picks: false;
-                                    selected(c) => { root.fill-chosen(c); }
-                                }
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            Text {
-                                text: @tr("PRESETS");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Text {
-                                    text: root.presets-missing-words;
-                                    font-size: Theme.font-sm;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                    horizontal-stretch: 1;
-                                }
-                                if root.presets-missing > 0: PanelButton {
-                                    text: @tr("Restore");
-                                    width: 96px;
-                                    clicked => { root.presets-restore(); }
-                                }
-                            }
-                            Text {
-                                text: @tr("Restores removed built-in presets.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            export-heading := Text {
-                                text: @tr("EXPORT");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                format-words := Text { accessible-role: none; text: @tr("Format"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                format-row := Segmented {
-                                    name: format-words.text;
-                                    options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"];
-                                    labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"];
-                                    current <=> root.export-format;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                color-words := Text { accessible-role: none; text: @tr("Color"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                space-row := Segmented {
-                                    name: color-words.text;
-                                    options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB"];
-                                    enters: true;
-                                    current <=> root.export-space;
-                                }
-                            }
-                            // The spaces the row above has no room for.
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Rectangle { width: 68px; }
-                                more-space-row := Segmented {
-                                    name: color-words.text;
-                                    options: ["ProPhoto RGB", "Gray Gamma 2.2"];
-                                    enters: true;
-                                    current <=> root.export-space;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Text {
-                                    text: @tr("Edit in");
-                                    width: 68px;
-                                    height: Theme.control-height;
-                                    color: Theme.text;
-                                    font-size: Theme.font-sm;
-                                    vertical-alignment: center;
-                                }
+                            Rule { }
+                            Heading { text: @tr("Edit in").to-uppercase(); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
                                 VerticalLayout {
                                     spacing: Theme.space-1;
                                     horizontal-stretch: 1;
@@ -1143,6 +1277,7 @@ export component SettingsSheet inherits Rectangle {
                                         HorizontalLayout {
                                             spacing: Theme.space-2;
                                             edit-in-name-field := LineEdit {
+                                                height: root.control-h;
                                                 // Edit in: the name an app goes by, blank for its own
                                                 accessible-label: @tr("Name for {}", name);
                                                 placeholder-text: name;
@@ -1156,6 +1291,7 @@ export component SettingsSheet inherits Rectangle {
                                                 }
                                             }
                                             Segmented {
+                                                height: root.segmented-h;
                                                 name: name;
                                                 options: ["tiff", "raw"];
                                                 // Edit in: what an app is handed, a rendered TIFF or the raw itself
@@ -1175,6 +1311,7 @@ export component SettingsSheet inherits Rectangle {
                                             }
                                         }
                                         edit-in-args-field := LineEdit {
+                                            height: root.control-h;
                                             // Edit in: the arguments an app is started with; {file} stands for the files
                                             accessible-label: @tr("Arguments for {}", name);
                                             placeholder-text: root.edit-in-entry[i]
@@ -1206,26 +1343,34 @@ export component SettingsSheet inherits Rectangle {
                                     }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Editing: the name every export carries
-                                author-words := Text { accessible-role: none; text: @tr("Author"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                author-field := LineEdit {
-                                    accessible-label: author-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.author;
-                                    accepted => { root.rights-changed(); }
+                            Rule { }
+                            Heading { text: @tr("METADATA"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Editing: the name every export carries
+                                    author-words := Text { accessible-role: none; text: @tr("Author"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    author-field := LineEdit {
+                                        height: root.control-h;
+                                        accessible-label: author-words.text;
+                                        horizontal-stretch: 1;
+                                        text <=> root.author;
+                                        accepted => { root.rights-changed(); }
+                                    }
                                 }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Editing: the copyright notice every export carries
-                                copyright-words := Text { accessible-role: none; text: @tr("Copyright"); width: 68px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                copyright-field := LineEdit {
-                                    accessible-label: copyright-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.copyright;
-                                    accepted => { root.rights-changed(); }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Editing: the copyright notice every export carries
+                                    copyright-words := Text { accessible-role: none; text: @tr("Copyright"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    copyright-field := LineEdit {
+                                        height: root.control-h;
+                                        accessible-label: copyright-words.text;
+                                        horizontal-stretch: 1;
+                                        text <=> root.copyright;
+                                        accepted => { root.rights-changed(); }
+                                    }
                                 }
                             }
                         }
@@ -1238,69 +1383,80 @@ export component SettingsSheet inherits Rectangle {
                             padding: Theme.space-5;
                             padding-right: Theme.space-5 + Theme.scrollbar-band;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
-                            models-heading := Text {
-                                text: @tr("MODELS");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
+                            spacing: root.section-gap;
+                            models-heading := Heading { text: @tr("DOWNLOADS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                // Fetch all and what is left first, in reach without a
+                                // scroll however long the list.
+                                HorizontalLayout {
+                                    alignment: start;
+                                    models-fetch-button := PanelButton {
+                                        text: root.models-fetch-label;
+                                        icon: @image-url("../icons/image-down.svg");
+                                        enabled: root.models-fetch-enabled;
+                                        clicked => { root.models-fetch-all(); }
+                                    }
+                                }
                             }
-                            // Fetch all and what is left first, in reach without a
-                            // scroll however long the list.
-                            HorizontalLayout {
-                                alignment: start;
-                                models-fetch-button := PanelButton {
-                                    text: root.models-fetch-label;
-                                    icon: @image-url("../icons/image-down.svg");
-                                    enabled: root.models-fetch-enabled;
-                                    clicked => { root.models-fetch-all(); }
+                            for line[i] in root.models-lines: model-row := VerticalLayout {
+                                property <bool> opens: i == 0 || root.models-lines[i - 1].section != line.section;
+                                spacing: root.section-gap;
+                                padding-top: self.opens ? 0 : root.row-gap - root.section-gap;
+                                if model-row.opens: Rule { }
+                                if model-row.opens: Heading { text: line.section.to-uppercase(); }
+                                HorizontalLayout {
+                                    padding-left: root.indent;
+                                    spacing: Theme.space-2;
+                                    VerticalLayout {
+                                        Text {
+                                            text: line.name;
+                                            width: root.models-text-w;
+                                            font-size: Theme.font-sm;
+                                            color: Theme.text;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: line.purpose + " · " + line.license;
+                                            width: root.models-text-w;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        Text {
+                                            text: line.size;
+                                            width: root.models-status-w;
+                                            font-size: Theme.font-sm;
+                                            color: Theme.text-secondary;
+                                            horizontal-alignment: right;
+                                        }
+                                        Text {
+                                            text: line.status;
+                                            width: root.models-status-w;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-secondary;
+                                            horizontal-alignment: right;
+                                            wrap: word-wrap;
+                                        }
+                                    }
                                 }
                             }
                             // Each wrapping text has its own width, as the keys' rows
                             // have, so a wrapped line counts in the category's height
                             // and the note at the foot stays in reach.
-                            for line in root.models-lines: HorizontalLayout {
-                                spacing: Theme.space-2;
-                                VerticalLayout {
-                                    Text {
-                                        text: line.name;
-                                        width: root.models-text-w;
-                                        font-size: Theme.font-sm;
-                                        color: Theme.text;
-                                        wrap: word-wrap;
-                                    }
-                                    Text {
-                                        text: line.purpose + " · " + line.license;
-                                        width: root.models-text-w;
-                                        font-size: Theme.font-xs;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
+                            if root.models-note != "": VerticalLayout {
+                                padding-left: root.indent;
+                                padding-top: root.row-gap - root.section-gap;
+                                Text {
+                                    text: root.models-note;
+                                    width: root.models-text-w + root.models-status-w + Theme.space-2;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
                                 }
-                                VerticalLayout {
-                                    Text {
-                                        text: line.size;
-                                        width: root.models-status-w;
-                                        font-size: Theme.font-sm;
-                                        color: Theme.text-secondary;
-                                        horizontal-alignment: right;
-                                    }
-                                    Text {
-                                        text: line.status;
-                                        width: root.models-status-w;
-                                        font-size: Theme.font-xs;
-                                        color: Theme.text-secondary;
-                                        horizontal-alignment: right;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
-                            if root.models-note != "": Text {
-                                text: root.models-note;
-                                width: root.models-text-w + root.models-status-w + Theme.space-2;
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
                             }
                         }
                         keys := VerticalLayout {
@@ -1312,21 +1468,14 @@ export component SettingsSheet inherits Rectangle {
                             padding: Theme.space-5;
                             padding-right: Theme.space-5 + Theme.scrollbar-band;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
-                            keys-heading := Text {
-                                text: @tr("KEYS");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            for row in root.key-bindings: VerticalLayout {
-                                spacing: 2px;
-                                padding-top: row.heading ? Theme.space-2 : 0;
-                                if row.heading: Text {
-                                    text: row.does;
-                                    font-size: Theme.font-xs;
-                                    color: Theme.text-muted;
-                                }
+                            spacing: root.section-gap;
+                            for row[i] in root.key-bindings: VerticalLayout {
+                                spacing: row.heading ? root.section-gap : 2px;
+                                padding-left: row.heading ? 0 : root.indent;
+                                // A row under another keeps the rows' own gap.
+                                padding-top: row.heading || (i > 0 && root.key-bindings[i - 1].heading) ? 0 : root.row-gap - root.section-gap;
+                                if row.heading && i > 0: Rule { }
+                                if row.heading: Heading { text: row.does.to-uppercase(); }
                                 if !row.heading: HorizontalLayout {
                                     spacing: Theme.space-2;
                                     Text {
@@ -1341,7 +1490,7 @@ export component SettingsSheet inherits Rectangle {
                                         // sheet's height and Reset to defaults stays in reach.
                                         // A pair's second chord takes another chip's, as
                                         // a wide chip does.
-                                        width: root.pane-w - 2 * Theme.space-5 - Theme.scrollbar-band - 112px - Theme.space-2
+                                        width: root.pane-w - 2 * Theme.space-5 - Theme.scrollbar-band - root.indent - 112px - Theme.space-2
                                             - (row.id2 != "" || row.wide ? 112px + Theme.space-1 : 0);
                                     }
                                     HorizontalLayout {
@@ -1396,136 +1545,142 @@ export component SettingsSheet inherits Rectangle {
                             padding: Theme.space-5;
                             padding-right: Theme.space-5 + Theme.scrollbar-band;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // About: the version row
-                                Text { text: @tr("Version"); width: 68px; color: Theme.text; font-size: Theme.font-sm; }
-                                version-text := Text { text: root.version; font-size: Theme.font-sm; color: Theme.text-secondary; horizontal-stretch: 1; }
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            Text {
-                                text: @tr("UPDATES");
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.text-secondary;
-                            }
-                            Toggle {
-                                label: @tr("Check for a new version at launch");
-                                checked <=> root.update-check;
-                                toggled => { root.update-check-changed(); }
-                            }
-                            Text {
-                                text: @tr("Once a day; sends only the version number.");
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Text {
-                                    text: root.update-note;
-                                    font-size: Theme.font-sm;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                    horizontal-stretch: 1;
+                            spacing: root.section-gap;
+                            Heading { text: @tr("UPDATES"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // About: the version row
+                                    Text { text: @tr("Version"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
+                                    version-text := Text { text: root.version; font-size: Theme.font-sm; color: Theme.text-secondary; horizontal-stretch: 1; }
                                 }
-                                check-now-button := PanelButton {
-                                    text: @tr("Check now");
-                                    width: 96px;
-                                    enabled: !root.update-checking;
-                                    clicked => { root.update-check-now(); }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    Toggle {
+                                        label: @tr("Check for a new version at launch");
+                                        checked <=> root.update-check;
+                                        toggled => { root.update-check-changed(); }
+                                    }
+                                    Text {
+                                        text: @tr("Once a day; sends only the version number.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
                                 }
-                            }
-                            Rectangle { height: Theme.space-1; }
-                            if root.settings-dir != "": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                min-height: settings-path.preferred-height;
-                                settings-row-words := Text { accessible-role: none; text: @tr("Settings"); width: 68px; color: Theme.text; font-size: Theme.font-sm; }
-                                settings-path := Text {
-                                    text: root.settings-dir;
-                                    font-size: Theme.font-sm;
-                                    color: settings-open.has-hover ? Theme.accent-text : Theme.text-secondary;
-                                    wrap: char-wrap;
-                                    horizontal-stretch: 1;
-                                    settings-open := TouchArea {
-                                        // To a screen reader a button, named
-                                        // by the row, that shows the folder.
-                                        accessible-role: button;
-                                        accessible-label: settings-row-words.text;
-                                        accessible-description: settings-path.text;
-                                        accessible-action-default => { root.dir-clicked(0); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.dir-clicked(0); }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    Text {
+                                        text: root.update-note;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                    check-now-button := PanelButton {
+                                        text: @tr("Check now");
+                                        width: 96px;
+                                        enabled: !root.update-checking;
+                                        clicked => { root.update-check-now(); }
                                     }
                                 }
                             }
-                            if root.library-dir != "": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                min-height: library-path.preferred-height;
-                                library-row-words := Text { accessible-role: none; text: @tr("Library"); width: 68px; color: Theme.text; font-size: Theme.font-sm; }
-                                library-path := Text {
-                                    text: root.library-dir;
-                                    font-size: Theme.font-sm;
-                                    color: library-open.has-hover ? Theme.accent-text : Theme.text-secondary;
-                                    wrap: char-wrap;
-                                    horizontal-stretch: 1;
-                                    library-open := TouchArea {
-                                        // To a screen reader a button, named
-                                        // by the row, that shows the folder.
-                                        accessible-role: button;
-                                        accessible-label: library-row-words.text;
-                                        accessible-description: library-path.text;
-                                        accessible-action-default => { root.dir-clicked(1); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.dir-clicked(1); }
+                            Rule { }
+                            Heading { text: @tr("FOLDERS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                if root.settings-dir != "": HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    min-height: settings-path.preferred-height;
+                                    settings-row-words := Text { accessible-role: none; text: @tr("Settings"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
+                                    settings-path := Text {
+                                        text: root.settings-dir;
+                                        font-size: Theme.font-sm;
+                                        color: settings-open.has-hover ? Theme.accent-text : Theme.text-secondary;
+                                        wrap: char-wrap;
+                                        horizontal-stretch: 1;
+                                        settings-open := TouchArea {
+                                            // To a screen reader a button, named
+                                            // by the row, that shows the folder.
+                                            accessible-role: button;
+                                            accessible-label: settings-row-words.text;
+                                            accessible-description: settings-path.text;
+                                            accessible-action-default => { root.dir-clicked(0); }
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.dir-clicked(0); }
+                                        }
                                     }
                                 }
-                            }
-                            if root.caches-dir != "": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                min-height: caches-path.preferred-height;
-                                // About: the cache folder's row
-                                caches-row-words := Text { accessible-role: none; text: @tr("Caches"); width: 68px; color: Theme.text; font-size: Theme.font-sm; }
-                                caches-path := Text {
-                                    text: root.caches-dir;
-                                    font-size: Theme.font-sm;
-                                    color: caches-open.has-hover ? Theme.accent-text : Theme.text-secondary;
-                                    wrap: char-wrap;
-                                    horizontal-stretch: 1;
-                                    caches-open := TouchArea {
-                                        // To a screen reader a button, named
-                                        // by the row, that shows the folder.
-                                        accessible-role: button;
-                                        accessible-label: caches-row-words.text;
-                                        accessible-description: caches-path.text;
-                                        accessible-action-default => { root.dir-clicked(2); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.dir-clicked(2); }
+                                if root.library-dir != "": HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    min-height: library-path.preferred-height;
+                                    library-row-words := Text { accessible-role: none; text: @tr("Library"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
+                                    library-path := Text {
+                                        text: root.library-dir;
+                                        font-size: Theme.font-sm;
+                                        color: library-open.has-hover ? Theme.accent-text : Theme.text-secondary;
+                                        wrap: char-wrap;
+                                        horizontal-stretch: 1;
+                                        library-open := TouchArea {
+                                            // To a screen reader a button, named
+                                            // by the row, that shows the folder.
+                                            accessible-role: button;
+                                            accessible-label: library-row-words.text;
+                                            accessible-description: library-path.text;
+                                            accessible-action-default => { root.dir-clicked(1); }
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.dir-clicked(1); }
+                                        }
                                     }
                                 }
-                            }
-                            if root.log-dir != "": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                min-height: log-path.preferred-height;
-                                // About: the log folder's row
-                                log-row-words := Text { accessible-role: none; text: @tr("Log"); width: 68px; color: Theme.text; font-size: Theme.font-sm; }
-                                log-path := Text {
-                                    text: root.log-dir;
-                                    font-size: Theme.font-sm;
-                                    color: log-open.has-hover ? Theme.accent-text : Theme.text-secondary;
-                                    wrap: char-wrap;
-                                    horizontal-stretch: 1;
-                                    log-open := TouchArea {
-                                        // To a screen reader a button, named
-                                        // by the row, that shows the folder.
-                                        accessible-role: button;
-                                        accessible-label: log-row-words.text;
-                                        accessible-description: log-path.text;
-                                        accessible-action-default => { root.dir-clicked(3); }
-                                        mouse-cursor: MouseCursor.pointer;
-                                        clicked => { root.dir-clicked(3); }
+                                if root.caches-dir != "": HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    min-height: caches-path.preferred-height;
+                                    // About: the cache folder's row
+                                    caches-row-words := Text { accessible-role: none; text: @tr("Caches"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
+                                    caches-path := Text {
+                                        text: root.caches-dir;
+                                        font-size: Theme.font-sm;
+                                        color: caches-open.has-hover ? Theme.accent-text : Theme.text-secondary;
+                                        wrap: char-wrap;
+                                        horizontal-stretch: 1;
+                                        caches-open := TouchArea {
+                                            // To a screen reader a button, named
+                                            // by the row, that shows the folder.
+                                            accessible-role: button;
+                                            accessible-label: caches-row-words.text;
+                                            accessible-description: caches-path.text;
+                                            accessible-action-default => { root.dir-clicked(2); }
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.dir-clicked(2); }
+                                        }
+                                    }
+                                }
+                                if root.log-dir != "": HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    min-height: log-path.preferred-height;
+                                    // About: the log folder's row
+                                    log-row-words := Text { accessible-role: none; text: @tr("Log"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
+                                    log-path := Text {
+                                        text: root.log-dir;
+                                        font-size: Theme.font-sm;
+                                        color: log-open.has-hover ? Theme.accent-text : Theme.text-secondary;
+                                        wrap: char-wrap;
+                                        horizontal-stretch: 1;
+                                        log-open := TouchArea {
+                                            // To a screen reader a button, named
+                                            // by the row, that shows the folder.
+                                            accessible-role: button;
+                                            accessible-label: log-row-words.text;
+                                            accessible-description: log-path.text;
+                                            accessible-action-default => { root.dir-clicked(3); }
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.dir-clicked(3); }
+                                        }
                                     }
                                 }
                             }

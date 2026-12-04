@@ -384,6 +384,7 @@ mod tests {
                     id: $id,
                     name: "unreachable test model",
                     purpose: "a test",
+                    kind: greycard_ai::Kind::Mask,
                     source: "nowhere",
                     license: greycard_ai::registry::License {
                         name: "none",

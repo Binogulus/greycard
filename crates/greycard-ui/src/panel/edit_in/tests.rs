@@ -2262,7 +2262,7 @@ fn what_is_typed_is_kept_however_the_field_is_left() {
         state.borrow_mut().window.settings_file = Some(file.clone());
         choose_app(&state, &app, &dir, "aaa");
         app.set_settings_open(true);
-        app.set_settings_category("Editing".into());
+        app.set_settings_category("Export".into());
         crate::testing::press(&app, slint::platform::Key::Shift);
         let click = |id: &str| {
             let (at, size) = crate::testing::by_id(&app, id);

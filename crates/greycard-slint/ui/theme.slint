@@ -78,9 +78,10 @@ export global ScrollBars {
 // the tracks line up. `least` at a 320 px panel and under; as the panel
 // widens the column takes the extra first, up to `most`, and only then
 // do the tracks grow. The panel's default, 334 px, is the width where
-// no English label is cut. `most` holds the panel's
-// longest labels, English and French, at the panel's type. The window
-// sets `panel-width` as the panel's width changes. The sheets keep a
+// no English slider label is cut. `most` holds the panel's
+// longest slider labels, English and French, at the panel's type. A
+// switch on the column (`Toggle`'s `column`) has its label wrapped to
+// it, as some of those run longer. The window sets `panel-width` as the panel's width changes. The sheets keep a
 // column of their own (the export sheet's as wide as its labels). The
 // Masks tab's sections share one column of at least `masks-least`, its
 // longest English label's ("Output sharpen", a mask's Detail), so its

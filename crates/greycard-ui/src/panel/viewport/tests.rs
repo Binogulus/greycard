@@ -5301,7 +5301,7 @@ fn the_actual_pixels_switch_draws_blocks_at_whole_zooms_only() {
         assert!(apart_at(1.25) > 50, "125% at {scale}, by default");
         assert!(apart_at(2.0) > 50, "200% at {scale}, by default");
         app.invoke_settings_asked();
-        app.set_settings_category("Editing".into());
+        app.set_settings_category("Interface".into());
         crate::testing::click_id(&app, "SettingsSheet::actual-pixels-toggle");
         assert!(app.get_actual_pixels(), "on at {scale}");
         assert_eq!(apart_at(2.0), 0, "200% at {scale}, on");
