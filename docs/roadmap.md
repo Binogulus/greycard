@@ -356,7 +356,19 @@ the reasoning lives in `docs/notes.md`.
 
 ## Next
 
-0.14.0: not yet chosen.
+0.14.0: what testers reported against 0.13 is fixed, and a Mac's
+window shows a picture's colors as its export does. Before the cut:
+
+- [ ] The Mac's window color fix, hand-tested, then landed (issue
+      376; branch `mac-layer-space`)
+- [ ] A hand run on a Mac and on Windows: Metal and DX12 have not
+      drawn §806's shader variants
+- [ ] The strings still owed a sign-off
+- [ ] PR 366, the Settings sheet regrouped
+- [ ] PR 367, typed crop ratios kept
+- [ ] ProRAW's own render (issue 284), if it reviews clean by the
+      cut; else 0.15.0
+- [ ] The fuzz lockfile and the version bumped together
 
 
 ### Speed
