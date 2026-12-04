@@ -1,4 +1,4 @@
-# §799. Dependencies optimized in a debug build (2026-12-03)
+# §805. Dependencies optimized in a debug build (2026-12-03)
 
 Issue 359.
 
