@@ -2741,3 +2741,92 @@ fn a_typed_five_seven_stays_custom() {
     );
     assert_eq!(super::read_geometry(&app), geometry);
 }
+
+/// A ratio typed in the custom box and accepted joins the list,
+/// latest first, and is chosen from it, with the box away; it is
+/// kept in the settings file; a preset typed is that preset; a
+/// ratio the box cannot read joins nothing; and a run started on the
+/// file shows the list as it was.
+#[test]
+fn a_typed_ratio_joins_the_list_and_outlives_the_session() {
+    use greycard_edit::geometry::Aspect;
+    use slint::Model;
+    let dir = crate::testing::scratch_dir("crop-saved");
+    let file = dir.join("settings.json");
+    let keys = |app: &App| -> Vec<String> {
+        app.get_aspect_keys()
+            .iter()
+            .map(|k| k.to_string())
+            .collect()
+    };
+    let type_in = |app: &App, text: &str| {
+        pick(app, "Custom");
+        app.set_aspect_custom(text.into());
+        app.invoke_custom_accepted();
+    };
+    {
+        let app = window(2);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+        state.borrow_mut().window.settings_file = Some(file.clone());
+        super::show_aspects(&app, &[]);
+        app.set_panel_tab("Crop".into());
+        assert_eq!(keys(&app).last().map(String::as_str), Some("Custom"));
+        let plain = keys(&app).len();
+
+        type_in(&app, "7:3");
+        assert_eq!(app.get_aspect_name(), "7:3");
+        assert_eq!(keys(&app).len(), plain + 1);
+        assert_eq!(keys(&app)[plain - 1], "7:3", "before Custom");
+        assert_eq!(app.invoke_aspect_index_of("7:3".into()), plain as i32 - 1);
+        assert_eq!(app.invoke_aspect_index_of("Custom".into()), plain as i32);
+        let ratio = super::read_geometry(&app).aspect;
+        assert_eq!(ratio, Aspect::Ratio { w: 7.0, h: 3.0 });
+
+        type_in(&app, "2.5/1");
+        type_in(&app, "7:3");
+        assert_eq!(
+            &keys(&app)[plain - 1..plain + 2],
+            ["7:3", "2.5:1", "Custom"]
+        );
+
+        type_in(&app, "16:9");
+        assert_eq!(app.get_aspect_name(), "16:9", "a preset stays a preset");
+        assert_eq!(keys(&app).len(), plain + 2);
+
+        type_in(&app, "nonsense");
+        assert_eq!(app.get_aspect_name(), "Custom", "unread, nothing kept");
+        assert_eq!(keys(&app).len(), plain + 2);
+    }
+    let kept = crate::settings::Settings::load_from(&file);
+    assert_eq!(kept.crop_saved_aspects, ["7:3", "2.5:1"]);
+
+    // The next run.
+    let app = window(2);
+    super::show_aspects(&app, &kept.crop_saved_aspects);
+    let keys: Vec<String> = app
+        .get_aspect_keys()
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    assert_eq!(&keys[keys.len() - 3..], ["7:3", "2.5:1", "Custom"]);
+    // A frame whose crop holds a ratio in the list shows that entry.
+    super::show_geometry(
+        &greycard_edit::geometry::Geometry {
+            aspect: Aspect::Ratio { w: 2.5, h: 1.0 },
+            ..Default::default()
+        },
+        &app,
+    );
+    assert_eq!(app.get_aspect_name(), "2.5:1");
+    // And one not in it shows Custom, with its ratio in the box.
+    super::show_geometry(
+        &greycard_edit::geometry::Geometry {
+            aspect: Aspect::Ratio { w: 9.0, h: 4.0 },
+            ..Default::default()
+        },
+        &app,
+    );
+    assert_eq!(app.get_aspect_name(), "Custom");
+    assert_eq!(app.get_aspect_custom(), "9:4");
+    crate::testing::remove_dir_retry(&dir);
+}

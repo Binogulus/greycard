@@ -623,6 +623,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     };
     app.set_canvas_choice(render::canvas_choice(&remembered.canvas_color));
     crate::panel::crop::overlay::show(&app, &remembered);
+    crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
     app.set_filter_bar(remembered.filter_bar);
     app.set_actual_pixels(remembered.actual_pixels);
@@ -2663,6 +2664,7 @@ fn merged(
         match_unchecked,
         crop_start,
         crop_last,
+        crop_saved_aspects,
         crop_overlay,
         crop_overlay_turn,
         fill_choice,
@@ -2741,6 +2743,7 @@ fn merged(
     settings.match_unchecked = match_unchecked;
     settings.crop_start = crop_start;
     settings.crop_last = crop_last;
+    settings.crop_saved_aspects = crop_saved_aspects;
     settings.crop_overlay = crop_overlay;
     settings.crop_overlay_turn = crop_overlay_turn;
     settings.fill_choice = fill_choice;
@@ -3080,6 +3083,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // aspect is picked from the crop's list.
         crop_start: String::new(),
         crop_last: String::new(),
+        crop_saved_aspects: Vec::new(),
         // Written as a guide is chosen or turned, in the crop's list
         // or by its keys.
         crop_overlay: String::new(),

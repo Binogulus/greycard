@@ -2034,6 +2034,10 @@ export component App inherits Window {
     in-out property <float> geo-crop-h: 1;
     in-out property <string> aspect-name: "Free";
     in-out property <string> aspect-custom: "65:24";
+    in-out property <[string]> aspect-labels: [];
+    in-out property <[string]> aspect-keys: [];
+    pure callback aspect-index-of(string) -> int;
+    callback custom-accepted();
     in-out property <bool> portrait: false;
     // The aspect the crop was last shown or fitted under, as
     // `panel::crop::aspect_key` writes it, so a pick from the list
@@ -5551,6 +5555,10 @@ export component App inherits Window {
                                     collapsed-crop <=> root.collapsed-crop;
                                     aspect-name <=> root.aspect-name;
                                     aspect-custom <=> root.aspect-custom;
+                                    aspect-labels <=> root.aspect-labels;
+                                    aspect-keys <=> root.aspect-keys;
+                                    aspect-index-of(name) => { return root.aspect-index-of(name); }
+                                    custom-accepted => { root.custom-accepted(); }
                                     aspect-typing <=> root.aspect-typing;
                                     geometry-settled => { root.geometry-settled(); }
                                     portrait <=> root.portrait;

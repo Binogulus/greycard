@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use crate::tr;
 use greycard_edit::geometry::{
-    Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+    self, Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
 };
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::panel::viewport::{
     effective_zoom, source_known, source_to_view, view_to_plane, view_to_source,
@@ -25,11 +25,7 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_stretch(geometry.stretch);
     app.set_geo_shear(geometry.shear);
     set_crop(app, geometry.crop);
-    let (name, custom) = geometry.aspect.name();
-    app.set_aspect_name(name.into());
-    if let Some(custom) = custom {
-        app.set_aspect_custom(custom.into());
-    }
+    show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
 }
@@ -54,6 +50,105 @@ pub(crate) fn show_guide_kept(st: &State, app: &App) {
         _ => Vec::new(),
     };
     crate::panel::startup::sync_rows(&st.develop.guide_kept, kept);
+}
+
+/// How many ratios typed in the custom box the list keeps.
+const MAX_SAVED_CUSTOM_RATIOS: usize = 8;
+
+/// The built-in names of the aspect list before the saved ratios: Free,
+/// Original, and the presets.
+const fn count_builtin_ratios() -> usize {
+    2 + geometry::PRESETS.len()
+}
+
+/// The aspect list on the panel: Free, Original, the presets, the
+/// ratios kept from the custom box, then Custom. Each entry has its
+/// words and its name, which the edit knows it by; a kept ratio is
+/// named by its text.
+pub(crate) fn show_aspects(app: &App, saved: &[String]) {
+    let mut labels: Vec<slint::SharedString> =
+        vec![tr!("Free").into(), tr!("aspect" => "Original").into()];
+
+    let mut keys: Vec<slint::SharedString> = vec!["Free".into(), "Original".into()];
+
+    for (name, _) in geometry::PRESETS {
+        labels.push(name.into());
+        keys.push(name.into());
+    }
+
+    for text in saved_clean(saved) {
+        labels.push(text.as_str().into());
+        keys.push(text.into());
+    }
+    labels.push(tr!("Custom").into());
+    keys.push("Custom".into());
+
+    app.set_aspect_labels(ModelRc::new(VecModel::from(labels)));
+    app.set_aspect_keys(ModelRc::new(VecModel::from(keys)));
+}
+
+/// The kept ratios as the list shows them: each as the box reads it,
+/// none a preset or twice, as many as the list keeps. A file edited by
+/// hand may hold what the box would not.
+fn saved_clean(saved: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for text in saved {
+        if let (_, Some(canonical)) = Aspect::from_name("Custom", text).name()
+            && !out.contains(&canonical)
+        {
+            out.push(canonical);
+        }
+    }
+    out.truncate(MAX_SAVED_CUSTOM_RATIOS);
+    out
+}
+
+/// The ratios kept in the list now, as the panel shows them.
+fn saved_now(app: &App) -> Vec<String> {
+    let keys = app.get_aspect_keys();
+    let n = keys.row_count();
+    (count_builtin_ratios()..n.saturating_sub(1))
+        .filter_map(|i| keys.row_data(i))
+        .map(|k| k.to_string())
+        .collect()
+}
+
+/// An aspect on the panel: its name, and its ratio in the custom box.
+/// A ratio the list keeps shows under its own entry, the box away.
+fn show_aspect(app: &App, aspect: Aspect) {
+    let (name, custom) = aspect.name();
+    match custom {
+        Some(text) if saved_now(app).contains(&text) => app.set_aspect_name(text.into()),
+        Some(text) => {
+            app.set_aspect_name(name.into());
+            app.set_aspect_custom(text.into());
+        }
+        None => app.set_aspect_name(name.into()),
+    }
+}
+
+/// A custom ratio typed and accepted, or left: kept in the list, the
+/// latest first, and chosen from it. A ratio that is a preset is chosen
+/// as that preset; one the box cannot read stays as it was.
+fn keep_typed(state: &Rc<Shared>, app: &App) {
+    if app.get_aspect_name() != "Custom" {
+        return;
+    }
+    let aspect = Aspect::from_name("Custom", app.get_aspect_custom().as_str());
+    let (name, custom) = aspect.name();
+    match custom {
+        _ if aspect == Aspect::Free => {}
+        None => app.set_aspect_name(name.into()),
+        Some(text) => {
+            let mut saved = saved_now(app);
+            saved.retain(|t| *t != text);
+            saved.insert(0, text.clone());
+            saved.truncate(MAX_SAVED_CUSTOM_RATIOS);
+            keep_in_file(&state.borrow(), |s| s.crop_saved_aspects = saved.clone());
+            show_aspects(app, &saved);
+            app.set_aspect_name(text.into());
+        }
+    }
 }
 
 /// An aspect as one string, for the panel to hold what the crop was
@@ -181,11 +276,7 @@ pub(crate) fn open_under_start(st: &State, app: &App, arrived: bool) -> Laid {
     if aspect == Aspect::Free {
         return Laid::No;
     }
-    let (name, custom) = aspect.name();
-    app.set_aspect_name(name.into());
-    if let Some(custom) = custom {
-        app.set_aspect_custom(custom.into());
-    }
+    show_aspect(app, aspect);
     let (sw, sh) = (
         st.develop.source_size.0 as f32,
         st.develop.source_size.1 as f32,
@@ -920,6 +1011,32 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             if state.borrow_mut().develop.crop_draw.take().is_some() {
                 app.invoke_view_changed();
+            }
+        });
+    }
+    // Where a name stands in the aspect list; Custom's place when the
+    // list does not hold it (a ratio the edit has that was never typed
+    // here).
+    {
+        let app_weak = app.as_weak();
+        app.on_aspect_index_of(move |name| {
+            let Some(app) = app_weak.upgrade() else {
+                return -1;
+            };
+            let keys = app.get_aspect_keys();
+            let at = |want: &str| {
+                (0..keys.row_count()).find(|i| keys.row_data(*i).is_some_and(|k| k == want))
+            };
+            at(name.as_str())
+                .or_else(|| at("Custom"))
+                .map_or(-1, |i| i as i32)
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_custom_accepted(move || {
+            if let Some(app) = app_weak.upgrade() {
+                keep_typed(&state, &app);
             }
         });
     }

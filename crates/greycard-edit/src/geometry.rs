@@ -86,8 +86,9 @@ impl Aspect {
     }
 
     /// The aspect a name from the panel's list stands for, with the text
-    /// of the custom box for when the name is "Custom". An unknown name,
-    /// or a custom box that will not read, is Free.
+    /// of the custom box for when the name is "Custom". A ratio kept in
+    /// the list by its text ("7:3") is named by that text. An unknown
+    /// name, or a custom box that will not read, is Free.
     pub fn from_name(name: &str, custom: &str) -> Self {
         match name {
             "Free" => Aspect::Free,
@@ -97,6 +98,7 @@ impl Aspect {
                 .iter()
                 .find(|(n, _)| *n == other)
                 .map(|(_, a)| *a)
+                .or_else(|| Self::parse_ratio(other))
                 .unwrap_or(Aspect::Free),
         }
     }

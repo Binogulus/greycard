@@ -12,6 +12,17 @@ export component CropSection inherits Section {
     in-out property <bool> collapsed-crop;
     in-out property <string> aspect-name;
     in-out property <string> aspect-custom;
+    // The aspect list: what each entry says and the name the edit and
+    // the Rust side know it by. The panel fills both at launch and
+    // when a typed ratio joins the list (`panel::crop::show_aspects`);
+    // these are empty until then.
+    in-out property <[string]> aspect-labels;
+    in-out property <[string]> aspect-keys;
+    // A name's place in the list, which the Rust side finds.
+    pure callback aspect-index-of(string) -> int;
+    // A custom ratio typed and accepted or left: the Rust side keeps
+    // it in the list.
+    callback custom-accepted();
     in-out property <bool> portrait;
     in property <bool> portrait-shown;
     in property <bool> portrait-live: true;
@@ -52,8 +63,9 @@ export component CropSection inherits Section {
             root.aspect-typing = false;
             root.geometry-settled();
         }
-        aspect-box.current-index = root.aspect-index(root.aspect-name);
+        aspect-box.current-index = root.aspect-index-of(root.aspect-name);
     }
+    changed aspect-keys => { aspect-box.current-index = root.aspect-index-of(root.aspect-name); }
     // The guides by their names, which the settings file keeps, in
     // the order O steps through them (`panel::crop::overlay`).
     property <[string]> overlays: ["Thirds", "Golden ratio", "Golden spiral", "Diagonals", "Triangles", "None"];
@@ -62,16 +74,6 @@ export component CropSection inherits Section {
             : name == "Diagonals" ? 3 : name == "Triangles" ? 4 : name == "None" ? 5 : -1;
     }
     changed crop-overlay => { overlay-box.current-index = root.overlay-index(root.crop-overlay); }
-    // The aspects by their names, which the edit keeps and the Rust
-    // side compares; the box shows each in words, at the same index.
-    property <[string]> aspects: ["Free", "Original", "1:1", "3:2", "4:3", "5:4", "7:5", "16:9", "16:10", "65:24", "Custom"];
-    pure function aspect-index(name: string) -> int {
-        return name == "Free" ? 0 : name == "Original" ? 1 : name == "1:1" ? 2 : name == "3:2" ? 3
-            : name == "4:3" ? 4 : name == "5:4" ? 5 : name == "7:5" ? 6
-            : name == "16:9" ? 7 : name == "16:10" ? 8 : name == "65:24" ? 9
-            : name == "Custom" ? 10 : -1;
-    }
-
     // A named ratio as it reads wide, and as it reads tall: the long
     // side first, then the short. Original, Custom, and the square have
     // no pair here, so they have no words in the tip.
@@ -129,10 +131,10 @@ export component CropSection inherits Section {
             aspect-box := ComboBox {
                 accessible-label: aspect-words.text;
                 // Crop aspect choices
-                model: [@tr("Free"), @tr("aspect" => "Original"), "1:1", "3:2", "4:3", "5:4", "7:5", "16:9", "16:10", "65:24", @tr("Custom")];
-                current-index: root.aspect-index(root.aspect-name);
+                model: root.aspect-labels;
+                current-index: root.aspect-index-of(root.aspect-name);
                 selected(v) => {
-                    root.aspect-name = root.aspects[self.current-index];
+                    root.aspect-name = root.aspect-keys[self.current-index];
                     root.geometry-changed();
                 }
             }
@@ -146,6 +148,7 @@ export component CropSection inherits Section {
                 accessible-label: @tr("Custom aspect");
                 // Enter or Escape gives the keys back to the window.
                 accepted(t) => {
+                    root.custom-accepted();
                     root.aspect-typing = false;
                     root.geometry-changed();
                     Typing.done += 1;
@@ -162,6 +165,7 @@ export component CropSection inherits Section {
                     root.custom-focused = self.has-focus;
                     Typing.box-focus(self.has-focus);
                     if (!self.has-focus && root.aspect-typing) {
+                        root.custom-accepted();
                         root.aspect-typing = false;
                         root.geometry-settled();
                     }
