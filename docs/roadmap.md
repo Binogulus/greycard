@@ -1785,6 +1785,11 @@ clears or a tester asks for it.
       shows Remmina's icon and is grouped with it (issue 294, Ubuntu
       20.04 on Wayland); how it was installed and started not yet
       known
+- [ ] A `{lens}` token and other EXIF fields in an export's and an
+      import's names, and the file's date chosen over the capture
+      date (issue 382)
+- [ ] A lens named by hand for a frame whose file names none, a
+      manual lens, written as the export's LensModel (issue 343)
 - [ ] An export's "If it exists" gains Overwrite if changed, skipping
       a frame not changed since its last export, as darktable has it
       (issue 293, PR 338). With the Name's folders (§792) the Name
