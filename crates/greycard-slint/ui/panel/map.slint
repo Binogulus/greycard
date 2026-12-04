@@ -104,6 +104,12 @@ export component MapSheet inherits Rectangle {
     in property <length> map-menu-y;
     in property <string> map-menu-coords;
     in property <string> map-menu-action-label;
+    changed map-menu-open => {
+        if (self.map-menu-open) {
+            map-ctx-menu.show({ x: self.map-menu-x, y: self.map-menu-y });
+            root.dismiss-menus();
+        }
+    }
 
     // Context menu on a photo pin
     in property <bool> pin-menu-open: false;
@@ -113,6 +119,12 @@ export component MapSheet inherits Rectangle {
     in property <string> pin-menu-filename;
     in property <string> pin-menu-coords;
     in property <bool> pin-menu-can-revert: false;
+    changed pin-menu-open => {
+        if (self.pin-menu-open) {
+            pin-ctx-menu.show({ x: self.pin-menu-x, y: self.pin-menu-y });
+            root.dismiss-menus();
+        }
+    }
 
     // Reported viewport size of the map canvas area (excluding dock)
     out property <length> map-w: map-area.width;
@@ -1104,214 +1116,55 @@ export component MapSheet inherits Rectangle {
             }
 
             // ============================================================
-            // Right-Click Empty Map Context Menu
+            // Right-Click Context Menus (native Slint Menu, identical to Library/Loupe)
             // ============================================================
-            if root.map-menu-open: Rectangle {
-                x: clamp(root.map-menu-x, 8px, max(8px, parent.width - self.width - 8px));
-                y: clamp(root.map-menu-y, 8px, max(8px, parent.height - self.height - 8px));
-                min-width: 210px;
-                height: mctx-col.preferred-height + 12px;
-                border-radius: 12px;
-                background: #111827f5;
-                border-width: 1px;
-                border-color: #37415199;
-                drop-shadow-blur: 20px;
-                drop-shadow-color: #000000cc;
-
-                mctx-col := VerticalLayout {
-                    padding: 6px;
-                    spacing: 4px;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 4px;
-                        padding-bottom: 4px;
-                        spacing: 6px;
-                        Image {
-                            width: 13px;
-                            height: 13px;
-                            source: @image-url("../icons/map-pin.svg");
-                            colorize: #38bdf8;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: root.map-menu-coords;
-                            color: #9ca3af;
-                            font-size: 11px;
-                            font-weight: 500;
-                            vertical-alignment: center;
-                        }
+            map-ctx-menu := ContextMenuArea {
+                x: 0px;
+                y: 0px;
+                width: 0px;
+                height: 0px;
+                enabled: false;
+                Menu {
+                    MenuItem {
+                        title: root.map-menu-coords;
+                        enabled: false;
                     }
-
-                    Rectangle { height: 1px; background: #37415155; }
-
-                    Rectangle {
-                        height: 32px;
-                        border-radius: 8px;
-                        background: mctx-act-ta.has-hover ? #0284c733 : transparent;
-                        mctx-act-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.map-context-apply(); }
-                        }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 10px;
-                            spacing: 8px;
-                            Image {
-                                width: 14px;
-                                height: 14px;
-                                source: @image-url("../icons/map-pin.svg");
-                                colorize: #38bdf8;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: root.map-menu-action-label;
-                                color: mctx-act-ta.has-hover ? #38bdf8 : #f3f4f6;
-                                font-size: 12px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
-                        }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: root.map-menu-action-label;
+                        activated => { root.map-context-apply(); }
                     }
                 }
             }
 
-            // ============================================================
-            // Right-Click Photo Pin Context Menu
-            // ============================================================
-            if root.pin-menu-open: Rectangle {
-                x: clamp(root.pin-menu-x, 8px, max(8px, parent.width - self.width - 8px));
-                y: clamp(root.pin-menu-y, 8px, max(8px, parent.height - self.height - 8px));
-                min-width: 220px;
-                height: pctx-col.preferred-height + 12px;
-                border-radius: 12px;
-                background: #111827f5;
-                border-width: 1px;
-                border-color: #37415199;
-                drop-shadow-blur: 20px;
-                drop-shadow-color: #000000cc;
-
-                pctx-col := VerticalLayout {
-                    padding: 6px;
-                    spacing: 3px;
-
-                    VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 4px;
-                        padding-bottom: 4px;
-                        spacing: 2px;
-                        Text {
-                            text: root.pin-menu-filename;
-                            color: #f3f4f6;
-                            font-size: 12px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.pin-menu-coords;
-                            color: #9ca3af;
-                            font-size: 10px;
-                        }
+            pin-ctx-menu := ContextMenuArea {
+                x: 0px;
+                y: 0px;
+                width: 0px;
+                height: 0px;
+                enabled: false;
+                Menu {
+                    MenuItem {
+                        title: root.pin-menu-filename + "  ·  " + root.pin-menu-coords;
+                        enabled: false;
                     }
-
-                    Rectangle { height: 1px; background: #37415155; }
-
-                    // Open in Develop
-                    Rectangle {
-                        height: 30px;
-                        border-radius: 8px;
-                        background: p-open-ta.has-hover ? #1f2937 : transparent;
-                        p-open-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.dismiss-menus();
-                                root.photo-activated(root.pin-menu-row);
-                            }
-                        }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 10px;
-                            Text {
-                                text: @tr("Open in Develop");
-                                color: #f3f4f6;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: @tr("Open in Develop");
+                        activated => { root.photo-activated(root.pin-menu-row); }
                     }
-
-                    // Reposition
-                    Rectangle {
-                        height: 30px;
-                        border-radius: 8px;
-                        background: p-rep-ta.has-hover ? #0284c733 : transparent;
-                        p-rep-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.dismiss-menus();
-                                root.pin-reposition-start(root.pin-menu-row);
-                            }
-                        }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 10px;
-                            Text {
-                                text: @tr("Reposition");
-                                color: p-rep-ta.has-hover ? #38bdf8 : #f3f4f6;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
+                    MenuItem {
+                        title: @tr("Reposition");
+                        activated => { root.pin-reposition-start(root.pin-menu-row); }
                     }
-
-                    // Revert to camera GPS
-                    if root.pin-menu-can-revert: Rectangle {
-                        height: 30px;
-                        border-radius: 8px;
-                        background: p-rev-ta.has-hover ? #0284c733 : transparent;
-                        p-rev-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.dismiss-menus();
-                                root.pin-revert-gps(root.pin-menu-row);
-                            }
-                        }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 10px;
-                            Text {
-                                text: @tr("Revert to camera GPS");
-                                color: p-rev-ta.has-hover ? #38bdf8 : #f3f4f6;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
+                    if root.pin-menu-can-revert: MenuItem {
+                        title: @tr("Revert to camera GPS");
+                        activated => { root.pin-revert-gps(root.pin-menu-row); }
                     }
-
-                    // Remove GPS
-                    Rectangle {
-                        height: 30px;
-                        border-radius: 8px;
-                        background: p-rem-ta.has-hover ? #dc262633 : transparent;
-                        p-rem-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.dismiss-menus();
-                                root.pin-remove-gps(root.pin-menu-row);
-                            }
-                        }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 10px;
-                            Text {
-                                text: @tr("Remove GPS");
-                                color: p-rem-ta.has-hover ? #f87171 : #fca5a5;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: @tr("Remove GPS");
+                        activated => { root.pin-remove-gps(root.pin-menu-row); }
                     }
                 }
             }
