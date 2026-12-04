@@ -808,21 +808,10 @@ msgstr "Rysuj"
 msgid "Aspect"
 msgstr "Proporcje"
 
-#. Crop aspect choices
+#. Export size: the full size, with the pixel counts beside it
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Custom"
 msgstr "Własne"
-
-#. Crop aspect choices
-#: crates/greycard-slint/ui/panel/crop.slint
-msgid "Free"
-msgstr "Dowolne"
-
-#. Crop aspect choices
-#: crates/greycard-slint/ui/panel/crop.slint
-msgctxt "aspect"
-msgid "Original"
-msgstr "Oryginalne"
 
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Custom aspect"
@@ -3220,8 +3209,19 @@ msgstr "Korekcja obiektywu w nowych edycjach"
 
 #. Editing: the aspect a new crop opens at
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Free"
+msgstr "Dowolne"
+
+#. Editing: the aspect a new crop opens at
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Last used"
 msgstr "Ostatnio użyte"
+
+#. Editing: the aspect a new crop opens at
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgctxt "aspect"
+msgid "Original"
+msgstr "Oryginalne"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "An uncropped frame's crop opens at the aspect last picked."

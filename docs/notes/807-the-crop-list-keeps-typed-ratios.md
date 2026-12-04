@@ -1,4 +1,4 @@
-# The crop's list keeps the ratios typed in it
+# §807. The crop's list keeps the ratios typed in it (2026-12-04)
 
 Issue 280, the second half (the first is §794): a way to add ratios
 of one's own, and have them stay.

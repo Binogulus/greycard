@@ -365,7 +365,6 @@ window shows a picture's colors as its export does. Before the cut:
       drawn §806's shader variants
 - [ ] The strings still owed a sign-off
 - [ ] PR 366, the Settings sheet regrouped
-- [ ] PR 367, typed crop ratios kept
 - [ ] ProRAW's own render (issue 284), if it reviews clean by the
       cut; else 0.15.0
 - [ ] The fuzz lockfile and the version bumped together

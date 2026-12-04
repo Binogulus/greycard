@@ -18,6 +18,9 @@ design note behind it.
 - The crop's **Aspect** list has 7:5 and 16:10, and the **Portrait** switch shows the ratio
   it holds and says what a click makes it. Thanks to @christianheussy (PR 356, issue 280,
   [§794](https://github.com/jessolmstead/greycard/blob/master/docs/notes/794-crop-aspects-7-5-and-16-10.md))!
+- A ratio typed in the crop's **Custom** box joins the **Aspect** list and stays there, the
+  latest eight kept. Thanks to @christianheussy (PR 367, issue 280,
+  [§807](https://github.com/jessolmstead/greycard/blob/master/docs/notes/807-the-crop-list-keeps-typed-ratios.md))!
 - **Find a lens** lists its matches as you type, best first, and finds a lens by
   its maker or another name. Thanks to @fmontagut (PR 347,
   [§795](https://github.com/jessolmstead/greycard/blob/master/docs/notes/795-find-a-lens-shows-its-matches.md))!
