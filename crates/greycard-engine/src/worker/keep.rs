@@ -11,8 +11,9 @@ use super::*;
 /// which on a slow card holds the slider's frames for up to a second.
 #[cfg(not(any(test, feature = "testing")))]
 pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(800);
+// Under test, as the prefetch's: longer than a loaded runner's stalls.
 #[cfg(any(test, feature = "testing"))]
-pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(30);
+pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// Which save in `q` is made now, the first of those due, or else how
 /// long until one is (none with no save waiting). A save of the open
