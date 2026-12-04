@@ -132,6 +132,15 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 [profile.release]
 strip = true
 
+# Every dependency built optimized in a debug build; the workspace's own
+# crates stay unoptimized, so they compile as fast and debug as before.
+# The tests spend most of their time in image, Slint, femtovg and
+# rawler code: on one Mac, 2026-12-03, the whole suite went from 995 s
+# to 779 s, greycard-ui's from 221 s to 76 s, for 30 s more of a clean
+# test build (§799). The packages below stay at 3.
+[profile.dev.package."*"]
+opt-level = 2
+
 # The fit's numbers built optimized in a debug build too. Unoptimized,
 # a camera match test's holds (a Model::fit a frame, spread over the
 # global rayon pool) run for tens of seconds, and another test's work
