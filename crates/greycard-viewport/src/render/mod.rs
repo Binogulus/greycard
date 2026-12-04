@@ -41,6 +41,7 @@ mod scopes;
 mod tests;
 #[cfg(test)]
 mod vignette_tests;
+mod wide_mean;
 
 use self::locals::{Brushes, LocalsGpu, locals_gpu, range_reads};
 
@@ -374,6 +375,10 @@ pub struct Renderer {
     most_taps: u32,
     /// The output sharpen's passes and targets.
     osharp: osharp::OutputSharpen,
+    /// The black and white's wide mean, up while the view reads it:
+    /// 8 bytes a texel of the source, 360 MB at 45 MP
+    /// ([`Renderer::sync_wide`]).
+    wide_mean: wide_mean::WideMean,
     /// The developed picture in memory while its texture is lent to the
     /// card for a model's run, a stand-in drawn meanwhile
     /// ([`Renderer::lend`]).
@@ -527,6 +532,18 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // The black and white's wide mean, full floats read by
+                // load.
+                gpu::BindGroupLayoutEntry {
+                    binding: 18,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 // The brushes, a layer each.
                 gpu::BindGroupLayoutEntry {
                     binding: 9,
@@ -647,6 +664,7 @@ impl Renderer {
             cache: None,
         });
         let osharp = osharp::OutputSharpen::new(device, &shader, &pipeline_layout);
+        let wide_mean = wide_mean::WideMean::new(device, &shader);
         let sampler = device.create_sampler(&gpu::SamplerDescriptor {
             label: Some("viewport"),
             mag_filter: gpu::FilterMode::Linear,
@@ -695,6 +713,7 @@ impl Renderer {
             gamut_marks: false,
             most_taps: minify::MOST_TAPS,
             osharp,
+            wide_mean,
             lent: None,
             device: device.clone(),
             queue: queue.clone(),

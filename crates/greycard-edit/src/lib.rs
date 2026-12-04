@@ -130,7 +130,13 @@ pub const VERSION: u32 = 10;
 /// 5: the capture sharpen measures its radius on an X-Trans mosaic, as
 /// on a Bayer one, where it took 0.75, 2026-11-30. A Bayer or
 /// monochrome file renders as at 4.
-pub const PROCESS: u32 = 5;
+///
+/// 6: the black and white reads its weights over a stretch of hue that
+/// widens as a color's saturation falls, from a wide, edge-kept mean of
+/// the picture's L, a, and b, so a weight on skin darkens it evenly
+/// (issue 369), 2026-12-03. An edit with the black and white off
+/// renders as at 5.
+pub const PROCESS: u32 = 6;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

@@ -995,9 +995,9 @@ pub fn finish_pixel_look(
 /// vignette's (or as many on the picture as shown, after the look
 /// table, where the global look says [`Baked::vignette_shown`]), and
 /// `grain` laid on the encoded output, both places in the frame
-/// rather than a look; `reference`, the mean Oklab a and b of the
-/// source about this pixel (`local_ab`), which the mixer and the
-/// black and white read their hue and their confidence
+/// rather than a look; `reference`, the means of Oklab a and b of the
+/// source about this pixel ([`Reference`]), which the mixer and the
+/// black and white read their hue and their chroma
 /// from when it is given; and `guide`, the smoothed log luminance of
 /// the source there ([`Guide`]), which the three exposure shifts read
 /// their region from.
@@ -1015,7 +1015,7 @@ pub fn finish_pixel_with(
     locals: &[(&Baked, f32)],
     stops: f32,
     grain: Option<[f32; 3]>,
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
     guide: Option<(f32, [f32; 2])>,
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
@@ -1036,7 +1036,7 @@ pub fn finish_pixel_display(
     global: &Baked,
     locals: &[(&Baked, f32)],
     stops: f32,
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
     guide: Option<(f32, [f32; 2])>,
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
@@ -1111,7 +1111,7 @@ pub fn finish_pixel_display(
     if oklab_pass_acts(&mixer, &color, &bw, &tint) {
         // Oklab's a and b scale with the cube root of a gain, so the
         // source's mean is the exposed picture's mean, scaled.
-        let reference = reference.map(|ab| ab.map(|v| v * gain.cbrt()));
+        let reference = reference.map(|r| r.scaled(gain.cbrt()));
         c = mix_with(c, &mixer, &color, &bw, &tint, reference);
     }
     // The guide is the scene's, before any exposure: the exposure at
@@ -1246,24 +1246,28 @@ pub fn white_at(locals: &[(&Baked, f32)]) -> Option<Matrix3> {
     out
 }
 
-/// `px` through a local white balance `m`, and `reference`, the mean
-/// Oklab a and b about it that the mixer reads a hue from, taken with
-/// it: the mean is rebuilt as a color at the pixel's own lightness,
-/// put through the same matrix and read again, so a wall a mask turns
-/// from orange to grey is grey to the mixer too. The shader's
-/// `rebalanced` is the same arithmetic.
+/// `px` through a local white balance `m`, and `reference`, the means
+/// of Oklab a and b about it that the mixer and the black and white
+/// read a hue from, taken with it: each mean is rebuilt as a color at
+/// the pixel's own lightness, put through the same matrix and read
+/// again, so a wall a mask turns from orange to grey is grey to the
+/// mixer too. The shader's `rebalanced` is the same arithmetic.
 #[inline]
 pub fn rebalanced(
     px: [f32; 3],
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
     m: &Matrix3,
-) -> ([f32; 3], Option<[f32; 2]>) {
+) -> ([f32; 3], Option<Reference>) {
     let out = apply3(m, px);
-    let reference = reference.map(|[a, b]| {
+    let reference = reference.map(|r| {
         OKLAB.with(|ok| {
             let l = oklab(px)[0];
-            let lab = oklab(apply3(m, ok.to_rgb([l, a, b])));
-            [lab[1], lab[2]]
+            let through = |lab: [f32; 3]| oklab(apply3(m, ok.to_rgb(lab)));
+            let [_, a, b] = through([l, r.mean[0], r.mean[1]]);
+            Reference {
+                mean: [a, b],
+                wide: r.wide.map(through),
+            }
         })
     });
     (out, reference)
@@ -1452,8 +1456,10 @@ pub fn mix(c: [f32; 3], mixer: &Mixer, color: &Color) -> [f32; 3] {
 /// a and b. Vibrance and saturation scale the pixel's chroma as before.
 ///
 /// `bw`, on, throws the chroma away whatever the mixer and the
-/// sliders did with it, and the band's weight is one more gain on the
-/// lightness, read from the same hue and confidence the mixer used.
+/// sliders did with it, and its weight is one more gain on the
+/// lightness, read from the hue, chroma, and lightness of the
+/// reference's wide mean where it has one (`BlackWhite::light`), else
+/// from the mixer's mean and the pixel's own lightness.
 /// Nothing after this pass *scales* chroma, so the picture stays
 /// neutral until something adds color back.
 ///
@@ -1470,14 +1476,14 @@ pub fn mix_with(
     color: &Color,
     bw: &BlackWhite,
     tint: &Tint,
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
 ) -> [f32; 3] {
     OKLAB.with(|ok| {
         let lms = apply3(&ok.to_lms, c).map(|v| v.abs().cbrt().copysign(v));
         let lab = apply3(&LMS_TO_LAB, lms);
         let own = (lab[1] * lab[1] + lab[2] * lab[2]).sqrt();
         let hue = lab[2].atan2(lab[1]).to_degrees();
-        let [ra, rb] = reference.unwrap_or([lab[1], lab[2]]);
+        let [ra, rb] = reference.map_or([lab[1], lab[2]], |r| r.mean);
         let seen = rb.atan2(ra).to_degrees();
         let trust = confidence((ra * ra + rb * rb).sqrt());
         let (shift, chroma_scale, light_scale) = mixer.at_with(seen, trust);
@@ -1499,7 +1505,9 @@ pub fn mix_with(
             (a, b) = (a * cs - b * sn, a * sn + b * cs);
         }
         let mut lab = if bw.enabled {
-            [lab[0] * light_scale * bw.light(seen, trust), 0.0, 0.0]
+            let [wl, wa, wb] = reference.and_then(|r| r.wide).unwrap_or([lab[0], ra, rb]);
+            let filtered = bw.light(wrap360(wb.atan2(wa).to_degrees()), wa.hypot(wb), wl);
+            [lab[0] * light_scale * filtered, 0.0, 0.0]
         } else {
             [lab[0] * light_scale, a, b]
         };
@@ -1557,15 +1565,123 @@ pub fn local_ab(image: &WorkingImage) -> Vec<[f32; 2]> {
 /// the pixel itself, and a tap the box covers in part counts for that
 /// part. At a reach of one it is the plain 5x5.
 pub fn local_ab_at(image: &WorkingImage, reach: f32) -> Vec<[f32; 2]> {
-    let (w, h) = (image.width, image.height);
-    let ab: Vec<[f32; 2]> = image
+    box_ab(&pixel_lab(image), image.width, image.height, reach)
+}
+
+/// What the mixer and the black and white read a pixel's hue and chroma
+/// from, of the source about it: `mean`, the mixer's 5x5 of Oklab a and
+/// b ([`local_ab`]), and `wide`, the black and white's wider mean of
+/// Oklab L, a, and b ([`wide_lab_at`]), only where the black and white
+/// acts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reference {
+    pub mean: [f32; 2],
+    pub wide: Option<[f32; 3]>,
+}
+
+/// The mixer's mean alone: no wide one, so the black and white reads
+/// that too.
+impl From<[f32; 2]> for Reference {
+    fn from(mean: [f32; 2]) -> Self {
+        Self { mean, wide: None }
+    }
+}
+
+impl Reference {
+    /// The means of the picture at a gain whose cube root is `k`:
+    /// Oklab's L, a, and b scale with it.
+    pub fn scaled(self, k: f32) -> Self {
+        Self {
+            mean: self.mean.map(|v| v * k),
+            wide: self.wide.map(|lab| lab.map(|v| v * k)),
+        }
+    }
+}
+
+/// `v` brought into [0, 360) as the shader's `wrap360` brings it, to
+/// the same rounding.
+#[inline]
+fn wrap360(v: f32) -> f32 {
+    v - 360.0 * (v / 360.0).floor()
+}
+
+/// Every pixel's own Oklab L, a, and b.
+fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
+    image
         .data
         .par_chunks(3)
-        .map(|px| {
-            let lab = oklab([px[0], px[1], px[2]]);
-            [lab[1], lab[2]]
-        })
+        .map(|px| oklab([px[0], px[1], px[2]]))
+        .collect()
+}
+
+/// The black and white's mean of Oklab L, a, and b about every pixel:
+/// a cross-bilateral mean over a grid of taps
+/// ([`greycard_edit::bw::wide_step`] pixels apart, `WIDE_TAPS` a side),
+/// each pixel's own L, a, and b, weighed by how near its a and b are to
+/// `local`, the pixel's 5x5 mean ([`local_ab_at`]), over the pixel's own
+/// lightness ([`greycard_edit::bw::WIDE_SIGMA`]); the pixel's own
+/// lightness and that mean count as one tap more. A tap across a color
+/// edge counts for little, so the weight a pixel reads stays the color
+/// it sits in, and one within the noise counts whole, so the noise of a
+/// demosaiced picture's chroma, blotchy at ten pixels and more,
+/// averages out. Every tap scales alike with a gain, and so does the
+/// distance it is weighed by, so the mean's saturation is the same at
+/// any exposure. The edges clamped, and the mean rounded to half floats
+/// ([`half_of`]); the shader's `wide_lab` is the same arithmetic.
+pub fn wide_lab_at(image: &WorkingImage, local: &[[f32; 2]], reach: f32) -> Vec<[f32; 3]> {
+    wide_lab(&pixel_lab(image), local, image.width, image.height, reach)
+}
+
+fn wide_lab(lab: &[[f32; 3]], local: &[[f32; 2]], w: usize, h: usize, reach: f32) -> Vec<[f32; 3]> {
+    use greycard_edit::bw::{WIDE_LIGHT_FLOOR, WIDE_SIGMA, WIDE_TAPS, wide_step};
+    let step = wide_step(reach) as isize;
+    let offsets: Vec<isize> = (-WIDE_TAPS..=WIDE_TAPS)
+        .map(|i| i as isize * step)
         .collect();
+    let mut out = vec![[0.0f32; 3]; w * h];
+    out.par_chunks_mut(w.max(1))
+        .enumerate()
+        .for_each(|(y, line)| {
+            for (x, o) in line.iter_mut().enumerate() {
+                let m = local[y * w + x];
+                let own = lab[y * w + x][0];
+                let sigma = WIDE_SIGMA * own.max(WIDE_LIGHT_FLOOR);
+                let k = -0.5 / (sigma * sigma);
+                let (mut acc, mut total) = ([own, m[0], m[1]], 1.0f32);
+                for dy in &offsets {
+                    let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                    for dx in &offsets {
+                        let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                        let t = lab[sy * w + sx];
+                        let (da, db) = (t[1] - m[0], t[2] - m[1]);
+                        let wt = (k * (da * da + db * db)).exp();
+                        for c in 0..3 {
+                            acc[c] += wt * t[c];
+                        }
+                        total += wt;
+                    }
+                }
+                *o = acc.map(|v| half_of(v / total));
+            }
+        });
+    out
+}
+
+/// `v` to the nearest half float, and to zero under the least normal
+/// one: the wide mean as the viewport holds it in a texture of half
+/// floats, so the picture is one wherever the mean is read from (the
+/// shader's `half_of`).
+fn half_of(v: f32) -> f32 {
+    let h = half::f16::from_f32(v).to_f32();
+    if h.abs() < half::f16::MIN_POSITIVE.to_f32() {
+        0.0
+    } else {
+        h
+    }
+}
+
+/// The box mean of [`local_ab_at`] over the pixels' own a and b.
+fn box_ab(ab: &[[f32; 3]], w: usize, h: usize, reach: f32) -> Vec<[f32; 2]> {
     let half = ((MEAN_RADIUS as f32 + 0.5) * reach).max(0.5);
     let r = (half - 0.5).ceil() as isize;
     let weights: Vec<f32> = (-r..=r)
@@ -1581,8 +1697,8 @@ pub fn local_ab_at(image: &WorkingImage, reach: f32) -> Vec<[f32; 2]> {
                 let mut acc = [0.0f32; 2];
                 for (d, k) in (-r..=r).zip(&weights) {
                     let sx = (x as isize + d).clamp(0, w as isize - 1) as usize;
-                    acc[0] += k * row[sx][0];
-                    acc[1] += k * row[sx][1];
+                    acc[0] += k * row[sx][1];
+                    acc[1] += k * row[sx][2];
                 }
                 *o = [acc[0] / n, acc[1] / n];
             }
@@ -2546,11 +2662,25 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
     // The mean the mixer and the black and white read a hue from,
-    // only when one of them acts.
+    // only when one of them acts, and the black and white's wider one
+    // only when it does.
     let reference = (global.mixer.enabled
         || global.bw.enabled
         || locals.iter().any(|l| l.enabled && l.baked.mixer.enabled))
-    .then(|| local_ab_at(image, reach));
+    .then(|| {
+        let (w, h) = (image.width, image.height);
+        let lab = pixel_lab(image);
+        let local = box_ab(&lab, w, h, reach);
+        let wide = global
+            .bw
+            .enabled
+            .then(|| wide_lab(&lab, &local, w, h, reach));
+        (local, wide)
+    });
+    let (reference, wide) = match reference {
+        Some((local, wide)) => (Some(local), wide),
+        None => (None, None),
+    };
     // The range masks' sample, at the global exposure alone, and the
     // same mean of their picture only when a color window reads it:
     // the mixer's when that is the same picture.
@@ -2595,14 +2725,17 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
         on.clear();
         let mut g = None;
         let i = y * image.width + x;
-        let ab = reference.as_ref().map(|r| r[i]);
+        let ab = reference.as_ref().map(|r| Reference {
+            mean: r[i],
+            wide: wide.as_ref().map(|w| w[i]),
+        });
         if !locals.is_empty() || guide.is_some() {
             let (u, v) = position(x, y);
             let s = reads.then(|| {
                 let px = source.map_or(*px, |s| s.pixel(x, y));
                 let mean_ab = match &mean {
                     Some(Some(m)) => Some(m[i]),
-                    Some(None) => ab,
+                    Some(None) => ab.map(|r| r.mean),
                     None => None,
                 };
                 sample(px, mean_ab, exposure)
@@ -5965,7 +6098,7 @@ mod tests {
             &no_color,
             &BlackWhite::OFF,
             &Tint::OFF,
-            Some([0.0, 0.0]),
+            Some([0.0, 0.0].into()),
         );
         for k in 0..3 {
             assert!((held[k] - speck[k]).abs() < 1e-5, "{held:?}");
@@ -5988,7 +6121,7 @@ mod tests {
             &no_color,
             &BlackWhite::OFF,
             &Tint::OFF,
-            Some([ylab[1], ylab[2]]),
+            Some([ylab[1], ylab[2]].into()),
         );
         assert_eq!(same, full);
         // And a grey pixel in a yellow surround takes the band's gain,
@@ -6000,7 +6133,7 @@ mod tests {
             &no_color,
             &BlackWhite::OFF,
             &Tint::OFF,
-            Some([ylab[1], ylab[2]]),
+            Some([ylab[1], ylab[2]].into()),
         );
         let ratio = luma(lifted) / luma(grey);
         assert!((ratio - 2.0).abs() < 5e-3, "{ratio}");
@@ -6057,8 +6190,8 @@ mod tests {
         );
         // A stop of it either way, as the weights say: red's weight
         // is +0.8 under the red filter, -0.7 under the blue.
-        // And by exactly the stops the bands the hue lies between
-        // say, which is `bw.rs`'s arithmetic, reached through the
+        // And by exactly the stops the weights say at its hue and
+        // chroma, which is `bw.rs`'s arithmetic, reached through the
         // whole Oklab round trip.
         let hue = {
             let l = oklab(red);
@@ -6068,7 +6201,8 @@ mod tests {
             (Filter::Red, under_red / plain),
             (Filter::Blue, under_blue / plain),
         ] {
-            let want = 2f32.powf(BlackWhite::with_filter(f, true).stops(hue, 1.0) / 3.0);
+            let bw = BlackWhite::with_filter(f, true);
+            let want = 2f32.powf(bw.stops(hue, chroma(red), oklab(red)[0]) / 3.0);
             assert!((ratio - want).abs() < 2e-3, "{}: {ratio} {want}", f.name());
         }
         // A blue sky darkens under the red filter and lifts under the
@@ -6450,9 +6584,9 @@ mod tests {
         let white = warm_white();
         for px in [[0.4, 0.2, 0.05], [0.18; 3], [0.05, 0.1, 0.3]] {
             let lab = oklab(px);
-            let (out, reference) = rebalanced(px, Some([lab[1], lab[2]]), &white);
+            let (out, reference) = rebalanced(px, Some([lab[1], lab[2]].into()), &white);
             let want = oklab(apply3(&white, px));
-            let [a, b] = reference.unwrap();
+            let [a, b] = reference.unwrap().mean;
             assert!(
                 (a - want[1]).abs() < 1e-5 && (b - want[2]).abs() < 1e-5,
                 "{px:?}: {a} {b} against {want:?}"
@@ -8203,3 +8337,6 @@ mod depth_tests {
         greycard_edit::mask::open_window(x, low, high, lf, hf)
     }
 }
+
+#[cfg(test)]
+mod bw_tests;

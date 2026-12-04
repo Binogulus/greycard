@@ -164,6 +164,9 @@ design note behind it.
 
 ### Fixes
 
+- With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in
+  blotches; edits with weights set render a little differently
+  ([§802](https://github.com/jessolmstead/greycard/blob/master/docs/notes/802-a-black-and-white-weight-read-from-a-wide-mean.md), issue 369).
 - A Lightroom catalog import carries the crop of a frame that was only cropped, and a catalog
   with no folders says so (issues 268 and 368).
 - After Lightroom has quit, importing its catalog in place no longer reads as refused: the

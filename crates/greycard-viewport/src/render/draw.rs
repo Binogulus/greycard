@@ -175,6 +175,9 @@ struct Params {
     g_from: [[f32; 4]; 3],
     g_lms: [[f32; 4]; 3],
     g_cube: [[f32; 4]; 3],
+    /// The texels the wide mean is read from its texture at
+    /// ([`wide_mean::held_box`]).
+    wide_box: [f32; 4],
 }
 
 /// What of the picture and its overlays (the clipping paint, the
@@ -223,6 +226,20 @@ enum Through {
 }
 
 impl Renderer {
+    /// The parameters the wide mean's pass reads (`fs_wide`): the
+    /// preview's `white`, the Oklab matrices, and the factor `k` the
+    /// source went up reduced by, as a draw of it sets them.
+    pub(super) fn wide_params(&self, white: &[[f32; 3]; 3], k: u32) -> impl bytemuck::Pod {
+        let mut params = <Params as bytemuck::Zeroable>::zeroed();
+        let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
+        params.w0 = row(white[0]);
+        params.w1 = row(white[1]);
+        params.w2 = row(white[2]);
+        params.ok_in = self.oklab.to_lms.map(row);
+        params.minify[1] = k as f32;
+        params
+    }
+
     pub(super) fn make_target(&self, label: &str, width: u32, height: u32) -> gpu::Texture {
         self.device.create_texture(&gpu::TextureDescriptor {
             label: Some(label),
@@ -343,6 +360,13 @@ impl Renderer {
     ) {
         let Part { rect, layer } = part;
         let encoded = through == Through::Encoded;
+        // The wide mean, where it was drawn for this source, of this
+        // full size, and white.
+        let (wide_texture, wide_held) = self.wide_mean.for_draw(
+            source.filter(|_| !encoded),
+            self.source.as_ref().filter(|_| !self.encoded),
+            &v.white,
+        );
         // The source the view is in: its full size, stood on end by
         // an odd turn the texture has not caught up with.
         let k = source.map_or(1, |(s, full)| self.factor_of(s, full));
@@ -563,6 +587,16 @@ impl Renderer {
             g_from: wide(g_mats[2]),
             g_lms: wide(g_mats[3]),
             g_cube: wide(g_cube),
+            wide_box: if wide_held {
+                wide_mean::held_box(
+                    v,
+                    image,
+                    k,
+                    source.map_or((1, 1), |(s, _)| (s.width(), s.height())),
+                )
+            } else {
+                wide_mean::NOWHERE
+            },
         };
         // The output sharpen on the developed picture drawn whole: not
         // on the camera's JPEG, nor a compare view's tile.
@@ -673,6 +707,7 @@ impl Renderer {
             let sample_view = self.sample.create_view(&Default::default());
             let look_view = self.look.texture.create_view(&Default::default());
             let across_view = osharp::OutputSharpen::layers_view(across);
+            let wide_mean_view = wide_texture.create_view(&Default::default());
             let texture = |binding: u32, view| gpu::BindGroupEntry {
                 binding,
                 resource: gpu::BindingResource::TextureView(view),
@@ -723,6 +758,7 @@ impl Renderer {
                         binding: 17,
                         resource: profile_buffer.as_entire_binding(),
                     },
+                    texture(18, &wide_mean_view),
                 ],
             });
             pass.set_pipeline(pipeline);
@@ -840,6 +876,7 @@ impl Renderer {
         }
         self.source = Some(texture);
         self.encoded = false;
+        self.wide_mean.forget();
         // A new picture, perhaps of another shape: the readout under
         // the pointer reads nothing until its own analysis is back,
         // and no analysis taken of the last one is shown.
@@ -1072,6 +1109,7 @@ impl Renderer {
         self.source = Some(texture);
         self.full = full;
         self.encoded = false;
+        self.wide_mean.forget();
         // A new picture, perhaps of another shape: the readout under
         // the pointer reads nothing until its own analysis is back,
         // and no analysis taken of the last one is shown.
@@ -1093,6 +1131,7 @@ impl Renderer {
     /// pixels per image pixel, the image pixel `center` in the middle.
     pub fn render(&mut self, width: u32, height: u32, v: &View) -> (gpu::Texture, bool) {
         self.sync_sample(v);
+        self.sync_wide(v);
         let same = !self.redraw
             && self
                 .drawn

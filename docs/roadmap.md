@@ -365,6 +365,17 @@ On a fanless laptop the fit view follows a slider without a wait,
 the sharpen included, and the first Subject mask is there in ten
 seconds.
 
+- [ ] Black and white on a dim, noisy frame still mottles under a
+      weight (§802): a wider mean that stops at edges on every level,
+      an à-trous of two or three passes into the held texture, where
+      the two-level mean tried bled lips into skin
+- [ ] The mixer's Luminance sliders read from the wide mean too
+      (§802): built on the issue's branch, halves their mottling on
+      skin, moves a color edit by up to 19 levels at fine colored
+      detail; the owner's call
+- [ ] A wide mean refused for want of memory stays per pixel until
+      the next develop lands; ask again when the lend gives memory
+      back (§802)
 - [ ] The live frame's cost since 0.12, about 1.4 times on lavapipe
       (§801). First a pipeline compiled for the kind of edit, with
       WGSL overrides, so a default edit's shader leaves out the look,

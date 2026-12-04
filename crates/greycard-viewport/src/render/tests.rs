@@ -4282,6 +4282,918 @@ fn a_grey_look_on_the_gpu_gives_no_color() {
     );
 }
 
+/// The black and white's constants in the shader are `bw.rs`'s.
+#[test]
+fn the_shaders_black_and_white_constants_are_the_cpus() {
+    use greycard_edit::bw::{
+        BREADTH, RANGE, STRETCH_MIN, WIDE_LIGHT_FLOOR, WIDE_SIGMA, WIDE_STEP, WIDE_TAPS,
+    };
+    assert_eq!(shader_literal("BW_RANGE"), RANGE);
+    assert_eq!(shader_literal("BW_BREADTH"), BREADTH);
+    assert_eq!(shader_literal("BW_STRETCH_MIN"), STRETCH_MIN);
+    assert_eq!(shader_literal("BW_WIDE_STEP"), WIDE_STEP);
+    assert_eq!(shader_literal("BW_WIDE_SIGMA"), WIDE_SIGMA);
+    assert_eq!(shader_literal("BW_LIGHT_FLOOR"), WIDE_LIGHT_FLOOR);
+    let taps = include_str!("../viewport.wgsl")
+        .lines()
+        .find_map(|l| l.strip_prefix("const BW_WIDE_TAPS: i32 = "))
+        .expect("BW_WIDE_TAPS");
+    assert_eq!(
+        taps.trim_end_matches(';').parse::<i32>().unwrap(),
+        WIDE_TAPS
+    );
+}
+
+/// Skin with blotchy chroma noise beside a blue shirt, `w` by `h`, and
+/// lights past the clip, white and red, along the top: the black and
+/// white's checks' picture.
+fn bw_frame(w: usize, h: usize) -> WorkingImage {
+    let ok = greycard_core::color::Oklab::for_working_space();
+    let from_lms = greycard_core::color::invert3(ok.to_lms).unwrap();
+    let lab_to = |lab: [f32; 3]| {
+        let lms =
+            greycard_core::color::apply3(&greycard_core::color::LAB_TO_LMS, lab).map(|v| v * v * v);
+        greycard_core::color::apply3(&from_lms, lms)
+    };
+    let hash = |x: usize, y: usize, c: usize| {
+        let mut z = (x as u64) << 32 | (y as u64) << 8 | c as u64;
+        z = (z ^ (z >> 33)).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        ((z ^ (z >> 33)) >> 40) as f32 / (1u64 << 24) as f32 - 0.5
+    };
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let px = if y < 3 {
+                if x % 2 == 0 {
+                    [8.0, 7.5, 9.0]
+                } else {
+                    [6.0, 0.3, 0.2]
+                }
+            } else if x < w * 5 / 8 {
+                let noise = |c| hash(x / 3, y / 3, c) * 0.03;
+                let hue = 50f32.to_radians();
+                lab_to([
+                    0.7,
+                    0.05 * hue.cos() + noise(0),
+                    0.05 * hue.sin() + noise(1),
+                ])
+            } else {
+                lab_to([0.55, -0.03, -0.1])
+            };
+            data.extend(px);
+        }
+    }
+    WorkingImage {
+        width: w,
+        height: h,
+        data,
+    }
+}
+
+/// [`bw_frame`] with its blue side mottled too, a few percent a
+/// channel in blocks of three, so a mean read at any edge of a frame
+/// over it reads something other than its neighbor's.
+fn wide_frame(w: usize, h: usize) -> WorkingImage {
+    let mut image = bw_frame(w, h);
+    for y in 3..h {
+        for x in w * 5 / 8..w {
+            for c in 0..3 {
+                let mut z = ((x / 3) as u64) << 32 | ((y / 3) as u64) << 8 | c as u64;
+                z = (z ^ (z >> 29)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                let n = ((z ^ (z >> 32)) >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+                image.data[(y * w + x) * 3 + c] *= 1.0 + 0.12 * n;
+            }
+        }
+    }
+    image
+}
+
+/// How a black and white check is drawn: the whole source at 1:1, the
+/// source in a texture reduced by two and drawn in blocks of two, or a
+/// crop of it.
+#[derive(Clone, Copy, Debug)]
+enum BwDraw {
+    Whole,
+    Halved,
+    Crop {
+        origin: (usize, usize),
+        size: (usize, usize),
+    },
+}
+
+/// The finish of `edit` (the black and white or the mixer) over [`bw_frame`] on the GPU drawn as
+/// `draw` says, against the CPU's over the picture the export would
+/// have (the frame's pixels as the texture holds them): the most any
+/// channel is apart, the most color either side shows, and the most
+/// the wide mean moved a pixel from what its own hue gives, in levels.
+fn bw_both_sides(
+    device: &gpu::Device,
+    queue: &gpu::Queue,
+    edit: &greycard_edit::Edit,
+    draw: BwDraw,
+) -> (f32, f32, f32) {
+    use greycard_render::finish::{Reference, finish_pixel_with, local_ab, wide_lab_at};
+    let (w, h) = (64usize, 40usize);
+    let image = bw_frame(w, h);
+    let halves = Halves::from_image(&image, None);
+    let mut renderer = Renderer::new(device, queue);
+    let k = match draw {
+        BwDraw::Halved => 2,
+        _ => 1,
+    };
+    if k > 1 {
+        renderer.most_side = (w.max(h) / k) as u32;
+    }
+    renderer.upload(&halves);
+    assert_eq!(renderer.reduced_by(), k as u32);
+    let to_out = greycard_render::export::Space::Srgb.matrix();
+    renderer.set_output(to_out);
+    // The texture as the shader reads it, in floats.
+    let texels = super::reduce::halves::<4>(&halves.pixels, w, h, k);
+    let (tw, th) = (w.div_ceil(k), h.div_ceil(k));
+    let texture = WorkingImage {
+        width: tw,
+        height: th,
+        data: texels
+            .chunks(4)
+            .flat_map(|t| [t[0].to_f32(), t[1].to_f32(), t[2].to_f32()])
+            .collect(),
+    };
+    // The frame the export would have, in the texture's pixels.
+    let ((ox, oy), (fw, fh)) = match draw {
+        BwDraw::Crop { origin, size } => (origin, size),
+        _ => ((0, 0), (tw, th)),
+    };
+    let seen = WorkingImage {
+        width: fw,
+        height: fh,
+        data: (0..fh)
+            .flat_map(|y| (0..fw).map(move |x| (x, y)))
+            .flat_map(|(x, y)| texture.pixel(x + ox, y + oy))
+            .collect(),
+    };
+    let local = local_ab(&seen);
+    let wide = wide_lab_at(&seen, &local, 1.0 / k as f32);
+    let (vw, vh) = (fw * k, fh * k);
+    let view = View {
+        center: (vw as f32 / 2.0, vh as f32 / 2.0),
+        plane: (w as f32, h as f32),
+        frame_origin: ((ox * k) as f32, (oy * k) as f32),
+        frame_size: (vw as f32, vh as f32),
+        zoom: 1.0,
+        pixel: k as f32,
+        blocks: k > 1,
+        ..View::with_look(edit)
+    };
+    let target = renderer.render(vw as u32, vh as u32, &view).0;
+    let shown = renderer.read_back(&target).expect("read back");
+    let global = Baked::global(edit, Source::SCENE);
+    let (mut color, mut apart, mut moved) = (0.0f32, 0.0f32, 0.0f32);
+    let spread = |c: [f32; 3]| {
+        c.iter().fold(f32::MIN, |a, v| a.max(*v)) - c.iter().fold(f32::MAX, |a, v| a.min(*v))
+    };
+    for y in 0..vh {
+        for x in 0..vw {
+            let (sx, sy) = (x / k, y / k);
+            let i = sy * fw + sx;
+            let at = |r: Option<Reference>| {
+                finish_pixel_with(
+                    seen.pixel(sx, sy),
+                    &global,
+                    &[],
+                    0.0,
+                    None,
+                    r,
+                    None,
+                    None,
+                    None,
+                    &to_out,
+                )
+            };
+            let cpu = at(Some(Reference {
+                mean: local[i],
+                wide: Some(wide[i]),
+            }));
+            moved = moved.max((cpu[1] - at(None)[1]).abs());
+            let gpu = shown.get_pixel(x as u32, y as u32);
+            let gpu = [0, 1, 2].map(|c| f32::from(gpu[c]) / 255.0);
+            color = color.max(spread(gpu)).max(spread(cpu));
+            for c in 0..3 {
+                apart = apart.max((cpu[c] - gpu[c]).abs());
+            }
+        }
+    }
+    (apart * 255.0, color * 255.0, moved * 255.0)
+}
+
+/// The black and white on the GPU is the CPU's, the wide mean its hue
+/// is read from and the stretch of hue the weights are read over
+/// included (issue 369): under the red band alone, the lights past the
+/// clip as grey as the rest. On the whole source; on a texture reduced
+/// by two, the wide mean's taps a texel fewer apart; and on a crop,
+/// whose edges both means are held to as the export's are.
+#[test]
+fn the_black_and_white_on_the_gpu_is_the_cpus() {
+    let Some((device, queue)) = device("the black and white's check") else {
+        return;
+    };
+    let mut edit = greycard_edit::Edit::default();
+    edit.bw.enabled = true;
+    edit.bw.weights[0] = -0.6;
+    edit.bw.strength = 2.0;
+    for draw in [
+        BwDraw::Whole,
+        BwDraw::Halved,
+        BwDraw::Crop {
+            origin: (9, 5),
+            size: (40, 30),
+        },
+    ] {
+        let (apart, color, moved) = bw_both_sides(&device, &queue, &edit, draw);
+        eprintln!(
+            "black and white, {draw:?}: GPU {apart:.2} levels from the CPU, {color:.2} levels \
+             of color at most, the wide mean {moved:.2} levels from the pixel's own hue"
+        );
+        // The wide mean is read: the pixel's own hue would be another
+        // picture on the noisy skin.
+        assert!(moved > 3.0, "{draw:?}: {moved}");
+        assert!(color <= 1.5 && apart <= 1.5, "{draw:?}: {color} {apart}");
+    }
+}
+
+/// The black and white under a mask's own white balance on both sides:
+/// the wide mean is taken through the mask's white with the pixel, as
+/// the mixer's mean is (`rebalanced`), and with the white the picture
+/// differs.
+#[test]
+fn the_black_and_white_under_a_masks_white_agrees_on_both_sides() {
+    let Some((device, queue)) = device("the black and white under a mask's white check") else {
+        return;
+    };
+    let image = bw_frame(48, 32);
+    let mut edit = greycard_edit::Edit::default();
+    edit.bw.enabled = true;
+    edit.bw.weights = greycard_edit::bw::Filter::Orange.weights();
+    edit.bw.weights[0] = -1.0;
+    edit.bw.strength = 2.0;
+    let warm = Look {
+        white_balance: greycard_edit::LocalWhite::Absolute {
+            temperature: 3000.0,
+            tint: 0.004,
+        },
+        ..Look::default()
+    };
+    edit.adjustments.push(everywhere(warm));
+    let (cpu, gpu) = both_sides(&device, &queue, &image, &edit);
+    let worst = cpu.iter().zip(&gpu).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst <= Some(1), "{worst:?}");
+    let grey = cpu.chunks(3).all(|p| p[0] == p[1] && p[1] == p[2]);
+    assert!(grey);
+    let mut plain = edit.clone();
+    plain.adjustments[0].look.white_balance = greycard_edit::LocalWhite::Off;
+    let (bare, _) = both_sides(&device, &queue, &image, &plain);
+    let moved = cpu.iter().zip(&bare).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(moved >= Some(5), "{moved:?}");
+}
+
+/// The viewport's shader with the wide mean never read from its
+/// texture (`wide_held`), so worked out at every pixel; or with the
+/// texture drawn as nothing (`fs_wide`).
+fn wide_mean_variant(device: &gpu::Device, queue: &gpu::Queue, never: bool) -> Renderer {
+    let wgsl = include_str!("../viewport.wgsl");
+    let (from, to) = if never {
+        (
+            "return all(at >= p.wide_box.xy) && all(at <= p.wide_box.zw);",
+            "return false;",
+        )
+    } else {
+        (
+            "return vec4<f32>(wide_lab_in(at, local, vec2<i32>(0), hi), 1.0);",
+            "return vec4<f32>(0.0);",
+        )
+    };
+    assert!(wgsl.contains(from));
+    settled(Renderer::with_shader(
+        device,
+        queue,
+        &wgsl.replace(from, to),
+    ))
+}
+
+/// `renderer` drawing the wide mean as soon as the source and the white
+/// have held for a frame, as they have at the second of [`wide_shot`]'s
+/// renders.
+fn settled(mut renderer: Renderer) -> Renderer {
+    renderer.wide_mean.quiet = std::time::Duration::ZERO;
+    renderer
+}
+
+/// A view of a `w` by `h` source for the wide mean's checks: the frame
+/// `crop` (origin, size) at `zoom`, its center in the middle, through
+/// `edit` and the preview's `white`.
+fn wide_view(
+    edit: &greycard_edit::Edit,
+    (w, h): (usize, usize),
+    crop: ((f32, f32), (f32, f32)),
+    zoom: f32,
+    white: [[f32; 3]; 3],
+) -> View {
+    let shift = greycard_render::testing::white_shift();
+    let ((ox, oy), (fw, fh)) = crop;
+    View {
+        center: (fw / 2.0, fh / 2.0),
+        plane: (w as f32, h as f32),
+        frame_origin: (ox, oy),
+        frame_size: (fw, fh),
+        zoom,
+        white,
+        locals: edit
+            .adjustments
+            .iter()
+            .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
+            .collect(),
+        ..View::with_look(edit)
+    }
+}
+
+/// `v` drawn by `renderer` the size of its frame at its zoom, read back:
+/// rendered twice, the frame a source and white have rested by.
+fn wide_shot(renderer: &mut Renderer, v: &View) -> Vec<u8> {
+    let (tw, th) = (
+        (v.frame_size.0 * v.zoom).round() as u32,
+        (v.frame_size.1 * v.zoom).round() as u32,
+    );
+    renderer.render(tw, th, v);
+    let target = renderer.render(tw, th, v).0;
+    renderer.read_back(&target).expect("read back").into_raw()
+}
+
+/// The wide mean drawn once into its texture draws the picture the mean
+/// worked out at each pixel draws, to the bit: under the black and
+/// white, the black and white with a mixer slider that reads the 5x5
+/// mean, and the black and white under a mask's own white; at 1:1, at a
+/// fit, on a texture reduced by two and by three, and on a crop, a
+/// quarter turn, a straighten, a perspective, and a mirror, whose edge
+/// band is worked out where it is drawn. The texture is read: drawn as
+/// nothing, it draws another picture.
+#[test]
+fn the_wide_mean_held_draws_what_the_mean_worked_out_draws() {
+    let Some((device, queue)) = device("the wide mean's texture check") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let halves = Halves::from_image(&wide_frame(w, h), None);
+    let mut bw = greycard_edit::Edit::default();
+    bw.bw.enabled = true;
+    bw.bw.weights[0] = -0.6;
+    bw.bw.weights[1] = 0.4;
+    let mut shifted = bw.clone();
+    shifted.mixer.hue[0] = 0.5;
+    let mut whited = bw.clone();
+    whited.bw.weights = greycard_edit::bw::Filter::Orange.weights();
+    whited.bw.weights[0] = -1.0;
+    whited.bw.strength = 2.0;
+    whited.adjustments.push(everywhere(Look {
+        white_balance: greycard_edit::LocalWhite::Absolute {
+            temperature: 3000.0,
+            tint: 0.004,
+        },
+        ..Look::default()
+    }));
+    let white = [[1.08, 0.02, 0.0], [0.0, 1.0, 0.0], [0.0, 0.03, 0.9]];
+    let whole = ((0.0, 0.0), (w as f32, h as f32));
+    let crop = ((13.0, 7.0), (120.0, 80.0));
+    for (name, edit) in [
+        ("black and white", &bw),
+        ("a hue slider", &shifted),
+        ("a mask's white", &whited),
+    ] {
+        for (draw, crop, zoom, reduced) in [
+            ("1:1", whole, 1.0, 1),
+            ("fit", whole, 0.4, 1),
+            ("halved", whole, 1.0, 2),
+            ("a third", whole, 1.0, 3),
+            ("crop", crop, 1.0, 1),
+            ("turned", ((5.0, 9.0), (80.0, 130.0)), 1.0, 1),
+            ("straightened", crop, 1.0, 1),
+            ("in perspective", crop, 1.0, 1),
+            ("mirrored", crop, 1.0, 1),
+        ] {
+            let mut v = wide_view(edit, (w, h), crop, zoom, white);
+            if draw == "turned" {
+                // A quarter turn the texture has not caught up with.
+                v.source_turn = 1;
+                v.plane = (h as f32, w as f32);
+            } else if draw == "straightened" {
+                let (s, c) = 3f32.to_radians().sin_cos();
+                v.matrix = [[c, -s], [s, c]];
+            } else if draw == "in perspective" {
+                v.persp = [0.004, -0.003];
+            } else if draw == "mirrored" {
+                v.matrix = [[-1.0, 0.0], [0.0, 1.0]];
+            }
+            let shoot = |renderer: &mut Renderer| {
+                if reduced > 1 {
+                    renderer.most_side = (w as u32).div_ceil(reduced);
+                }
+                renderer.upload(&halves);
+                assert_eq!(renderer.reduced_by(), reduced, "{draw}");
+                wide_shot(renderer, &v)
+            };
+            let mut held = settled(Renderer::new(&device, &queue));
+            let shown = shoot(&mut held);
+            assert_eq!(held.wide_mean.draws, 1, "{name}, {draw}");
+            let worked = shoot(&mut wide_mean_variant(&device, &queue, true));
+            let apart = shown.iter().zip(&worked).filter(|(a, b)| a != b).count();
+            assert_eq!(apart, 0, "{name}, {draw}: {apart} bytes apart");
+            let nothing = shoot(&mut wide_mean_variant(&device, &queue, false));
+            assert!(nothing != worked, "{name}, {draw}: the texture is not read");
+        }
+    }
+}
+
+/// The wide mean is drawn again for whatever it is made from, and
+/// nothing else: a new source, a reduced texture of the same picture,
+/// and a new preview white each draw it again and draw what a fresh
+/// renderer draws; a crop moved and a mask's white do not, the one
+/// read in its edge band where it is drawn and the other taken over
+/// the mean as read.
+#[test]
+fn the_wide_mean_is_drawn_again_for_what_it_is_made_from() {
+    let Some((device, queue)) = device("the wide mean's renewal check") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let first = Halves::from_image(&bw_frame(w, h), None);
+    let mut other = bw_frame(w, h);
+    for v in other.data.iter_mut().step_by(3) {
+        *v *= 0.6;
+    }
+    let second = Halves::from_image(&other, None);
+    let mut edit = greycard_edit::Edit::default();
+    edit.bw.enabled = true;
+    edit.bw.weights[0] = -0.8;
+    let whole = ((0.0, 0.0), (w as f32, h as f32));
+    let plain = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let warm = [[1.3, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.7]];
+    // What a renderer that never held a mean draws.
+    let fresh = |halves: &Halves, most: Option<u32>, v: &View| {
+        let mut r = wide_mean_variant(&device, &queue, true);
+        if let Some(m) = most {
+            r.most_side = m;
+        }
+        r.upload(halves);
+        wide_shot(&mut r, v)
+    };
+    let mut r = settled(Renderer::new(&device, &queue));
+    r.upload(&first);
+    let v = wide_view(&edit, (w, h), whole, 1.0, plain);
+    wide_shot(&mut r, &v);
+    assert_eq!(r.wide_mean.draws, 1);
+    // Another source.
+    r.upload(&second);
+    assert_eq!(
+        wide_shot(&mut r, &v),
+        fresh(&second, None, &v),
+        "a new source"
+    );
+    assert_eq!(r.wide_mean.draws, 2);
+    // The same picture landing reduced.
+    r.most_side = (w / 2) as u32;
+    r.upload(&second);
+    assert_eq!(
+        wide_shot(&mut r, &v),
+        fresh(&second, Some((w / 2) as u32), &v),
+        "a reduced texture"
+    );
+    assert_eq!(r.wide_mean.draws, 3);
+    // Another preview white.
+    let warmed = wide_view(&edit, (w, h), whole, 1.0, warm);
+    let shot = wide_shot(&mut r, &warmed);
+    assert_eq!(
+        shot,
+        fresh(&second, Some((w / 2) as u32), &warmed),
+        "a white"
+    );
+    assert_eq!(r.wide_mean.draws, 4);
+    // A crop moved, frame by frame as a drag moves it: not drawn again.
+    for (i, x) in [3.0f32, 9.0, 17.0].into_iter().enumerate() {
+        let v = wide_view(
+            &edit,
+            (w, h),
+            ((x, 2.0 + i as f32), (110.0, 70.0)),
+            1.0,
+            warm,
+        );
+        let shot = wide_shot(&mut r, &v);
+        assert_eq!(
+            shot,
+            fresh(&second, Some((w / 2) as u32), &v),
+            "a crop at {x}"
+        );
+    }
+    // A mask's white.
+    let mut whited = edit.clone();
+    whited.adjustments.push(everywhere(Look {
+        white_balance: greycard_edit::LocalWhite::Absolute {
+            temperature: 3000.0,
+            tint: 0.004,
+        },
+        ..Look::default()
+    }));
+    let v = wide_view(&whited, (w, h), whole, 1.0, warm);
+    assert_eq!(
+        wide_shot(&mut r, &v),
+        fresh(&second, Some((w / 2) as u32), &v),
+        "a mask's white"
+    );
+    assert_eq!(r.wide_mean.draws, 4);
+}
+
+/// The wide mean is up only while something reads it: none for a mixer
+/// moved, up for the black and white, let go of when it is off again,
+/// none for a luminance slider, and let go of when the picture is lent.
+#[test]
+fn the_wide_mean_is_up_only_while_read() {
+    let Some((device, queue)) = device("the wide mean's keeping check") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let mut r = settled(Renderer::new(&device, &queue));
+    r.upload(&Halves::from_image(&bw_frame(w, h), None));
+    let whole = ((0.0, 0.0), (w as f32, h as f32));
+    let white = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut hue = greycard_edit::Edit::default();
+    hue.mixer.hue[1] = 0.4;
+    hue.mixer.saturation[2] = 0.4;
+    wide_shot(&mut r, &wide_view(&hue, (w, h), whole, 1.0, white));
+    assert_eq!((r.wide_mean.bytes(), r.wide_mean.draws), (0, 0));
+    let mut bw = greycard_edit::Edit::default();
+    bw.bw.enabled = true;
+    wide_shot(&mut r, &wide_view(&bw, (w, h), whole, 1.0, white));
+    assert_eq!(r.wide_mean.bytes(), (w * h * 8) as u64);
+    wide_shot(&mut r, &wide_view(&hue, (w, h), whole, 1.0, white));
+    assert_eq!(r.wide_mean.bytes(), 0);
+    let mut lum = hue.clone();
+    lum.mixer.luminance[0] = -0.5;
+    wide_shot(&mut r, &wide_view(&lum, (w, h), whole, 1.0, white));
+    assert_eq!(r.wide_mean.bytes(), 0);
+    // Lent, on a picture past the stand-in's side.
+    let (w, h) = (STAND_IN_SIDE as usize + 40, 24usize);
+    r.upload(&Halves::from_image(&bw_frame(w, h), None));
+    let whole = ((0.0, 0.0), (w as f32, h as f32));
+    wide_shot(&mut r, &wide_view(&bw, (w, h), whole, 0.25, white));
+    assert_eq!(r.wide_mean.bytes(), (w * h * 8) as u64);
+    let lent = r.lend();
+    assert!(
+        lent.iter()
+            .any(|(what, b)| *what == "the black and white's mean" && *b > 0),
+        "{lent:?}"
+    );
+    assert_eq!(r.wide_mean.bytes(), 0);
+}
+
+/// The wide mean waits for the source and the white to rest: a white
+/// balance dragged frame by frame draws no mean, each frame working it
+/// out where it is drawn, and the frame after the drag rests draws it
+/// and draws the same picture; a source landing is drawn the first
+/// time without it, and its mean drawn after.
+#[test]
+fn the_wide_mean_waits_for_a_drag_to_rest() {
+    let Some((device, queue)) = device("the wide mean's rest check") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let halves = Halves::from_image(&bw_frame(w, h), None);
+    let mut edit = greycard_edit::Edit::default();
+    edit.bw.enabled = true;
+    edit.bw.weights[0] = -0.8;
+    let whole = ((0.0, 0.0), (w as f32, h as f32));
+    let white_at = |t: f32| {
+        [
+            [1.0 + 0.3 * t, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0 - 0.3 * t],
+        ]
+    };
+    let mut r = Renderer::new(&device, &queue);
+    // Long enough that no frame here rests by the clock.
+    r.wide_mean.quiet = std::time::Duration::from_secs(3600);
+    r.upload(&halves);
+    let mut worked = wide_mean_variant(&device, &queue, true);
+    worked.upload(&halves);
+    let shot = |r: &mut Renderer, v: &View| {
+        let target = r.render(w as u32, h as u32, v).0;
+        r.read_back(&target).expect("read back").into_raw()
+    };
+    let mut last = Vec::new();
+    for step in 0..12 {
+        let v = wide_view(&edit, (w, h), whole, 1.0, white_at(step as f32 / 11.0));
+        last = shot(&mut r, &v);
+        assert_eq!(r.wide_mean.draws, 0, "drawn at step {step}");
+        assert!(r.wide_mean_waits());
+    }
+    // At rest, but not yet for long enough: still none.
+    let rest = wide_view(&edit, (w, h), whole, 1.0, white_at(1.0));
+    assert_eq!(shot(&mut r, &rest), last);
+    assert_eq!(r.wide_mean.draws, 0);
+    // Rested: drawn once, and the picture is the one drawn without it.
+    r.wide_mean.quiet = std::time::Duration::ZERO;
+    let held = shot(&mut r, &rest);
+    assert_eq!(r.wide_mean.draws, 1);
+    assert!(!r.wide_mean_waits());
+    assert_eq!(held, last, "the mean read is the mean worked out");
+    assert_eq!(held, wide_shot(&mut worked, &rest));
+    shot(&mut r, &rest);
+    assert_eq!(r.wide_mean.draws, 1);
+    // A develop landing: its first frame works the mean out.
+    r.upload(&halves);
+    assert_eq!(shot(&mut r, &rest), held);
+    assert_eq!(r.wide_mean.draws, 1);
+    assert_eq!(shot(&mut r, &rest), held);
+    assert_eq!(r.wide_mean.draws, 2);
+}
+
+/// A mean the card refuses (here a texture past its limits, as one it
+/// has no memory for) ends nothing: the frame works the mean out where
+/// it is drawn and draws what a renderer that never holds one draws,
+/// the source's mean is not asked for again frame after frame, and the
+/// next source's is.
+#[test]
+fn a_wide_mean_refused_is_worked_out_where_it_is_drawn() {
+    let Some((device, queue)) = device("the wide mean's refusal check") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let halves = Halves::from_image(&bw_frame(w, h), None);
+    let mut edit = greycard_edit::Edit::default();
+    edit.bw.enabled = true;
+    edit.bw.weights[5] = -1.0;
+    let whole = ((0.0, 0.0), (w as f32, h as f32));
+    let white = [[1.1, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.9]];
+    let v = wide_view(&edit, (w, h), whole, 1.0, white);
+    let mut worked = wide_mean_variant(&device, &queue, true);
+    worked.upload(&halves);
+    let expected = wide_shot(&mut worked, &v);
+    let mut r = settled(Renderer::new(&device, &queue));
+    r.wide_mean.refuse = true;
+    r.upload(&halves);
+    assert_eq!(wide_shot(&mut r, &v), expected);
+    assert_eq!((r.wide_mean.draws, r.wide_mean.bytes()), (0, 0));
+    assert!(!r.wide_mean_waits(), "asked for again");
+    assert_eq!(wide_shot(&mut r, &v), expected);
+    assert!(!r.wide_mean_waits(), "asked for again");
+    // Another source, which the card takes.
+    r.wide_mean.refuse = false;
+    r.upload(&halves);
+    assert_eq!(wide_shot(&mut r, &v), expected);
+    assert_eq!(r.wide_mean.draws, 1);
+}
+
+/// A source given again at another full size, drawn by the scopes
+/// before the next render, reads no mean drawn for the last size.
+#[test]
+fn the_wide_mean_is_not_read_for_another_full_size() {
+    let Some((device, queue)) = device("the wide mean's full size check") else {
+        return;
+    };
+    let (w, h) = (160usize, 96usize);
+    let halves = Halves::from_image(&bw_frame(w, h), None);
+    let mut edit = greycard_edit::Edit::default();
+    edit.bw.enabled = true;
+    edit.bw.weights[0] = -0.8;
+    let white = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut r = settled(Renderer::new(&device, &queue));
+    r.upload(&halves);
+    wide_shot(
+        &mut r,
+        &wide_view(
+            &edit,
+            (w, h),
+            ((0.0, 0.0), (w as f32, h as f32)),
+            1.0,
+            white,
+        ),
+    );
+    assert_eq!(r.wide_mean.draws, 1);
+    // The same texture standing for a picture twice the size.
+    let texture = r.developed().expect("developed").clone();
+    let (fw, fh) = (2 * w, 2 * h);
+    let v = wide_view(
+        &edit,
+        (fw, fh),
+        ((0.0, 0.0), (fw as f32, fh as f32)),
+        0.5,
+        white,
+    );
+    let analysis = |r: &mut Renderer| {
+        let target = r.make_target("analysis shot", w as u32, h as u32);
+        let mut encoder = r
+            .device
+            .create_command_encoder(&gpu::CommandEncoderDescriptor {
+                label: Some("analysis shot"),
+            });
+        r.draw(&mut encoder, &target, &v, false);
+        r.queue.submit(Some(encoder.finish()));
+        r.read_back(&target).expect("read back").into_raw()
+    };
+    let mut worked = wide_mean_variant(&device, &queue, true);
+    worked.upload(&halves);
+    let theirs = worked.developed().expect("developed").clone();
+    worked.set_source_sized(theirs, (fw as u32, fh as u32));
+    r.set_source_sized(texture, (fw as u32, fh as u32));
+    assert_eq!(analysis(&mut r), analysis(&mut worked));
+}
+
+/// The text of the WGSL function `name` in `wgsl`, from its `fn` to
+/// its closing brace.
+fn wgsl_fn<'a>(wgsl: &'a str, name: &str) -> &'a str {
+    let start = wgsl.find(&format!("fn {name}(")).expect(name);
+    let end = start + wgsl[start..].find("\n}\n").expect(name) + 3;
+    &wgsl[start..end]
+}
+
+/// `probe(i)` of `source` (WGSL defining it) for `i` from 0 to `n`
+/// (at most 16), run on the GPU and read back as full floats.
+fn wgsl_probe(device: &gpu::Device, queue: &gpu::Queue, source: &str, n: u32) -> Vec<[f32; 4]> {
+    let wgsl = format!(
+        "{source}\n@vertex\nfn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{\n    \
+         return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);\n}}\n\
+         @fragment\nfn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{\n    \
+         return probe(u32(pos.x));\n}}\n"
+    );
+    let module = device.create_shader_module(gpu::ShaderModuleDescriptor {
+        label: Some("probe"),
+        source: gpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let format = gpu::TextureFormat::Rgba32Float;
+    let pipeline = device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+        label: Some("probe"),
+        layout: None,
+        vertex: gpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(gpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        primitive: gpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: gpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let target = device.create_texture(&gpu::TextureDescriptor {
+        label: Some("probe"),
+        size: gpu::Extent3d {
+            width: n,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: gpu::TextureDimension::D2,
+        format,
+        usage: gpu::TextureUsages::RENDER_ATTACHMENT | gpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let buffer = device.create_buffer(&gpu::BufferDescriptor {
+        label: Some("probe"),
+        size: 256,
+        usage: gpu::BufferUsages::COPY_DST | gpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let view = target.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
+            label: Some("probe"),
+            color_attachments: &[Some(gpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: gpu::Operations {
+                    load: gpu::LoadOp::Clear(gpu::Color::TRANSPARENT),
+                    store: gpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&pipeline);
+        pass.draw(0..3, 0..1);
+    }
+    encoder.copy_texture_to_buffer(
+        gpu::TexelCopyTextureInfo {
+            texture: &target,
+            mip_level: 0,
+            origin: gpu::Origin3d::ZERO,
+            aspect: gpu::TextureAspect::All,
+        },
+        gpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: gpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: Some(1),
+            },
+        },
+        gpu::Extent3d {
+            width: n,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = buffer.slice(..);
+    slice.map_async(gpu::MapMode::Read, |_| {});
+    crate::lost::poll(device, gpu::PollType::wait_indefinitely()).expect("probe");
+    let data = slice.get_mapped_range().expect("probe");
+    let floats: Vec<f32> = bytemuck::cast_slice(&data[..]).to_vec();
+    floats
+        .chunks(4)
+        .take(n as usize)
+        .map(|c| [c[0], c[1], c[2], c[3]])
+        .collect()
+}
+
+/// The shader's hue and stretch at the ends of their inputs, on values
+/// every driver takes alike: no chroma, a lightness under black, a
+/// quotient past a float's range, and a chroma or a lightness that is
+/// no number, made at run time where the driver's float arithmetic
+/// makes one. Each is the CPU's, and a hue without chroma is a number
+/// even where `atan2(0, 0)` is NaN, which WGSL leaves to the driver
+/// (one that answers so stands in here).
+#[test]
+fn the_shaders_hue_and_stretch_hold_at_their_ends() {
+    let Some((device, queue)) = device("the hue and stretch's ends check") else {
+        return;
+    };
+    let wgsl = include_str!("../viewport.wgsl");
+    let consts: String = wgsl
+        .lines()
+        .filter(|l| l.starts_with("const BW_BREADTH") || l.starts_with("const BW_STRETCH_MIN"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let hue_of = wgsl_fn(wgsl, "hue_of").replace("atan2(", "nan_atan2(");
+    // Each a chroma and a lightness for the stretch, and an a and a b
+    // for the hue. Then a chroma under the smallest normal float, whose
+    // quotient is past the largest, and a NaN for the stretch where
+    // `NAN_MARK` stands (the hue takes the mark as it is).
+    const NAN_MARK: f32 = 12345.0;
+    let cases: [(f32, f32); 10] = [
+        (0.0, 0.0),
+        (0.0, 0.7),
+        (0.05, 0.7),
+        (0.05, -0.2),
+        (-0.03, 0.04),
+        (0.3, 1.0),
+        (1e-39, 1.0),
+        (NAN_MARK, 0.7),
+        (0.05, NAN_MARK),
+        (NAN_MARK, NAN_MARK),
+    ];
+    let nan_at = |v: f32| if v == NAN_MARK { f32::NAN } else { v };
+    let inputs: String = cases
+        .iter()
+        .map(|(a, b)| format!("vec2<f32>({a:e}, {b:e}), "))
+        .collect();
+    let source = format!(
+        "{consts}{}{}{hue_of}\
+         fn nan_atan2(y: f32, x: f32) -> f32 {{\n    if (y == 0.0 && x == 0.0) {{\n        \
+         return (x - x) / (y - y);\n    }}\n    return atan2(y, x);\n}}\n\
+         fn nan_at(v: f32) -> f32 {{\n    if (v == {NAN_MARK:e}) {{\n        \
+         return (v - v) / (v - v);\n    }}\n    return v;\n}}\n\
+         fn probe(i: u32) -> vec4<f32> {{\n    \
+         var cases = array<vec2<f32>, {n}>({inputs});\n    let c = cases[min(i, {last}u)];\n    \
+         return vec4<f32>(hue_of(c), bw_stretch(nan_at(c.x), nan_at(c.y)), 0.0, 0.0);\n}}\n",
+        wgsl_fn(wgsl, "wrap360"),
+        wgsl_fn(wgsl, "bw_stretch"),
+        n = cases.len(),
+        last = cases.len() - 1,
+    );
+    let got = wgsl_probe(&device, &queue, &source, cases.len() as u32);
+    for (&(a, b), g) in cases.iter().zip(&got) {
+        let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+        let stretch = greycard_edit::bw::stretch(nan_at(a), nan_at(b));
+        assert!(g[0].is_finite() && g[1].is_finite(), "({a}, {b}): {g:?}");
+        assert!(
+            (g[0] - hue).abs() < 1e-3,
+            "hue of ({a}, {b}): {} against {hue}",
+            g[0]
+        );
+        assert!(
+            (g[1] - stretch).abs() <= 1e-4 * stretch,
+            "stretch of ({a}, {b}): {} against {stretch}",
+            g[1]
+        );
+    }
+}
+
 /// The viewport in a profile loaded from a file is its export: the
 /// finish into a wide one (D50) and a narrow one (inside sRGB) on the
 /// GPU is the CPU's that the export writes from, the gamut op bringing

@@ -813,3 +813,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§799. A stroke's region in the stroke's own time](notes/799-a-strokes-region-in-the-strokes-own-time.md) (2026-12-03)
 - [§800. A buffer the length of its file](notes/800-a-buffer-the-length-of-its-file.md) (2026-12-04)
 - [§801. Background work stands aside for a drag](notes/801-background-work-stands-aside-for-a-drag.md) (2026-12-03)
+- [§802. A black and white weight read from a wide mean](notes/802-a-black-and-white-weight-read-from-a-wide-mean.md) (2026-12-03)

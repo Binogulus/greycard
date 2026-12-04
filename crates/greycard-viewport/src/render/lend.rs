@@ -127,6 +127,11 @@ impl Renderer {
             ));
             self.drop_sample();
         }
+        // Drawn again for the stand-in at the next frame that reads it.
+        let wide = self.wide_mean.bytes();
+        if self.wide_mean.release() {
+            freed.push(("the black and white's mean", wide));
+        }
         // Dropped textures are freed once the device is done with them.
         if let Err(e) = crate::lost::poll(&self.device, gpu::PollType::wait_indefinitely()) {
             tracing::warn!("viewport: after lending the pictures: {e}");
@@ -276,6 +281,7 @@ impl Renderer {
     fn show_source(&mut self, texture: gpu::Texture) {
         self.source = Some(texture);
         self.encoded = false;
+        self.wide_mean.forget();
         self.scopes.pixels = None;
         self.scopes.new_source();
         self.redraw = true;

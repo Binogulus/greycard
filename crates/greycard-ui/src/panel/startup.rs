@@ -1753,6 +1753,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // The bins arrive a frame later; have that frame.
                         crate::panel::stall::readback_asked();
                         app.window().request_redraw();
+                    } else if renderer.wide_mean_waits() {
+                        // The black and white's mean is drawn in a frame
+                        // once the picture and its white have rested.
+                        app.window().request_redraw();
                     }
                     // `--turn` has a key still to press, and the
                     // develop that fires it is this one: a capture

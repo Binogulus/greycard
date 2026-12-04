@@ -77,8 +77,10 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// recipes (0x8007 and 0x8008): the sharpen is past the masks' tap, so
 /// no raster moves. 4: a monochrome DNG's bad-pixel lists, by
 /// `dng-decode-2`. 5: the capture sharpen's radius on an X-Trans
-/// mosaic, by the engine's recipes (0x8009 and 0x800a), as at 3.
-pub const PROCESS_KEYED: u32 = 5;
+/// mosaic, by the engine's recipes (0x8009 and 0x800a), as at 3. 6: the
+/// black and white's weights read over a stretch of hue from a wide
+/// mean, by the engine's recipes (0x800b and 0x800c): the finish alone.
+pub const PROCESS_KEYED: u32 = 6;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
