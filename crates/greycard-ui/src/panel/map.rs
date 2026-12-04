@@ -1,0 +1,1581 @@
+//! Interactive Map View & Geotagging controller (`MapSheet` <-> `State`).
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use greycard_core::gps::GpsCoord;
+use greycard_edit::meta::GpsEdit;
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, Timer,
+    VecModel, Weak,
+};
+
+use crate::map::tiles::TileManager;
+use crate::map::{
+    GeotaggedItem, GpsUndoAction, GpsUndoItem, MAX_ZOOM, MIN_ZOOM, MapCluster, MapStyle,
+    NativeGpsCache, clamp_lat, cluster_markers, fit_bounds, lat_lon_to_world_px, normalize_lon,
+    screen_to_lat_lon, world_px_to_lat_lon,
+};
+use crate::{App, MapPinItem, STATE, Shared, State, UnlocatedPhotoItem, Worker, settings, sidecars, tr};
+
+struct MapRuntime {
+    tiles: TileManager,
+    gps_cache: NativeGpsCache,
+    style: MapStyle,
+    show_thumbnails: bool,
+    dock_open: bool,
+    dock_width: f32,
+    center_lat: f64,
+    center_lon: f64,
+    zoom: f64,
+    viewport_w: f64,
+    viewport_h: f64,
+    has_initial_fit: bool,
+    last_folder_key: Option<PathBuf>,
+
+    // Current view data
+    geotagged: Vec<GeotaggedItem>,
+    clusters: Vec<MapCluster>,
+    unlocated_rows: Vec<usize>,
+    unlocated_model: Rc<VecModel<UnlocatedPhotoItem>>,
+    pins_model: Rc<VecModel<MapPinItem>>,
+    /// Cached Slint `Image` per cell index (keyed by raw RGB slice pointer & len)
+    /// so panning/zooming never re-clones or re-uploads thumbnails.
+    thumb_images: HashMap<usize, (usize, usize, Image)>,
+    remembered_cluster_active: HashMap<PathBuf, usize>,
+
+    // Dock selection (paths)
+    dock_selected: HashSet<PathBuf>,
+    dock_anchor: Option<PathBuf>,
+
+    // Reposition mode
+    repositioning_row: Option<usize>,
+
+    // Empty map context menu target
+    map_menu_lat: f64,
+    map_menu_lon: f64,
+    map_menu_rows: Vec<usize>,
+
+    // Undo stack
+    undo_stack: Vec<GpsUndoAction>,
+    toast_gen: u64,
+}
+
+thread_local! {
+    static MAP_RT: RefCell<Option<Rc<RefCell<MapRuntime>>>> = const { RefCell::new(None) };
+}
+
+/// Called from `browser::show_thumb` / `rebuild_browser` whenever thumbnails or
+/// the file list change, so an open Map View stays in sync.
+pub(crate) fn notify_view_changed(st: &mut State, app: &App) {
+    if !app.get_map_open() {
+        return;
+    }
+    MAP_RT.with(|cell| {
+        if let Some(rt) = cell.borrow().as_ref().cloned() {
+            let folder_changed = {
+                let mut rt_ref = rt.borrow_mut();
+                let changed = current_folder_key(st) != rt_ref.last_folder_key;
+                refresh_all(st, app, &mut rt_ref, changed);
+                changed
+            };
+            if folder_changed {
+                let app_w = app.as_weak();
+                let on_probe_done: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                    schedule_refresh(app_w.clone());
+                });
+                rt.borrow()
+                    .gps_cache
+                    .probe_missing(st.files.clone(), on_probe_done);
+            }
+        }
+    });
+}
+
+fn schedule_refresh(app_weak: Weak<App>) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(app) = app_weak.upgrade() else {
+            return;
+        };
+        if !app.get_map_open() {
+            return;
+        }
+        let state = STATE.with(|s| s.borrow().clone());
+        let rt = MAP_RT.with(|c| c.borrow().clone());
+        if let (Some(state), Some(rt)) = (state, rt) {
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            refresh_all(&mut st, &app, &mut rt, false);
+        }
+    });
+}
+
+fn show_toast(app: &App, rt: &mut MapRuntime, msg: String) {
+    rt.toast_gen = rt.toast_gen.wrapping_add(1);
+    let toast_id = rt.toast_gen;
+    app.set_map_toast_text(SharedString::from(msg));
+    let app_weak = app.as_weak();
+    let rt_weak = MAP_RT.with(|c| c.borrow().as_ref().map(Rc::downgrade));
+    Timer::single_shot(Duration::from_secs(3), move || {
+        let Some(app) = app_weak.upgrade() else {
+            return;
+        };
+        if let Some(rt_rc) = rt_weak.and_then(|w| w.upgrade())
+            && rt_rc.borrow().toast_gen == toast_id
+        {
+            app.set_map_toast_text(SharedString::new());
+        }
+    });
+}
+
+fn is_raw_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    !matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" | "heic" | "heif" | "avif"
+    )
+}
+
+fn thumb_image_for_cell(
+    st: &State,
+    cache: &mut HashMap<usize, (usize, usize, Image)>,
+    cell: usize,
+) -> (Image, bool) {
+    if let Some(Some((w, h, rgb))) = st.views.thumb_base.get(cell)
+        && *w > 0
+        && *h > 0
+        && rgb.len() == (*w as usize) * (*h as usize) * 3
+    {
+        let ptr = rgb.as_ptr() as usize;
+        let len = rgb.len();
+        if let Some((cp, cl, img)) = cache.get(&cell)
+            && *cp == ptr
+            && *cl == len
+        {
+            return (img.clone(), true);
+        }
+        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(rgb, *w, *h);
+        let img = Image::from_rgb8(buf);
+        cache.insert(cell, (ptr, len, img.clone()));
+        return (img, true);
+    }
+    cache.remove(&cell);
+    (Image::default(), false)
+}
+
+fn effective_gps(
+    st: &State,
+    file_idx: usize,
+    gps_cache: &NativeGpsCache,
+) -> (Option<GpsCoord>, bool, bool) {
+    let path = &st.files[file_idx];
+    let native = gps_cache.get(path).flatten();
+    let has_native = native.is_some();
+    let sidecar_gps = st
+        .sidecars
+        .get(file_idx)
+        .map(|s| s.meta.gps)
+        .unwrap_or(GpsEdit::None);
+
+    match sidecar_gps {
+        GpsEdit::Set(coord) => (Some(coord), has_native, true),
+        GpsEdit::Removed => (None, has_native, has_native),
+        GpsEdit::None => (native, has_native, false),
+    }
+}
+
+fn format_coords(lat: f64, lon: f64) -> String {
+    format!("{lat:.5}°, {lon:.5}°")
+}
+
+fn exif_summary_for_file(st: &State, file_idx: usize) -> String {
+    let Some(reader) = st.views.index_reader.as_ref() else {
+        return String::new();
+    };
+    let Some(Some(id)) = st.views.index_ids.get(file_idx) else {
+        return String::new();
+    };
+    let Ok(Some(row)) = reader.by_id(*id) else {
+        return String::new();
+    };
+    let exposure = row.exif.shot().summary(&row.exif.make, &row.exif.model).exposure;
+    if !exposure.is_empty() {
+        return exposure;
+    }
+    row.exif.taken.unwrap_or_default()
+}
+
+fn current_folder_key(st: &State) -> Option<PathBuf> {
+    st.files
+        .first()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+fn selected_path_set(st: &State, rt: &MapRuntime) -> HashSet<PathBuf> {
+    let mut set = HashSet::new();
+    for &c in &st.views.picked {
+        if let Some(cell) = st.cells.get(c)
+            && let Some(p) = st.files.get(cell.file)
+        {
+            set.insert(p.clone());
+        }
+    }
+    if let Some(c) = st.current
+        && let Some(cell) = st.cells.get(c)
+        && let Some(p) = st.files.get(cell.file)
+    {
+        set.insert(p.clone());
+    }
+    for p in &rt.dock_selected {
+        set.insert(p.clone());
+    }
+    set
+}
+
+fn active_path(st: &State) -> Option<PathBuf> {
+    st.current
+        .and_then(|c| st.cells.get(c))
+        .and_then(|cell| st.files.get(cell.file))
+        .cloned()
+}
+
+fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit: bool) {
+    let folder = current_folder_key(st);
+    if folder != rt.last_folder_key {
+        rt.last_folder_key = folder;
+        rt.has_initial_fit = false;
+        rt.dock_selected.clear();
+        rt.dock_anchor = None;
+        rt.repositioning_row = None;
+        rt.undo_stack.clear();
+        rt.remembered_cluster_active.clear();
+        app.set_map_repositioning(false);
+        app.set_map_repositioning_name(SharedString::new());
+        app.set_map_menu_open(false);
+        app.set_map_pin_menu_open(false);
+    }
+
+    // Partition shown rows into geotagged vs unlocated (deduplicating by file index
+    // so virtual versions of the same file don't create duplicate map pins).
+    let mut geotagged = Vec::new();
+    let mut unlocated_rows = Vec::new();
+    let mut seen_files = HashSet::new();
+
+    for (row_idx, &cell_idx) in st.views.shown.iter().enumerate() {
+        let Some(cell) = st.cells.get(cell_idx) else {
+            continue;
+        };
+        let file_idx = cell.file;
+        if !seen_files.insert(file_idx) {
+            continue;
+        }
+        let Some(path) = st.files.get(file_idx) else {
+            continue;
+        };
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let (gps, has_native, is_modified) = effective_gps(st, file_idx, &rt.gps_cache);
+        if let Some(coord) = gps {
+            geotagged.push(GeotaggedItem {
+                row_idx,
+                path: path.clone(),
+                filename,
+                lat: coord.lat(),
+                lon: coord.lon(),
+                is_raw: is_raw_path(path),
+                has_native_gps: has_native,
+                is_gps_modified: is_modified,
+            });
+        } else {
+            unlocated_rows.push(row_idx);
+        }
+    }
+
+    let total_count = geotagged.len() + unlocated_rows.len();
+
+    // Perform initial fit once when geotagged photos first appear for this folder.
+    if (allow_initial_fit || !rt.has_initial_fit) && !geotagged.is_empty() && !rt.has_initial_fit {
+        rt.has_initial_fit = true;
+        let act = active_path(st);
+        if let Some(sel) = act
+            .as_ref()
+            .and_then(|ap| geotagged.iter().find(|g| &g.path == ap))
+        {
+            rt.center_lat = sel.lat;
+            rt.center_lon = sel.lon;
+            rt.zoom = 16.0;
+        } else {
+            let coords: Vec<(f64, f64)> = geotagged.iter().map(|g| (g.lat, g.lon)).collect();
+            let (clat, clon, z) = fit_bounds(&coords, rt.viewport_w, rt.viewport_h, 60.0, 16.0);
+            rt.center_lat = clat;
+            rt.center_lon = clon;
+            rt.zoom = z;
+        }
+    }
+
+    rt.geotagged = geotagged;
+    rt.unlocated_rows = unlocated_rows;
+
+    // Keep dock_selected restricted to currently unlocated photos.
+    let unlocated_paths: HashSet<PathBuf> = rt
+        .unlocated_rows
+        .iter()
+        .filter_map(|&r| st.views.shown.get(r))
+        .filter_map(|&c| st.cells.get(c))
+        .filter_map(|cell| st.files.get(cell.file))
+        .cloned()
+        .collect();
+    rt.dock_selected.retain(|p| unlocated_paths.contains(p));
+
+    app.set_map_total_count(total_count as i32);
+    app.set_map_geotagged_count(rt.geotagged.len() as i32);
+    app.set_map_unlocated_count(rt.unlocated_rows.len() as i32);
+    app.set_map_can_undo(!rt.undo_stack.is_empty());
+    app.set_map_all_dock_selected(
+        !rt.unlocated_rows.is_empty() && rt.dock_selected.len() == rt.unlocated_rows.len(),
+    );
+
+    let sel_set = selected_path_set(st, rt);
+    app.set_map_selected_count(sel_set.len() as i32);
+
+    // Update unlocated dock model in place so active drag TouchAreas are never destroyed
+    // by background thumbnail arrivals.
+    let mut dock_items: Vec<UnlocatedPhotoItem> = Vec::with_capacity(rt.unlocated_rows.len());
+    for &row_idx in &rt.unlocated_rows {
+        let Some(&cell_idx) = st.views.shown.get(row_idx) else {
+            continue;
+        };
+        let Some(cell) = st.cells.get(cell_idx) else {
+            continue;
+        };
+        let Some(path) = st.files.get(cell.file) else {
+            continue;
+        };
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (thumb, has_thumb) = thumb_image_for_cell(st, &mut rt.thumb_images, cell_idx);
+        let exif_line = exif_summary_for_file(st, cell.file);
+        dock_items.push(UnlocatedPhotoItem {
+            row: row_idx as i32,
+            filename: SharedString::from(filename),
+            exif_line: SharedString::from(exif_line),
+            thumb,
+            has_thumb,
+            selected: rt.dock_selected.contains(path),
+            is_raw: is_raw_path(path),
+        });
+    }
+
+    let cur_len = rt.unlocated_model.row_count();
+    let new_len = dock_items.len();
+    for (i, item) in dock_items.into_iter().enumerate() {
+        if i < cur_len {
+            rt.unlocated_model.set_row_data(i, item);
+        } else {
+            rt.unlocated_model.push(item);
+        }
+    }
+    while rt.unlocated_model.row_count() > new_len {
+        rt.unlocated_model.remove(rt.unlocated_model.row_count() - 1);
+    }
+
+    render_map_and_pins(st, app, rt);
+}
+
+fn render_map_and_pins(st: &State, app: &App, rt: &mut MapRuntime) {
+    let w = (rt.viewport_w.round() as u32).max(1);
+    let h = (rt.viewport_h.round() as u32).max(1);
+
+    let img = rt
+        .tiles
+        .render_viewport(rt.style, rt.center_lat, rt.center_lon, rt.zoom, w, h);
+    app.set_map_image(img);
+
+    let sel_set = selected_path_set(st, rt);
+    let act = active_path(st);
+    rt.clusters = cluster_markers(
+        &rt.geotagged,
+        rt.center_lat,
+        rt.center_lon,
+        rt.zoom,
+        rt.viewport_w,
+        rt.viewport_h,
+        &sel_set,
+        act.as_deref(),
+        &rt.remembered_cluster_active,
+    );
+
+    let mut pins: Vec<MapPinItem> = Vec::with_capacity(rt.clusters.len());
+    for c in &rt.clusters {
+        let active_member = c.members[c.active_idx.min(c.members.len() - 1)];
+        let item = &rt.geotagged[active_member];
+        let cell_idx = st.views.shown.get(item.row_idx).copied().unwrap_or(0);
+        let (mut thumb, mut has_thumb) = thumb_image_for_cell(st, &mut rt.thumb_images, cell_idx);
+
+        // If active cluster member has no thumb yet, fall back to any member that does.
+        if !has_thumb && c.members.len() > 1 {
+            for &m in &c.members {
+                let mc = st
+                    .views
+                    .shown
+                    .get(rt.geotagged[m].row_idx)
+                    .copied()
+                    .unwrap_or(0);
+                let (t, ok) = thumb_image_for_cell(st, &mut rt.thumb_images, mc);
+                if ok {
+                    thumb = t;
+                    has_thumb = true;
+                    break;
+                }
+            }
+        }
+
+        let is_selected = c
+            .members
+            .iter()
+            .any(|&m| sel_set.contains(&rt.geotagged[m].path));
+        let badge = if c.members.len() > 1 {
+            format!("{}/{}", c.active_idx + 1, c.members.len())
+        } else {
+            String::new()
+        };
+
+        pins.push(MapPinItem {
+            id: c.id,
+            row: item.row_idx as i32,
+            x: c.screen_x,
+            y: c.screen_y,
+            count: c.members.len() as i32,
+            badge: SharedString::from(badge),
+            filename: SharedString::from(item.filename.clone()),
+            coords_text: SharedString::from(format_coords(item.lat, item.lon)),
+            thumb,
+            has_thumb,
+            selected: is_selected,
+            is_raw: item.is_raw,
+            has_native_gps: item.has_native_gps,
+            is_gps_modified: item.is_gps_modified,
+        });
+    }
+
+    // Draw selected pins last so they sit above unselected ones.
+    pins.sort_by_key(|p| p.selected);
+
+    let cur_pins = rt.pins_model.row_count();
+    let new_pins = pins.len();
+    for (i, pin) in pins.into_iter().enumerate() {
+        if i < cur_pins {
+            rt.pins_model.set_row_data(i, pin);
+        } else {
+            rt.pins_model.push(pin);
+        }
+    }
+    while rt.pins_model.row_count() > new_pins {
+        rt.pins_model.remove(rt.pins_model.row_count() - 1);
+    }
+}
+
+fn apply_gps_to_files(
+    st: &mut State,
+    app: &App,
+    rt: &mut MapRuntime,
+    file_indices: &[usize],
+    edit: GpsEdit,
+    record_undo: bool,
+    custom_toast: Option<String>,
+) {
+    if file_indices.is_empty() {
+        return;
+    }
+
+    let had_prev_gps = file_indices
+        .iter()
+        .any(|&fi| effective_gps(st, fi, &rt.gps_cache).0.is_some());
+
+    if record_undo {
+        let items: Vec<GpsUndoItem> = file_indices
+            .iter()
+            .filter_map(|&fi| {
+                let path = st.files.get(fi)?.clone();
+                let previous_edit = st
+                    .sidecars
+                    .get(fi)
+                    .map(|s| s.meta.gps)
+                    .unwrap_or(GpsEdit::None);
+                Some(GpsUndoItem {
+                    path,
+                    previous_edit,
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            rt.undo_stack.push(GpsUndoAction { items });
+        }
+    }
+
+    let mut changed_files = Vec::new();
+    for &fi in file_indices {
+        if let Some(sc) = st.sidecars.get_mut(fi)
+            && sc.meta.gps != edit
+        {
+            sc.meta.gps = edit;
+            changed_files.push(fi);
+        }
+        if let Some(p) = st.files.get(fi) {
+            rt.dock_selected.remove(p);
+        }
+    }
+
+    for fi in changed_files {
+        sidecars::save_file(st, fi);
+    }
+
+    refresh_all(st, app, rt, false);
+
+    let count = file_indices.len();
+    let msg = if let Some(custom) = custom_toast {
+        custom
+    } else {
+        match edit {
+            GpsEdit::Set(_) if had_prev_gps => {
+                if count == 1 {
+                    tr!("Photo repositioned successfully")
+                } else {
+                    tr!("{} photos repositioned successfully", count)
+                }
+            }
+            GpsEdit::Set(_) => {
+                if count == 1 {
+                    tr!("Photo geotagged successfully")
+                } else {
+                    tr!("Successfully geotagged {} photos", count)
+                }
+            }
+            GpsEdit::Removed => {
+                if count == 1 {
+                    tr!("GPS coordinates removed")
+                } else {
+                    tr!("GPS coordinates removed for {} photos", count)
+                }
+            }
+            GpsEdit::None => {
+                if count == 1 {
+                    tr!("Restored original camera GPS coordinates")
+                } else {
+                    tr!("Restored original camera GPS coordinates for {} photos", count)
+                }
+            }
+        }
+    };
+    show_toast(app, rt, msg);
+}
+
+fn persist_settings(st: &mut State, rt: &MapRuntime) {
+    if let Some(file) = &st.window.settings_file {
+        let style = rt.style.as_str().to_string();
+        let show_thumbs = rt.show_thumbnails;
+        let dock_open = rt.dock_open;
+        let dock_width = rt.dock_width;
+        settings::Settings::change_at(file, |kept| {
+            kept.map_style = style;
+            kept.map_show_thumbnails = show_thumbs;
+            kept.map_dock_open = dock_open;
+            kept.map_dock_width = dock_width;
+        });
+    }
+}
+
+/// Install all Map View callbacks onto `app`.
+pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
+    let (init_style, init_thumbs, init_dock_open, init_dock_w) = {
+        let st = state.borrow();
+        let loaded = st
+            .window
+            .settings_file
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str::<settings::Settings>(&s).ok())
+            .unwrap_or_default();
+        (
+            MapStyle::parse(&loaded.map_style),
+            loaded.map_show_thumbnails,
+            loaded.map_dock_open,
+            loaded.map_dock_width.clamp(120.0, 440.0),
+        )
+    };
+
+    let app_weak_tiles = app.as_weak();
+    let tile_repaint_queued = Arc::new(AtomicBool::new(false));
+
+    let tile_notifier: Arc<dyn Fn() + Send + Sync> = {
+        let queued = Arc::clone(&tile_repaint_queued);
+        Arc::new(move || {
+            if queued.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let app_weak = app_weak_tiles.clone();
+            let queued_inner = Arc::clone(&queued);
+            let _ = slint::invoke_from_event_loop(move || {
+                queued_inner.store(false, Ordering::Release);
+                let Some(app) = app_weak.upgrade() else {
+                    return;
+                };
+                if !app.get_map_open() {
+                    return;
+                }
+                let state = STATE.with(|s| s.borrow().clone());
+                let rt = MAP_RT.with(|c| c.borrow().clone());
+                if let (Some(state), Some(rt)) = (state, rt) {
+                    let st = state.borrow();
+                    let mut rt = rt.borrow_mut();
+                    render_map_and_pins(&st, &app, &mut rt);
+                }
+            });
+        })
+    };
+
+    let unlocated_model = Rc::new(VecModel::<UnlocatedPhotoItem>::default());
+    app.set_map_unlocated(ModelRc::from(unlocated_model.clone()));
+    let pins_model = Rc::new(VecModel::<MapPinItem>::default());
+    app.set_map_pins(ModelRc::from(pins_model.clone()));
+
+    let rt = Rc::new(RefCell::new(MapRuntime {
+        tiles: TileManager::new(tile_notifier),
+        gps_cache: NativeGpsCache::load(),
+        style: init_style,
+        show_thumbnails: init_thumbs,
+        dock_open: init_dock_open,
+        dock_width: init_dock_w,
+        center_lat: 20.0,
+        center_lon: 0.0,
+        zoom: 2.0,
+        viewport_w: 1000.0,
+        viewport_h: 700.0,
+        has_initial_fit: false,
+        last_folder_key: None,
+        geotagged: Vec::new(),
+        clusters: Vec::new(),
+        unlocated_rows: Vec::new(),
+        unlocated_model,
+        pins_model,
+        thumb_images: HashMap::new(),
+        remembered_cluster_active: HashMap::new(),
+        dock_selected: HashSet::new(),
+        dock_anchor: None,
+        repositioning_row: None,
+        map_menu_lat: 0.0,
+        map_menu_lon: 0.0,
+        map_menu_rows: Vec::new(),
+        undo_stack: Vec::new(),
+        toast_gen: 0,
+    }));
+
+    MAP_RT.with(|cell| *cell.borrow_mut() = Some(rt.clone()));
+
+    app.set_map_tile_style(SharedString::from(init_style.as_str()));
+    app.set_map_attribution(SharedString::from(init_style.attribution()));
+    app.set_map_show_thumbnails(init_thumbs);
+    app.set_map_dock_open(init_dock_open);
+    app.set_map_dock_width(init_dock_w);
+
+    // 1. Opened / Closed
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_opened(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let paths_to_probe = {
+                let mut st = state.borrow_mut();
+                let mut rt_ref = rt.borrow_mut();
+                refresh_all(&mut st, &app, &mut rt_ref, true);
+                st.files.clone()
+            };
+
+            let app_w = app.as_weak();
+            let on_probe_done: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                schedule_refresh(app_w.clone());
+            });
+            rt.borrow().gps_cache.probe_missing(paths_to_probe, on_probe_done);
+        });
+    }
+
+    {
+        let (rt, app_weak) = (rt.clone(), app.as_weak());
+        app.on_map_closed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut rt = rt.borrow_mut();
+            rt.repositioning_row = None;
+            app.set_map_repositioning(false);
+            app.set_map_menu_open(false);
+            app.set_map_pin_menu_open(false);
+        });
+    }
+
+    // 2. Viewport resize
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_viewport_resized(move |w, h| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if w <= 1.0 || h <= 1.0 {
+                return;
+            }
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            let nw = f64::from(w);
+            let nh = f64::from(h);
+            if (nw - rt.viewport_w).abs() < 0.5 && (nh - rt.viewport_h).abs() < 0.5 {
+                return;
+            }
+            rt.viewport_w = nw;
+            rt.viewport_h = nh;
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    // 3. Pan & Zoom
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pan_by(move |dx, dy| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            let (cx, cy) = lat_lon_to_world_px(rt.center_lat, rt.center_lon, rt.zoom);
+            let (nlat, nlon) =
+                world_px_to_lat_lon(cx - f64::from(dx), cy - f64::from(dy), rt.zoom);
+            rt.center_lat = clamp_lat(nlat);
+            rt.center_lon = normalize_lon(nlon);
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_zoom_at(move |mx, my, delta| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            // Integer zoom steps hit the 1:1 row-memcpy fast path in tiles.rs.
+            let step = if delta > 0.0 { 1.0 } else { -1.0 };
+            let new_zoom = (rt.zoom + step).round().clamp(MIN_ZOOM, MAX_ZOOM);
+            if (new_zoom - rt.zoom).abs() < 1e-4 {
+                return;
+            }
+            // Keep geographic point under cursor stationary while zooming.
+            let (lat_under, lon_under) = screen_to_lat_lon(
+                f64::from(mx),
+                f64::from(my),
+                rt.center_lat,
+                rt.center_lon,
+                rt.zoom,
+                rt.viewport_w,
+                rt.viewport_h,
+            );
+            rt.zoom = new_zoom;
+            let (wx, wy) = lat_lon_to_world_px(lat_under, lon_under, rt.zoom);
+            let new_cx = wx - (f64::from(mx) - rt.viewport_w * 0.5);
+            let new_cy = wy - (f64::from(my) - rt.viewport_h * 0.5);
+            let (nlat, nlon) = world_px_to_lat_lon(new_cx, new_cy, rt.zoom);
+            rt.center_lat = clamp_lat(nlat);
+            rt.center_lon = normalize_lon(nlon);
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_zoom_step(move |dir| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            rt.zoom = (rt.zoom + f64::from(dir)).round().clamp(MIN_ZOOM, MAX_ZOOM);
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    // 4. Fit Bounds
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_fit_bounds(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            if rt.geotagged.is_empty() {
+                return;
+            }
+            let coords: Vec<(f64, f64)> = rt.geotagged.iter().map(|g| (g.lat, g.lon)).collect();
+            let (clat, clon, z) = fit_bounds(&coords, rt.viewport_w, rt.viewport_h, 60.0, 16.0);
+            rt.center_lat = clat;
+            rt.center_lon = clon;
+            rt.zoom = z.floor().clamp(MIN_ZOOM, 16.0);
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    // 5. Style, Thumbnails toggle, Dock toggle, Dock resize
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_style_changed(move |style_str| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            rt.style = MapStyle::parse(style_str.as_str());
+            app.set_map_tile_style(SharedString::from(rt.style.as_str()));
+            app.set_map_attribution(SharedString::from(rt.style.attribution()));
+            persist_settings(&mut st, &rt);
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_toggle_thumbnails(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            rt.show_thumbnails = !rt.show_thumbnails;
+            app.set_map_show_thumbnails(rt.show_thumbnails);
+            persist_settings(&mut st, &rt);
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_toggle_dock(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            rt.dock_open = !rt.dock_open;
+            persist_settings(&mut st, &rt);
+            app.set_map_dock_open(rt.dock_open);
+        });
+    }
+
+    {
+        let (state, rt) = (state.clone(), rt.clone());
+        app.on_map_dock_width_committed(move |w| {
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            rt.dock_width = w.clamp(120.0, 440.0);
+            persist_settings(&mut st, &rt);
+        });
+    }
+
+    // 6. Undo GPS (Ctrl+Z)
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_undo_gps(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(action) = rt.undo_stack.pop() else {
+                return;
+            };
+            let mut changed_files = Vec::new();
+            for item in action.items {
+                if let Some(fi) = st.files.iter().position(|p| p == &item.path)
+                    && let Some(sc) = st.sidecars.get_mut(fi)
+                {
+                    sc.meta.gps = item.previous_edit;
+                    changed_files.push(fi);
+                }
+            }
+            for fi in changed_files {
+                sidecars::save_file(&mut st, fi);
+            }
+            refresh_all(&mut st, &app, &mut rt, false);
+            show_toast(&app, &mut rt, tr!("GPS change undone"));
+        });
+    }
+
+    // 7. Pin click / Double-click (open in Develop) / Cluster wheel & stack step
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pin_clicked(move |row, ctrl, shift| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            {
+                let mut rt = rt.borrow_mut();
+                rt.dock_selected.clear();
+                rt.dock_anchor = None;
+                rt.repositioning_row = None;
+                app.set_map_repositioning(false);
+            }
+            app.invoke_frame_clicked(row, ctrl, shift);
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            refresh_all(&mut st, &app, &mut rt, false);
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_map_photo_activated(move |row| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            app.invoke_select(row);
+            app.set_map_open(false);
+            app.set_grid_open(false);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_cluster_wheel(move |cluster_id, delta| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let next_row = {
+                let mut rt = rt.borrow_mut();
+                let Some(cluster) = rt.clusters.iter_mut().find(|c| c.id == cluster_id) else {
+                    return;
+                };
+                if cluster.members.len() <= 1 {
+                    return;
+                }
+                let n = cluster.members.len();
+                let step: isize = if delta > 0.0 { 1 } else { -1 };
+                let next_idx = ((cluster.active_idx as isize + step).rem_euclid(n as isize)) as usize;
+                cluster.active_idx = next_idx;
+                let first_member = cluster.members[0];
+                let active_member = cluster.members[next_idx];
+                let first_path = rt.geotagged[first_member].path.clone();
+                let row = rt.geotagged[active_member].row_idx as i32;
+                rt.remembered_cluster_active.insert(first_path, next_idx);
+                row
+            };
+            app.invoke_select(next_row);
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_cluster_step(move |cluster_id, step| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let next_row = {
+                let mut rt = rt.borrow_mut();
+                let Some(cluster) = rt.clusters.iter_mut().find(|c| c.id == cluster_id) else {
+                    return;
+                };
+                if cluster.members.len() <= 1 {
+                    return;
+                }
+                let n = cluster.members.len();
+                let next_idx = (cluster.active_idx + step.max(1) as usize) % n;
+                cluster.active_idx = next_idx;
+                let first_member = cluster.members[0];
+                let active_member = cluster.members[next_idx];
+                let first_path = rt.geotagged[first_member].path.clone();
+                let row = rt.geotagged[active_member].row_idx as i32;
+                rt.remembered_cluster_active.insert(first_path, next_idx);
+                row
+            };
+            app.invoke_select(next_row);
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            render_map_and_pins(&st, &app, &mut rt);
+        });
+    }
+
+    // 8. Pin drag & drop onto map
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pin_dropped(move |row, drop_x, drop_y| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let Some(&cell_idx) = st.views.shown.get(row_u) else {
+                return;
+            };
+            let Some(file_idx) = st.cells.get(cell_idx).map(|c| c.file) else {
+                return;
+            };
+            let (lat, lon) = screen_to_lat_lon(
+                f64::from(drop_x),
+                f64::from(drop_y),
+                rt.center_lat,
+                rt.center_lon,
+                rt.zoom,
+                rt.viewport_w,
+                rt.viewport_h,
+            );
+            let Some(coord) = GpsCoord::from_degrees(lat, lon) else {
+                return;
+            };
+
+            // If dragged photo is part of a multi-selection, move all selected photos together.
+            let sel_set = selected_path_set(&st, &rt);
+            let dragged_path = &st.files[file_idx];
+            let target_files: Vec<usize> = if sel_set.contains(dragged_path) && sel_set.len() > 1 {
+                st.files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| sel_set.contains(*p))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                vec![file_idx]
+            };
+
+            apply_gps_to_files(
+                &mut st,
+                &app,
+                &mut rt,
+                &target_files,
+                GpsEdit::Set(coord),
+                true,
+                None,
+            );
+        });
+    }
+
+    // 9. Pin context menu & actions (Reposition, Revert, Remove)
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pin_context_menu(move |row, sx, sy| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let rt = rt.borrow();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let Some(item) = rt.geotagged.iter().find(|g| g.row_idx == row_u) else {
+                return;
+            };
+            let _ = &st;
+            app.set_map_menu_open(false);
+            app.set_map_pin_menu_row(row);
+            app.set_map_pin_menu_x(sx);
+            app.set_map_pin_menu_y(sy);
+            app.set_map_pin_menu_filename(SharedString::from(item.filename.clone()));
+            app.set_map_pin_menu_coords(SharedString::from(format_coords(item.lat, item.lon)));
+            app.set_map_pin_menu_can_revert(item.is_gps_modified || item.has_native_gps);
+            app.set_map_pin_menu_open(true);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pin_reposition_start(move |row| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let filename = st
+                .views
+                .shown
+                .get(row_u)
+                .and_then(|&c| st.cells.get(c))
+                .and_then(|cell| st.files.get(cell.file))
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            rt.dock_selected.clear();
+            rt.repositioning_row = Some(row_u);
+            app.set_map_repositioning(true);
+            app.set_map_repositioning_name(SharedString::from(filename));
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_reposition_click(move |mx, my| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = rt.repositioning_row.take() else {
+                return;
+            };
+            app.set_map_repositioning(false);
+            app.set_map_repositioning_name(SharedString::new());
+            let Some(&cell_idx) = st.views.shown.get(row_u) else {
+                return;
+            };
+            let Some(file_idx) = st.cells.get(cell_idx).map(|c| c.file) else {
+                return;
+            };
+            let (lat, lon) = screen_to_lat_lon(
+                f64::from(mx),
+                f64::from(my),
+                rt.center_lat,
+                rt.center_lon,
+                rt.zoom,
+                rt.viewport_w,
+                rt.viewport_h,
+            );
+            if let Some(coord) = GpsCoord::from_degrees(lat, lon) {
+                apply_gps_to_files(
+                    &mut st,
+                    &app,
+                    &mut rt,
+                    &[file_idx],
+                    GpsEdit::Set(coord),
+                    true,
+                    None,
+                );
+            }
+        });
+    }
+
+    {
+        let (rt, app_weak) = (rt.clone(), app.as_weak());
+        app.on_map_reposition_cancel(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            rt.borrow_mut().repositioning_row = None;
+            app.set_map_repositioning(false);
+            app.set_map_repositioning_name(SharedString::new());
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pin_revert_gps(move |row| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let Some(&cell_idx) = st.views.shown.get(row_u) else {
+                return;
+            };
+            let Some(file_idx) = st.cells.get(cell_idx).map(|c| c.file) else {
+                return;
+            };
+            let has_native = rt.gps_cache.get(&st.files[file_idx]).flatten().is_some();
+            let msg = if has_native {
+                tr!("Restored original camera GPS coordinates")
+            } else {
+                tr!("Cleared GPS coordinates (no original camera GPS)")
+            };
+            apply_gps_to_files(
+                &mut st,
+                &app,
+                &mut rt,
+                &[file_idx],
+                GpsEdit::None,
+                true,
+                Some(msg),
+            );
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_pin_remove_gps(move |row| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let Some(&cell_idx) = st.views.shown.get(row_u) else {
+                return;
+            };
+            let Some(file_idx) = st.cells.get(cell_idx).map(|c| c.file) else {
+                return;
+            };
+            apply_gps_to_files(
+                &mut st,
+                &app,
+                &mut rt,
+                &[file_idx],
+                GpsEdit::Removed,
+                true,
+                None,
+            );
+        });
+    }
+
+    // 10. Empty map right-click context menu ("Place N photo(s) here" / "Reposition N photo(s) here")
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_context_menu(move |mx, my| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let mut rt = rt.borrow_mut();
+
+            let target_files: Vec<usize> = if !rt.dock_selected.is_empty() {
+                st.files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| rt.dock_selected.contains(*p))
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                let sel = selected_path_set(&st, &rt);
+                st.files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| sel.contains(*p))
+                    .map(|(i, _)| i)
+                    .collect()
+            };
+
+            if target_files.is_empty() {
+                return;
+            }
+
+            let (lat, lon) = screen_to_lat_lon(
+                f64::from(mx),
+                f64::from(my),
+                rt.center_lat,
+                rt.center_lon,
+                rt.zoom,
+                rt.viewport_w,
+                rt.viewport_h,
+            );
+
+            let any_geotagged = target_files
+                .iter()
+                .any(|&fi| effective_gps(&st, fi, &rt.gps_cache).0.is_some());
+            let count = target_files.len();
+            let action_label = if any_geotagged {
+                if count == 1 {
+                    tr!("Reposition 1 photo here")
+                } else {
+                    tr!("Reposition {} photos here", count)
+                }
+            } else if count == 1 {
+                tr!("Place 1 photo here")
+            } else {
+                tr!("Place {} photos here", count)
+            };
+
+            rt.map_menu_lat = lat;
+            rt.map_menu_lon = lon;
+            rt.map_menu_rows = target_files;
+
+            app.set_map_pin_menu_open(false);
+            app.set_map_menu_x(mx);
+            app.set_map_menu_y(my);
+            app.set_map_menu_coords(SharedString::from(format_coords(lat, lon)));
+            app.set_map_menu_action_label(SharedString::from(action_label));
+            app.set_map_menu_open(true);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_context_apply(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            app.set_map_menu_open(false);
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let files = std::mem::take(&mut rt.map_menu_rows);
+            let (lat, lon) = (rt.map_menu_lat, rt.map_menu_lon);
+            if let Some(coord) = GpsCoord::from_degrees(lat, lon) {
+                apply_gps_to_files(
+                    &mut st,
+                    &app,
+                    &mut rt,
+                    &files,
+                    GpsEdit::Set(coord),
+                    true,
+                    None,
+                );
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_map_dismiss_menus(move || {
+            if let Some(app) = app_weak.upgrade() {
+                app.set_map_menu_open(false);
+                app.set_map_pin_menu_open(false);
+            }
+        });
+    }
+
+    // 11. Unlocated Dock selection, Select All, and Drag-to-Map Drop
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_dock_clicked(move |row, ctrl, shift| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let Some(&cell_idx) = st.views.shown.get(row_u) else {
+                return;
+            };
+            let Some(clicked_path) = st
+                .cells
+                .get(cell_idx)
+                .and_then(|c| st.files.get(c.file))
+                .cloned()
+            else {
+                return;
+            };
+
+            let unlocated_paths: Vec<PathBuf> = rt
+                .unlocated_rows
+                .iter()
+                .filter_map(|&r| st.views.shown.get(r))
+                .filter_map(|&c| st.cells.get(c))
+                .filter_map(|cell| st.files.get(cell.file))
+                .cloned()
+                .collect();
+
+            if shift {
+                let anchor = rt
+                    .dock_anchor
+                    .clone()
+                    .filter(|a| unlocated_paths.contains(a))
+                    .unwrap_or_else(|| clicked_path.clone());
+                if let (Some(a_idx), Some(c_idx)) = (
+                    unlocated_paths.iter().position(|p| p == &anchor),
+                    unlocated_paths.iter().position(|p| p == &clicked_path),
+                ) {
+                    let (start, end) = (a_idx.min(c_idx), a_idx.max(c_idx));
+                    if !ctrl {
+                        rt.dock_selected.clear();
+                    }
+                    for p in &unlocated_paths[start..=end] {
+                        rt.dock_selected.insert(p.clone());
+                    }
+                    rt.dock_anchor = Some(anchor);
+                }
+            } else if ctrl {
+                rt.dock_anchor = Some(clicked_path.clone());
+                if !rt.dock_selected.remove(&clicked_path) {
+                    rt.dock_selected.insert(clicked_path);
+                }
+            } else {
+                rt.dock_anchor = Some(clicked_path.clone());
+                rt.dock_selected.clear();
+                rt.dock_selected.insert(clicked_path);
+            }
+
+            refresh_all(&mut st, &app, &mut rt, false);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_dock_select_all_toggle(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let all_paths: Vec<PathBuf> = rt
+                .unlocated_rows
+                .iter()
+                .filter_map(|&r| st.views.shown.get(r))
+                .filter_map(|&c| st.cells.get(c))
+                .filter_map(|cell| st.files.get(cell.file))
+                .cloned()
+                .collect();
+
+            if !all_paths.is_empty() && rt.dock_selected.len() == all_paths.len() {
+                rt.dock_selected.clear();
+                rt.dock_anchor = None;
+            } else {
+                rt.dock_anchor = all_paths.first().cloned();
+                rt.dock_selected = all_paths.into_iter().collect();
+            }
+            refresh_all(&mut st, &app, &mut rt, false);
+        });
+    }
+
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_dock_dropped(move |row, map_x, map_y| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            let Some(row_u) = usize::try_from(row).ok() else {
+                return;
+            };
+            let Some(&cell_idx) = st.views.shown.get(row_u) else {
+                return;
+            };
+            let Some(file_idx) = st.cells.get(cell_idx).map(|c| c.file) else {
+                return;
+            };
+
+            let (lat, lon) = screen_to_lat_lon(
+                f64::from(map_x),
+                f64::from(map_y),
+                rt.center_lat,
+                rt.center_lon,
+                rt.zoom,
+                rt.viewport_w,
+                rt.viewport_h,
+            );
+            let Some(coord) = GpsCoord::from_degrees(lat, lon) else {
+                return;
+            };
+
+            let dragged_path = &st.files[file_idx];
+            let target_files: Vec<usize> =
+                if rt.dock_selected.contains(dragged_path) && rt.dock_selected.len() > 1 {
+                    st.files
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| rt.dock_selected.contains(*p))
+                        .map(|(i, _)| i)
+                        .collect()
+                } else {
+                    vec![file_idx]
+                };
+
+            // Pan to dropped coordinates just like RapidRAW's mapRef.current.panTo.
+            rt.center_lat = coord.lat();
+            rt.center_lon = coord.lon();
+
+            apply_gps_to_files(
+                &mut st,
+                &app,
+                &mut rt,
+                &target_files,
+                GpsEdit::Set(coord),
+                true,
+                None,
+            );
+        });
+    }
+
+    // 12. Escape key in Map View
+    {
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        app.on_map_escape(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if app.get_map_menu_open() || app.get_map_pin_menu_open() {
+                app.set_map_menu_open(false);
+                app.set_map_pin_menu_open(false);
+                return;
+            }
+            let mut st = state.borrow_mut();
+            let mut rt = rt.borrow_mut();
+            if rt.repositioning_row.is_some() {
+                rt.repositioning_row = None;
+                app.set_map_repositioning(false);
+                app.set_map_repositioning_name(SharedString::new());
+                return;
+            }
+            if !rt.dock_selected.is_empty() {
+                rt.dock_selected.clear();
+                rt.dock_anchor = None;
+                refresh_all(&mut st, &app, &mut rt, false);
+                return;
+            }
+            app.set_map_open(false);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dragging_unlocated_photo_from_strip_onto_map_geotags_it() {
+        crate::testing::backend();
+        let app = App::new().expect("App::new");
+        app.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+
+        let files = vec![PathBuf::from("/tmp/greycard-test-unlocated.arw")];
+        let mut st = State::empty(files, &app);
+        st.views.shown = vec![0];
+        st.window.write_sidecars = false;
+        let state = Rc::new(Shared::new(st));
+        let worker = Rc::new(crate::worker::Worker::headless(|_| {}));
+        install(&app, &state, &worker);
+
+        app.set_left_hidden(true);
+        app.set_grid_open(true);
+        app.set_map_open(true);
+        app.invoke_map_opened();
+
+        // Trigger initial layout so map-area and strip-scroll have geometry.
+        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(1200.0, 800.0),
+        });
+        assert_eq!(app.get_map_unlocated_count(), 1);
+        assert_eq!(app.get_map_geotagged_count(), 0);
+
+        // Strip is at the bottom (height ~190px -> y from 610 to 800, header 32px -> cards at y ~650..790).
+        // Drag the first unlocated card upward and diagonally into the map (y = 300).
+        crate::testing::drag(&app, &[(60.0, 720.0), (80.0, 680.0), (200.0, 500.0), (450.0, 300.0)]);
+
+        assert_eq!(
+            app.get_map_geotagged_count(),
+            1,
+            "photo dragged from bottom strip onto map must become geotagged"
+        );
+        assert_eq!(app.get_map_unlocated_count(), 0);
+    }
+}

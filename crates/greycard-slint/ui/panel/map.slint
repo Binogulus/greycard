@@ -1,0 +1,1764 @@
+// Interactive Map View & Geotagging sheet (ported from RapidRAW).
+//
+// Map photo thumbnail cards are 116×116 px (~20% larger per side than
+// RapidRAW's 96×96 px) with a 12 px pointer triangle (total 116×128 px).
+
+import { Theme } from "../theme.slint";
+import { DragEdge, HeldKeys, PanelButton, ScrollPane, TipArea } from "../controls.slint";
+import { MapPinItem, UnlocatedPhotoItem } from "../structs.slint";
+
+component MapIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <string> badge-text: "";
+    in property <string> tooltip: "";
+    callback clicked();
+
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border-width: 1px;
+    background: !root.enabled ? #11182788
+        : root.active ? #0284c733
+        : ta.has-hover ? #1f2937ee
+        : #111827e6;
+    border-color: !root.enabled ? #37415144
+        : root.active ? #38bdf8
+        : #37415188;
+    opacity: root.enabled ? 1.0 : 0.48;
+
+    ta := TipArea {
+        words: root.tooltip;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+
+    Image {
+        width: 16px;
+        height: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        colorize: root.active ? #38bdf8
+            : (ta.has-hover ? #f3f4f6 : #9ca3af);
+    }
+
+    if root.badge-text != "": Rectangle {
+        x: parent.width - self.width + 5px;
+        y: -5px;
+        min-width: 18px;
+        height: 16px;
+        border-radius: 8px;
+        background: #f59e0b;
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            Text {
+                text: root.badge-text;
+                color: #0b0f19;
+                font-size: 9px;
+                font-weight: 800;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+export component MapSheet inherits Rectangle {
+    // Map tile canvas rendered in Rust
+    in property <image> map-image;
+    in property <string> attribution: "© OpenStreetMap contributors";
+    in property <string> tile-style: "dark"; // "dark" | "osm" | "satellite"
+    in property <bool> show-thumbnails: true;
+    in property <bool> dock-open: true;
+    in-out property <length> dock-width: 260px;
+    in property <bool> can-undo: false;
+
+    // Counts & status
+    in property <int> geotagged-count: 0;
+    in property <int> total-count: 0;
+    in property <int> unlocated-count: 0;
+    in property <bool> all-dock-selected: false;
+    in property <int> selected-count: 0;
+
+    // Repositioning mode
+    in property <bool> repositioning: false;
+    in property <string> repositioning-name: "";
+
+    // Toast notification
+    in property <string> toast-text: "";
+
+    // Pins and unlocated dock items
+    in property <[MapPinItem]> pins;
+    in property <[UnlocatedPhotoItem]> unlocated;
+
+    // Context menu on empty map
+    in property <bool> map-menu-open: false;
+    in property <length> map-menu-x;
+    in property <length> map-menu-y;
+    in property <string> map-menu-coords;
+    in property <string> map-menu-action-label;
+
+    // Context menu on a photo pin
+    in property <bool> pin-menu-open: false;
+    in property <length> pin-menu-x;
+    in property <length> pin-menu-y;
+    in property <int> pin-menu-row: -1;
+    in property <string> pin-menu-filename;
+    in property <string> pin-menu-coords;
+    in property <bool> pin-menu-can-revert: false;
+
+    // Reported viewport size of the map canvas area (excluding dock)
+    out property <length> map-w: map-area.width;
+    out property <length> map-h: map-area.height;
+
+    // Callbacks to Rust
+    callback close-map();
+    callback viewport-resized(length, length);
+    callback pan-by(length, length);
+    callback zoom-at(length, length, float);
+    callback zoom-step(int);
+    callback fit-bounds();
+    callback style-changed(string);
+    callback toggle-thumbnails();
+    callback toggle-dock();
+    callback dock-width-committed(length);
+    callback undo-gps();
+
+    // Pin interactions
+    callback pin-clicked(int, bool, bool);
+    callback photo-activated(int);
+    callback cluster-wheel(int, float);
+    callback cluster-step(int, int);
+    callback pin-dropped(int, length, length);
+    callback pin-context-menu(int, length, length);
+    callback pin-reposition-start(int);
+    callback pin-revert-gps(int);
+    callback pin-remove-gps(int);
+
+    // Map interactions
+    callback reposition-click(length, length);
+    callback reposition-cancel();
+    callback map-context-menu(length, length);
+    callback map-context-apply();
+    callback dismiss-menus();
+
+    // Dock interactions
+    callback dock-clicked(int, bool, bool);
+    callback dock-select-all-toggle();
+    callback dock-dropped(int, length, length);
+
+    // Local transient state for menus and drag operations
+    property <bool> style-menu-open: false;
+
+    // Pin drag state
+    property <bool> pin-dragging: false;
+    property <int> pin-drag-row: -1;
+    property <image> pin-drag-thumb;
+    property <bool> pin-drag-has-thumb: false;
+    property <int> pin-drag-count: 1;
+    property <length> pin-drag-x;
+    property <length> pin-drag-y;
+    property <length> pin-drag-grab-x;
+    property <length> pin-drag-grab-y;
+
+    // Dock-to-map drag state
+    property <bool> dock-dragging: false;
+    property <int> dock-drag-row: -1;
+    property <string> dock-drag-label: "";
+    property <image> dock-drag-thumb;
+    property <bool> dock-drag-has-thumb: false;
+    property <length> dock-drag-x;
+    property <length> dock-drag-y;
+    property <bool> dock-drag-over-map: root.dock-dragging
+        && root.dock-drag-x >= 0px && root.dock-drag-x < map-area.width
+        && root.dock-drag-y >= 0px && root.dock-drag-y < map-area.height;
+
+    // Thumbnail card dimensions: ~20% larger per side than RapidRAW (96 -> 116px)
+    property <length> card-size: 116px;
+    property <length> card-tip-h: 12px;
+    property <length> card-total-h: 128px;
+
+    background: #090d16;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ============================================================
+        // TOP: Interactive Map Canvas + Overlays
+        // ============================================================
+        map-area := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            background: #090d16;
+
+            changed width => { root.viewport-resized(self.width, self.height); }
+            changed height => { root.viewport-resized(self.width, self.height); }
+
+            // Rendered slippy map tiles
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.map-image;
+                image-fit: fill;
+            }
+
+            // Map pan / zoom / click / right-click handler
+            map-ta := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: root.repositioning ? crosshair : (self.pressed ? grabbing : default);
+
+                property <bool> panning: false;
+                property <length> last-x;
+                property <length> last-y;
+
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        root.style-menu-open = false;
+                        root.dismiss-menus();
+                        if (e.button == PointerEventButton.left) {
+                            if (root.repositioning) {
+                                root.reposition-click(self.mouse-x, self.mouse-y);
+                            } else {
+                                self.panning = true;
+                                self.last-x = self.mouse-x;
+                                self.last-y = self.mouse-y;
+                            }
+                        } else if (e.button == PointerEventButton.right) {
+                            root.map-context-menu(self.mouse-x, self.mouse-y);
+                        }
+                    } else if (e.kind == PointerEventKind.move && self.panning) {
+                        let dx = self.mouse-x - self.last-x;
+                        let dy = self.mouse-y - self.last-y;
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                        if (dx != 0px || dy != 0px) {
+                            root.pan-by(dx, dy);
+                        }
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        self.panning = false;
+                    }
+                }
+
+                scroll-event(e) => {
+                    if (e.delta-y != 0px) {
+                        root.zoom-at(self.mouse-x, self.mouse-y, e.delta-y / 1px);
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+            }
+
+            // ============================================================
+            // Photo Pins & Stacked Clusters Layer
+            // ============================================================
+            for pin in root.pins: Rectangle {
+                property <bool> is-cluster: pin.count > 1;
+                property <color> pin-border: pin.selected ? #38bdf8
+                    : (self.is-cluster ? #0284c7 : (pin.is-raw ? #f59e0b : #0284c7));
+
+                x: root.show-thumbnails
+                    ? (pin.x - root.card-size / 2)
+                    : (self.is-cluster ? pin.x - 20px : pin.x - 14px);
+                y: root.show-thumbnails
+                    ? (pin.y - root.card-total-h)
+                    : (self.is-cluster ? pin.y - 20px : pin.y - 36px);
+                width: root.show-thumbnails
+                    ? root.card-size
+                    : (self.is-cluster ? 40px : 28px);
+                height: root.show-thumbnails
+                    ? root.card-total-h
+                    : (self.is-cluster ? 40px : 36px);
+                opacity: (root.pin-dragging && root.pin-drag-row == pin.row) ? 0.35 : 1.0;
+
+                // ---- Thumbnail Card Mode (116×116 px, +20% per side) ----
+                if root.show-thumbnails: Rectangle {
+                    width: 100%;
+                    height: 100%;
+
+                    // Stack back card 2 (clusters only)
+                    if is-cluster: Rectangle {
+                        x: 6px;
+                        y: -5px;
+                        width: 108px;
+                        height: 108px;
+                        border-radius: 12px;
+                        background: #0f172a;
+                        border-width: 2px;
+                        border-color: #38bdf859;
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cluster-step(pin.id, 2); }
+                        }
+                    }
+
+                    // Stack back card 1 (clusters only)
+                    if is-cluster: Rectangle {
+                        x: 2px;
+                        y: -3px;
+                        width: 112px;
+                        height: 112px;
+                        border-radius: 12px;
+                        background: #1e293b;
+                        border-width: 2px;
+                        border-color: #38bdf899;
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cluster-step(pin.id, 1); }
+                        }
+                    }
+
+                    // Front thumbnail card (116×116 px)
+                    front-card := Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: root.card-size;
+                        height: root.card-size;
+                        border-radius: 12px;
+                        border-width: pin.selected ? 3px : 2px;
+                        border-color: pin-border;
+                        background: #0b0f19;
+                        clip: true;
+
+                        if pin.has-thumb: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: pin.thumb;
+                            image-fit: cover;
+                        }
+
+                        if !pin.has-thumb: Image {
+                            width: 38px;
+                            height: 38px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            source: is-cluster
+                                ? @image-url("../icons/layers.svg")
+                                : @image-url("../icons/image.svg");
+                            colorize: pin-border;
+                            opacity: 0.65;
+                        }
+
+                        // Cluster count pill badge (top-right)
+                        if is-cluster: Rectangle {
+                            x: parent.width - self.width - 5px;
+                            y: 5px;
+                            height: 20px;
+                            border-radius: 10px;
+                            background: #0284c7;
+                            border-width: 1.5px;
+                            border-color: #38bdf8;
+
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 3px;
+                                alignment: center;
+
+                                Image {
+                                    width: 11px;
+                                    height: 11px;
+                                    source: @image-url("../icons/layers.svg");
+                                    colorize: #ffffff;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: pin.badge;
+                                    color: #ffffff;
+                                    font-size: 11px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom pointer triangle (12 px tall)
+                    Path {
+                        x: (root.card-size - 20px) / 2;
+                        y: root.card-size - 1px;
+                        width: 20px;
+                        height: root.card-tip-h;
+                        fill: pin-border;
+                        MoveTo { x: 0; y: 0; }
+                        LineTo { x: 20; y: 0; }
+                        LineTo { x: 10; y: 12; }
+                        Close { }
+                    }
+                }
+
+                // ---- Compact Pin Mode ----
+                if !root.show-thumbnails && !is-cluster: Rectangle {
+                    width: 28px;
+                    height: 36px;
+                    Path {
+                        width: 28px;
+                        height: 36px;
+                        fill: pin-border;
+                        commands: "M14 0C6.268 0 0 6.268 0 14C0 24.5 14 36 14 36C14 36 28 24.5 28 14C28 6.268 21.732 0 14 0Z";
+                    }
+                    Rectangle {
+                        x: 3px;
+                        y: 3px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: #0f172a;
+                    }
+                    Rectangle {
+                        x: 9px;
+                        y: 9px;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: pin-border;
+                    }
+                }
+
+                if !root.show-thumbnails && is-cluster: Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: #0ea5e940;
+                    border-width: 1px;
+                    border-color: pin.selected ? #38bdf8 : #38bdf880;
+                    Rectangle {
+                        x: 4px;
+                        y: 4px;
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: #0284c7;
+                        Text {
+                            text: pin.count > 999 ? "999+" : pin.count;
+                            color: #ffffff;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Pin pointer / wheel / drag / double-click / context-menu handler
+                pin-ta := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: root.repositioning ? crosshair : (self.pressed ? grabbing : grab);
+
+                    property <bool> armed: false;
+                    property <bool> dragged: false;
+                    property <length> press-x;
+                    property <length> press-y;
+
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.style-menu-open = false;
+                            root.dismiss-menus();
+                            if (e.button == PointerEventButton.left) {
+                                if (root.repositioning) {
+                                    root.reposition-click(
+                                        parent.x + self.mouse-x,
+                                        parent.y + self.mouse-y,
+                                    );
+                                } else {
+                                    self.armed = true;
+                                    self.dragged = false;
+                                    self.press-x = self.mouse-x;
+                                    self.press-y = self.mouse-y;
+                                }
+                            } else if (e.button == PointerEventButton.right) {
+                                root.pin-context-menu(
+                                    pin.row,
+                                    parent.x + self.mouse-x,
+                                    parent.y + self.mouse-y,
+                                );
+                            }
+                        } else if (e.kind == PointerEventKind.move && self.armed) {
+                            let dx = (self.mouse-x - self.press-x) / 1px;
+                            let dy = (self.mouse-y - self.press-y) / 1px;
+                            if (!self.dragged && (dx * dx + dy * dy) > 16) {
+                                self.dragged = true;
+                                root.pin-dragging = true;
+                                root.pin-drag-row = pin.row;
+                                root.pin-drag-thumb = pin.thumb;
+                                root.pin-drag-has-thumb = pin.has-thumb;
+                                root.pin-drag-count = (pin.selected && root.selected-count > 1)
+                                    ? root.selected-count : 1;
+                                root.pin-drag-grab-x = self.press-x;
+                                root.pin-drag-grab-y = self.press-y;
+                            }
+                            if (self.dragged) {
+                                root.pin-drag-x = parent.x + self.mouse-x - root.pin-drag-grab-x;
+                                root.pin-drag-y = parent.y + self.mouse-y - root.pin-drag-grab-y;
+                            }
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            if (self.armed && self.dragged && e.kind == PointerEventKind.up) {
+                                let anchor-x = root.show-thumbnails ? root.card-size / 2 : 14px;
+                                let anchor-y = root.show-thumbnails ? root.card-total-h : 36px;
+                                let drop-x = root.pin-drag-x + anchor-x;
+                                let drop-y = root.pin-drag-y + anchor-y;
+                                root.pin-dragging = false;
+                                root.pin-dropped(pin.row, drop-x, drop-y);
+                            } else {
+                                root.pin-dragging = false;
+                                if (self.armed && !self.dragged && e.kind == PointerEventKind.up) {
+                                    root.pin-clicked(
+                                        pin.row,
+                                        HeldKeys.modifiers.control || HeldKeys.modifiers.meta,
+                                        HeldKeys.modifiers.shift,
+                                    );
+                                }
+                            }
+                            self.armed = false;
+                            self.dragged = false;
+                        }
+                    }
+
+                    double-clicked => {
+                        root.photo-activated(pin.row);
+                    }
+
+                    scroll-event(e) => {
+                        if (is-cluster && e.delta-y != 0px) {
+                            root.cluster-wheel(pin.id, e.delta-y / 1px);
+                            return EventResult.accept;
+                        }
+                        return EventResult.reject;
+                    }
+                }
+            }
+
+            // ============================================================
+            // Floating Pin Drag Avatar
+            // ============================================================
+            if root.pin-dragging: Rectangle {
+                x: root.pin-drag-x;
+                y: root.pin-drag-y;
+                width: root.show-thumbnails ? root.card-size : 28px;
+                height: root.show-thumbnails ? root.card-total-h : 36px;
+
+                if root.show-thumbnails: Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    Rectangle {
+                        width: root.card-size;
+                        height: root.card-size;
+                        border-radius: 12px;
+                        border-width: 3px;
+                        border-color: #38bdf8;
+                        background: #0b0f19;
+                        clip: true;
+                        drop-shadow-blur: 20px;
+                        drop-shadow-color: #38bdf8b0;
+
+                        if root.pin-drag-has-thumb: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: root.pin-drag-thumb;
+                            image-fit: cover;
+                        }
+                        if root.pin-drag-count > 1: Rectangle {
+                            x: parent.width - self.width - 5px;
+                            y: 5px;
+                            height: 20px;
+                            border-radius: 10px;
+                            background: #0284c7;
+                            border-width: 1.5px;
+                            border-color: #38bdf8;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: root.pin-drag-count;
+                                    color: #ffffff;
+                                    font-size: 11px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    Path {
+                        x: (root.card-size - 20px) / 2;
+                        y: root.card-size - 1px;
+                        width: 20px;
+                        height: root.card-tip-h;
+                        fill: #38bdf8;
+                        MoveTo { x: 0; y: 0; }
+                        LineTo { x: 20; y: 0; }
+                        LineTo { x: 10; y: 12; }
+                        Close { }
+                    }
+                }
+
+                if !root.show-thumbnails: Rectangle {
+                    width: 28px;
+                    height: 36px;
+                    Path {
+                        width: 28px;
+                        height: 36px;
+                        fill: #38bdf8;
+                        commands: "M14 0C6.268 0 0 6.268 0 14C0 24.5 14 36 14 36C14 36 28 24.5 28 14C28 6.268 21.732 0 14 0Z";
+                    }
+                }
+            }
+
+            // ============================================================
+            // Top-Left Controls: Back to Grid + GPS Count Badge + Zoom +/-
+            // ============================================================
+            VerticalLayout {
+                x: 16px;
+                y: 16px;
+                width: self.preferred-width;
+                height: self.preferred-height;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    // Back to Grid button
+                    back-btn := Rectangle {
+                        height: 32px;
+                        border-radius: 8px;
+                        background: back-ta.has-hover ? #1f2937f2 : #111827e6;
+                        border-width: 1px;
+                        border-color: #37415188;
+
+                        back-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close-map(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                source: @image-url("../icons/grid-2x2.svg");
+                                colorize: #e5e7eb;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: @tr("Grid");
+                                color: #f3f4f6;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // GPS count badge
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 8px;
+                        background: #111827e6;
+                        border-width: 1px;
+                        border-color: #37415166;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                source: @image-url("../icons/map-pin.svg");
+                                colorize: #38bdf8;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: @tr("{} / {} with GPS coordinates", root.geotagged-count, root.total-count);
+                                color: #f3f4f6;
+                                font-size: 12px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Zoom +/- stacked buttons (Leaflet style)
+                Rectangle {
+                    width: 32px;
+                    height: 64px;
+                    border-radius: 8px;
+                    background: #111827e6;
+                    border-width: 1px;
+                    border-color: #37415188;
+                    clip: true;
+
+                    VerticalLayout {
+                        spacing: 0px;
+                        Rectangle {
+                            height: 31px;
+                            background: zin-ta.has-hover ? #1f2937 : transparent;
+                            zin-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.zoom-step(1); }
+                            }
+                            Text {
+                                text: "+";
+                                color: zin-ta.has-hover ? #38bdf8 : #e5e7eb;
+                                font-size: 16px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: #37415188;
+                        }
+                        Rectangle {
+                            height: 32px;
+                            background: zout-ta.has-hover ? #1f2937 : transparent;
+                            zout-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.zoom-step(-1); }
+                            }
+                            Text {
+                                text: "−";
+                                color: zout-ta.has-hover ? #38bdf8 : #e5e7eb;
+                                font-size: 16px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================
+            // Drag-Over-Map Drop Highlight & Banner
+            // ============================================================
+            if root.dock-drag-over-map: Rectangle {
+                width: 100%;
+                height: 100%;
+                border-width: 2px;
+                border-color: #38bdf8;
+                background: #0284c714;
+
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 16px;
+                    height: 36px;
+                    border-radius: 10px;
+                    background: #111827f2;
+                    border-width: 1px;
+                    border-color: #38bdf8;
+                    drop-shadow-blur: 16px;
+                    drop-shadow-color: #00000099;
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 16px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        Image {
+                            width: 15px;
+                            height: 15px;
+                            source: @image-url("../icons/map-pin.svg");
+                            colorize: #38bdf8;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: @tr("Drop onto map to geotag");
+                            color: #f3f4f6;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // ============================================================
+            // Reposition Mode Banner
+            // ============================================================
+            if root.repositioning: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 16px;
+                height: 48px;
+                border-radius: 12px;
+                background: #111827f2;
+                border-width: 2px;
+                border-color: #38bdf8;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: #000000aa;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    alignment: center;
+
+                    Image {
+                        width: 18px;
+                        height: 18px;
+                        source: @image-url("../icons/map-pin.svg");
+                        colorize: #38bdf8;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: @tr("Click on the map to place photo");
+                            color: #38bdf8;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.repositioning-name + " • " + @tr("Press ESC to cancel");
+                            color: #9ca3af;
+                            font-size: 11px;
+                        }
+                    }
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 6px;
+                        background: cancel-rep-ta.has-hover ? #374151cc : #37415177;
+                        cancel-rep-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.reposition-cancel(); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: @tr("Cancel");
+                                color: #f3f4f6;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================
+            // Empty Map Overlay (when 0 geotagged photos and dock closed)
+            // ============================================================
+            if root.geotagged-count == 0 && root.total-count > 0 && !root.dock-open: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 340px;
+                height: empty-col.preferred-height + 40px;
+                border-radius: 12px;
+                background: #111827f2;
+                border-width: 1px;
+                border-color: #37415188;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #000000aa;
+
+                empty-col := VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+                    alignment: center;
+
+                    Image {
+                        width: 28px;
+                        height: 28px;
+                        source: @image-url("../icons/map-pin.svg");
+                        colorize: #9ca3af;
+                        opacity: 0.65;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: @tr("No GPS coordinates");
+                        color: #f3f4f6;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: @tr("None of the photos in this folder contain geographic information in EXIF metadata.");
+                        color: #9ca3af;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 30px;
+                            border-radius: 8px;
+                            background: open-dock-ta.has-hover ? #0ea5e9 : #0284c7;
+                            open-dock-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-dock(); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: @tr("Open panel to place them");
+                                    color: #ffffff;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================
+            // Top-Right Map Controls Toolbar
+            // ============================================================
+            VerticalLayout {
+                x: parent.width - 52px;
+                y: 16px;
+                width: 36px;
+                height: self.preferred-height;
+                spacing: 8px;
+
+                // 1. Toggle Unlocated Strip
+                MapIconButton {
+                    icon: @image-url("../icons/map-pin-off.svg");
+                    active: root.dock-open;
+                    badge-text: root.unlocated-count > 99 ? "99+"
+                        : (root.unlocated-count > 0 ? root.unlocated-count : "");
+                    tooltip: @tr("Unlocated photos panel");
+                    clicked => { root.toggle-dock(); }
+                }
+
+                // 2. Undo GPS Change (Ctrl+Z)
+                MapIconButton {
+                    icon: @image-url("../icons/undo-2.svg");
+                    enabled: root.can-undo;
+                    tooltip: root.can-undo
+                        ? @tr("Undo GPS change (Ctrl+Z)")
+                        : @tr("No GPS changes to undo");
+                    clicked => { root.undo-gps(); }
+                }
+
+                // 3. Fit All Photos in View
+                MapIconButton {
+                    icon: @image-url("../icons/maximize.svg");
+                    tooltip: @tr("Fit all photos in view");
+                    clicked => { root.fit-bounds(); }
+                }
+
+                // 4. Toggle Thumbnail Cards / Compact Pins
+                MapIconButton {
+                    icon: @image-url("../icons/image.svg");
+                    active: root.show-thumbnails;
+                    tooltip: root.show-thumbnails
+                        ? @tr("Photo thumbnail cards active (click for compact pins)")
+                        : @tr("Compact pins active (click for photo cards)");
+                    clicked => { root.toggle-thumbnails(); }
+                }
+
+                // 5. Map Style Selector
+                MapIconButton {
+                    icon: @image-url("../icons/layers.svg");
+                    active: root.style-menu-open;
+                    tooltip: @tr("Select map style");
+                    clicked => { root.style-menu-open = !root.style-menu-open; }
+                }
+            }
+
+            // Map Style Dropdown Menu
+            if root.style-menu-open: Rectangle {
+                x: parent.width - 196px;
+                y: 232px;
+                width: 180px;
+                height: style-menu-col.preferred-height + 12px;
+                border-radius: 12px;
+                background: #111827f5;
+                border-width: 1px;
+                border-color: #37415199;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: #000000cc;
+
+                style-menu-col := VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+
+                    Text {
+                        text: @tr("MAP STYLE");
+                        color: #9ca3af;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 0.6px;
+                    }
+
+                    for opt in [
+                        { id: "dark", label: "Dark OSM" },
+                        { id: "osm", label: "OpenStreetMap" },
+                        { id: "satellite", label: "Satellite" },
+                    ]: Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: root.tile-style == opt.id ? #0284c733
+                            : (opt-ta.has-hover ? #1f2937 : transparent);
+                        border-width: 1px;
+                        border-color: root.tile-style == opt.id ? #38bdf866 : transparent;
+
+                        opt-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.style-changed(opt.id);
+                                root.style-menu-open = false;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: opt.label;
+                                color: root.tile-style == opt.id ? #38bdf8 : #f3f4f6;
+                                font-size: 12px;
+                                font-weight: root.tile-style == opt.id ? 600 : 400;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================
+            // Bottom-Center Toast Notification
+            // ============================================================
+            if root.toast-text != "": Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 28px;
+                height: 34px;
+                border-radius: 10px;
+                background: #111827f2;
+                border-width: 1px;
+                border-color: #38bdf888;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: #000000aa;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 8px;
+                    alignment: center;
+                    Image {
+                        width: 14px;
+                        height: 14px;
+                        source: @image-url("../icons/map-pin.svg");
+                        colorize: #38bdf8;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.toast-text;
+                        color: #f3f4f6;
+                        font-size: 12px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // ============================================================
+            // Bottom-Right Map Attribution
+            // ============================================================
+            Rectangle {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 6px;
+                height: 20px;
+                border-radius: 4px;
+                background: #0b0f19bf;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    Text {
+                        text: root.attribution;
+                        color: #9ca3af;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // ============================================================
+            // Right-Click Empty Map Context Menu
+            // ============================================================
+            if root.map-menu-open: Rectangle {
+                x: clamp(root.map-menu-x, 8px, max(8px, parent.width - self.width - 8px));
+                y: clamp(root.map-menu-y, 8px, max(8px, parent.height - self.height - 8px));
+                min-width: 210px;
+                height: mctx-col.preferred-height + 12px;
+                border-radius: 12px;
+                background: #111827f5;
+                border-width: 1px;
+                border-color: #37415199;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: #000000cc;
+
+                mctx-col := VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 6px;
+                        Image {
+                            width: 13px;
+                            height: 13px;
+                            source: @image-url("../icons/map-pin.svg");
+                            colorize: #38bdf8;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.map-menu-coords;
+                            color: #9ca3af;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #37415155; }
+
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 8px;
+                        background: mctx-act-ta.has-hover ? #0284c733 : transparent;
+                        mctx-act-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.map-context-apply(); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                source: @image-url("../icons/map-pin.svg");
+                                colorize: #38bdf8;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.map-menu-action-label;
+                                color: mctx-act-ta.has-hover ? #38bdf8 : #f3f4f6;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================
+            // Right-Click Photo Pin Context Menu
+            // ============================================================
+            if root.pin-menu-open: Rectangle {
+                x: clamp(root.pin-menu-x, 8px, max(8px, parent.width - self.width - 8px));
+                y: clamp(root.pin-menu-y, 8px, max(8px, parent.height - self.height - 8px));
+                min-width: 220px;
+                height: pctx-col.preferred-height + 12px;
+                border-radius: 12px;
+                background: #111827f5;
+                border-width: 1px;
+                border-color: #37415199;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: #000000cc;
+
+                pctx-col := VerticalLayout {
+                    padding: 6px;
+                    spacing: 3px;
+
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 2px;
+                        Text {
+                            text: root.pin-menu-filename;
+                            color: #f3f4f6;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.pin-menu-coords;
+                            color: #9ca3af;
+                            font-size: 10px;
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #37415155; }
+
+                    // Open in Develop
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: p-open-ta.has-hover ? #1f2937 : transparent;
+                        p-open-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.dismiss-menus();
+                                root.photo-activated(root.pin-menu-row);
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            Text {
+                                text: @tr("Open in Develop");
+                                color: #f3f4f6;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Reposition
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: p-rep-ta.has-hover ? #0284c733 : transparent;
+                        p-rep-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.dismiss-menus();
+                                root.pin-reposition-start(root.pin-menu-row);
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            Text {
+                                text: @tr("Reposition");
+                                color: p-rep-ta.has-hover ? #38bdf8 : #f3f4f6;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Revert to camera GPS
+                    if root.pin-menu-can-revert: Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: p-rev-ta.has-hover ? #0284c733 : transparent;
+                        p-rev-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.dismiss-menus();
+                                root.pin-revert-gps(root.pin-menu-row);
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            Text {
+                                text: @tr("Revert to camera GPS");
+                                color: p-rev-ta.has-hover ? #38bdf8 : #f3f4f6;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Remove GPS
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: p-rem-ta.has-hover ? #dc262633 : transparent;
+                        p-rem-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.dismiss-menus();
+                                root.pin-remove-gps(root.pin-menu-row);
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            Text {
+                                text: @tr("Remove GPS");
+                                color: p-rem-ta.has-hover ? #f87171 : #fca5a5;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ============================================================
+        // BOTTOM: Resizable "Unlocated" Photos Strip (Loupe filmstrip style)
+        // ============================================================
+        if root.dock-open: Rectangle {
+            height: clamp(root.dock-width, 120px, 440px);
+            background: Theme.surface;
+            border-width: 0px;
+
+            // Top border line
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            VerticalLayout {
+                padding-top: 1px;
+                spacing: 0px;
+
+                // Compact Strip Header Bar
+                Rectangle {
+                    height: 32px;
+                    background: Theme.raised;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                source: @image-url("../icons/map-pin-off.svg");
+                                colorize: #f59e0b;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: @tr("Unlocated");
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 18px;
+                                border-radius: 9px;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: root.unlocated-count;
+                                        color: Theme.text-secondary;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "·  " + @tr("Drag onto map to geotag");
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+
+                            if root.unlocated-count > 1: Rectangle {
+                                height: 22px;
+                                sel-all-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.dock-select-all-toggle(); }
+                                }
+                                Text {
+                                    text: root.all-dock-selected
+                                        ? @tr("Deselect all")
+                                        : @tr("Select all");
+                                    color: #38bdf8;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 6px;
+                                background: close-dock-ta.has-hover ? Theme.hover : transparent;
+                                close-dock-ta := TipArea {
+                                    words: @tr("Close panel");
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-dock(); }
+                                }
+                                Image {
+                                    width: 13px;
+                                    height: 13px;
+                                    x: 4.5px;
+                                    y: 4.5px;
+                                    source: @image-url("../icons/x.svg");
+                                    colorize: Theme.text-secondary;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        width: 100%;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+
+                // Strip Body: Empty state or horizontal scrollable filmstrip of unlocated photos
+                if root.unlocated-count == 0: Rectangle {
+                    vertical-stretch: 1;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Image {
+                            width: 20px;
+                            height: 20px;
+                            source: @image-url("../icons/map-pin.svg");
+                            colorize: #10b981;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: @tr("All photos have GPS coordinates");
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if root.unlocated-count > 0: strip-scroll := ScrollPane {
+                    vertical-stretch: 1;
+                    property <length> card-side: max(72px, self.visible-height - 22px);
+                    property <length> max-scroll-x: max(0px, self.content-width - self.visible-width);
+                    content-width: max(self.visible-width, root.unlocated.length * (self.card-side + 8px) + 16px);
+                    content-height: self.visible-height;
+
+                    // Background drag & wheel handler for empty areas between/after cards
+                    bg-pan-ta := TouchArea {
+                        width: max(strip-scroll.visible-width, strip-scroll.content-width);
+                        height: strip-scroll.visible-height;
+                        property <bool> panning: false;
+                        property <length> start-x;
+                        property <length> start-scroll;
+
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                self.panning = true;
+                                self.start-x = self.absolute-position.x + self.mouse-x;
+                                self.start-scroll = strip-scroll.content-x;
+                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                self.panning = false;
+                            }
+                        }
+
+                        moved => {
+                            if (self.panning && self.pressed) {
+                                let cur-x = self.absolute-position.x + self.mouse-x;
+                                strip-scroll.content-x = clamp(
+                                    self.start-scroll + (cur-x - self.start-x),
+                                    -strip-scroll.max-scroll-x,
+                                    0px,
+                                );
+                            }
+                        }
+
+                        scroll-event(e) => {
+                            let delta = e.delta-x != 0px ? e.delta-x : e.delta-y;
+                            if (delta != 0px) {
+                                strip-scroll.content-x = clamp(strip-scroll.content-x + delta, -strip-scroll.max-scroll-x, 0px);
+                                return EventResult.accept;
+                            }
+                            return EventResult.reject;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+                        alignment: start;
+
+                        for item in root.unlocated: Rectangle {
+                            width: strip-scroll.card-side;
+                            height: strip-scroll.card-side;
+                            border-radius: 8px;
+                            background: Theme.base;
+                            border-width: item.selected ? 2px : 1px;
+                            border-color: item.selected ? #38bdf8
+                                : (dock-card-ta.has-hover ? Theme.border-strong : Theme.border);
+                            clip: true;
+
+                            if item.has-thumb: Image {
+                                width: 100%;
+                                height: 100%;
+                                source: item.thumb;
+                                image-fit: contain;
+                            }
+
+                            if !item.has-thumb: Image {
+                                width: 26px;
+                                height: 26px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                source: @image-url("../icons/image.svg");
+                                colorize: Theme.text-muted;
+                            }
+
+                            // Bottom overlay with filename & EXIF
+                            Rectangle {
+                                y: parent.height - self.height;
+                                width: 100%;
+                                height: (item.exif-line != "" && strip-scroll.card-side >= 110px) ? 34px : 22px;
+                                background: #000000aa;
+
+                                VerticalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    padding-top: 3px;
+                                    padding-bottom: 3px;
+                                    spacing: 1px;
+                                    Text {
+                                        text: item.filename;
+                                        color: #ffffff;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    if item.exif-line != "" && strip-scroll.card-side >= 110px: Text {
+                                        text: item.exif-line;
+                                        color: #d1d5db;
+                                        font-size: 9px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            dock-card-ta := TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: self.panning || self.dragged ? grabbing : pointer;
+
+                                property <bool> armed: false;
+                                property <bool> dragged: false;
+                                property <bool> panning: false;
+                                property <length> press-abs-x;
+                                property <length> press-abs-y;
+                                property <length> start-scroll-x;
+
+                                function start-photo-drag(cur-x: length, cur-y: length) {
+                                    self.panning = false;
+                                    self.dragged = true;
+                                    root.dock-dragging = true;
+                                    root.dock-drag-row = item.row;
+                                    root.dock-drag-thumb = item.thumb;
+                                    root.dock-drag-has-thumb = item.has-thumb;
+                                    root.dock-drag-label = (item.selected && root.selected-count > 1)
+                                        ? @tr("{} photos", root.selected-count)
+                                        : item.filename;
+                                    root.dock-drag-x = cur-x - root.absolute-position.x;
+                                    root.dock-drag-y = cur-y - root.absolute-position.y;
+                                }
+
+                                pointer-event(e) => {
+                                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                        self.armed = true;
+                                        self.dragged = false;
+                                        self.panning = false;
+                                        self.press-abs-x = self.absolute-position.x + self.mouse-x;
+                                        self.press-abs-y = self.absolute-position.y + self.mouse-y;
+                                        self.start-scroll-x = strip-scroll.content-x;
+                                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                        if (self.armed && self.dragged && e.kind == PointerEventKind.up) {
+                                            let gx = self.absolute-position.x + self.mouse-x - root.absolute-position.x;
+                                            let gy = self.absolute-position.y + self.mouse-y - root.absolute-position.y;
+                                            let drop-row = root.dock-drag-row;
+                                            let over = gx >= 0px && gx < map-area.width
+                                                && gy >= 0px && gy < map-area.height;
+                                            root.dock-dragging = false;
+                                            if (over && drop-row >= 0) {
+                                                root.dock-dropped(drop-row, gx, gy);
+                                            }
+                                        } else {
+                                            root.dock-dragging = false;
+                                            if (self.armed && !self.dragged && !self.panning && e.kind == PointerEventKind.up) {
+                                                root.dock-clicked(
+                                                    item.row,
+                                                    HeldKeys.modifiers.control || HeldKeys.modifiers.meta,
+                                                    HeldKeys.modifiers.shift,
+                                                );
+                                            }
+                                        }
+                                        self.armed = false;
+                                        self.dragged = false;
+                                        self.panning = false;
+                                    }
+                                }
+
+                                moved => {
+                                    if (!self.armed || !self.pressed) { return; }
+                                    let cur-x = self.absolute-position.x + self.mouse-x;
+                                    let cur-y = self.absolute-position.y + self.mouse-y;
+                                    let dx = (cur-x - self.press-abs-x) / 1px;
+                                    let dy = (cur-y - self.press-abs-y) / 1px;
+
+                                    if (!self.dragged && !self.panning && (dx * dx + dy * dy) > 25) {
+                                        // Clearly horizontal drag inside the strip pans horizontally;
+                                        // upward or diagonal-upward drag picks up photo(s) onto the map.
+                                        if (abs(dx) > abs(dy) * 1.8 && strip-scroll.max-scroll-x > 0px
+                                            && cur-y >= strip-scroll.absolute-position.y) {
+                                            self.panning = true;
+                                        } else {
+                                            self.start-photo-drag(cur-x, cur-y);
+                                        }
+                                    }
+
+                                    // If user started panning horizontally then drags up toward the map,
+                                    // seamlessly promote to photo drag-to-map so dropping never fails.
+                                    if (self.panning && cur-y < strip-scroll.absolute-position.y) {
+                                        self.start-photo-drag(cur-x, cur-y);
+                                    }
+
+                                    if (self.panning) {
+                                        strip-scroll.content-x = clamp(
+                                            self.start-scroll-x + (cur-x - self.press-abs-x),
+                                            -strip-scroll.max-scroll-x,
+                                            0px,
+                                        );
+                                    } else if (self.dragged) {
+                                        root.dock-drag-x = cur-x - root.absolute-position.x;
+                                        root.dock-drag-y = cur-y - root.absolute-position.y;
+                                    }
+                                }
+
+                                double-clicked => {
+                                    root.photo-activated(item.row);
+                                }
+
+                                scroll-event(e) => {
+                                    let delta = e.delta-x != 0px ? e.delta-x : e.delta-y;
+                                    if (delta != 0px) {
+                                        strip-scroll.content-x = clamp(strip-scroll.content-x + delta, -strip-scroll.max-scroll-x, 0px);
+                                        return EventResult.accept;
+                                    }
+                                    return EventResult.reject;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Loupe-identical draggable top edge (resizes map height & strip height; double-click resets)
+            DragEdge {
+                x: 0px;
+                y: -4px;
+                width: 100%;
+                height: 8px;
+                along-y: true;
+                property <length> start-h: 190px;
+                started => { self.start-h = root.dock-width; }
+                dragged(by) => {
+                    let max-h = max(160px, root.height - 200px);
+                    root.dock-width = clamp(self.start-h - by, 120px, min(440px, max-h));
+                }
+                ended => { root.dock-width-committed(root.dock-width); }
+                evened => {
+                    root.dock-width = 190px;
+                    root.dock-width-committed(190px);
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // Floating Dock-to-Map Drag Ghost
+    // ============================================================
+    if root.dock-dragging: Rectangle {
+        x: root.dock-drag-x - 28px;
+        y: root.dock-drag-y - 28px;
+        width: min(260px, ghost-row.preferred-width);
+        height: 56px;
+        border-radius: 10px;
+        background: #0f172af0;
+        border-width: 1.5px;
+        border-color: #38bdf8;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000099;
+
+        ghost-row := HorizontalLayout {
+            padding: 6px;
+            padding-right: 12px;
+            spacing: 8px;
+            alignment: start;
+
+            if root.dock-drag-has-thumb: Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 6px;
+                clip: true;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.dock-drag-thumb;
+                    image-fit: cover;
+                }
+            }
+
+            Image {
+                width: 14px;
+                height: 14px;
+                source: @image-url("../icons/map-pin.svg");
+                colorize: #38bdf8;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.dock-drag-label;
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}

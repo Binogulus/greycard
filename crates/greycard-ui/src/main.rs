@@ -35,6 +35,7 @@ mod keys;
 mod layer_space;
 mod library;
 mod lightbox;
+mod map;
 #[cfg(test)]
 mod name_tips;
 #[cfg(test)]
@@ -1222,6 +1223,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::stacks::install(app, &state, &worker);
     panel::sort::install(app, &state, &worker);
     lightbox::install(app, &state, &worker);
+    panel::map::install(app, &state, &worker);
     app.on_tab_panes(panes::tab);
     tree::install(app, &state, &worker);
     report::install(app, &state);

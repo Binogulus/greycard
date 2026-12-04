@@ -101,6 +101,8 @@ pub struct Rights {
     /// XMP `xmp:Label`: the frame's color label by name, as Lightroom
     /// writes it.
     pub label: Option<String>,
+    /// Non-destructive GPS override from the frame's sidecar, over the camera's.
+    pub gps: crate::gps::GpsOverride,
 }
 
 /// No author and no copyright: a picture the user said nothing of,
@@ -116,6 +118,7 @@ pub static NO_RIGHTS: Rights = Rights {
     country: None,
     rating: None,
     label: None,
+    gps: crate::gps::GpsOverride::Keep,
 };
 
 impl Rights {
@@ -153,6 +156,12 @@ impl Rights {
         self
     }
 
+    /// Attach a non-destructive GPS override for export.
+    pub fn with_gps(mut self, gps: crate::gps::GpsOverride) -> Self {
+        self.gps = gps;
+        self
+    }
+
     /// Each field of these, and where one is unsaid, `under`'s: a
     /// frame's words over the settings' author and copyright.
     pub fn over(self, under: &Rights) -> Rights {
@@ -168,6 +177,10 @@ impl Rights {
             country: or(self.country, &under.country),
             rating: self.rating.or(under.rating),
             label: or(self.label, &under.label),
+            gps: match self.gps {
+                crate::gps::GpsOverride::Keep => under.gps,
+                other => other,
+            },
         }
     }
 
@@ -857,7 +870,25 @@ fn fill<W: Write + Seek>(
     provenance: &Provenance<'_>,
 ) -> Result<()> {
     let metadata = provenance.metadata;
-    metadata.write_exif_tags(tiff, root, exif).map_err(encode)?;
+    let gps_overridden;
+    let effective_metadata = match provenance.rights.gps {
+        crate::gps::GpsOverride::Keep => metadata,
+        crate::gps::GpsOverride::Set(coord) => {
+            let mut m = metadata.clone();
+            m.exif.gps = Some(crate::gps::to_exif_gps(coord));
+            gps_overridden = m;
+            &gps_overridden
+        }
+        crate::gps::GpsOverride::Removed => {
+            let mut m = metadata.clone();
+            m.exif.gps = None;
+            gps_overridden = m;
+            &gps_overridden
+        }
+    };
+    effective_metadata
+        .write_exif_tags(tiff, root, exif)
+        .map_err(encode)?;
 
     // rawler copies these even when the source left them blank.
     if metadata.exif.artist.as_deref().is_none_or(str::is_empty) {

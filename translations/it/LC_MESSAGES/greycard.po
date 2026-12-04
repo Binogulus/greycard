@@ -9519,42 +9519,173 @@ msgstr "Verifica..."
 msgid "the release page is open in the browser: {url}"
 msgstr "la pagina della release è aperta nel browser: {url}"
 
-#, fuzzy
-#~ msgid "The edit's picture could not be made"
-#~ msgstr "non è stato possibile leggerne l'intestazione"
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "Map View"
+msgstr "Vista mappa"
 
-#~ msgid "INTERFACE"
-#~ msgstr "INTERFACCIA"
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Grid"
+msgstr "Griglia"
 
-#~ msgid "LIBRARY"
-#~ msgstr "LIBRERIA"
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "{} / {} with GPS coordinates"
+msgstr "{} / {} con coordinate GPS"
 
-#~ msgid "Treat a JPEG beside its raw as a separate frame"
-#~ msgstr "Tratta un JPEG accanto al suo raw come foto separata"
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Unlocated photos panel"
+msgstr "Pannello foto senza coordinate"
 
-#~ msgid "EXPORT"
-#~ msgstr "ESPORTAZIONE"
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Undo GPS change (Ctrl+Z)"
+msgstr "Annulla modifica GPS (Ctrl+Z)"
 
-#~ msgid "MODELS"
-#~ msgstr "MODELLI"
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "No GPS changes to undo"
+msgstr "Nessuna modifica GPS da annullare"
 
-#~ msgid "KEYS"
-#~ msgstr "TASTI"
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Photo thumbnail cards active (click for compact pins)"
+msgstr "Schede con miniatura attive (clic per pin compatti)"
 
-#~ msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
-#~ msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
-#~ msgstr[0] "{n} miniatura conservata, {mb} MB di {cap} MB."
-#~ msgstr[1] "{n} miniature conservate, {mb} MB di {cap} MB."
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Compact pins active (click for photo cards)"
+msgstr "Pin compatti attivi (clic per schede con miniatura)"
 
-#~ msgid "{thumbs} {n} preview from before, {mb} MB."
-#~ msgid_plural "{thumbs} {n} previews from before, {mb} MB."
-#~ msgstr[0] "{thumbs} {n} anteprima da prima, {mb} MB."
-#~ msgstr[1] "{thumbs} {n} anteprime da prima, {mb} MB."
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Fit all photos in view"
+msgstr "Adatta tutte le foto alla vista"
 
-#~ msgid "{thumbs} {n} local preview, {mb} MB of {cap} MB."
-#~ msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
-#~ msgstr[0] "{thumbs} {n} anteprima locale, {mb} MB di {cap} MB."
-#~ msgstr[1] "{thumbs} {n} anteprime locali, {mb} MB di {cap} MB."
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Select map style"
+msgstr "Seleziona stile mappa"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "MAP STYLE"
+msgstr "STILE MAPPA"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Unlocated"
+msgstr "Senza coordinate"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Close panel"
+msgstr "Chiudi pannello"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Select all"
+msgstr "Seleziona tutto"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Deselect all"
+msgstr "Deseleziona tutto"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "All photos have GPS coordinates"
+msgstr "Tutte le foto hanno coordinate GPS"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Drag onto map to geotag"
+msgstr "Trascina sulla mappa per geotaggare"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Drop onto map to geotag"
+msgstr "Rilascia sulla mappa per geotaggare"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "No GPS coordinates"
+msgstr "Nessuna coordinata GPS"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "None of the photos in this folder contain geographic information in EXIF metadata."
+msgstr "Nessuna foto in questa cartella contiene informazioni geografiche nei metadati EXIF."
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Open panel to place them"
+msgstr "Apri il pannello per posizionarle"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Click on the map to place photo"
+msgstr "Clicca sulla mappa per posizionare la foto"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Press ESC to cancel"
+msgstr "Premi ESC per annullare"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Open in Develop"
+msgstr "Apri in Sviluppo"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Reposition"
+msgstr "Riposiziona"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Revert to camera GPS"
+msgstr "Ripristina GPS della fotocamera"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Remove GPS"
+msgstr "Rimuovi GPS"
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "{} photos"
+msgstr "{} foto"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Photo geotagged successfully"
+msgstr "Foto geotaggata con successo"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Successfully geotagged {} photos"
+msgstr "{} foto geotaggate con successo"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Photo repositioned successfully"
+msgstr "Foto riposizionata con successo"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "{} photos repositioned successfully"
+msgstr "{} foto riposizionate con successo"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "GPS change undone"
+msgstr "Modifica GPS annullata"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Restored original camera GPS coordinates"
+msgstr "Coordinate GPS originali della fotocamera ripristinate"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Restored original camera GPS coordinates for {} photos"
+msgstr "Coordinate GPS originali ripristinate per {} foto"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Cleared GPS coordinates (no original camera GPS)"
+msgstr "Coordinate GPS rimosse (nessun GPS originale della fotocamera)"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "GPS coordinates removed"
+msgstr "Coordinate GPS rimosse"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "GPS coordinates removed for {} photos"
+msgstr "Coordinate GPS rimosse per {} foto"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Place 1 photo here"
+msgstr "Posiziona 1 foto qui"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Place {} photos here"
+msgstr "Posiziona {} foto qui"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Reposition 1 photo here"
+msgstr "Riposiziona 1 foto qui"
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Reposition {} photos here"
+msgstr "Riposiziona {} foto qui"
 
 #~ msgid "the engine's denoise: the learned one failed ({message})"
 #~ msgstr ""

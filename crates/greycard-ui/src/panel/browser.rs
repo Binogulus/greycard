@@ -1007,6 +1007,7 @@ pub(crate) fn show_thumb(st: &mut State, app: &App, i: usize, turns: u8, flip: b
         t.failed = false;
         model.set_row_data(row, t);
     }
+    crate::panel::map::notify_view_changed(st, app);
 }
 
 /// Put the pictures in hand on the rows the strip or the grid has come
@@ -2070,23 +2071,27 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
     // must not reach a frame nobody can see is chosen.
     st.views.picked = selection::prune(&st.views.picked, &st.views.shown, st.current);
     show_set(st, app);
-    let Some(c) = st.current else {
-        app.set_selected(-1);
-        return None;
-    };
-    match row_of(st, c) {
-        Some(row) => {
-            app.set_selected(row as i32);
-            // The filter or the order may have put other frames beside
-            // the open one: the worker's neighbors follow.
-            neighbors_moved(st);
-            None
-        }
+    let result = match st.current {
         None => {
             app.set_selected(-1);
-            cull::nearest_row(&st.views.shown, c)
+            None
         }
-    }
+        Some(c) => match row_of(st, c) {
+            Some(row) => {
+                app.set_selected(row as i32);
+                // The filter or the order may have put other frames beside
+                // the open one: the worker's neighbors follow.
+                neighbors_moved(st);
+                None
+            }
+            None => {
+                app.set_selected(-1);
+                cull::nearest_row(&st.views.shown, c)
+            }
+        },
+    };
+    crate::panel::map::notify_view_changed(st, app);
+    result
 }
 
 /// `grid_filled` over the browser's rows, with the state's fields

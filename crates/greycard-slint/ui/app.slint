@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, MapPinItem, UnlocatedPhotoItem } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
@@ -51,6 +51,7 @@ import { ImportSheet } from "panel/import-sheet.slint";
 import { SettingsSheet } from "panel/settings-sheet.slint";
 export { LanguageWords } from "panel/settings-sheet.slint";
 import { GridSheet } from "panel/grid.slint";
+import { MapSheet } from "panel/map.slint";
 import { LoadingCard } from "panel/loading.slint";
 import { Filmstrip } from "panel/strip.slint";
 import { Viewport } from "panel/viewport.slint";
@@ -564,6 +565,7 @@ export component App inherits Window {
             root.crop-draw-armed = false;
             // The sheet's own `init` lays it out and reports.
         } else {
+            root.map-open = false;
             // The lightbox's sheet closed by anything but its own keys
             // (a double-click on a tile, the menu): that is its loupe,
             // and Return or Escape comes back to it.
@@ -643,6 +645,7 @@ export component App inherits Window {
     out property <color> grid-ground: root.lightbox ? root.lightbox-surround : Theme.sheet;
     public function lightbox-enter() {
         if (root.lightbox) { return; }
+        root.map-open = false;
         root.lightbox-left-was = root.left-hidden;
         root.lightbox-right-was = root.right-hidden;
         root.lightbox-strip-was = root.strip-hidden;
@@ -679,6 +682,77 @@ export component App inherits Window {
         root.lightbox-loupe = false;
         root.grid-open = true;
     }
+
+    // Map View & Interactive Geotagging (`panel::map`).
+    in-out property <bool> map-open: false;
+    changed map-open => {
+        Typing.close-all();
+        root.tip-text = "";
+        if (root.map-open) {
+            root.map-opened();
+        } else {
+            root.map-closed();
+        }
+    }
+    in property <image> map-image;
+    in property <string> map-attribution: "© OpenStreetMap contributors";
+    in property <string> map-tile-style: "dark";
+    in property <bool> map-show-thumbnails: true;
+    in property <bool> map-dock-open: true;
+    in-out property <length> map-dock-width: 190px;
+    in property <bool> map-can-undo: false;
+    in property <int> map-geotagged-count: 0;
+    in property <int> map-total-count: 0;
+    in property <int> map-unlocated-count: 0;
+    in property <bool> map-all-dock-selected: false;
+    in property <int> map-selected-count: 0;
+    in property <bool> map-repositioning: false;
+    in property <string> map-repositioning-name: "";
+    in property <string> map-toast-text: "";
+    in property <[MapPinItem]> map-pins: [];
+    in property <[UnlocatedPhotoItem]> map-unlocated: [];
+    in property <bool> map-menu-open: false;
+    in property <length> map-menu-x;
+    in property <length> map-menu-y;
+    in property <string> map-menu-coords: "";
+    in property <string> map-menu-action-label: "";
+    in property <bool> map-pin-menu-open: false;
+    in property <length> map-pin-menu-x;
+    in property <length> map-pin-menu-y;
+    in property <int> map-pin-menu-row: -1;
+    in property <string> map-pin-menu-filename: "";
+    in property <string> map-pin-menu-coords: "";
+    in property <bool> map-pin-menu-can-revert: false;
+    callback map-opened();
+    callback map-closed();
+    callback map-viewport-resized(length, length);
+    callback map-pan-by(length, length);
+    callback map-zoom-at(length, length, float);
+    callback map-zoom-step(int);
+    callback map-fit-bounds();
+    callback map-style-changed(string);
+    callback map-toggle-thumbnails();
+    callback map-toggle-dock();
+    callback map-dock-width-committed(length);
+    callback map-undo-gps();
+    callback map-pin-clicked(int, bool, bool);
+    callback map-photo-activated(int);
+    callback map-cluster-wheel(int, float);
+    callback map-cluster-step(int, int);
+    callback map-pin-dropped(int, length, length);
+    callback map-pin-context-menu(int, length, length);
+    callback map-pin-reposition-start(int);
+    callback map-pin-revert-gps(int);
+    callback map-pin-remove-gps(int);
+    callback map-reposition-click(length, length);
+    callback map-reposition-cancel();
+    callback map-context-menu(length, length);
+    callback map-context-apply();
+    callback map-dismiss-menus();
+    callback map-dock-clicked(int, bool, bool);
+    callback map-dock-select-all-toggle();
+    callback map-dock-dropped(int, length, length);
+    callback map-escape();
     changed tile-cell => { root.grid-relay(); }
     // Another folder's frames: the sheet re-flows and reports afresh,
     // as the strip does from its content width. A list changed in
@@ -3809,6 +3883,21 @@ export component App inherits Window {
                     return accept;
                 }
             }
+            // Map View: Escape closes menus / reposition / map, Ctrl+Z undoes GPS, Ctrl+A toggles dock selection.
+            if (root.grid-open && root.map-open && !root.sheet-open()) {
+                if (chord == "Esc") {
+                    if (!e.repeat) { root.map-escape(); }
+                    return accept;
+                }
+                if (chord == "Ctrl+Z" || chord == "Meta+Z") {
+                    if (!e.repeat) { root.map-undo-gps(); }
+                    return accept;
+                }
+                if (chord == "Ctrl+A" || chord == "Meta+A") {
+                    if (!e.repeat) { root.map-dock-select-all-toggle(); }
+                    return accept;
+                }
+            }
             // The grid takes the window: its own arrows, its own
             // zoom, and three ways back to the loupe.
             if (root.grid-open && !root.sheet-open()) {
@@ -6017,6 +6106,7 @@ export component App inherits Window {
         lightbox: root.lightbox;
         lightbox-badges: root.lightbox-badges;
         lightbox-asked => { root.lightbox-enter(); }
+        map-asked => { root.map-open = true; }
         lightbox-close => { root.lightbox-leave(); }
         lightbox-ground: root.lightbox-surround;
         ground: root.grid-ground;
@@ -6127,6 +6217,70 @@ export component App inherits Window {
         // Frame menu: {} is Back up or Bring back, over a list of archives
         archive-all => { root.choice-sheet-ask("archive-header", @tr("{} to", root.archive-header-verb)); }
         archive-rejects-all(title) => { root.choice-sheet-ask("archive-rejects", title); }
+    }
+
+    if root.grid-open && root.map-open: MapSheet {
+        x: root.left-w;
+        y: 0;
+        width: root.width - root.left-w;
+        height: root.height;
+        map-image: root.map-image;
+        attribution: root.map-attribution;
+        tile-style: root.map-tile-style;
+        show-thumbnails: root.map-show-thumbnails;
+        dock-open: root.map-dock-open;
+        dock-width <=> root.map-dock-width;
+        can-undo: root.map-can-undo;
+        geotagged-count: root.map-geotagged-count;
+        total-count: root.map-total-count;
+        unlocated-count: root.map-unlocated-count;
+        all-dock-selected: root.map-all-dock-selected;
+        selected-count: root.map-selected-count;
+        repositioning: root.map-repositioning;
+        repositioning-name: root.map-repositioning-name;
+        toast-text: root.map-toast-text;
+        pins: root.map-pins;
+        unlocated: root.map-unlocated;
+        map-menu-open: root.map-menu-open;
+        map-menu-x: root.map-menu-x;
+        map-menu-y: root.map-menu-y;
+        map-menu-coords: root.map-menu-coords;
+        map-menu-action-label: root.map-menu-action-label;
+        pin-menu-open: root.map-pin-menu-open;
+        pin-menu-x: root.map-pin-menu-x;
+        pin-menu-y: root.map-pin-menu-y;
+        pin-menu-row: root.map-pin-menu-row;
+        pin-menu-filename: root.map-pin-menu-filename;
+        pin-menu-coords: root.map-pin-menu-coords;
+        pin-menu-can-revert: root.map-pin-menu-can-revert;
+        close-map => { root.map-open = false; keys.focus(); }
+        viewport-resized(w, h) => { root.map-viewport-resized(w, h); }
+        pan-by(dx, dy) => { root.map-pan-by(dx, dy); }
+        zoom-at(mx, my, d) => { root.map-zoom-at(mx, my, d); }
+        zoom-step(dir) => { root.map-zoom-step(dir); }
+        fit-bounds => { root.map-fit-bounds(); }
+        style-changed(s) => { root.map-style-changed(s); }
+        toggle-thumbnails => { root.map-toggle-thumbnails(); }
+        toggle-dock => { root.map-toggle-dock(); }
+        dock-width-committed(w) => { root.map-dock-width-committed(w); }
+        undo-gps => { root.map-undo-gps(); }
+        pin-clicked(r, c, s) => { root.map-pin-clicked(r, c, s); }
+        photo-activated(r) => { root.map-photo-activated(r); }
+        cluster-wheel(id, d) => { root.map-cluster-wheel(id, d); }
+        cluster-step(id, step) => { root.map-cluster-step(id, step); }
+        pin-dropped(r, x, y) => { root.map-pin-dropped(r, x, y); }
+        pin-context-menu(r, x, y) => { root.map-pin-context-menu(r, x, y); }
+        pin-reposition-start(r) => { root.map-pin-reposition-start(r); }
+        pin-revert-gps(r) => { root.map-pin-revert-gps(r); }
+        pin-remove-gps(r) => { root.map-pin-remove-gps(r); }
+        reposition-click(x, y) => { root.map-reposition-click(x, y); }
+        reposition-cancel => { root.map-reposition-cancel(); }
+        map-context-menu(x, y) => { root.map-context-menu(x, y); }
+        map-context-apply => { root.map-context-apply(); }
+        dismiss-menus => { root.map-dismiss-menus(); }
+        dock-clicked(r, c, s) => { root.map-dock-clicked(r, c, s); }
+        dock-select-all-toggle => { root.map-dock-select-all-toggle(); }
+        dock-dropped(r, x, y) => { root.map-dock-dropped(r, x, y); }
     }
 
     // The left pane: the navigator, then the folder open and Recently

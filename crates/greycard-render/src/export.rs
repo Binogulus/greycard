@@ -1569,6 +1569,7 @@ pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
             [&meta.sublocation, &meta.city, &meta.state, &meta.country],
         )
         .with_marks(meta.rating, label)
+        .with_gps(meta.gps.to_override())
 }
 
 impl Settings {

@@ -28,6 +28,7 @@ pub(crate) mod lightroom;
 pub(crate) mod look_preview;
 pub(crate) mod look_remove;
 pub(crate) mod look_rename;
+pub(crate) mod map;
 pub(crate) mod mask;
 pub(crate) mod menu;
 pub(crate) mod merge;

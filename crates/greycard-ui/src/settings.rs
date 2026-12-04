@@ -342,6 +342,26 @@ pub struct Settings {
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
     )]
     pub windows: crate::window_fit::kept::Windows,
+    /// Map View tile style ("dark", "osm", or "satellite").
+    #[serde(default = "default_map_style")]
+    pub map_style: String,
+    /// Map View: show photo thumbnails (true) or compact pins (false).
+    #[serde(default = "on")]
+    pub map_show_thumbnails: bool,
+    /// Map View: whether the Unlocated photos strip is open.
+    #[serde(default = "on")]
+    pub map_dock_open: bool,
+    /// Map View: height of the Unlocated photos strip in logical pixels.
+    #[serde(default = "default_map_dock_width")]
+    pub map_dock_width: f32,
+}
+
+fn default_map_style() -> String {
+    "dark".into()
+}
+
+fn default_map_dock_width() -> f32 {
+    190.0
 }
 
 /// The Settings sheet's categories, top to bottom, by the names the
@@ -890,6 +910,10 @@ impl Default for Settings {
             scroll_bar_size: SCROLL_BAR_SIZES[0].into(),
             language: String::new(),
             windows: Default::default(),
+            map_style: default_map_style(),
+            map_show_thumbnails: true,
+            map_dock_open: true,
+            map_dock_width: default_map_dock_width(),
         }
     }
 }
@@ -1577,6 +1601,10 @@ mod tests {
                 },
             )]
             .into(),
+            map_style: "satellite".into(),
+            map_show_thumbnails: false,
+            map_dock_open: false,
+            map_dock_width: 240.0,
         };
         let text = serde_json::to_string(&mine).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), mine);

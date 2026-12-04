@@ -617,3 +617,32 @@ export struct QueueRow {
     folder: string,
     running: bool,
 }
+
+/// One clustered pin on the Map View canvas (`panel::map`).
+export struct MapPinItem {
+    id: int,
+    row: int,
+    x: length,
+    y: length,
+    count: int,
+    badge: string,
+    filename: string,
+    coords-text: string,
+    thumb: image,
+    has-thumb: bool,
+    selected: bool,
+    is-raw: bool,
+    has-native-gps: bool,
+    is-gps-modified: bool,
+}
+
+/// One unlocated photo in the Map View bottom strip (`panel::map`).
+export struct UnlocatedPhotoItem {
+    row: int,
+    filename: string,
+    exif-line: string,
+    thumb: image,
+    has-thumb: bool,
+    selected: bool,
+    is-raw: bool,
+}

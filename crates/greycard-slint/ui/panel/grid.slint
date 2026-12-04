@@ -110,6 +110,8 @@ export component GridSheet inherits Rectangle {
     in property <bool> lightbox-badges;
     /// The header's Lightbox button.
     callback lightbox-asked();
+    /// The header's Map View button.
+    callback map-asked();
     /// The bar's close: out of the lightbox to the grid, as L.
     callback lightbox-close();
     /// The lightbox's surround: MONITOR's canvas shade, the viewport's
@@ -632,6 +634,11 @@ export component GridSheet inherits Rectangle {
                         text: @tr("Lightbox");
                         icon: @image-url("../icons/grid-2x2.svg");
                         clicked => { root.focus-keys(); root.lightbox-asked(); }
+                    }
+                    map-button := PanelButton {
+                        text: @tr("Map View");
+                        icon: @image-url("../icons/map-pin.svg");
+                        clicked => { root.focus-keys(); root.map-asked(); }
                     }
                     // The bar put away: its Sort button here instead,
                     // the one way to change the order.

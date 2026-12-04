@@ -1,0 +1,530 @@
+//! Native interactive Map View & Geotagging engine (ported from RapidRAW).
+//!
+//! Provides Web Mercator math, Slippy Map tile rendering (`tiles`),
+//! screen-space photo clustering (50 px radius, disabled at zoom >= 18),
+//! non-destructive GPS undo history, and background EXIF GPS probing with a
+//! persistent disk cache.
+
+pub mod tiles;
+
+use std::collections::{HashMap, HashSet};
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+
+use greycard_core::gps::GpsCoord;
+use greycard_edit::meta::GpsEdit;
+use serde::{Deserialize, Serialize};
+
+pub const TILE_SIZE: f64 = 256.0;
+pub const MIN_ZOOM: f64 = 2.0;
+pub const MAX_ZOOM: f64 = 19.0;
+pub const MAX_CLUSTER_RADIUS: f64 = 50.0;
+pub const DISABLE_CLUSTERING_AT_ZOOM: f64 = 18.0;
+
+/// Available map tile styles, matching RapidRAW's three layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MapStyle {
+    #[default]
+    Dark,
+    Osm,
+    Satellite,
+}
+
+impl MapStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MapStyle::Dark => "dark",
+            MapStyle::Osm => "osm",
+            MapStyle::Satellite => "satellite",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "osm" => MapStyle::Osm,
+            "satellite" => MapStyle::Satellite,
+            _ => MapStyle::Dark,
+        }
+    }
+
+    pub fn attribution(self) -> &'static str {
+        match self {
+            MapStyle::Dark | MapStyle::Osm => "© OpenStreetMap contributors",
+            MapStyle::Satellite => "Tiles © Esri — World Imagery",
+        }
+    }
+}
+
+/// Normalize longitude to `[-180.0, 180.0)`.
+pub fn normalize_lon(lon: f64) -> f64 {
+    ((((lon + 180.0) % 360.0) + 360.0) % 360.0) - 180.0
+}
+
+/// Clamp latitude to valid Web Mercator range.
+pub fn clamp_lat(lat: f64) -> f64 {
+    lat.clamp(-85.05112878, 85.05112878)
+}
+
+/// Convert WGS84 `(lat, lon)` to Web Mercator world pixel coordinates at `zoom`.
+pub fn lat_lon_to_world_px(lat: f64, lon: f64, zoom: f64) -> (f64, f64) {
+    let scale = TILE_SIZE * 2.0_f64.powf(zoom);
+    let x = (lon + 180.0) / 360.0 * scale;
+    let lat_rad = clamp_lat(lat).to_radians();
+    let y = (1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / PI) * 0.5 * scale;
+    (x, y)
+}
+
+/// Convert Web Mercator world pixel coordinates at `zoom` back to WGS84 `(lat, lon)`.
+pub fn world_px_to_lat_lon(wx: f64, wy: f64, zoom: f64) -> (f64, f64) {
+    let scale = TILE_SIZE * 2.0_f64.powf(zoom);
+    let lon = normalize_lon(wx / scale * 360.0 - 180.0);
+    let n = PI - 2.0 * PI * (wy / scale);
+    let lat = clamp_lat(n.sinh().atan().to_degrees());
+    (lat, lon)
+}
+
+/// Project `(lat, lon)` into viewport pixel coordinates relative to top-left `(0, 0)`.
+pub fn lat_lon_to_screen(
+    lat: f64,
+    lon: f64,
+    center_lat: f64,
+    center_lon: f64,
+    zoom: f64,
+    viewport_w: f64,
+    viewport_h: f64,
+) -> (f64, f64) {
+    let (cx, cy) = lat_lon_to_world_px(center_lat, center_lon, zoom);
+    let (px, py) = lat_lon_to_world_px(lat, lon, zoom);
+    let world_w = TILE_SIZE * 2.0_f64.powf(zoom);
+    let mut dx = px - cx;
+    if dx > world_w * 0.5 {
+        dx -= world_w;
+    } else if dx < -world_w * 0.5 {
+        dx += world_w;
+    }
+    (viewport_w * 0.5 + dx, viewport_h * 0.5 + (py - cy))
+}
+
+/// Convert a viewport pixel `(sx, sy)` to WGS84 `(lat, lon)`.
+pub fn screen_to_lat_lon(
+    sx: f64,
+    sy: f64,
+    center_lat: f64,
+    center_lon: f64,
+    zoom: f64,
+    viewport_w: f64,
+    viewport_h: f64,
+) -> (f64, f64) {
+    let (cx, cy) = lat_lon_to_world_px(center_lat, center_lon, zoom);
+    let wx = cx + (sx - viewport_w * 0.5);
+    let wy = cy + (sy - viewport_h * 0.5);
+    world_px_to_lat_lon(wx, wy, zoom)
+}
+
+/// Compute `(center_lat, center_lon, zoom)` that fits all `coords` inside
+/// `(viewport_w, viewport_h)` with `padding` pixels on each side, capped at `max_zoom`.
+pub fn fit_bounds(
+    coords: &[(f64, f64)],
+    viewport_w: f64,
+    viewport_h: f64,
+    padding: f64,
+    max_zoom: f64,
+) -> (f64, f64, f64) {
+    if coords.is_empty() {
+        return (20.0, 0.0, 2.0);
+    }
+    if coords.len() == 1 {
+        return (coords[0].0, coords[0].1, max_zoom.min(16.0));
+    }
+
+    let mut min_lat = f64::INFINITY;
+    let mut max_lat = f64::NEG_INFINITY;
+    let mut min_lon = f64::INFINITY;
+    let mut max_lon = f64::NEG_INFINITY;
+    for &(lat, lon) in coords {
+        min_lat = min_lat.min(lat);
+        max_lat = max_lat.max(lat);
+        min_lon = min_lon.min(lon);
+        max_lon = max_lon.max(lon);
+    }
+
+    let center_lat = (min_lat + max_lat) * 0.5;
+    let center_lon = (min_lon + max_lon) * 0.5;
+
+    let avail_w = (viewport_w - padding * 2.0).max(64.0);
+    let avail_h = (viewport_h - padding * 2.0).max(64.0);
+
+    // Measure span at zoom 0 and solve for zoom.
+    let (x0, y0) = lat_lon_to_world_px(max_lat, min_lon, 0.0);
+    let (x1, y1) = lat_lon_to_world_px(min_lat, max_lon, 0.0);
+    let dx = (x1 - x0).abs();
+    let dy = (y1 - y0).abs();
+
+    let zoom_x = if dx > 1e-9 {
+        (avail_w / dx).log2()
+    } else {
+        max_zoom
+    };
+    let zoom_y = if dy > 1e-9 {
+        (avail_h / dy).log2()
+    } else {
+        max_zoom
+    };
+
+    let zoom = zoom_x.min(zoom_y).clamp(MIN_ZOOM, max_zoom);
+    (center_lat, center_lon, zoom)
+}
+
+/// Input point for clustering.
+#[derive(Debug, Clone)]
+pub struct GeotaggedItem {
+    pub row_idx: usize,
+    pub path: PathBuf,
+    pub filename: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub is_raw: bool,
+    pub has_native_gps: bool,
+    pub is_gps_modified: bool,
+}
+
+/// Output pin or cluster on the map canvas.
+#[derive(Debug, Clone)]
+pub struct MapCluster {
+    pub id: i32,
+    pub screen_x: f32,
+    pub screen_y: f32,
+    /// Indices into the `geotagged` slice.
+    pub members: Vec<usize>,
+    /// Currently displayed member index within `members`.
+    pub active_idx: usize,
+}
+
+/// Cluster geotagged items in screen space (`MAX_CLUSTER_RADIUS` px),
+/// disabling clustering at `zoom >= DISABLE_CLUSTERING_AT_ZOOM`.
+#[allow(clippy::too_many_arguments)]
+pub fn cluster_markers(
+    items: &[GeotaggedItem],
+    center_lat: f64,
+    center_lon: f64,
+    zoom: f64,
+    viewport_w: f64,
+    viewport_h: f64,
+    selected_paths: &HashSet<PathBuf>,
+    active_path: Option<&Path>,
+    remembered_active: &HashMap<PathBuf, usize>,
+) -> Vec<MapCluster> {
+    let margin = 160.0;
+    let disable_cluster = zoom >= DISABLE_CLUSTERING_AT_ZOOM;
+    let radius_sq = MAX_CLUSTER_RADIUS * MAX_CLUSTER_RADIUS;
+
+    // Project visible (plus margin) items.
+    let mut projected: Vec<(usize, f64, f64)> = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        let (sx, sy) = lat_lon_to_screen(
+            item.lat,
+            item.lon,
+            center_lat,
+            center_lon,
+            zoom,
+            viewport_w,
+            viewport_h,
+        );
+        if sx >= -margin
+            && sx <= viewport_w + margin
+            && sy >= -margin
+            && sy <= viewport_h + margin
+        {
+            projected.push((i, sx, sy));
+        }
+    }
+
+    let mut clusters: Vec<(f64, f64, Vec<usize>)> = Vec::new();
+
+    if disable_cluster {
+        for (idx, sx, sy) in projected {
+            clusters.push((sx, sy, vec![idx]));
+        }
+    } else {
+        for (idx, sx, sy) in projected {
+            let mut joined = false;
+            for c in &mut clusters {
+                let dx = sx - c.0;
+                let dy = sy - c.1;
+                if dx * dx + dy * dy <= radius_sq {
+                    let n = c.2.len() as f64;
+                    c.0 = (c.0 * n + sx) / (n + 1.0);
+                    c.1 = (c.1 * n + sy) / (n + 1.0);
+                    c.2.push(idx);
+                    joined = true;
+                    break;
+                }
+            }
+            if !joined {
+                clusters.push((sx, sy, vec![idx]));
+            }
+        }
+    }
+
+    clusters
+        .into_iter()
+        .enumerate()
+        .map(|(cid, (sx, sy, members))| {
+            // Pick active photo index: prefer remembered wheel/stack index,
+            // then active_path, then any selected path, else 0.
+            let first_key = &items[members[0]].path;
+            let mut active_idx = remembered_active
+                .get(first_key)
+                .copied()
+                .filter(|&i| i < members.len())
+                .unwrap_or(usize::MAX);
+
+            if active_idx == usize::MAX {
+                if let Some(ap) = active_path
+                    && let Some(pos) = members.iter().position(|&m| items[m].path == ap)
+                {
+                    active_idx = pos;
+                } else if let Some(pos) = members
+                    .iter()
+                    .position(|&m| selected_paths.contains(&items[m].path))
+                {
+                    active_idx = pos;
+                } else {
+                    active_idx = 0;
+                }
+            }
+
+            MapCluster {
+                id: cid as i32,
+                screen_x: sx as f32,
+                screen_y: sy as f32,
+                members,
+                active_idx,
+            }
+        })
+        .collect()
+}
+
+/// One photo's previous sidecar GPS state for `Ctrl+Z` undo.
+#[derive(Debug, Clone)]
+pub struct GpsUndoItem {
+    pub path: PathBuf,
+    pub previous_edit: GpsEdit,
+}
+
+/// One undoable GPS operation (may affect multiple photos at once).
+#[derive(Debug, Clone)]
+pub struct GpsUndoAction {
+    pub items: Vec<GpsUndoItem>,
+}
+
+/// Cached native EXIF GPS entry on disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedGpsEntry {
+    size: u64,
+    mtime: u64,
+    lat: Option<f64>,
+    lon: Option<f64>,
+}
+
+/// Persistent + in-memory cache of native EXIF GPS coordinates probed from files.
+pub struct NativeGpsCache {
+    cache_path: Option<PathBuf>,
+    entries: Arc<Mutex<HashMap<PathBuf, CachedGpsEntry>>>,
+    probing: Arc<Mutex<HashSet<PathBuf>>>,
+}
+
+impl NativeGpsCache {
+    pub fn load() -> Self {
+        let cache_path = dirs::cache_dir().map(|d| d.join("greycard").join("map-gps-cache.json"));
+        let mut map = HashMap::new();
+        if let Some(ref path) = cache_path
+            && let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(parsed) = serde_json::from_str::<HashMap<String, CachedGpsEntry>>(&text)
+        {
+            for (k, v) in parsed {
+                map.insert(PathBuf::from(k), v);
+            }
+        }
+        Self {
+            cache_path,
+            entries: Arc::new(Mutex::new(map)),
+            probing: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    fn stat_key(path: &Path) -> Option<(u64, u64)> {
+        let meta = std::fs::metadata(path).ok()?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Some((meta.len(), mtime))
+    }
+
+    /// Look up cached native GPS for `path`.
+    /// Returns `Some(Some(coord))` if cached with GPS, `Some(None)` if cached without GPS,
+    /// or `None` if not yet probed.
+    pub fn get(&self, path: &Path) -> Option<Option<GpsCoord>> {
+        let entries = self.entries.lock().unwrap();
+        let entry = entries.get(path)?;
+        let coord = match (entry.lat, entry.lon) {
+            (Some(lat), Some(lon)) => GpsCoord::from_degrees(lat, lon),
+            _ => None,
+        };
+        Some(coord)
+    }
+
+    /// Spawn a background `rayon` probe for any paths not yet cached.
+    /// Calls `on_batch_done` when finished so the UI refreshes Map View.
+    pub fn probe_missing(&self, paths: Vec<PathBuf>, on_batch_done: Arc<dyn Fn() + Send + Sync>) {
+        let to_probe: Vec<PathBuf> = {
+            let entries = self.entries.lock().unwrap();
+            let mut probing = self.probing.lock().unwrap();
+            paths
+                .into_iter()
+                .filter(|p| {
+                    if let Some(cached) = entries.get(p) {
+                        if let Some((sz, mt)) = Self::stat_key(p)
+                            && cached.size == sz
+                            && cached.mtime == mt
+                        {
+                            return false;
+                        }
+                        // If stat failed (offline file), trust cache.
+                        if Self::stat_key(p).is_none() {
+                            return false;
+                        }
+                    }
+                    probing.insert(p.clone())
+                })
+                .collect()
+        };
+
+        if to_probe.is_empty() {
+            return;
+        }
+
+        let entries = Arc::clone(&self.entries);
+        let probing = Arc::clone(&self.probing);
+        let cache_path = self.cache_path.clone();
+
+        let _ = std::thread::Builder::new()
+            .name("greycard-map-gps-probe".into())
+            .spawn(move || {
+                use rayon::prelude::*;
+
+                for chunk in to_probe.chunks(64) {
+                    let results: Vec<(PathBuf, CachedGpsEntry)> = chunk
+                        .par_iter()
+                        .map(|path| {
+                            let (size, mtime) = Self::stat_key(path).unwrap_or((0, 0));
+                            let gps = greycard_core::decode::probe_path(path)
+                                .ok()
+                                .and_then(|p| p.gps);
+                            let entry = CachedGpsEntry {
+                                size,
+                                mtime,
+                                lat: gps.map(GpsCoord::lat),
+                                lon: gps.map(GpsCoord::lon),
+                            };
+                            (path.clone(), entry)
+                        })
+                        .collect();
+
+                    {
+                        let mut map = entries.lock().unwrap();
+                        let mut pset = probing.lock().unwrap();
+                        for (path, entry) in results {
+                            pset.remove(&path);
+                            map.insert(path, entry);
+                        }
+                    }
+
+                    on_batch_done();
+                }
+
+                // Persist updated cache to disk.
+                if let Some(ref cpath) = cache_path {
+                    let snapshot: HashMap<String, CachedGpsEntry> = {
+                        let map = entries.lock().unwrap();
+                        map.iter()
+                            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.clone()))
+                            .collect()
+                    };
+                    if let Some(parent) = cpath.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if let Ok(json) = serde_json::to_string(&snapshot) {
+                        let _ = std::fs::write(cpath, json);
+                    }
+                }
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mercator_roundtrip() {
+        let (lat, lon) = (45.464211, 9.191383);
+        let (wx, wy) = lat_lon_to_world_px(lat, lon, 12.0);
+        let (rlat, rlon) = world_px_to_lat_lon(wx, wy, 12.0);
+        assert!((rlat - lat).abs() < 1e-6);
+        assert!((rlon - lon).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_bounds_centers_points() {
+        let pts = vec![(45.0, 9.0), (46.0, 10.0)];
+        let (clat, clon, zoom) = fit_bounds(&pts, 1000.0, 800.0, 50.0, 16.0);
+        assert!((clat - 45.5).abs() < 1e-6);
+        assert!((clon - 9.5).abs() < 1e-6);
+        assert!(zoom >= 6.0 && zoom <= 12.0);
+    }
+
+    #[test]
+    fn clustering_merges_nearby_and_splits_at_max_zoom() {
+        let items = vec![
+            GeotaggedItem {
+                row_idx: 0,
+                path: PathBuf::from("a.arw"),
+                filename: "a.arw".into(),
+                lat: 45.4642,
+                lon: 9.1914,
+                is_raw: true,
+                has_native_gps: true,
+                is_gps_modified: false,
+            },
+            GeotaggedItem {
+                row_idx: 1,
+                path: PathBuf::from("b.arw"),
+                filename: "b.arw".into(),
+                lat: 45.4643,
+                lon: 9.1915,
+                is_raw: true,
+                has_native_gps: true,
+                is_gps_modified: false,
+            },
+        ];
+        let empty_sel = HashSet::new();
+        let empty_rem = HashMap::new();
+
+        let merged = cluster_markers(
+            &items, 45.46425, 9.19145, 10.0, 1000.0, 800.0, &empty_sel, None, &empty_rem,
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].members.len(), 2);
+
+        let split = cluster_markers(
+            &items, 45.46425, 9.19145, 18.0, 1000.0, 800.0, &empty_sel, None, &empty_rem,
+        );
+        assert_eq!(split.len(), 2);
+    }
+}

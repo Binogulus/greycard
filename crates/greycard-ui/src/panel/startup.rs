@@ -2728,6 +2728,10 @@ fn merged(
         scroll_bar_size,
         language,
         windows,
+        map_style,
+        map_show_thumbnails,
+        map_dock_open,
+        map_dock_width,
         ui_scale_system,
         // The file's for a run opened with `--hide-panels`.
         hide_left,
@@ -2808,6 +2812,10 @@ fn merged(
     settings.scroll_bar_size = scroll_bar_size;
     settings.language = language;
     settings.windows = windows;
+    settings.map_style = map_style;
+    settings.map_show_thumbnails = map_show_thumbnails;
+    settings.map_dock_open = map_dock_open;
+    settings.map_dock_width = map_dock_width;
     settings.ui_scale_system = crate::window_fit::scale::system_seen().unwrap_or(ui_scale_system);
     if panes_from_file {
         settings.hide_left = hide_left;
@@ -3180,6 +3188,11 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         language: String::new(),
         // The window's own, put on the file at the close (`Choices`).
         windows: Default::default(),
+        // Map View preferences, written directly as they change.
+        map_style: "dark".into(),
+        map_show_thumbnails: true,
+        map_dock_open: true,
+        map_dock_width: 190.0,
     }
 }
 

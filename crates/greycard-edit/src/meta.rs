@@ -190,6 +190,72 @@ impl Label {
     }
 }
 
+/// A frame's non-destructive GPS coordinate override stored in the sidecar.
+///
+/// - [`GpsEdit::None`]: no override; use the native EXIF GPS (if any).
+/// - [`GpsEdit::Set`]: override coordinates with `(lat, lon)`.
+/// - [`GpsEdit::Removed`]: explicitly strip GPS coordinates on export and hide
+///   from the map, even when the source RAW/JPEG carries native EXIF GPS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpsEdit {
+    #[default]
+    None,
+    /// Override coordinates with validated WGS84 [`greycard_core::gps::GpsCoord`].
+    Set(greycard_core::gps::GpsCoord),
+    Removed,
+}
+
+impl GpsEdit {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// Convert to the core export override enum.
+    pub fn to_override(self) -> greycard_core::gps::GpsOverride {
+        match self {
+            Self::None => greycard_core::gps::GpsOverride::Keep,
+            Self::Removed => greycard_core::gps::GpsOverride::Removed,
+            Self::Set(c) => greycard_core::gps::GpsOverride::Set(c),
+        }
+    }
+}
+
+impl Serialize for GpsEdit {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match *self {
+            Self::None => s.serialize_none(),
+            Self::Removed => s.serialize_str("removed"),
+            Self::Set(coord) => {
+                use serde::ser::SerializeMap;
+                let mut map = s.serialize_map(Some(2))?;
+                map.serialize_entry("lat", &coord.lat())?;
+                map.serialize_entry("lon", &coord.lon())?;
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for GpsEdit {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match v {
+            serde_json::Value::String(ref s) if s.eq_ignore_ascii_case("removed") => {
+                GpsEdit::Removed
+            }
+            serde_json::Value::Object(ref map) => {
+                let lat = map.get("lat").and_then(|x| x.as_f64());
+                let lon = map.get("lon").and_then(|x| x.as_f64());
+                lat.zip(lon)
+                    .and_then(|(la, lo)| greycard_core::gps::GpsCoord::from_degrees(la, lo))
+                    .map(GpsEdit::Set)
+                    .unwrap_or(GpsEdit::None)
+            }
+            _ => GpsEdit::None,
+        })
+    }
+}
+
 /// A frame's meta, beside its edit.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -229,6 +295,10 @@ pub struct Meta {
     /// [`SHIFT_LIMIT`] either way.
     #[serde(deserialize_with = "time_shift", skip_serializing_if = "is_zero")]
     pub time_shift: i64,
+    /// Non-destructive GPS coordinate override (Map View & geotagging).
+    /// Left out when [`GpsEdit::None`].
+    #[serde(deserialize_with = "loose", skip_serializing_if = "GpsEdit::is_none")]
+    pub gps: GpsEdit,
 }
 
 /// The meta a Lightroom import laid on a frame, field by field, at the
@@ -663,6 +733,8 @@ pub struct Times {
     pub turn: Set,
     #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
     pub time_shift: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub gps: Set,
 }
 
 /// The fields of the facts, in one place, so that stamping, pinning
@@ -685,10 +757,12 @@ pub enum Field {
     /// and nothing copies it to another frame (no preset or paste
     /// carries the meta at all).
     TimeShift,
+    /// Non-destructive GPS coordinate override.
+    Gps,
 }
 
 impl Field {
-    pub const ALL: [Field; 12] = [
+    pub const ALL: [Field; 13] = [
         Field::Rating,
         Field::Flag,
         Field::Label,
@@ -701,6 +775,7 @@ impl Field {
         Field::Country,
         Field::Turn,
         Field::TimeShift,
+        Field::Gps,
     ];
 
     /// Whether `a` and `b` say the same for this field.
@@ -718,6 +793,7 @@ impl Field {
             Field::Country => a.meta.country == b.meta.country,
             Field::Turn => a.turn == b.turn,
             Field::TimeShift => a.meta.time_shift == b.meta.time_shift,
+            Field::Gps => a.meta.gps == b.meta.gps,
         }
     }
 
@@ -741,6 +817,7 @@ impl Field {
             Field::Country => into.meta.country = from.meta.country.clone(),
             Field::Turn => into.turn = from.turn,
             Field::TimeShift => into.meta.time_shift = from.meta.time_shift,
+            Field::Gps => into.meta.gps = from.meta.gps,
         }
     }
 
@@ -764,6 +841,7 @@ impl Field {
             // (`Sidecar::owed_taken_off`) was the turn it stands at.
             Field::Turn => serde_json::to_string(&(facts.turn % 4)),
             Field::TimeShift => serde_json::to_string(&facts.meta.time_shift),
+            Field::Gps => serde_json::to_string(&facts.meta.gps),
         }
         .expect("a value serializes");
         blake3::hash(json.as_bytes()).to_hex()[..8].to_string()
@@ -783,6 +861,7 @@ impl Field {
             Field::Country => &times.country,
             Field::Turn => &times.turn,
             Field::TimeShift => &times.time_shift,
+            Field::Gps => &times.gps,
         }
     }
 
@@ -800,6 +879,7 @@ impl Field {
             Field::Country => &mut times.country,
             Field::Turn => &mut times.turn,
             Field::TimeShift => &mut times.time_shift,
+            Field::Gps => &mut times.gps,
         }
     }
 }

@@ -5799,6 +5799,8 @@ pub struct Probe {
     /// The file carries its own render (`RawFrame::own_render`), as its
     /// IFDs say (`style::own_render_stream`): a phone's DNG.
     pub own_render: bool,
+    /// Validated WGS84 GPS coordinates from the file's EXIF GPS IFD, if present.
+    pub gps: Option<crate::gps::GpsCoord>,
 }
 
 impl Probe {
@@ -5823,6 +5825,7 @@ impl Probe {
                 .filter(|v| v.is_finite() && *v > 0.0)
         };
         let (make, model) = (metadata.make.trim(), metadata.model.trim());
+        let gps = exif.gps.as_ref().and_then(crate::gps::extract_exif_gps);
         Probe {
             make: make.to_string(),
             model: model.to_string(),
@@ -5839,6 +5842,7 @@ impl Probe {
                 .unwrap_or_default(),
             exposure_lift: None,
             own_render: false,
+            gps,
         }
     }
 
