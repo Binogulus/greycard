@@ -1180,7 +1180,19 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             crate::adapter::show(&app, &mut st, lines, &gpu);
                         }
                         st.develop.gpu = Some(gpu);
-                        st.develop.renderer = Some(Renderer::new(device, queue));
+                        let mut renderer = Renderer::new(device, queue);
+                        // The shader's variants for the kind of edit,
+                        // built behind the frames. The window's tests
+                        // draw through the full shader, as every
+                        // `Renderer::new` of theirs does: the same
+                        // picture whatever the timing, which the
+                        // viewport's own tests hold every variant to.
+                        renderer.set_variant_build(if cfg!(test) {
+                            crate::render::VariantBuild::Off
+                        } else {
+                            crate::render::VariantBuild::Behind
+                        });
+                        st.develop.renderer = Some(renderer);
                         st.develop.lut_for = None;
                         // The engine's GPU ops run on the same device,
                         // so what they leave is the viewport's. Handed

@@ -605,6 +605,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var sample = vec3<f32>(0.0);
     var mean = vec2<f32>(0.0);
     var have_mean = false;
+    // #if MASKS
     if (p.range.x > 0.5) {
         let own = p.range_sample.x > 0.5 && all(textureDimensions(range_src) == textureDimensions(src));
         var ts = t;
@@ -632,6 +633,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             sample = vec3<f32>(lab0.x, m * exp2(p.range.z / 3.0));
         }
     }
+    // #endif
     // The white balance here, rows: the preview's (the develop's own
     // white until a new one lands), and each local's own blended in
     // over it by its weight, as `white_at` in `finish.rs` blends them
@@ -654,6 +656,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // The masks' grain Amounts here, summed by their weights, as
     // `finish::grain_share` sums them.
     var grain_k = 0.0;
+    // #if MASKS
     for (var k = 0u; k < count; k = k + 1u) {
         let l = locals[k];
         let m = mask_at(l, uv, sample);
@@ -703,6 +706,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         look.tint = look.tint + w * l.tint.xy;
         if (l.shaded > 0.5) { look.shaded = true; }
     }
+    // #endif
     // The summed contrast held at `MIN_CONTRAST`, as `finish_pixel_with`
     // holds it: two stacked flattenings cannot flatten past it, and
     // `pow` of zero to a power of zero or under is undefined here.
@@ -723,6 +727,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var td = t;
     // The sharpen's delta first, the develop's last op undone or done
     // again, as `detail::apply` puts it on.
+    // #if MASKS
     if (p.detail_clip.w < 0.0) {
         detail_s = max(detail_s, 0.0);
     }
@@ -751,9 +756,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         td = detail_at(td, bands, detail_k);
     }
+    // #endif
     var c = vec3<f32>(dot(wm0, td), dot(wm1, td), dot(wm2, td)) * exp2(look.exposure);
     // The pass only where it would change something, as
     // `oklab_pass_acts` in `finish.rs`: not for the switches alone.
+    // #if OKLAB
     var mixer_acts = false;
     var lum_acts = false;
     var shifts = false;
@@ -790,11 +797,13 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                 mean = local_ab(tex_at);
             }
             var wd = vec3<f32>(0.0, mean);
+            // #if BW
             if (held) {
                 wd = textureLoad(wide_mean, vec2<i32>(floor(tex_at)), 0).xyz;
             } else if (by_wide) {
                 wd = wide_lab(tex_at, mean);
             }
+            // #endif
             // Under a local white the mean is taken with the pixel,
             // as `rebalanced` in `finish.rs`: rebuilt at the pixel's
             // own lightness, through the same matrix, and read again.
@@ -805,6 +814,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             // `wm · W⁻¹`: the preview's is not applied twice while a
             // global slider moves. With no preview the two are one.
             var m = mean;
+            // #if MASKS
             if (whited) {
                 let w = transpose(mat3x3<f32>(p.w0.xyz, p.w1.xyz, p.w2.xyz));
                 let shown = w * td;
@@ -813,11 +823,13 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                 m = to_oklab(rel * from_oklab(vec3<f32>(l, mean))).yz;
                 wd = to_oklab(rel * from_oklab(wd));
             }
+            // #endif
             ab = m * exp2(look.exposure / 3.0);
             wide = wd * exp2(look.exposure / 3.0);
         }
         c = mix_color(c, look, ab, wide, by_mean, bands);
     }
+    // #endif
     // The guide is the scene's, before any exposure, as `local_ab`
     // is: the exposure here is a shift of it in stops and the contrast
     // a scale. Nothing to read means the pixel's own luminance, as
@@ -836,20 +848,28 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // shape and a clip at white, not a second curve.
     // 2: AgX.
     // 3: the camera profile's own curve.
+    // #if PROFILE
     if (p.curve > 2.5) {
         c = tone_profile(shaped);
-    } else if (p.curve > 1.5) {
+    } else
+    // #endif
+    // #if AGX
+    if (p.curve > 1.5) {
         c = tone_agx(shaped);
-    } else if (p.curve > 0.5) {
+    } else
+    // #endif
+    if (p.curve > 0.5) {
         c = clamp(shaped, vec3<f32>(0.0), vec3<f32>(1.0));
     } else {
         c = tone(gamut_floor(shaped, p.white.x));
     }
     // A profile's curve can leave the working cube under zero; its lower
     // faces take the clamp's place there.
+    // #if PROFILE
     if (p.curve > 2.5) {
         c = gamut_into_working(c);
     }
+    // #endif
     // The point curves, on the encoded working-space value, before the
     // matrix, as `finish.rs` does; then the color curves.
     let curves_in = encode(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
@@ -868,19 +888,29 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(curved, scope_weight(count, weights));
     }
     c = decode(curved);
+    // #if SHADE
     if (look.shaded) {
         c = shade(c, count, weights);
     }
+    // #endif
     // The look table, last before the output transform, as
     // `finish_pixel_with` has it: read at its cube for the gamut op,
     // clipped at its entry under AgX's rail (`Baked::agx_railed`).
+    // #if LOOK
     if (p.look.x > 0.0) {
+        // #if AGX
         if (p.curve > 1.5 && p.curve < 2.5) {
             c = look_at(c);
         } else {
+        // #endif
+        // #if GAMUT
             c = look_kept(c);
+        // #endif
+        // #if AGX
         }
+        // #endif
     }
+    // #endif
     // The vignette on the picture as shown, as `finish_pixel_display`
     // puts it on: after the look table, before the output sharpen.
     if (p.vignette_place.x > 0.5 && vignette_stops != 0.0) {
@@ -889,6 +919,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // The output sharpen, here between the look table and the output
     // transform, as `finish_reaching` puts it: the first pass leaves
     // the luminance it reads, the last its blur down that.
+    // #if OSHARP
     if (p.osharp.w > 0.5) {
         let l = osharp_luminance(c);
         if (p.osharp.w < 1.5) {
@@ -941,6 +972,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             }
         }
     }
+    // #endif
     // The proof's gamut mark is looked up at the working-space color,
     // before the gamut op brings it into the output: the mark is where
     // the proof's profile cannot hold the color the edit made, which is
@@ -953,12 +985,19 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // `finish_pixel_with` has it.
     // AgX keeps its own; every other curve's output goes through the
     // gamut op.
+    // #if AGX
     if (p.curve > 1.5 && p.curve < 2.5) {
         s = agx_output_rail(s, vec3<f32>(p.m0.w, p.m1.w, p.m2.w));
     } else {
+    // #endif
+    // #if GAMUT
         s = gamut_unclamped(gamut_output(), c);
+    // #endif
+    // #if AGX
     }
+    // #endif
     var e = encode(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)));
+    // #if GRAIN
     if (p.grain0.x > 0.0) {
         // Its strength here, the picture's Amount and the masks' added:
         // one field, scaled, and as it was to the bit at a factor of one.
@@ -971,6 +1010,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             e = grain_apply(noise, e);
         }
     }
+    // #endif
     // The scopes' analysis draw stops here, at the export space's
     // encoded values: what the file will hold, whatever the monitor.
     var d = e;
@@ -2047,6 +2087,7 @@ fn mix_color(c: vec3<f32>, look: Look, ab: vec2<f32>, wide: vec3<f32>, by_mean: 
     }
     let light = exp2(lum / 3.0);
     var lab2: vec3<f32>;
+    // #if BW
     if (look.bw) {
         // The black and white has the last word here, as `mix_with` in
         // `finish.rs` gives it: the chroma goes, and the band's weight,
@@ -2062,6 +2103,7 @@ fn mix_color(c: vec3<f32>, look: Look, ab: vec2<f32>, wide: vec3<f32>, by_mean: 
         let bw = smoothstep(0.0, CHROMA_FULL, bw_chroma) * bw_reads * BW_RANGE;
         lab2 = vec3<f32>(lab.x * light * exp2(bw / 3.0), 0.0, 0.0);
     } else {
+    // #endif
         let chroma2 = chroma * max(1.0 + sat, 0.0) * light;
         var chroma3 = chroma2;
         if (look.color) {
@@ -2083,7 +2125,9 @@ fn mix_color(c: vec3<f32>, look: Look, ab: vec2<f32>, wide: vec3<f32>, by_mean: 
             ab2 = vec2<f32>(ab2.x * cs - ab2.y * sn, ab2.x * sn + ab2.y * cs);
         }
         lab2 = vec3<f32>(lab.x * light, ab2);
+    // #if BW
     }
+    // #endif
     // The tint last, after the conversion and by addition, as
     // `Tint::applied` in `tint.rs` does it: a mono picture takes a
     // local tint, which is what hand-coloring is.
@@ -2140,12 +2184,14 @@ fn shade_full(c: vec3<f32>, count: u32, weights: array<f32, 16>) -> vec3<f32> {
     let i = min(u32(v), 254u);
     let f = v - f32(i);
     var shift = mix(curves[256u + i].xy, curves[257u + i].xy, f);
+    // #if MASKS
     for (var k = 0u; k < count; k = k + 1u) {
         let w = weights[k] * f32(locals[k].enabled) * locals[k].tone.y;
         if (w <= 0.0 || locals[k].shaded < 0.5) { continue; }
         let base = k * 512u + 256u + i;
         shift = shift + w * mix(local_tables[base].xy, local_tables[base + 1u].xy, f);
     }
+    // #endif
     let lab2 = vec3<f32>(lab.x, lab.yz + shift);
     let lms2 = LAB_TO_LMS * lab2;
     let lin = lms2 * lms2 * lms2;
@@ -2383,6 +2429,7 @@ fn decode(v: vec3<f32>) -> vec3<f32> {
 // takes in.
 fn locals_curved(e: vec3<f32>, count: u32, weights: array<f32, 16>) -> vec3<f32> {
     var x = e;
+    // #if MASKS
     for (var k = 0u; k < count; k = k + 1u) {
         let w = weights[k] * f32(locals[k].enabled) * locals[k].tone.y;
         if (w <= 0.0) { continue; }
@@ -2394,6 +2441,7 @@ fn locals_curved(e: vec3<f32>, count: u32, weights: array<f32, 16>) -> vec3<f32>
         let b = vec3<f32>(local_tables[base + i.x + 1u].x, local_tables[base + i.y + 1u].y, local_tables[base + i.z + 1u].z);
         x = x + w * (a + f * (b - a) - e);
     }
+    // #endif
     return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 

@@ -817,3 +817,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§803. A stretch and a shear beside the tilts](notes/803-a-stretch-and-a-shear-beside-the-tilts.md) (2026-12-02)
 - [§804. Wheel markers drawn as vectors over a cached backdrop](notes/804-wheel-markers-drawn-as-vectors.md) (2026-12-03)
 - [§805. Dependencies optimized in a debug build](notes/805-dependencies-optimized-in-a-debug-build.md) (2026-12-03)
+- [§806. A shader for the kind of edit](notes/806-a-shader-for-the-kind-of-edit.md) (2026-12-04)

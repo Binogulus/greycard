@@ -39,6 +39,10 @@ mod sample;
 mod scopes;
 #[cfg(test)]
 mod tests;
+mod variants;
+pub use variants::VariantBuild;
+#[cfg(test)]
+mod variants_tests;
 #[cfg(test)]
 mod vignette_tests;
 mod wide_mean;
@@ -285,7 +289,16 @@ impl View {
 pub struct Renderer {
     device: gpu::Device,
     queue: gpu::Queue,
+    /// The full shader's pipeline: every part in, the reference the
+    /// variants are held to, and what draws until one is built.
     pipeline: gpu::RenderPipeline,
+    /// The shader compiled for the kind of edit ([`variants`]).
+    variants: std::sync::Mutex<variants::Variants>,
+    /// Under [`VariantBuild::Checked`], each draw through a variant
+    /// as the target held it after, and the same draw through the full
+    /// shader, to compare.
+    #[cfg(test)]
+    checks: std::sync::Mutex<Vec<(gpu::Texture, gpu::Texture)>>,
     layout: gpu::BindGroupLayout,
     sampler: gpu::Sampler,
     source: Option<gpu::Texture>,
@@ -424,8 +437,45 @@ struct Scopes {
 }
 
 impl Renderer {
+    /// A renderer drawing through the full shader alone until
+    /// [`Self::set_variant_build`] says when to build its variants.
     pub fn new(device: &gpu::Device, queue: &gpu::Queue) -> Self {
         Self::with_shader(device, queue, include_str!("../viewport.wgsl"))
+    }
+
+    /// When the shader's variants for the kind of edit are built
+    /// ([`VariantBuild`]): the caller's choice, so a window builds them
+    /// behind its frames and a test draws as it says, not as the
+    /// timing falls.
+    pub fn set_variant_build(&mut self, build: VariantBuild) {
+        self.variants
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .build = build;
+    }
+
+    /// Under [`VariantBuild::Checked`]: every draw through a variant
+    /// since the last check, as the target held it, is the full
+    /// shader's to the byte.
+    #[cfg(test)]
+    pub(crate) fn check_variants(&self) {
+        let checks = std::mem::take(&mut *self.checks.lock().unwrap());
+        for (drawn, full) in checks {
+            let (drawn, full) = (
+                self.read_texture(&drawn).expect("read the variant's draw"),
+                self.read_texture(&full).expect("read the full shader's"),
+            );
+            let differ = drawn
+                .as_raw()
+                .iter()
+                .zip(full.as_raw())
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(
+                differ, 0,
+                "a variant's draw differs from the full shader's in {differ} bytes"
+            );
+        }
     }
 
     /// [`Self::new`] drawing through `wgsl` in the viewport shader's
@@ -642,27 +692,14 @@ impl Renderer {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let pipeline = device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-            label: Some("viewport"),
-            layout: Some(&pipeline_layout),
-            vertex: gpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(gpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(TARGET_FORMAT.into())],
-            }),
-            primitive: gpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: gpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = viewport_pipeline(device, &pipeline_layout, &shader, "viewport");
+        // The full shader alone until the caller says otherwise; this
+        // crate's tests hold every draw's variant to it.
+        #[cfg(not(test))]
+        let build = VariantBuild::Off;
+        #[cfg(test)]
+        let build = VariantBuild::Checked;
+        let variants = variants::Variants::new(wgsl, &pipeline_layout, build);
         let osharp = osharp::OutputSharpen::new(device, &shader, &pipeline_layout);
         let wide_mean = wide_mean::WideMean::new(device, &shader);
         let sampler = device.create_sampler(&gpu::SamplerDescriptor {
@@ -718,6 +755,9 @@ impl Renderer {
             device: device.clone(),
             queue: queue.clone(),
             pipeline,
+            variants: std::sync::Mutex::new(variants),
+            #[cfg(test)]
+            checks: Default::default(),
             layout,
             sampler,
             source: None,
@@ -747,6 +787,47 @@ impl Renderer {
             oklab: greycard_render::finish::Oklab::for_working_space(),
         }
     }
+}
+
+#[cfg(test)]
+impl Drop for Renderer {
+    /// The draws through a variant not yet checked, checked.
+    fn drop(&mut self) {
+        if !std::thread::panicking() && !crate::lost::lost() {
+            self.check_variants();
+        }
+    }
+}
+
+/// The viewport's pipeline of `shader`'s `fs_main` into the display
+/// texture: the full shader's, and each variant's.
+fn viewport_pipeline(
+    device: &gpu::Device,
+    layout: &gpu::PipelineLayout,
+    shader: &gpu::ShaderModule,
+    label: &str,
+) -> gpu::RenderPipeline {
+    device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: gpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(gpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(TARGET_FORMAT.into())],
+        }),
+        primitive: gpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: gpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The planes' bands and delta on the GPU, by the allocations they

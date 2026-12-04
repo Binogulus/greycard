@@ -376,14 +376,11 @@ seconds.
 - [ ] A wide mean refused for want of memory stays per pixel until
       the next develop lands; ask again when the lend gives memory
       back (§802)
-- [ ] The live frame's cost since 0.12, about 1.4 times on lavapipe
-      (§801). First a pipeline compiled for the kind of edit, with
-      WGSL overrides, so a default edit's shader leaves out the look,
-      AgX, profile, and grain code it never runs: the picture bit for
-      bit the same. Then the gamut op's 20-step bisection, a little
-      over half the cost: a quicker reach held to a stated tolerance
-      against the CPU, the owner's call. Waits on the reporter saying
-      whether a drag is still slow a minute after the open (issue 372)
+- [ ] The live frame on an Iris Xe (issue 372): slow since 0.13 with
+      nothing in the background. §806's variants are in; waits on
+      the reporter's drag log line from a 0.14 build. The mask
+      part's indexed weights cost most on lavapipe; the gamut op
+      little
 - [ ] After a slider rests the settle's unsplit parts hold the card
       half a second; on an integrated card the sharpen's planes are
       remade at every develop (§745, §753); and a drag's first move

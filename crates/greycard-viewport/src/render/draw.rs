@@ -1,3 +1,4 @@
+use super::variants::Features;
 use super::*;
 
 #[repr(C)]
@@ -180,6 +181,41 @@ struct Params {
     wide_box: [f32; 4],
 }
 
+impl Params {
+    /// The parts of the shader a draw of these may run: each part's
+    /// bit set wherever the shader's own test of these values could
+    /// enter it (`variants`), so a part left out is one it skips.
+    fn features(&self) -> Features {
+        let masks = self.locals != 0.0 || self.range[0] > 0.5;
+        let agx = self.curve > 1.5 && self.curve <= 2.5;
+        // The pass acts for the mixer and the color only where a band or
+        // an amount is off zero, as the shader's `mixer_acts` and
+        // `color_acts` read them: a switch alone runs nothing.
+        let bands = [self.mix_hue, self.mix_sat, self.mix_lum];
+        let mixer = self.mixer > 0.5 && bands.iter().flatten().flatten().any(|v| *v != 0.0);
+        let color = self.color > 0.5 && (self.saturation != 0.0 || self.vibrance != 0.0);
+        Features::NONE
+            .with(Features::MASKS, masks)
+            .with(
+                Features::OKLAB,
+                masks
+                    || mixer
+                    || color
+                    || self.bw[0] > 0.5
+                    || self.tint[0] != 0.0
+                    || self.tint[1] != 0.0,
+            )
+            .with(Features::BW, self.bw[0] > 0.5)
+            .with(Features::SHADE, masks || self.shaded > 0.5)
+            .with(Features::LOOK, self.look[0] > 0.0)
+            .with(Features::AGX, agx)
+            .with(Features::PROFILE, self.curve > 2.5)
+            .with(Features::GAMUT, !(self.curve > 1.5 && self.curve < 2.5))
+            .with(Features::OSHARP, self.osharp[3] > 0.5)
+            .with(Features::GRAIN, self.grain0[0] > 0.0)
+    }
+}
+
 /// What of the picture and its overlays (the clipping paint, the
 /// mask's and the sharpen's red, the proof's gamut grey) a draw writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +274,45 @@ impl Renderer {
         params.ok_in = self.oklab.to_lms.map(row);
         params.minify[1] = k as f32;
         params
+    }
+
+    /// The pipeline a draw of `params` goes through: the shader's
+    /// variant for what it runs where that is built, else the full one;
+    /// and whether it is the variant.
+    fn pipeline_for(&self, params: &Params) -> (gpu::RenderPipeline, bool) {
+        let mut variants = self.variants.lock().unwrap_or_else(|e| e.into_inner());
+        variants.pipeline(&self.device, params.features(), &self.pipeline)
+    }
+
+    /// Whether each draw through a variant is checked against the full
+    /// shader's ([`VariantBuild::Checked`]).
+    #[cfg(test)]
+    fn checking(&self) -> bool {
+        self.variants.lock().unwrap().build == VariantBuild::Checked
+    }
+
+    /// A copy of `texture` as it stands at this point of `encoder`: the
+    /// target a checked draw goes into twice.
+    #[cfg(test)]
+    fn copy_of(&self, encoder: &mut gpu::CommandEncoder, texture: &gpu::Texture) -> gpu::Texture {
+        let copy = self.device.create_texture(&gpu::TextureDescriptor {
+            label: Some("variant check"),
+            size: texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D2,
+            format: texture.format(),
+            usage: gpu::TextureUsages::RENDER_ATTACHMENT
+                | gpu::TextureUsages::COPY_DST
+                | gpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        encoder.copy_texture_to_texture(
+            texture.as_image_copy(),
+            copy.as_image_copy(),
+            texture.size(),
+        );
+        copy
     }
 
     pub(super) fn make_target(&self, label: &str, width: u32, height: u32) -> gpu::Texture {
@@ -777,15 +852,35 @@ impl Renderer {
                 a: 1.0,
             })
         };
+        // A draw into the display texture, through the variant for what
+        // it runs where that is built; under `Checked` the same draw
+        // through the full shader too, into a copy of the target as it
+        // stood, both kept to compare (`check_variants`).
+        let shade_viewport = |encoder: &mut gpu::CommandEncoder,
+                              params: &Params,
+                              into: &gpu::Texture,
+                              load: gpu::LoadOp<gpu::Color>,
+                              across: &gpu::Texture| {
+            let (pipeline, variant) = self.pipeline_for(params);
+            #[cfg(test)]
+            if variant
+                && self.checking()
+                && into.format() == TARGET_FORMAT
+                && into.usage().contains(gpu::TextureUsages::COPY_SRC)
+            {
+                let full = self.copy_of(encoder, into);
+                shade(encoder, params, &self.pipeline, &full, load, across);
+                shade(encoder, params, &pipeline, into, load, across);
+                let drawn = self.copy_of(encoder, into);
+                self.checks.lock().unwrap().push((drawn, full));
+                return;
+            }
+            #[cfg(not(test))]
+            let _ = variant;
+            shade(encoder, params, &pipeline, into, load, across);
+        };
         match taps {
-            None => shade(
-                encoder,
-                &params,
-                &self.pipeline,
-                target,
-                load,
-                &self.osharp.none,
-            ),
+            None => shade_viewport(encoder, &params, target, load, &self.osharp.none),
             // The luminance, its blur across, then the picture with
             // the blur down read from that.
             Some(t) => {
@@ -827,7 +922,7 @@ impl Renderer {
                     tile: params.tile,
                     ..first
                 };
-                shade(encoder, &last, &self.pipeline, target, load, &across);
+                shade_viewport(encoder, &last, target, load, &across);
             }
         }
     }
@@ -1248,6 +1343,13 @@ impl Renderer {
 
     /// The target as an 8-bit sRGB image, for a screenshot.
     pub fn read_back(&self, texture: &gpu::Texture) -> Result<image::RgbaImage> {
+        #[cfg(test)]
+        self.check_variants();
+        self.read_texture(texture)
+    }
+
+    /// [`Self::read_back`], the variants' checks aside.
+    pub(super) fn read_texture(&self, texture: &gpu::Texture) -> Result<image::RgbaImage> {
         let (w, h) = (texture.width(), texture.height());
         let row = (w * 4).div_ceil(256) * 256;
         let buffer = self.device.create_buffer(&gpu::BufferDescriptor {

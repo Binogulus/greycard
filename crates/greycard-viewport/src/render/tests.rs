@@ -3142,6 +3142,8 @@ fn the_cost_of_own_radii_in_the_window() {
         *v = 0.05 + 0.4 * (((x / 7) ^ (y / 5)) & 1) as f32 + 0.01 * (i % 3) as f32;
     }
     let mut renderer = Renderer::new(&device, &queue);
+    // Timed as the window draws, through the variants.
+    renderer.set_variant_build(VariantBuild::AtOnce);
     renderer.upload(&Halves::from_image(&image, None));
     let whole = Mask {
         components: vec![Component {
@@ -5613,6 +5615,8 @@ fn the_cost_of_a_4k_frame() {
     };
     let image = parity_frame();
     let mut renderer = Renderer::new(&device, &queue);
+    // Timed as the window draws, through the variants.
+    renderer.set_variant_build(VariantBuild::AtOnce);
     renderer.upload(&Halves::from_image(&image, None));
     let (w, h) = (3840u32, 2160u32);
     for curve in greycard_edit::DisplayCurve::ALL {
@@ -5947,7 +5951,7 @@ struct Case {
 /// The profile tone curves the cases draw from, made once: one of
 /// Adobe's shape that ends at one, with an offset down; and one with a
 /// toe that reaches one at 0.85, flat after, with no offset.
-fn profile_tones() -> Vec<greycard_render::profile_tone::ProfileTone> {
+pub(super) fn profile_tones() -> Vec<greycard_render::profile_tone::ProfileTone> {
     use greycard_core::tone_curve::ToneCurve;
     use greycard_render::profile_tone::ProfileTone;
     let adobe: Vec<[f32; 2]> = (0..128)
@@ -6284,7 +6288,7 @@ fn random_mask(
 /// wrong corner of a cell would show: an sRGB one at 9 nodes, a
 /// linear Rec.2020 one at 5 with a domain past one, and a gamma
 /// 2.2 Display P3 one at 17.
-fn look_tables() -> Vec<Arc<lut::Lut3d>> {
+pub(super) fn look_tables() -> Vec<Arc<lut::Lut3d>> {
     let table = |size: usize,
                  encoding: lut::Encoding,
                  primaries: lut::Primaries,
@@ -6646,7 +6650,7 @@ pub(super) fn parity_planes(w: usize, h: usize) -> greycard_render::detail::Deta
 /// (the other two channels exactly zero), and highlights past
 /// white, some with one channel clipped high; a little noise over
 /// all of it so the local mean has something to do.
-fn parity_frame() -> WorkingImage {
+pub(super) fn parity_frame() -> WorkingImage {
     let (w, h) = (48usize, 32usize);
     let ok = greycard_core::color::Oklab::for_working_space();
     let from_lms = greycard_core::color::invert3(ok.to_lms).unwrap();
@@ -6976,6 +6980,8 @@ fn a_masks_detail_timed_on_the_gpu() {
             },
         });
         let mut renderer = Renderer::new(&device, &queue);
+        // Timed as the window draws, through the variants.
+        renderer.set_variant_build(VariantBuild::AtOnce);
         // Another cap on the taps below 1:1, to measure one.
         if let Some(most) = std::env::var("GREYCARD_MOST_TAPS")
             .ok()
@@ -9142,6 +9148,8 @@ fn timing_of_peaking() {
         data: picture.into_raw(),
     };
     let mut renderer = Renderer::new(&device, &queue);
+    // Timed as the window draws, through the variants.
+    renderer.set_variant_build(VariantBuild::AtOnce);
     renderer.upload(&Halves::from_image(&image, None));
     let (vw, vh) = (2560u32, 1440u32);
     for (name, zoom) in [
