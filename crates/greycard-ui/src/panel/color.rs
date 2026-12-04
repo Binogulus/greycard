@@ -455,9 +455,10 @@ pub(crate) fn show_tint(app: &App) {
         .map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8);
     app.set_tint_color(slint::Color::from_rgb_u8(c[0], c[1], c[2]));
     app.set_tint_hue_text(format!("{:.1}\u{b0}", tint.hue).into());
-    let n = wheel_px(app.get_tint_ring_px(), RING);
+    let keep = backdrop_sizes(app);
+    let n = keep[2];
     if app.get_tint_image().size().width != n as u32 {
-        app.set_tint_image(hue_circle_backdrop(n));
+        app.set_tint_image(hue_circle_backdrop(n, &keep));
     }
     app.set_tint_marker(wheel_marker(tint.hue, tint.amount, n));
 }
@@ -486,8 +487,8 @@ pub(crate) fn read_grading(app: &App) -> Grading {
 pub(crate) fn draw_wheels(app: &App) {
     let grading = read_grading(app);
     let big = app.get_grade_big();
-    let small_px = wheel_px(app.get_grade_small_px(), WHEEL_SMALL);
-    let big_px = wheel_px(app.get_grade_big_px(), WHEEL_BIG);
+    let keep = backdrop_sizes(app);
+    let [small_px, big_px, _] = keep;
     let sizes: [usize; 3] = [0, 1, 2].map(|i| if big == i { big_px } else { small_px });
     let existing = app.get_grade_images();
     let needs_images = existing.row_count() != 3
@@ -497,7 +498,10 @@ pub(crate) fn draw_wheels(app: &App) {
                 .is_none_or(|img| img.size().width != sizes[i] as u32)
         });
     if needs_images {
-        let images: Vec<slint::Image> = sizes.iter().map(|&n| hue_circle_backdrop(n)).collect();
+        let images: Vec<slint::Image> = sizes
+            .iter()
+            .map(|&n| hue_circle_backdrop(n, &keep))
+            .collect();
         app.set_grade_images(ModelRc::new(VecModel::from(images)));
     }
     let markers: Vec<crate::WheelPoint> = Range::ALL
@@ -540,25 +544,38 @@ pub(crate) fn wheel_marker(hue: f32, strength: f32, n: usize) -> crate::WheelPoi
     }
 }
 
+/// How long a wheel's width stands still before its backdrop is
+/// redrawn at it (`wheel-resized`).
+pub(crate) const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+thread_local! {
+    /// The backdrops drawn, by size: only the sizes the panel lays out
+    /// now ([`backdrop_sizes`]), so a resize leaves none behind.
+    static BACKDROPS: std::cell::RefCell<
+        std::collections::HashMap<usize, slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+    > = Default::default();
+}
+
+/// The backdrop sizes the panel lays out now: the row's wheels, the
+/// enlarged wheel, and the tint ring.
+fn backdrop_sizes(app: &App) -> [usize; 3] {
+    [
+        wheel_px(app.get_grade_small_px(), WHEEL_SMALL),
+        wheel_px(app.get_grade_big_px(), WHEEL_BIG),
+        wheel_px(app.get_tint_ring_px(), RING),
+    ]
+}
+
 /// A cached hue circle backdrop of `n` pixels across: Oklab's hues
 /// around, chroma outward to the sliders' own, at one lightness, with
-/// an anti-aliased outer edge and no marker baked in.
-pub(crate) fn hue_circle_backdrop(n: usize) -> slint::Image {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<usize, slint::SharedPixelBuffer<slint::Rgba8Pixel>>>> =
-        OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(buf) = map.get(&n) {
-        return slint::Image::from_rgba8(buf.clone());
-    }
-    let buf = render_hue_circle(n);
-    if map.len() >= 32 {
-        map.clear();
-    }
-    map.insert(n, buf.clone());
-    slint::Image::from_rgba8(buf)
+/// an anti-aliased outer edge and no marker baked in. The cache keeps
+/// `n` and the sizes in `keep`, and drops the rest.
+pub(crate) fn hue_circle_backdrop(n: usize, keep: &[usize]) -> slint::Image {
+    BACKDROPS.with_borrow_mut(|map| {
+        map.retain(|k, _| *k == n || keep.contains(k));
+        let buf = map.entry(n).or_insert_with(|| render_hue_circle(n));
+        slint::Image::from_rgba8(buf.clone())
+    })
 }
 
 /// Rasterize the static Oklab hue circle backdrop (`n` pixels across).
@@ -1366,18 +1383,25 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
+    // A drag of the panel's edge reports a new width at every pixel:
+    // the backdrops are redrawn once the width has stood still for
+    // `RESIZE_SETTLE`, the last ones shown scaled meanwhile.
     {
         let app_weak = app.as_weak();
+        let settle = slint::Timer::default();
         app.on_wheel_resized(move || {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            if app.get_grade_images().row_count() > 0 {
-                draw_wheels(&app);
-            }
-            if app.get_tint_image().size().width > 0 {
-                show_tint(&app);
-            }
+            let app_weak = app_weak.clone();
+            settle.start(slint::TimerMode::SingleShot, RESIZE_SETTLE, move || {
+                let Some(app) = app_weak.upgrade() else {
+                    return;
+                };
+                if app.get_grade_images().row_count() > 0 {
+                    draw_wheels(&app);
+                }
+                if app.get_tint_image().size().width > 0 {
+                    show_tint(&app);
+                }
+            });
         });
     }
     // The tint: a hue and an amount, off at nothing, the last thing

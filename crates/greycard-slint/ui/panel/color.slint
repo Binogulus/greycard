@@ -564,22 +564,33 @@ component WheelGuideLines inherits Rectangle {
 // display resolution over the wheel backdrop and its guide lines,
 // centered on `(marker.x, marker.y)` in normalized 0..1 coordinates
 // (y down). Proportions match the former raster dot: inner white
-// radius `width / 32`, outer dark rim radius `1.5 * width / 32`.
-// Takes no pointer and moves nothing.
+// radius `width / 32`, and round it a dark rim `width / 64` wide in
+// whole device pixels, two at the least, so no renderer thins it to a
+// hairline. The rim is a dark disc with the white over it, not a
+// border round a white fill: under a switched-off section's dimming a
+// border blends with the fill beneath it and fades into the wheel.
+// Switched off, the white dims and the rim stays, as the dimmed
+// bitmap's did. Takes no pointer and moves nothing.
 component WheelMarker inherits Rectangle {
     in property <WheelPoint> marker: { x: 0.5, y: 0.5 };
     in property <bool> enabled: true;
-    property <length> dot-size: self.width * 3 / 32;
+    property <length> rim: max(2phx, round(self.width / 64 / 1phx) * 1phx);
+    property <length> dot-size: self.width / 16 + 2 * self.rim;
     Rectangle {
         width: root.dot-size;
         height: root.dot-size;
         x: root.marker.x * parent.width - self.width / 2;
         y: root.marker.y * parent.height - self.height / 2;
         border-radius: self.width / 2;
-        background: #ffffff;
-        border-width: max(1px, root.dot-size / 6);
-        border-color: #141414;
-        opacity: root.enabled ? 1 : 0.4;
+        background: #141414;
+        Rectangle {
+            x: root.rim;
+            y: root.rim;
+            width: parent.width - 2 * root.rim;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.enabled ? #ffffff : #ffffff66;
+        }
     }
 }
 

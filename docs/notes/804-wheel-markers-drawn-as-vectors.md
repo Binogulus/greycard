@@ -12,10 +12,12 @@ entire Oklab hue circle on the CPU.
 - **Vector marker.** `WheelMarker` in `panel/color.slint` draws the dot
   as a native Slint `Rectangle` positioned from `wheel_marker`
   (`WheelPoint`, 0 to 1 across and down) over `wheel::place`, keeping
-  the former proportions (`dot-size: self.width * 3 / 32`, border
-  `max(1px, dot-size / 6)`, `#ffffff` fill, `#141414` border). It
-  renders at native display resolution at any scale factor and dims to
-  `0.4` opacity when the section is switched off.
+  the former white dot (radius `width / 32`). Its rim is a dark
+  `#141414` disc under the white, `width / 64` wide in whole device
+  pixels and two at the least, so no renderer thins it to a hairline.
+  It renders at native display resolution at any scale factor. With
+  the section switched off only the white dims and the rim stays: a
+  border round a white fill blended into the wheel there.
 - **Guide lines underneath.** `WheelMarker` sits above `WheelGuideLines`
   in `GradeWheel` and `TintSection`, so `wheel_guide` and `WheelGuide`
   no longer compute or carry a marker gap: Shift draws one unbroken ray
@@ -27,7 +29,11 @@ entire Oklab hue circle on the CPU.
   scale factor) via `wheel-resized`. `hue_circle_backdrop` rasterizes
   the static Oklab disc at that exact physical pixel width and caches
   it by size, so 1x edges stay smooth with no downscaling and 2x stays
-  crisp. Moving a wheel or slider updates only the marker coordinates
+  crisp. The cache holds only the three sizes laid out now (the row,
+  the enlarged wheel, the ring). A drag of the panel's edge reports a
+  width at every pixel, so the backdrops are redrawn once the width
+  has stood still for 150 ms, the last ones shown scaled meanwhile.
+  Moving a wheel or slider updates only the marker coordinates
   and does no pixel work. `GREYCARD_UI_WHEEL` dumps the backdrop
   (without the marker) once per newly rasterized size.
 
