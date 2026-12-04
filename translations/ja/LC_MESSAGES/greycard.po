@@ -972,6 +972,17 @@ msgstr "垂直方向"
 msgid "Horizontal"
 msgstr "水平方向"
 
+#. Perspective section: the slider
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+msgid "Stretch"
+msgstr "強さ"
+
+#. Perspective section: the slider
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Shear"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "すべてリセット"

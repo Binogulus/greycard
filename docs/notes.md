@@ -815,3 +815,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§800. A buffer the length of its file](notes/800-a-buffer-the-length-of-its-file.md) (2026-12-04)
 - [§801. Background work stands aside for a drag](notes/801-background-work-stands-aside-for-a-drag.md) (2026-12-03)
 - [§802. A black and white weight read from a wide mean](notes/802-a-black-and-white-weight-read-from-a-wide-mean.md) (2026-12-03)
+- [§803. A stretch and a shear beside the tilts](notes/803-a-stretch-and-a-shear-beside-the-tilts.md) (2026-12-02)
+- [§804. Wheel markers drawn as vectors over a cached backdrop](notes/804-wheel-markers-drawn-as-vectors.md) (2026-12-03)

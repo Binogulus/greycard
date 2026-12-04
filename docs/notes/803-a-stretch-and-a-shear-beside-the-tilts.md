@@ -1,4 +1,4 @@
-# A stretch and a shear beside the tilts (2026-12-02)
+# §803. A stretch and a shear beside the tilts (2026-12-02)
 
 Discussion 149, and what issue 309 left open. A strong vertical
 correction leaves a tower too tall for the building under it, and

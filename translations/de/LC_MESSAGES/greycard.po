@@ -975,6 +975,17 @@ msgstr "Vertikal"
 msgid "Horizontal"
 msgstr "Horizontal"
 
+#. Perspective section: the slider
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+msgid "Stretch"
+msgstr "Stärke"
+
+#. Perspective section: the slider
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Shear"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "Alles zurücksetzen"

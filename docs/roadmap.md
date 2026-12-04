@@ -1345,6 +1345,13 @@ clears or a tester asks for it.
       since the distortion code assumes a rectilinear lens. First
       their vignetting and chromatic aberration from the profile, the
       projection left alone; then an optional straighten (issue 364)
+- [ ] A setting changed by a held key and the wheel, a two-finger
+      scroll, or a drag, its value shown over the picture, as
+      Capture One's Speed Editing and RapidRaw's (issue 375,
+      discussion 303); R, W, M, and O are taken
+- [ ] The models kept with the data, not the cache, and carried
+      over once at start: a Mac's cleaner tools empty Caches and
+      cost a long download (issue 378); the owner's call
 - [ ] The keys page's row for the backslash key reworded: a tester
       found the before and after only by trying it (issue 339)
 - [ ] The left pane's gaps as a drag that wins: today a drag moves
@@ -1665,10 +1672,13 @@ clears or a tester asks for it.
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
       pool's naming-and-destination item. Waits on the XMP check (§195)
-- [ ] Edit in, the rest of it (§499, §577): a raw-first tool's DNG
-      taken back and offered in place (PR 323; the raw's hand-over
-      landed as PR 322); the edited TIFF's watch kept while the file
-      is listed rather than an hour. Try the Mac launch on the machine
+- [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
+      kept while the file is listed rather than an hour; what a raw
+      tool writes back (PR 323) in the guide; a DNG any app writes
+      within the hour is taken, Lightroom's Enhance among them; a
+      slow share starts the app late with nothing on the status
+      line; a hand-over is forgotten when greycard closes midway.
+      Try the Mac launch on the machine
       first: nobody has run PR 322 there, and an app already running
       gets none of the arguments (issue 208)
 - [ ] Edit in on the picture itself, for a TIFF, PSD, JPEG, or PNG:
@@ -1743,10 +1753,9 @@ clears or a tester asks for it.
       darktable has (discussion 149, 2026-11-14)
 - [ ] Perspective fit automatically from the picture's own lines,
       as darktable's rotate and perspective does (pixls, 2026-11-23)
-- [ ] An aspect adjust beside the perspective sliders, stretching or
-      squashing one axis so a tower a strong vertical correction
-      stretched is its own height again, and a shear, as darktable's
-      rotate and perspective has (discussion 149, 2026-11-15)
+- [ ] Stretch's and Shear's sliders finer near zero: the range is
+      ±140 for a Lightroom import's sake, and a hand's use is under
+      25 (§803, PR 336)
 - [ ] An anamorphic desqueeze: the lens's squeeze typed in or picked
       (1.33, 1.5, 1.8, 2.0), stretching one axis exactly, apart from
       the perspective's aspect adjust (issue 212)
@@ -2095,6 +2104,9 @@ clears or a tester asks for it.
       tester the model's name and age, and the model and property
       releases (2026-11-15). Open: the whole IPTC Photo Metadata
       Standard, or a chosen set
+- [ ] A linear DNG among the export formats: the frame demosaiced,
+      denoised, and lens-corrected, before the edit, for another
+      editor to take; the merges' writer does it already (issue 352)
 - [ ] Keywords written into exports (`dc:subject`), and a `{title}`
       token in the export's Name; open: what the token is for a frame
       with no title (discussion 147, 2026-11-28)
@@ -2336,6 +2348,9 @@ clears or a tester asks for it.
       panorama's frames register 1% off), which a wider scale range
       would cure; no pair rejected by the fit itself; the
       point-sampled resize in the search aliases a 40 MP JPEG
+- [ ] Ricoh GR in camera match: the Image Control read from the
+      DNG's maker note; waits on the reporter's DNG and JPEG pairs
+      (issue 377)
 - [ ] Leica in camera match, the rest: other bodies than the M11
       (an M11-P, M11-D, SL3, or Q3 frame in two styles would say
       whether their notes read the same), and a film style's Contrast

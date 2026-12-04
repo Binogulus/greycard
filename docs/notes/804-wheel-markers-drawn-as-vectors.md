@@ -1,4 +1,4 @@
-# Vector marker and cached backdrop for the color wheels
+# §804. Wheel markers drawn as vectors over a cached backdrop (2026-12-03)
 
 The three Color Grading wheels and the Tint ring drew their marker dot
 into the wheel's RGBA bitmap with hard distance cutoffs (`d < dot`,

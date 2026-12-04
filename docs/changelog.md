@@ -7,6 +7,14 @@ design note behind it.
 
 ### Develop
 
+- **PERSPECTIVE** has a **Stretch** and a **Shear**, to give a building its own proportions back
+  after a strong correction. Thanks to @TobiasGrothmann (PR 336, discussion 149,
+  [§803](https://github.com/jessolmstead/greycard/blob/master/docs/notes/803-a-stretch-and-a-shear-beside-the-tilts.md))!
+- After **Edit in** hands a raw to a tool such as DxO PureRAW, the DNG or TIFF the tool writes
+  comes back beside the raw. Thanks to @jcl4e (PR 323)!
+- The Color Grading wheels' and the Tint ring's markers are drawn smooth and sharp at every size.
+  Thanks to @fmontagut (PR 342,
+  [§804](https://github.com/jessolmstead/greycard/blob/master/docs/notes/804-wheel-markers-drawn-as-vectors.md))!
 - The crop's **Aspect** list has 7:5 and 16:10, and the **Portrait** switch shows the ratio
   it holds and says what a click makes it. Thanks to @christianheussy (PR 356, issue 280,
   [§794](https://github.com/jessolmstead/greycard/blob/master/docs/notes/794-crop-aspects-7-5-and-16-10.md))!
