@@ -52,25 +52,45 @@ impl Takes {
 
 /// An app on the Edit in list as the settings keep it: its path, what
 /// it is handed, the name the user gave it, and the arguments the user
-/// typed for it, none for none; and what the file says of it that this
-/// build does not know, written back as it was.
+/// typed for it, none for none; for a raw app, whether it corrects the
+/// lens, on unless said otherwise; and what the file says of it that
+/// this build does not know, written back as it was.
+///
+/// A raw tool's file does not say whether it corrected the lens (eight
+/// PureRAW 6 DNGs, made with the corrections on and off, differ only in
+/// their date and digests), so the user says it of the app: PureRAW
+/// corrects by default, hence on. What a result starts from follows it.
 ///
 /// A TIFF app with none of it is written as its path alone, the form
 /// every earlier build wrote and reads, so a file with only such apps
 /// reads the same in a build from before them. Any other app is written
 /// as an object, `{"path": ..., "takes": "raw", "name": ..., "args":
-/// ...}` with only what it has, which such a build leaves out of its
+/// ..., "corrects_lens": false}` with only what it has, which such a build leaves out of its
 /// list, with a word in the log, and out of the file at its next save.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditInApp {
     pub path: String,
     pub takes: Takes,
     pub name: Option<String>,
     pub args: Option<String>,
+    pub corrects_lens: bool,
     /// The keys of its object this build does not know, or whose value
     /// it does not (a `takes` of a later build's): kept for the build
     /// that does.
     pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for EditInApp {
+    fn default() -> EditInApp {
+        EditInApp {
+            path: String::new(),
+            takes: Takes::Tiff,
+            name: None,
+            args: None,
+            corrects_lens: true,
+            other: serde_json::Map::new(),
+        }
+    }
 }
 
 impl EditInApp {
@@ -114,11 +134,26 @@ impl EditInApp {
                     None => None,
                 };
                 let (name, args) = (text("name"), text("args"));
+                let corrects_lens = match other.get("corrects_lens") {
+                    Some(Value::Bool(b)) => {
+                        let b = *b;
+                        other.remove("corrects_lens");
+                        b
+                    }
+                    Some(odd) => {
+                        tracing::warn!(
+                            "settings: edit_in: {path} corrects_lens is {odd}; taken as on"
+                        );
+                        true
+                    }
+                    None => true,
+                };
                 Some(EditInApp {
                     path,
                     takes: takes.unwrap_or_default(),
                     name,
                     args,
+                    corrects_lens,
                     other,
                 })
             }
@@ -129,6 +164,7 @@ impl EditInApp {
     /// Whether it is written as its path alone.
     fn plain(&self) -> bool {
         self.takes == Takes::Tiff
+            && self.corrects_lens
             && self.name.is_none()
             && self.args.is_none()
             && self.other.is_empty()
@@ -159,11 +195,16 @@ impl serde::Serialize for EditInApp {
         if let Some(args) = &self.args {
             m.serialize_entry("args", args)?;
         }
+        // Written only off.
+        if !self.corrects_lens {
+            m.serialize_entry("corrects_lens", &false)?;
+        }
         let ours = |key: &str| match key {
             "path" => true,
             "takes" => self.takes != Takes::Tiff,
             "name" => self.name.is_some(),
             "args" => self.args.is_some(),
+            "corrects_lens" => !self.corrects_lens,
             _ => false,
         };
         for (key, value) in self.other.iter().filter(|(key, _)| !ours(key)) {
@@ -510,6 +551,182 @@ pub fn app_name(app: &Path, entry: Option<&str>) -> String {
     }
 }
 
+/// The words of `text` in lowercase letters, up to a version: `DxO
+/// PureRAW 6.9` is `dxo` and `pureraw`, and so is `DxO.PureRAWv6`.
+fn app_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|word| {
+            let bare = word.trim_end_matches(|c: char| c.is_ascii_digit());
+            // A version run into the name, or alone: PureRAWv6, v6.
+            let bare = match bare.strip_suffix(['v', 'V']) {
+                Some(b) if bare.len() < word.len() => b,
+                _ => bare,
+            };
+            bare.to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// What the app at `path` says it is called, beside its file's name: on
+/// Windows, the product and the description its executable carries
+/// (`Evoto` and `Evoto Photo Editor` of `Evoto Photo Editor.exe`, `DxO
+/// FilmPack 7` of `dfpv7.exe`); elsewhere a desktop entry's own name.
+/// Never its window's title, which comes late, in the user's language,
+/// and with a document in it. Reads the disk.
+pub fn own_names(path: &Path) -> Vec<String> {
+    #[cfg(windows)]
+    let mut names = version_names(path);
+    #[cfg(not(windows))]
+    let mut names: Vec<String> = match is_desktop_entry(path) {
+        true => std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| desktop_name(&text))
+            .into_iter()
+            .collect(),
+        false => Vec::new(),
+    };
+    names.extend(path.file_stem().map(|s| s.to_string_lossy().into_owned()));
+    names
+}
+
+/// The `ProductName` and `FileDescription` of an executable's version
+/// resource, in each language it has them in; none for a file without.
+#[cfg(windows)]
+fn version_names(path: &Path) -> Vec<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    /// The most a version resource is read.
+    const MOST: u32 = 1 << 20;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut ignored = 0u32;
+    // SAFETY: `wide` ends in a nul, and the handle is an out parameter.
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut ignored) };
+    if size == 0 || size > MOST {
+        return Vec::new();
+    }
+    // In words of four bytes, as the block wants to be aligned.
+    let mut block = vec![0u32; size.div_ceil(4) as usize];
+    // SAFETY: `block` holds `size` bytes at least.
+    let read = unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, block.as_mut_ptr().cast()) };
+    if read == 0 {
+        return Vec::new();
+    }
+    // A value of the block: its units of two bytes, as `len` counts them
+    // for a string, or as `words` does for the table of languages.
+    let value = |key: &str, words: bool| -> Vec<u16> {
+        let key: Vec<u16> = key.encode_utf16().chain([0]).collect();
+        let mut at: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: the block is a version resource as the call above made
+        // it, and the key ends in a nul.
+        let found =
+            unsafe { VerQueryValueW(block.as_ptr().cast(), key.as_ptr(), &mut at, &mut len) };
+        let units = match words {
+            true => len as usize / 2,
+            false => len as usize,
+        };
+        let start = block.as_ptr() as usize;
+        let whole = start..start + block.len() * 4;
+        let first = at as usize;
+        if found == 0
+            || at.is_null()
+            || !first.is_multiple_of(2)
+            || !whole.contains(&first)
+            || units > (whole.end - first) / 2
+        {
+            return Vec::new();
+        }
+        // SAFETY: `units` aligned units, all within `block`, which lives
+        // past the copy.
+        unsafe { std::slice::from_raw_parts(at.cast::<u16>(), units) }.to_vec()
+    };
+    let languages = value(r"\VarFileInfo\Translation", true);
+    let mut names: Vec<String> = Vec::new();
+    for pair in languages.as_chunks::<2>().0.iter().take(16) {
+        for what in ["ProductName", "FileDescription"] {
+            let key = format!(r"\StringFileInfo\{:04x}{:04x}\{what}", pair[0], pair[1]);
+            let text = String::from_utf16_lossy(&value(&key, false));
+            let text = text.trim_end_matches('\0').trim();
+            if !text.is_empty() && !names.iter().any(|n| n == text) {
+                names.push(text.to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Whether a file's `Software` names the app that goes by one of `names`
+/// ([`own_names`], and last the name the user gave it): the same words, case,
+/// spacing, and version aside, or one's within the other's, `PureRAWv6`
+/// being in `DxO PureRAW 6.9` and not `Photo` in `Topaz Photo AI`, too
+/// short a word to tell one app from another.
+pub fn software_names(software: &str, names: &[String]) -> bool {
+    const TELLS: usize = 6;
+    let says = app_words(software).concat();
+    names.iter().any(|name| {
+        let name = app_words(name).concat();
+        let (short, long) = match name.chars().count() < says.chars().count() {
+            true => (&name, &says),
+            false => (&says, &name),
+        };
+        !short.is_empty()
+            && (short == long || (short.chars().count() >= TELLS && long.contains(short.as_str())))
+    })
+}
+
+/// Whether a file's `Software` says nothing of what wrote it: none, or
+/// libtiff's own words, which a program that gives none leaves there
+/// (Evoto 8's TIFFs: `LIBTIFF, Version 4.6.0`).
+pub fn software_is_silent(software: Option<&str>) -> bool {
+    software.is_none_or(|s| {
+        let s = s.trim();
+        s.is_empty()
+            || s.get(..7)
+                .is_some_and(|w| w.eq_ignore_ascii_case("libtiff"))
+    })
+}
+
+/// Whether what a file is named past its raw's stem (`-1-Evoto_(2)` of
+/// `IMG_0001-1-Evoto_(2).tif`) names the app that goes by one of `names`:
+/// one of them whole, as words of it in a row, three letters at least,
+/// or its first word, when that has five (`Evoto` of `Evoto AI`; not the
+/// `DxO` of `DxO PureRAW 6`).
+pub fn rest_names(rest: &str, names: &[String]) -> bool {
+    const TELLS: usize = 3;
+    const FIRST_TELLS: usize = 5;
+    let words: Vec<String> = rest
+        .split(|c: char| !c.is_alphanumeric())
+        .flat_map(app_words)
+        .collect();
+    names.iter().any(|name| {
+        let named = app_words(name);
+        if named
+            .first()
+            .is_some_and(|w| w.chars().count() >= FIRST_TELLS && words.contains(w))
+        {
+            return true;
+        }
+        let name = named.concat();
+        name.chars().count() >= TELLS
+            && (0..words.len()).any(|from| {
+                let mut left = name.as_str();
+                for word in &words[from..] {
+                    match left.strip_prefix(word.as_str()) {
+                        Some("") => return true,
+                        Some(more) => left = more,
+                        None => return false,
+                    }
+                }
+                false
+            })
+    })
+}
+
 /// The folder the chooser for the app opens on: where the platform
 /// keeps its apps.
 pub fn apps_folder(platform: Platform) -> PathBuf {
@@ -733,6 +950,24 @@ mod tests {
             Some(EditInApp::tiff("/x"))
         );
         assert_eq!(filled("  a b "), Some("a b".into()));
+        // A raw app that does not correct the lens says so; on is not
+        // written. Kept for an app that is a TIFF one for now.
+        let off = EditInApp {
+            path: "/opt/pureraw".into(),
+            takes: Takes::Raw,
+            corrects_lens: false,
+            ..EditInApp::default()
+        };
+        let written = serde_json::to_value(&off).unwrap();
+        assert_eq!(
+            written,
+            serde_json::json!({"path": "/opt/pureraw", "takes": "raw", "corrects_lens": false})
+        );
+        assert_eq!(EditInApp::from_value(written), Some(off));
+        let on = serde_json::json!({"path": "/x", "takes": "raw"});
+        assert!(EditInApp::from_value(on).unwrap().corrects_lens);
+        let odd = serde_json::json!({"path": "/x", "takes": "raw", "corrects_lens": "no"});
+        assert!(EditInApp::from_value(odd).unwrap().corrects_lens);
         assert_eq!(filled(" \t"), None);
     }
 
@@ -744,7 +979,7 @@ mod tests {
         for later in [
             serde_json::json!({"path": "/x", "takes": "psd"}),
             serde_json::json!({"path": "/x", "takes": {"as": "layers"}}),
-            serde_json::json!({"path": "/x", "corrects_lens": false}),
+            serde_json::json!({"path": "/x", "corrects_lens": "by half"}),
             serde_json::json!({"path": "/x", "takes": "raw", "name": "X", "icon": [1, 2]}),
             serde_json::json!({"path": "/x", "name": 3, "args": ["a"]}),
         ] {
@@ -894,6 +1129,130 @@ mod tests {
         let handed = PathBuf::from(&l.args[0]);
         assert!(handed.is_absolute(), "{}", handed.display());
         assert!(handed.ends_with("a.tif"));
+    }
+
+    /// A file's word on what wrote it, against the names an app goes by:
+    /// case, spaces, and versions aside, and never by a short word alone.
+    #[test]
+    fn a_file_s_software_names_its_app() {
+        let by = |software: &str, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            software_names(software, &names)
+        };
+        for (software, name) in [
+            ("DxO PureRAW 6", "PureRAWv6"),
+            ("DxO PureRAW 6", "DXO Pureraw 6"),
+            ("ART 1.26.5", "ART"),
+            ("DxO PureRAW 6.9.0", "PureRAWv6"),
+            ("DxO PureRAW 6.9.0", "DxO.PureRAWv6"),
+            ("DxO PureRAW 6", "DxO PureRAW 6"),
+            ("DxO PureRAW", "pureraw6"),
+            ("Topaz Photo AI 3.1", "Topaz Photo AI"),
+            ("Adobe Photoshop 26.0 (Windows)", "Photoshop"),
+            ("Adobe Photoshop 26.0 (Windows)", "Adobe Photoshop 2025"),
+            ("ON1 NoNoise AI 2024", "ON1 NoNoise AI"),
+            ("GIMP 3.0", "gimp"),
+        ] {
+            assert!(by(software, &[name]), "{software} is {name}'s");
+            assert!(by(software, &["another", name]), "{software}: one of them");
+        }
+        for (software, name) in [
+            ("Adobe Photoshop 26.0 (Windows)", "DxO PureRAW 6"),
+            ("DxO FilmPack 7", "DxO PureRAW 6"),
+            ("Topaz Photo AI 3.1", "Photo"),
+            ("Topaz Photo AI 3.1", "DxO"),
+            ("ART 1.26.5", "DxO PureRAW 6"),
+            ("Adobe Photoshop Lightroom Classic 16.0.1 (Windows)", "ART"),
+            ("GIMP 3.0", "DxO PureRAW 6"),
+            ("ON1 Photo RAW 2024", "ON1 NoNoise AI"),
+            ("6.9", "PureRAWv6"),
+            ("", "PureRAWv6"),
+            ("DxO PureRAW 6", ""),
+            ("DxO PureRAW 6", "6"),
+        ] {
+            assert!(!by(software, &[name]), "{software} is not {name}'s");
+        }
+        assert!(!by("DxO PureRAW 6", &[]));
+    }
+
+    /// What an app says it is called comes from the app: a desktop entry's
+    /// name, an executable's version resource, its file's name.
+    #[test]
+    fn an_app_is_asked_what_it_is_called() {
+        let dir = std::env::temp_dir().join(format!("greycard-own-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("Evoto Photo Editor.exe");
+        std::fs::write(&exe, b"MZ, and no resource").unwrap();
+        assert_eq!(own_names(&exe), ["Evoto Photo Editor"]);
+        let gone = dir.join("gone.exe");
+        assert_eq!(own_names(&gone), ["gone"]);
+        #[cfg(not(windows))]
+        {
+            let entry = dir.join("pr6.desktop");
+            std::fs::write(&entry, "[Desktop Entry]\nName=DxO PureRAW 6\n").unwrap();
+            assert_eq!(own_names(&entry), ["DxO PureRAW 6", "pr6"]);
+        }
+        #[cfg(windows)]
+        {
+            let cmd = std::env::var_os("ComSpec").map(PathBuf::from).unwrap();
+            let names = own_names(&cmd);
+            assert!(names.len() >= 2, "{names:?}");
+            assert!(names.iter().any(|n| n.contains("Windows")), "{names:?}");
+            assert_eq!(names.last().map(String::as_str), Some("cmd"));
+        }
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file whose `Software` says nothing of its app may be named for
+    /// it: past its raw's stem, whole words, an app's whole name.
+    #[test]
+    fn a_silent_file_may_be_named_for_its_app() {
+        assert!(software_is_silent(None));
+        for silent in [
+            "",
+            "  ",
+            "LIBTIFF, Version 4.6.0\nCopyright (c) 1988-1996 Sam Leffler",
+            "libtiff",
+        ] {
+            assert!(software_is_silent(Some(silent)), "{silent:?}");
+        }
+        for says in [
+            "DxO PureRAW 6",
+            "Adobe Photoshop 26.0 (Windows)",
+            "lib",
+            "é",
+        ] {
+            assert!(!software_is_silent(Some(says)), "{says:?}");
+        }
+        let by = |rest: &str, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            rest_names(rest, &names)
+        };
+        // Evoto's own name for a file of ARV05640's.
+        let evoto = "_DxO_2026-09-29-09-52-04-266_aigc-1-Evoto";
+        assert!(by(evoto, &["Evoto"]));
+        assert!(by(
+            &format!("{evoto}_(2)"),
+            &["Evoto Photo Editor", "evoto"]
+        ));
+        assert!(by("-DxO_PureRAW6", &["DxO PureRAW 6"]));
+        assert!(by("-DxO_PureRAW6", &["PureRAWv6"]));
+        assert!(by("_art", &["ART"]));
+        for name in ["Evoto AI", "Evoto Photo Editor"] {
+            assert!(by(evoto, &[name]), "{name}");
+        }
+        for (rest, name) in [
+            (evoto, "DxO PureRAW 6"),
+            ("-DxO_DeepPRIME XD3", "DxO PureRAW 6"),
+            ("-Edit", "Photoshop"),
+            ("-Evotos", "Evoto"),
+            ("-start", "ART"),
+            ("-AI", "AI"),
+            ("", "Evoto"),
+            ("-1", ""),
+        ] {
+            assert!(!by(rest, &[name]), "{rest} is not {name}'s");
+        }
     }
 
     #[test]

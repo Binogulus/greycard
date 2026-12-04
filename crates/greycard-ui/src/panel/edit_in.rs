@@ -18,7 +18,11 @@
 //! mosaic, and greyed for a picture or a linear DNG such a tool or a
 //! merge wrote. The hand-over takes a list of frames and splits it
 //! into as many launches as the command line needs (`how::launches`),
-//! and each frame's History notes the app it went to.
+//! and each frame's History notes the app it went to. What the tool
+//! writes for each raw is then awaited on a thread of its own
+//! (`tool_results`), and each file taken starts from the raw's edit at
+//! the hand-over (`greycard_edit::tool_result`), is listed, and goes on
+//! top of the raw's stack.
 //!
 //! The watch is one thread over every file handed over, looking at
 //! each file's time and size once a second, off the window's thread
@@ -46,6 +50,7 @@ use crate::export::{Format, OnExists};
 use crate::sheet::Sheet;
 use crate::worker::Worker;
 use crate::{App, Shared, State, chooser, queue, tr};
+use greycard_edit::{Line, Placement, Sidecar};
 
 /// How often a watched file is looked at.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
@@ -89,25 +94,93 @@ pub(crate) struct EditIn {
     pub(crate) watches: Arc<Mutex<Vec<Watch>>>,
     /// A name or arguments typed and not yet written.
     typed: bool,
-    /// Whether that thread is running.
+    /// The raws handed to a raw tool since the thread last looked, for
+    /// it to await (`tool_results::Awaits`, which the thread keeps), and
+    /// the files this session wrote itself, which are never a tool's.
+    pub(crate) handed: Arc<Mutex<Vec<Handed>>>,
+    pub(crate) written: Arc<Mutex<Written>>,
+    /// Whether the thread that looks at the files handed over is
+    /// running, and the one that awaits a raw tool's.
     watching: bool,
+    awaiting: bool,
     /// A file the app wrote was given to the indexer: the list is read
     /// again once its row is in.
     relist: bool,
 }
 
+/// The files this session wrote while a raw tool's are awaited, which
+/// are never taken for a tool's. What it wrote before a hand-over was
+/// there at it, so nothing is kept while nothing is awaited.
+#[derive(Default)]
+pub(crate) struct Written {
+    pub(crate) paths: std::collections::HashSet<PathBuf>,
+    /// The hand-overs on their way to the thread that awaits them.
+    coming: usize,
+    /// Whether that thread awaits any.
+    awaited: bool,
+}
+
+impl Written {
+    fn wrote(&mut self, path: &Path) {
+        if self.coming > 0 || self.awaited {
+            self.paths.insert(path.to_path_buf());
+        }
+    }
+
+    /// `came` hand-overs no longer on their way, and whether any is
+    /// awaited now, when that is known.
+    fn settle(&mut self, came: usize, awaited: Option<bool>) {
+        self.coming = self.coming.saturating_sub(came);
+        self.awaited = awaited.unwrap_or(self.awaited);
+        if self.coming == 0 && !self.awaited {
+            self.paths = Default::default();
+        }
+    }
+}
+
+/// A hand-over to a raw tool, for the watch thread to await: the raws,
+/// the app's name, the names it goes by, whether it corrects the lens, when, and what was in
+/// the raws' folders before it was started.
+pub(crate) struct Handed {
+    pub(crate) raws: Vec<crate::tool_results::Sent>,
+    pub(crate) app: String,
+    pub(crate) names: Vec<String>,
+    pub(crate) corrects_lens: bool,
+    pub(crate) at: Instant,
+    pub(crate) before: crate::tool_results::Snapshot,
+}
+
+/// How often a raw tool's files are looked for.
+const RESULTS_EVERY: Duration = Duration::from_secs(2);
+
 /// An app on the Settings sheet's list: its path, the name worked out
 /// for it, what it is handed, the name and the arguments the user gave
-/// it, none for none, and what the settings say of it that this build
-/// does not know (`how::EditInApp::other`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// it, none for none, whether a raw app corrects the lens
+/// (`how::EditInApp::corrects_lens`), and what the settings say of it
+/// that this build does not know (`how::EditInApp::other`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listed {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     pub(crate) takes: Takes,
     pub(crate) label: Option<String>,
     pub(crate) args: Option<String>,
+    pub(crate) corrects_lens: bool,
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for Listed {
+    fn default() -> Listed {
+        Listed {
+            path: PathBuf::new(),
+            name: String::new(),
+            takes: Takes::Tiff,
+            label: None,
+            args: None,
+            corrects_lens: true,
+            other: serde_json::Map::new(),
+        }
+    }
 }
 
 impl Listed {
@@ -119,13 +192,14 @@ impl Listed {
 }
 
 /// An app the frame menu offers: its path, the name it goes by, what it
-/// is handed, and its arguments in words.
+/// is handed, its arguments in words, and whether it corrects the lens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Offered {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     pub(crate) takes: Takes,
     pub(crate) args: Vec<String>,
+    pub(crate) corrects_lens: bool,
 }
 
 /// A file handed to the app.
@@ -325,6 +399,7 @@ pub(crate) fn set_apps(app: &App, edit_in: &mut EditIn, apps: Vec<EditInApp>) {
                 takes: a.takes,
                 label: a.name,
                 args: a.args,
+                corrects_lens: a.corrects_lens,
                 other: a.other,
             }
         })
@@ -368,6 +443,7 @@ fn show_list(app: &App, edit_in: &EditIn) {
         a.args.as_deref().unwrap_or("")
     }));
     app.set_edit_in_raw(flag(app.get_edit_in_raw(), &|a| a.takes == Takes::Raw));
+    app.set_edit_in_lens(flag(app.get_edit_in_lens(), &|a| a.corrects_lens));
     app.set_edit_in_entry(flag(app.get_edit_in_entry(), &|a| {
         how::is_desktop_entry(&a.path)
     }));
@@ -391,6 +467,7 @@ pub(crate) fn offer(app: &App, edit_in: &mut EditIn) {
             name: a.shown().to_string(),
             takes: a.takes,
             args: a.args.as_deref().map(how::split_args).unwrap_or_default(),
+            corrects_lens: a.corrects_lens,
         })
         .collect();
     let names: Vec<slint::SharedString> = edit_in
@@ -616,9 +693,10 @@ fn hand_raws(
     };
     let st = state.borrow();
     let mut handed: Vec<PathBuf> = Vec::new();
-    let mut sent: Vec<(&PathBuf, &greycard_edit::Edit, Option<&str>)> = Vec::new();
+    let mut noted = Vec::new();
+    let mut awaited: Vec<crate::tool_results::Sent> = Vec::new();
     let mut left_out = 0usize;
-    for (source, edit, _, _, version) in &frames {
+    for (source, edit, turn, _, version) in &frames {
         if !camera_raw(&st, source) {
             tracing::info!(
                 "edit in: {} is not a camera raw; not handed over",
@@ -627,10 +705,21 @@ fn hand_raws(
             left_out += 1;
             continue;
         }
-        sent.push((source, edit, version.as_ref().map(|v| v.id.as_str())));
-        // A raw is handed once, whatever versions of it the set holds.
+        noted.push((
+            source.clone(),
+            edit.clone(),
+            version.as_ref().map(|v| v.id.clone()),
+        ));
+        // A raw is handed once, whatever versions of it the set holds,
+        // and its result starts from the first of them.
         if !handed.contains(source) {
             handed.push(source.clone());
+            awaited.push(crate::tool_results::Sent {
+                raw: source.clone(),
+                version: version.as_ref().map(|v| v.id.clone()),
+                edit: edit.clone(),
+                turn: *turn,
+            });
         }
     }
     drop(st);
@@ -640,40 +729,137 @@ fn hand_raws(
         }
         return;
     }
-    let files: Vec<&Path> = handed.iter().map(PathBuf::as_path).collect();
-    let (started, failed) = match hand_over_all(&chosen.path, &chosen.args, &files) {
-        Ok(()) => (handed.len(), None),
-        Err((started, e)) => (started, Some(e)),
+    // From here on what this session writes is noted.
+    let written = st_written(state);
+    written.lock().expect("edit in written").coming += 1;
+    let sending = Sending {
+        chosen: chosen.clone(),
+        handed,
+        noted,
+        awaited,
     };
-    // Noted once its launch has started, never for one that did not.
-    let went = &handed[..started];
+    // In a test the hand-over runs where it is asked: there is no event
+    // loop to land it on.
+    #[cfg(test)]
     {
+        let (before, names, started) = sending.run();
+        sent(state, app, sending, before, names, started);
+    }
+    #[cfg(not(test))]
+    {
+        let weak = app.as_weak();
+        let spawned = std::thread::Builder::new()
+            .name("greycard hand-over".into())
+            .spawn(move || {
+                let (before, names, started) = sending.run();
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if let Some(state) = crate::STATE.with(|s| s.borrow().clone()) {
+                        sent(&state, &app, sending, before, names, started);
+                    }
+                });
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("edit in: {e}; nothing handed over");
+            let mut written = written.lock().expect("edit in written");
+            written.settle(1, None);
+            app.set_status(tr!("{app} would not start", app = name).into());
+        }
+    }
+}
+
+/// Raws on their way to an app: the app, each raw once, every frame of
+/// them for its History, and what is awaited.
+struct Sending {
+    chosen: Offered,
+    handed: Vec<PathBuf>,
+    noted: Vec<(PathBuf, greycard_edit::Edit, Option<String>)>,
+    awaited: Vec<crate::tool_results::Sent>,
+}
+
+impl Sending {
+    /// What is in the raws' folders, and then the app started on them,
+    /// so nothing it writes is taken for what was there. Off the
+    /// window's thread: the folders may be a share's.
+    /// Beside it, how many of the raws went, the first so many, and why
+    /// the rest did not.
+    fn run(&self) -> (crate::tool_results::Snapshot, Vec<String>, Launched) {
+        // What the app calls itself, and last what the user calls it, for
+        // a file that says what wrote it.
+        let mut names = how::own_names(&self.chosen.path);
+        if !names.contains(&self.chosen.name) {
+            names.push(self.chosen.name.clone());
+        }
+        let raws = self.handed.iter().map(PathBuf::as_path);
+        let before = crate::tool_results::Snapshot::of(&crate::tool_results::RealDisk, raws);
+        let files: Vec<&Path> = self.handed.iter().map(PathBuf::as_path).collect();
+        let started = match hand_over_all(&self.chosen.path, &self.chosen.args, &files) {
+            Ok(()) => (files.len(), None),
+            Err((started, e)) => (started, Some(e)),
+        };
+        (before, names, started)
+    }
+}
+
+/// How many raws a hand-over's launches carried, and what stopped the
+/// rest.
+type Launched = (usize, Option<std::io::Error>);
+
+/// The raws sent: for those whose launch started, never for one that did
+/// not, the hand-over noted in each frame's History and its results
+/// awaited.
+fn sent(
+    state: &Rc<Shared>,
+    app: &App,
+    sending: Sending,
+    before: crate::tool_results::Snapshot,
+    names: Vec<String>,
+    (n, failed): Launched,
+) {
+    let name = sending.chosen.name.as_str();
+    let program = sending.chosen.path.display();
+    let went = &sending.handed[..n];
+    if n > 0 {
         let mut st = state.borrow_mut();
-        for (source, edit, version) in sent {
+        for (source, edit, version) in &sending.noted {
             if went.contains(source) {
+                let version = version.as_deref();
                 crate::panel::history::record_handed(&mut st, app, source, edit, version, name);
             }
         }
+        let edit_in = &mut st.work.edit_in;
+        edit_in.handed.lock().expect("edit in handed").push(Handed {
+            raws: sending
+                .awaited
+                .into_iter()
+                .filter(|s| went.contains(&s.raw))
+                .collect(),
+            app: name.to_string(),
+            names,
+            corrects_lens: sending.chosen.corrects_lens,
+            at: Instant::now(),
+            before,
+        });
+        if !std::mem::replace(&mut edit_in.awaiting, true) {
+            await_results(app, edit_in);
+        }
+    } else {
+        let written = st_written(state);
+        written.lock().expect("edit in written").settle(1, None);
     }
-    let n = started;
-    match failed {
+    let said = match failed {
         None => {
-            tracing::info!("edit in: {n} raw(s) handed to {}", chosen.path.display());
-            app.set_status(
-                tr!(
-                    "{n} raw sent to {app}" | "{n} raws sent to {app}" % n,
-                    app = name
-                )
-                .into(),
-            );
+            tracing::info!("edit in: {n} raw(s) handed to {program}");
+            tr!(
+                "{n} raw sent to {app}" | "{n} raws sent to {app}" % n,
+                app = name
+            )
         }
         Some(e) => {
             tracing::warn!(
-                "edit in: {} would not start after {n} of {} raw(s): {e}",
-                chosen.path.display(),
-                handed.len()
+                "edit in: {program} would not start after {n} of {} raw(s): {e}",
+                sending.handed.len()
             );
-            let said = if n == 0 {
+            if n == 0 {
                 tr!("{app} would not start", app = name)
             } else {
                 tr!(
@@ -681,10 +867,26 @@ fn hand_raws(
                         | "{n} raws sent to {app}; it would not start for the rest" % n,
                     app = name
                 )
-            };
-            app.set_status(said.into());
+            }
         }
-    }
+    };
+    app.set_status(said.into());
+}
+
+/// What this session notes of what it writes.
+fn st_written(state: &Rc<Shared>) -> Arc<Mutex<Written>> {
+    state.borrow().work.edit_in.written.clone()
+}
+
+/// Note that this session wrote `path` (an export, a merge): never taken
+/// for a raw tool's file, whatever its name.
+pub(crate) fn wrote(st: &State, path: &Path) {
+    st.work
+        .edit_in
+        .written
+        .lock()
+        .expect("edit in written")
+        .wrote(path);
 }
 
 /// The export of the frame `pressed` for `chosen`, its sidecar in hand.
@@ -745,6 +947,9 @@ fn start(
 /// A frame of `set` done: when it is Edit in's and was written, the
 /// file is handed to the app and watched.
 pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done: &queue::Done) {
+    if let queue::Done::Exported { path, .. } = done {
+        wrote(st, path);
+    }
     let edit_in = &mut st.work.edit_in;
     if !edit_in.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, set)) {
         return;
@@ -910,6 +1115,308 @@ fn watch(app: &App, watches: std::sync::Weak<Mutex<Vec<Watch>>>) {
     }
 }
 
+/// What raw tools write for the raws handed to them, looked for on a
+/// thread of its own, which keeps the raws (`tool_results::Awaits`), so
+/// neither the window nor the watch over an editor's files ever waits on
+/// the disk for them; each file taken brought to the window's thread.
+fn await_results(app: &App, edit_in: &EditIn) {
+    if cfg!(test) {
+        return;
+    }
+    let weak = app.as_weak();
+    let handed = Arc::downgrade(&edit_in.handed);
+    let written = Arc::downgrade(&edit_in.written);
+    let spawned = std::thread::Builder::new()
+        .name("greycard tool results".into())
+        .spawn(move || {
+            let mut awaits = crate::tool_results::Awaits::default();
+            loop {
+                std::thread::sleep(RESULTS_EVERY);
+                let (Some(handed), Some(written)) = (handed.upgrade(), written.upgrade()) else {
+                    return;
+                };
+                let new = std::mem::take(&mut *handed.lock().expect("edit in handed"));
+                drop(handed);
+                let came = new.len();
+                for h in new {
+                    let n = h.raws.len();
+                    let lens = h.corrects_lens;
+                    let added = awaits.add(h.raws, &h.app, &h.names, lens, h.at, &h.before);
+                    if let Err(why) = added {
+                        tracing::warn!("edit in: {n} raw(s) for {} not awaited: {why:?}", h.app);
+                        let _ = weak.upgrade_in_event_loop(move |app| {
+                            app.set_status(refused_words(why, &h.app).into());
+                        });
+                    }
+                }
+                let skip = {
+                    let mut written = written.lock().expect("edit in written");
+                    written.settle(came, Some(!awaits.is_empty()));
+                    written.paths.clone()
+                };
+                drop(written);
+                if awaits.is_empty() {
+                    continue;
+                }
+                let disk = &crate::tool_results::RealDisk;
+                for f in awaits.look(disk, Instant::now(), &skip) {
+                    let sent = weak.upgrade_in_event_loop(move |app| {
+                        let (Some(state), Some(worker)) = (
+                            crate::STATE.with(|s| s.borrow().clone()),
+                            crate::WORKER.with(|w| w.borrow().clone()),
+                        ) else {
+                            return;
+                        };
+                        result_taken(&state, &app, &worker, f);
+                    });
+                    if sent.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("edit in: a raw tool's files are not looked for: {e}");
+    }
+}
+
+/// Why what `app` writes is not watched, for the status line.
+fn refused_words(why: crate::tool_results::Refused, app: &str) -> String {
+    use crate::tool_results::Refused;
+    match why {
+        Refused::TooManyRaws => tr!("what {app} writes is not watched: too many raws", app = app),
+        Refused::TooManyFolders => tr!(
+            "what {app} writes is not watched: too many folders",
+            app = app
+        ),
+    }
+}
+
+/// The file of content `hash`, just stacked with its raw, on top of
+/// stack `id`, as a merge's DNG is: it is the one edited from now on.
+fn on_top(st: &mut State, id: &str, hash: &str) {
+    let at = st.views.stacks.stack(id).and_then(|s| {
+        s.refs
+            .iter()
+            .position(|r| r.hash == hash && r.version.is_none())
+    });
+    if let Some(at) = at {
+        st.views.stacks.set_top_at(id, at);
+    }
+}
+
+/// The start a raw tool's file is given, off the window's thread: the
+/// file, the raw's edit at the hand-over and the turn it was placed
+/// under, whether the tool corrected the lens, and where this session
+/// writes a sidecar, none for one that writes none.
+struct Start {
+    file: PathBuf,
+    sent: greycard_edit::Edit,
+    turn: u8,
+    corrects_lens: bool,
+    sidecars: Option<Placement>,
+}
+
+/// What a [`Start`] came to: the file had a sidecar, which is never
+/// written over; its first sidecar written; or the edit, to be held in
+/// memory, as a merge's is.
+enum Started {
+    Left,
+    Written(Box<Sidecar>),
+    Held(Box<greycard_edit::Edit>),
+}
+
+impl Start {
+    fn run(&self) -> Started {
+        if Sidecar::find(&self.file).is_some() {
+            return Started::Left;
+        }
+        let edit = greycard_edit::tool_result::tool_result(
+            &self.sent,
+            Sidecar::start_of(&self.file),
+            self.corrects_lens,
+        );
+        let Some(placement) = self.sidecars else {
+            return Started::Held(Box::new(edit));
+        };
+        let Some(line) = Line::of(edit.clone(), self.turn) else {
+            return Started::Left;
+        };
+        let mut sidecar = Sidecar {
+            line,
+            turn: self.turn % 4,
+            ..Sidecar::default()
+        };
+        // Checked, and as a start nothing was done on: one written for
+        // the file since it was looked for is taken, not written over.
+        sidecar.remember_fresh();
+        match sidecar.save_checked(&self.file, placement, &greycard_edit::sync::Stamp::now()) {
+            Ok(_) => Started::Written(Box::new(sidecar)),
+            Err(e) => {
+                tracing::warn!(
+                    "edit in: {}: its edit not written: {e}",
+                    self.file.display()
+                );
+                Started::Held(Box::new(edit))
+            }
+        }
+    }
+}
+
+/// Whether the user has developed `file` in this window, written yet or
+/// not.
+fn developed(st: &State, file: &Path) -> bool {
+    st.file_by_path(file)
+        .is_some_and(|f| st.sidecars[f].line.recorded())
+}
+
+/// A file a raw tool wrote for a raw, taken: given the raw's edit at the
+/// hand-over, less what the tool did (`greycard_edit::tool_result`), as
+/// its first sidecar when it has none, off the window's thread, as a
+/// merge writes its file's; and then landed ([`result_started`]). One
+/// the user has developed already (a watched root lists it as it lands)
+/// keeps what they did, and one written again keeps what it had.
+pub(crate) fn result_taken(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    f: crate::tool_results::Found,
+) {
+    tracing::info!(
+        "edit in: {} written by {} for {}",
+        f.file.display(),
+        f.app,
+        f.raw.display()
+    );
+    let start = {
+        let st = state.borrow();
+        (f.again.is_none() && !developed(&st, &f.file)).then(|| Start {
+            file: f.file.clone(),
+            sent: f.sent.clone(),
+            turn: f.turn,
+            corrects_lens: f.corrects_lens,
+            sidecars: st.window.sidecars(),
+        })
+    };
+    let Some(start) = start else {
+        result_started(state, app, worker, f, Started::Left);
+        return;
+    };
+    // In a test it runs where it is asked, as a merge does.
+    #[cfg(test)]
+    {
+        let started = start.run();
+        result_started(state, app, worker, f, started);
+    }
+    #[cfg(not(test))]
+    {
+        let weak = app.as_weak();
+        let spawned = std::thread::Builder::new()
+            .name("greycard tool result".into())
+            .spawn(move || {
+                let started = start.run();
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let (Some(state), Some(worker)) = (
+                        crate::STATE.with(|s| s.borrow().clone()),
+                        crate::WORKER.with(|w| w.borrow().clone()),
+                    ) else {
+                        return;
+                    };
+                    result_started(&state, &app, &worker, f, started);
+                });
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("edit in: a raw tool's file was not taken: {e}");
+        }
+    }
+}
+
+/// [`result_taken`]'s file with its start: listed; and on top of the
+/// raw's stack, opened, as a merge's DNG is, since it is the one edited
+/// from now on. One written again is shown as it is now, and moves
+/// nothing the user moved.
+fn result_started(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    f: crate::tool_results::Found,
+    started: Started,
+) {
+    {
+        let mut held = state.borrow_mut();
+        let st: &mut State = &mut held;
+        // What the user did while it was written stands, and the save of
+        // it settles the two.
+        if !developed(st, &f.file) {
+            match started {
+                Started::Left => {}
+                Started::Written(sidecar) => {
+                    if let Some(at) = st
+                        .file_by_path(&f.file)
+                        .filter(|&at| crate::rows::file_is_loaded(st, at))
+                    {
+                        st.sidecars[at] = *sidecar;
+                        crate::sidecars::taken_from_disk(st, at);
+                    }
+                }
+                Started::Held(edit) => {
+                    let held = crate::panel::merge::HeldEdit {
+                        edit: *edit,
+                        turn: Some(f.turn),
+                    };
+                    st.work.merge_edits.insert(f.file.clone(), held);
+                }
+            }
+        }
+        if let Some(index) = &st.views.index {
+            index.file(f.file.clone());
+            st.work.edit_in.relist = true;
+        }
+        if let Some(was) = &f.again {
+            // Its pictures are kept under its content: the old's are only
+            // out of use, so no stamp is needed to let them go.
+            let was = was.clone().map(|hash| (hash, 0));
+            let now = f.file_hash.as_deref();
+            crate::edited::file_rewritten(st, app, worker, &f.file, was.as_ref(), now, now);
+        }
+        match (f.raw_hash, f.file_hash) {
+            (Some(raw_hash), Some(file_hash)) => {
+                let with = Reference {
+                    hash: raw_hash,
+                    hint: match st.file_by_path(&f.raw) {
+                        Some(file) => crate::stacks::hint_of_file(st, file)
+                            .unwrap_or_else(|| crate::stacks::hint_of_path(st, &f.raw)),
+                        None => crate::stacks::hint_of_path(st, &f.raw),
+                    },
+                    version: f.version,
+                };
+                let adding = Reference {
+                    hash: file_hash.clone(),
+                    hint: crate::stacks::hint_of_path(st, &f.file),
+                    version: None,
+                };
+                if let Some(id) = st.views.stacks.stack_beside(with, adding) {
+                    if f.again.is_none() {
+                        on_top(st, &id, &file_hash);
+                    }
+                    crate::panel::stacks::settle(st, app, worker);
+                }
+            }
+            _ => tracing::warn!("edit in: {} not stacked: unread", f.file.display()),
+        }
+    }
+    crate::roots::refresh_view(state, app, worker);
+    crate::panel::merge::held(&mut state.borrow_mut());
+    // After the relist, as a merge says its file, or the list's own line
+    // would cover it.
+    let name = f
+        .file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    app.set_status(tr!("{file} back from {app}", file = name, app = f.app).into());
+}
+
 /// A watched file written by the app: given to the indexer, what the
 /// window held of it before the save let go and asked for again, the
 /// frame read again when it is the one open (`edited::file_rewritten`:
@@ -1040,6 +1547,7 @@ fn kept(st: &mut State, app: &App) {
             takes: a.takes,
             name: a.label.clone(),
             args: a.args.clone(),
+            corrects_lens: a.corrects_lens,
             other: a.other.clone(),
         })
         .collect();
@@ -1107,6 +1615,26 @@ fn set_takes(state: &Rc<Shared>, app: &App, at: usize, word: &str) {
     listed.takes = takes;
     listed.other.remove("takes");
     tracing::info!("edit in: {} takes {}", listed.path.display(), takes.key());
+    kept(&mut st, app);
+}
+
+/// The list's switch for whether the raw app at `at` corrects the lens:
+/// kept, shown, and written.
+fn set_corrects_lens(state: &Rc<Shared>, app: &App, at: usize, on: bool) {
+    let mut st = state.borrow_mut();
+    let Some(listed) = st.work.edit_in.apps.get_mut(at) else {
+        return;
+    };
+    if listed.corrects_lens == on {
+        return;
+    }
+    listed.corrects_lens = on;
+    listed.other.remove("corrects_lens");
+    tracing::info!(
+        "edit in: {} corrects the lens: {}",
+        listed.path.display(),
+        if on { "yes" } else { "no" }
+    );
     kept(&mut st, app);
 }
 
@@ -1208,6 +1736,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_edit_in_remove(move |at| {
             if let (Some(app), Ok(at)) = (app_weak.upgrade(), usize::try_from(at)) {
                 remove(&state, &app, at);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_edit_in_lens_changed(move |at, on| {
+            if let (Some(app), Ok(at)) = (app_weak.upgrade(), usize::try_from(at)) {
+                set_corrects_lens(&state, &app, at, on);
             }
         });
     }

@@ -37,6 +37,7 @@ pub mod preset;
 pub mod retouch;
 pub mod sync;
 pub mod tint;
+pub mod tool_result;
 pub mod versions;
 pub mod vignette;
 pub mod white;

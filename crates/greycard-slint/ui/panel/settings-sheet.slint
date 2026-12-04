@@ -206,6 +206,9 @@ export component SettingsSheet inherits Rectangle {
     /// Either as it is being typed: the arguments when true, the name
     /// when false.
     callback edit-in-typing(int, bool, string);
+    /// Whether each raw app corrects the lens, and the switch of it.
+    in property <[bool]> edit-in-lens;
+    callback edit-in-lens-changed(int, bool);
     /// The author and copyright every export carries, as typed; taken
     /// on Enter or as the sheet closes, empty for none.
     in-out property <string> author;
@@ -1185,6 +1188,12 @@ export component SettingsSheet inherits Rectangle {
                                             changed has-focus => {
                                                 if !self.has-focus { root.edit-in-arguments(i, self.text); }
                                             }
+                                        }
+                                        if root.edit-in-raw[i]: Toggle {
+                                            // Edit in: whether a raw tool corrects the lens distortion
+                                            label: @tr("The app corrects the lens");
+                                            checked: root.edit-in-lens[i];
+                                            toggled => { root.edit-in-lens-changed(i, self.checked); }
                                         }
                                     }
                                     HorizontalLayout {

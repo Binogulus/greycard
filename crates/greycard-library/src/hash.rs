@@ -21,7 +21,13 @@ pub const HEAD: usize = 64 * 1024;
 pub fn hash_file(path: &Path) -> std::io::Result<String> {
     #[cfg(test)]
     tests::count(path);
-    let mut file = std::fs::File::open(path)?;
+    hash_open(&mut std::fs::File::open(path)?)
+}
+
+/// [`hash_file`] of a file open already, read from where it stands: for
+/// a caller whose checks and hash are to be of one file, whatever its
+/// path comes to name meanwhile.
+pub fn hash_open(file: &mut std::fs::File) -> std::io::Result<String> {
     let size = file.metadata()?.len();
     let mut head = vec![0u8; HEAD];
     let mut read = 0;

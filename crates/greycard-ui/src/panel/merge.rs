@@ -832,6 +832,8 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
         Some(why) => tr!("{line}; {why}", line = said, why = why),
         None => said,
     };
+    // Not a raw tool's result, whatever its name.
+    crate::panel::edit_in::wrote(&state.borrow(), &made.out);
     let stack = match done.lands {
         Lands::Beside { stack } => stack,
         Lands::Over { old } => {
@@ -856,7 +858,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
         let mut held = state.borrow_mut();
         let st: &mut State = &mut held;
         if let Some(edit) = made.edit {
-            st.work.merge_edits.insert(made.out.clone(), edit);
+            st.work.merge_edits.insert(made.out.clone(), edit.into());
         }
         if let Some(index) = &st.views.index {
             index.file(made.out.clone());
@@ -906,6 +908,21 @@ fn swapped(
     )
 }
 
+/// An edit held in memory for a file just made: a merge's, as its frame
+/// stands; or a raw tool's file's, with the turn it was placed under,
+/// which the file stands under from then on.
+#[derive(Debug, Clone)]
+pub(crate) struct HeldEdit {
+    pub(crate) edit: Edit,
+    pub(crate) turn: Option<u8>,
+}
+
+impl From<Edit> for HeldEdit {
+    fn from(edit: Edit) -> Self {
+        HeldEdit { edit, turn: None }
+    }
+}
+
 /// The merged files' edits held in memory, each given to its file's
 /// sidecar once the file is listed and its sidecar read; a file still
 /// standing in from its row takes it when it is read.
@@ -923,12 +940,29 @@ pub(crate) fn held(st: &mut State) {
         .filter(|(_, f)| !st.sidecars[*f].read_only())
         .collect();
     for (path, f) in listed {
-        if let Some(edit) = st.work.merge_edits.remove(&path) {
+        if let Some(HeldEdit { edit, turn }) = st.work.merge_edits.remove(&path) {
+            if let Some(turn) = turn {
+                // Developed meanwhile: what the user did stands.
+                if st.sidecars[f].line.recorded() {
+                    tracing::info!(
+                        "{}: developed before its first edit came; kept as it is",
+                        crate::panel::browser::file_name(&path)
+                    );
+                    continue;
+                }
+                st.sidecars[f].turn = turn % 4;
+            }
             // The merge's edit as the frame stands, as the line it
             // replaces was.
             let turn = st.sidecars[f].turn;
-            st.sidecars[f].line =
-                Line::of(edit, turn).expect("a merge's edit is made, never a waiting copy");
+            let Some(line) = Line::of(edit, turn) else {
+                tracing::warn!(
+                    "{}: its first edit waits on its raw's shape, and is not given to it",
+                    crate::panel::browser::file_name(&path)
+                );
+                continue;
+            };
+            st.sidecars[f].line = line;
             // Held because the merge's own save failed: saved again
             // here, and said if it fails again. In a session that
             // writes no sidecars this writes nothing.

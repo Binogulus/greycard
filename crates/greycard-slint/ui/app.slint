@@ -244,6 +244,10 @@ export component App inherits Window {
     /// list written, as the sheet closes.
     callback edit-in-typing(int, bool, string);
     callback edit-in-keep();
+    /// Whether each raw app of the list corrects the lens, and the
+    /// list's switch of it.
+    in property <[bool]> edit-in-lens: [];
+    callback edit-in-lens-changed(int, bool);
     /// The Settings sheet's Author and Copyright, as typed; Rust takes
     /// them on `rights-changed` and ignores a pair that did not change.
     in-out property <string> settings-author: "";
@@ -7370,6 +7374,8 @@ export component App inherits Window {
         edit-in-label(i, text) => { root.edit-in-label(i, text); }
         edit-in-arguments(i, text) => { root.edit-in-arguments(i, text); }
         edit-in-typing(i, args, text) => { root.edit-in-typing(i, args, text); }
+        edit-in-lens: root.edit-in-lens;
+        edit-in-lens-changed(i, on) => { root.edit-in-lens-changed(i, on); }
         author <=> root.settings-author;
         copyright <=> root.settings-copyright;
         rights-changed => { root.rights-changed(); }

@@ -29,6 +29,7 @@ pub mod selection;
 pub mod sort;
 pub mod strip;
 pub mod tags;
+pub mod tool_results;
 pub mod wheel;
 pub mod zoom;
 

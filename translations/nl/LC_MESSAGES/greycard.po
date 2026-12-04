@@ -3251,6 +3251,11 @@ msgstr ""
 msgid "Arguments; {{file}} for the files, else they come last"
 msgstr ""
 
+#. Edit in: whether a raw tool corrects the lens distortion
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "The app corrects the lens"
+msgstr ""
+
 #. Export presets: the button that adds one
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Add..."
@@ -6524,21 +6529,34 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
 #, fuzzy
+msgid "{app} would not start"
+msgstr ", {failed} wilden niet schrijven"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
 msgid "{n} raw sent to {app}"
 msgid_plural "{n} raws sent to {app}"
 msgstr[0] "{n} foto niet op {label}"
 msgstr[1] "{n} foto's niet op {label}"
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-#, fuzzy
-msgid "{app} would not start"
-msgstr ", {failed} wilden niet schrijven"
-
-#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "{n} raw sent to {app}; it would not start for the rest"
 msgid_plural "{n} raws sent to {app}; it would not start for the rest"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many raws"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many folders"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
+msgid "{file} back from {app}"
+msgstr "{} van {}"
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs

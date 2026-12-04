@@ -147,8 +147,9 @@ rfd = { version = "0.17", default-features = false }
 # The import's rename that never replaces (renameat2, renamex_np), its
 # read-back from the drive rather than the cache (posix_fadvise,
 # F_NOCACHE), and its sweep's check that a process is gone (kill with
-# signal 0), and the user id a second launch finds the running
-# editor's socket by (getuid). Already in the tree.
+# signal 0), the user id a second launch finds the running editor's
+# socket by (getuid), and an open that follows no link (Edit in's
+# tool results). Already in the tree.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

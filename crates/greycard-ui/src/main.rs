@@ -70,7 +70,7 @@ mod window_fit;
 pub(crate) use greycard_ui::{
     archive, carried, collections, cull, delete, display, edit_in, export_name, export_queue,
     files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log, naming, outline,
-    placeholder, preset_fit, scrolling, selection, sort, strip, tags, wheel, zoom,
+    placeholder, preset_fit, scrolling, selection, sort, strip, tags, tool_results, wheel, zoom,
 };
 
 // The window's words: `crate::tr!` here as in the library, and the

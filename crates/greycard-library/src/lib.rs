@@ -58,7 +58,7 @@ pub mod thumbs;
 
 pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE, nothing_mounted, reads_out};
 pub use filter::{Facet, Filter, ParseError};
-pub use hash::{hash_bytes, hash_file};
+pub use hash::{hash_bytes, hash_file, hash_open};
 pub use index::{GIVE_UP_AFTER, Progress, Rehash, Report, TreeWalk, is_indexed_path, read_meta};
 pub use order::{Order, SortBy, SortKey};
 pub use roots::{BackupDefault, Change, Pairing, Roots, Watcher};

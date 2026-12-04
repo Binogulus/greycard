@@ -79,8 +79,9 @@ pub(crate) struct Work {
     pub(crate) merge_relist: bool,
     /// A merged file's edit, by its path, in a session that writes no
     /// sidecars: held in memory, as an edit made there is, and given
-    /// to the file's sidecar once the file is listed and read.
-    pub(crate) merge_edits: HashMap<PathBuf, greycard_edit::Edit>,
+    /// to the file's sidecar once the file is listed and read. A raw
+    /// tool's file's as well (Edit in).
+    pub(crate) merge_edits: HashMap<PathBuf, crate::panel::merge::HeldEdit>,
     /// The writes behind the saves to the archives' copies (§233):
     /// see [`sync`].
     pub(crate) sync: sync::Sync,

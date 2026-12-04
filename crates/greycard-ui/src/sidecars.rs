@@ -790,7 +790,9 @@ pub(crate) mod tests {
         let path = st.files[0].clone();
         let mut edit = Edit::default();
         edit.light.exposure = 1.25;
-        st.work.merge_edits.insert(path.clone(), edit.clone());
+        st.work
+            .merge_edits
+            .insert(path.clone(), edit.clone().into());
         crate::panel::merge::held(&mut st);
         assert_eq!(app.get_sync_note(), "1 edit not saved");
         std::fs::create_dir_all(&missing).expect("the folder");

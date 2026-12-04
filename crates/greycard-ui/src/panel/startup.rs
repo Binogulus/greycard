@@ -2299,8 +2299,9 @@ pub(crate) fn save_at_quit(
             crate::panel::browser::file_name(p)
         );
     }
-    // A merge's edit whose own save failed, its file never listed (in a
-    // session that writes no sidecars, none is ever saved).
+    // A merge's edit (or a raw tool's file's) whose own save failed, its
+    // file never listed (in a session that writes no sidecars, none is
+    // ever saved).
     for p in st
         .work
         .merge_edits
@@ -2308,7 +2309,7 @@ pub(crate) fn save_at_quit(
         .filter(|_| st.window.write_sidecars)
     {
         tracing::warn!(
-            "{}: the merge's edit was never saved, and is lost at the quit",
+            "{}: its first edit was never saved, and is lost at the quit",
             crate::panel::browser::file_name(p)
         );
     }

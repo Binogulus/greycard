@@ -1607,6 +1607,17 @@ fn a_raw_app_is_handed_the_raw_with_no_export() {
         .collect();
     assert!(rows.contains(&"Sent to pureraw".to_string()), "{rows:?}");
     assert_eq!(app.get_status(), "1 raw sent to pureraw");
+    // Awaited: the raw, its edit, the app, and that it corrects the lens.
+    {
+        let st = state.borrow();
+        let handed = st.work.edit_in.handed.lock().unwrap();
+        assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].app, "pureraw");
+        assert_eq!(handed[0].names, ["pureraw"], "its own, the user's none");
+        assert!(handed[0].corrects_lens);
+        let raws: Vec<&Path> = handed[0].raws.iter().map(|r| r.raw.as_path()).collect();
+        assert_eq!(raws, [files[0].as_path()]);
+    }
 
     // Not a camera raw at the press (the menu built before it was
     // known): nothing handed over, nothing noted, and the status says
@@ -1643,6 +1654,7 @@ fn several_raws_are_one_hand_over() {
         name: "pureraw".into(),
         takes: crate::edit_in::Takes::Raw,
         args: Vec::new(),
+        corrects_lens: false,
     };
     hand_raws(&state, &app, &key, &[0, 1, 2], &chosen);
     let launched = LAUNCHED.with(|l| l.borrow().clone());
@@ -1867,6 +1879,153 @@ fn an_export_under_way_greys_only_what_exports() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A raw app corrects the lens unless the list's switch says it does
+/// not: on by default, as PureRAW's own default is; off is written to
+/// the settings and kept with the app the menu offers.
+#[test]
+fn a_raw_app_says_whether_it_corrects_the_lens() {
+    let dir = crate::testing::scratch_dir("edit-in-lens");
+    let file = dir.join("settings.json");
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    state.borrow_mut().window.settings_file = Some(file.clone());
+    let lens = || app.get_edit_in_lens().iter().collect::<Vec<bool>>();
+    choose_raw_app(&state, &app, &dir, "pureraw");
+    assert_eq!(lens(), [true]);
+    let written = || crate::settings::Settings::load_from(&file).edit_in;
+    assert!(written()[0].corrects_lens);
+    app.invoke_edit_in_lens_changed(0, false);
+    assert_eq!(lens(), [false]);
+    assert!(!written()[0].corrects_lens);
+    assert_eq!(text_of(&file)["edit_in"][0]["corrects_lens"], false);
+    {
+        let mut st = state.borrow_mut();
+        st.work.edit_in.raw_frame = true;
+        offer(&app, &mut st.work.edit_in);
+        assert!(!st.work.edit_in.offered[0].corrects_lens);
+    }
+    app.invoke_edit_in_lens_changed(0, true);
+    assert_eq!(lens(), [true]);
+    assert!(text_of(&file)["edit_in"][0].get("corrects_lens").is_none());
+    app.invoke_edit_in_lens_changed(3, false);
+    assert_eq!(lens(), [true]);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A raw's turn goes with its edit, and a mask with the lens kept lands
+/// where it was: the result's sidecar stands turned as the raw did, and
+/// its states are placed under that turn.
+#[test]
+fn a_turned_raw_s_result_comes_back_turned() {
+    let mut s = setup("tool-result-turned");
+    s.state.borrow_mut().window.write_sidecars = true;
+    let mut raw = Sidecar::default();
+    let mut sent = Edit::default();
+    let mut adjustment = greycard_edit::Adjustment::default();
+    adjustment
+        .mask
+        .components
+        .push(greycard_edit::mask::Component {
+            shape: greycard_edit::mask::Shape::Radial {
+                center: [0.3, 0.2],
+                radius: [0.12, 0.09],
+                angle: 20.0,
+                feather: 0.5,
+            },
+            ..Default::default()
+        });
+    sent.adjustments.push(adjustment);
+    raw.record(sent.clone());
+    raw.turn_by(1, Some(1.5)).expect("turned");
+    let shown = raw.current().clone();
+    assert_ne!(shown.adjustments[0].mask, sent.adjustments[0].mask);
+    let out = s.files[1].with_file_name("x1-DxO.tif");
+    write_level(&out, 40);
+    s.writer.index_file(&out).unwrap();
+    let found = crate::tool_results::Found {
+        file: out.clone(),
+        file_hash: Some(greycard_library::hash_file(&out).unwrap()),
+        raw: s.files[1].clone(),
+        raw_hash: Some(greycard_library::hash_file(&s.files[1]).unwrap()),
+        version: None,
+        sent: shown.clone(),
+        turn: raw.turn,
+        app: "x".into(),
+        corrects_lens: false,
+        again: None,
+    };
+    result_taken(&s.state, &s.app, &s.worker, found);
+    let back = Sidecar::load_as_file(&out).unwrap().expect("its sidecar");
+    assert_eq!(back.turn, 1);
+    assert_eq!(
+        back.current().adjustments[0].mask,
+        shown.adjustments[0].mask
+    );
+    assert!(!back.current().unturned, "placed under its own turn");
+    land_sent(&s.state, &s.app, &s.worker);
+    teardown(s);
+}
+
+/// A file a tool rewrote after it was taken keeps its place and its
+/// sidecar: nothing is started again, and nothing moved on the stack.
+#[test]
+fn a_tool_s_file_written_again_keeps_what_it_has() {
+    let mut s = setup("tool-result-again");
+    s.state.borrow_mut().window.write_sidecars = true;
+    let out = s.files[1].with_file_name("x1-DxO.tif");
+    let take = |s: &mut Setup, level: u16, again: Option<Option<String>>| {
+        write_level(&out, level);
+        s.writer.index_file(&out).unwrap();
+        let hash = greycard_library::hash_file(&out).unwrap();
+        let found = crate::tool_results::Found {
+            file: out.clone(),
+            file_hash: Some(hash.clone()),
+            raw: s.files[1].clone(),
+            raw_hash: Some(greycard_library::hash_file(&s.files[1]).unwrap()),
+            version: None,
+            sent: Edit::default(),
+            turn: 0,
+            app: "x".into(),
+            corrects_lens: true,
+            again,
+        };
+        result_taken(&s.state, &s.app, &s.worker, found);
+        land_sent(&s.state, &s.app, &s.worker);
+        hash
+    };
+    let was = take(&mut s, 40, None);
+    let list = ["x0.tif", "x1-DxO.tif [1/2]", "x1.tif [2/2]", "x2.tif"];
+    assert_eq!(rows(&s.app), list);
+    let before = std::fs::read(Sidecar::path_for(&out)).unwrap();
+    // The user puts the raw back on top.
+    {
+        let mut st = s.state.borrow_mut();
+        let hash = greycard_library::hash_file(&s.files[1]).unwrap();
+        let at = st.file_by_path(&s.files[1]).unwrap();
+        let c = st.own_cell(at).unwrap();
+        let (stack, _) = crate::stacks::stack_of(&st, c).expect("a stack");
+        let id = stack.id.to_string();
+        on_top(&mut st, &id, &hash);
+        crate::panel::stacks::settle(&mut st, &s.app, &s.worker);
+    }
+    let moved = rows(&s.app);
+    assert_ne!(moved, list);
+    take(&mut s, 41, Some(Some(was)));
+    assert_eq!(rows(&s.app), moved);
+    assert_eq!(std::fs::read(Sidecar::path_for(&out)).unwrap(), before);
+    teardown(s);
+}
+
+/// Too many raws and too many folders are each said as what they are.
+#[test]
+fn a_hand_over_not_watched_says_why() {
+    use crate::tool_results::Refused;
+    let raws = refused_words(Refused::TooManyRaws, "PureRAW");
+    let folders = refused_words(Refused::TooManyFolders, "PureRAW");
+    assert_ne!(raws, folders);
+    assert!(folders.contains("PureRAW"));
+}
+
 fn text_of(file: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
 }
@@ -1985,6 +2144,16 @@ fn an_app_that_does_not_start_is_not_noted() {
     WONT_START.with(|w| w.set(None));
     assert_eq!(app.get_status(), "pureraw would not start");
     assert!(handed_records(&state, 0).is_empty());
+    assert!(
+        state
+            .borrow()
+            .work
+            .edit_in
+            .handed
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -2012,6 +2181,7 @@ fn a_split_hand_over_that_fails_notes_what_went() {
         name: "pureraw".into(),
         takes: crate::edit_in::Takes::Raw,
         args: vec![wide],
+        corrects_lens: true,
     };
     LAUNCHED.with(|l| l.borrow_mut().clear());
     WONT_START.with(|w| w.set(Some(1)));
@@ -2021,6 +2191,15 @@ fn a_split_hand_over_that_fails_notes_what_went() {
     assert_eq!(handed_records(&state, 0).len(), 1);
     assert!(handed_records(&state, 1).is_empty());
     assert!(handed_records(&state, 2).is_empty());
+    {
+        let st = state.borrow();
+        let handed = st.work.edit_in.handed.lock().unwrap();
+        let raws: Vec<&Path> = handed
+            .iter()
+            .flat_map(|h| h.raws.iter().map(|r| r.raw.as_path()))
+            .collect();
+        assert_eq!(raws, [files[0].as_path()], "awaited: what went");
+    }
     assert_eq!(
         app.get_status(),
         "1 raw sent to pureraw; it would not start for the rest"
@@ -2115,4 +2294,227 @@ fn what_is_typed_is_kept_however_the_field_is_left() {
         assert_eq!(written[0].args.as_deref(), Some("-x"), "{how}");
         crate::testing::remove_dir_retry(&dir);
     }
+}
+
+/// A file a raw tool wrote, taken: its first sidecar starts from the
+/// raw's edit less what the tool did, it is listed, and it goes on top
+/// of the raw's stack; a sidecar it has already is never written over.
+#[test]
+fn a_tool_s_file_starts_from_the_raw_s_edit_on_top_of_its_stack() {
+    let mut s = setup("tool-result");
+    s.state.borrow_mut().window.write_sidecars = true;
+    let mut sent = Edit::default();
+    sent.light.exposure = 0.75;
+    sent.noise.enabled = true;
+    sent.sharpen.enabled = true;
+    sent.lens.enabled = true;
+    sent.lift = Some(2.0);
+    let found = |file: &Path, raw: &Path, sent: &Edit| crate::tool_results::Found {
+        file: file.to_path_buf(),
+        file_hash: Some(greycard_library::hash_file(file).unwrap()),
+        raw: raw.to_path_buf(),
+        raw_hash: Some(greycard_library::hash_file(raw).unwrap()),
+        version: None,
+        sent: sent.clone(),
+        turn: 1,
+        app: "DxO PureRAW 6".into(),
+        corrects_lens: true,
+        again: None,
+    };
+    let out = s.files[1].with_file_name("x1-DxO.tif");
+    write_level(&out, 40);
+    s.writer.index_file(&out).unwrap();
+    result_taken(&s.state, &s.app, &s.worker, found(&out, &s.files[1], &sent));
+    assert_eq!(s.app.get_status(), "x1-DxO.tif back from DxO PureRAW 6");
+    land_sent(&s.state, &s.app, &s.worker);
+    assert_eq!(
+        rows(&s.app),
+        ["x0.tif", "x1-DxO.tif [1/2]", "x1.tif [2/2]", "x2.tif"],
+        "on top of the raw"
+    );
+    let written = Sidecar::load_as_file(&out).unwrap().expect("its sidecar");
+    let edit = written.current();
+    assert_eq!(written.turn, 1, "turned as the raw stood");
+    assert_eq!(edit.light.exposure, 0.75);
+    assert_eq!(edit.lift, Some(2.0), "a DR400 frame's lift");
+    assert!(!edit.noise.enabled && !edit.sharpen.enabled && !edit.lens.enabled);
+
+    // One with a sidecar of its own keeps it.
+    let other = s.files[2].with_file_name("x2-DxO.tif");
+    write_level(&other, 41);
+    let mut own = Edit::default();
+    own.light.exposure = -1.5;
+    let mut kept = Sidecar::default();
+    kept.record(own);
+    kept.save(&other).unwrap();
+    let before = std::fs::read(Sidecar::path_for(&other)).unwrap();
+    s.writer.index_file(&other).unwrap();
+    result_taken(
+        &s.state,
+        &s.app,
+        &s.worker,
+        found(&other, &s.files[2], &sent),
+    );
+    land_sent(&s.state, &s.app, &s.worker);
+    assert_eq!(std::fs::read(Sidecar::path_for(&other)).unwrap(), before);
+    teardown(s);
+}
+
+/// What this session exports while a raw tool's files are awaited, or on
+/// their way to being, is never one of them; nothing is kept otherwise,
+/// since what was written before a hand-over was there at it.
+#[test]
+fn an_export_is_noted_while_a_tool_is_awaited() {
+    let dir = crate::testing::scratch_dir("edit-in-written");
+    let app = window(2);
+    let (state, _worker) = state_for(&app, folder(2));
+    let path = |n: &str| PathBuf::from(format!("/nowhere/IMG_0001-{n}.tif"));
+    let kept = || {
+        let written = st_written(&state);
+        let mut paths: Vec<PathBuf> = written.lock().unwrap().paths.iter().cloned().collect();
+        paths.sort();
+        paths
+    };
+    wrote(&state.borrow(), &path("before"));
+    assert!(kept().is_empty(), "nothing awaited");
+    // Handed over, through the export's own landing.
+    choose_raw_app(&state, &app, &dir, "pureraw");
+    let files = state.borrow().files.clone();
+    let bayer = crate::panel::browser::OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer);
+    know_mosaic(&state, &[&files[0]], bayer);
+    state.borrow_mut().current = Some(0);
+    menu_built(&state, &app, 0);
+    app.invoke_menu_edit_in(0);
+    wrote(&state.borrow(), &path("a"));
+    assert_eq!(kept(), [path("a")], "on its way to the thread");
+    // The thread has it, then awaits it no more.
+    st_written(&state).lock().unwrap().settle(1, Some(true));
+    wrote(&state.borrow(), &path("b"));
+    assert_eq!(kept(), [path("a"), path("b")]);
+    st_written(&state).lock().unwrap().settle(0, Some(false));
+    assert!(kept().is_empty(), "let go");
+    // A hand-over that does not start leaves nothing noted.
+    WONT_START.with(|w| w.set(Some(0)));
+    app.invoke_menu_edit_in(0);
+    WONT_START.with(|w| w.set(None));
+    wrote(&state.borrow(), &path("c"));
+    assert!(kept().is_empty());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// An export a set writes is noted through its own landing.
+#[test]
+fn an_export_is_noted_as_written_here() {
+    let dir = crate::testing::scratch_dir("edit-in-written");
+    let app = window(2);
+    let (state, _worker) = state_for(&app, folder(2));
+    state.borrow_mut().current = Some(1);
+    choose_app(&state, &app, &dir, "gimp");
+    st_written(&state).lock().unwrap().settle(0, Some(true));
+    app.invoke_menu_edit_in(0);
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    let path = PathBuf::from("/nowhere/IMG_0001-edit.greycard.tif");
+    let source = state.borrow().files[1].clone();
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::SetFrameDone {
+            set,
+            index: 0,
+            source,
+            edit: Edit::default(),
+            version: None,
+            done: queue::Done::Exported {
+                path: path.clone(),
+                seconds: 1.0,
+                note: None,
+                left_out: Vec::new(),
+            },
+        },
+    );
+    assert!(
+        state
+            .borrow()
+            .work
+            .edit_in
+            .written
+            .lock()
+            .unwrap()
+            .paths
+            .contains(&path)
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A file the user developed before it was taken keeps what they did;
+/// one whose sidecar cannot be written holds the edit in memory.
+#[test]
+fn a_tool_s_file_never_loses_an_edit() {
+    let mut s = setup("tool-result-kept");
+    let outs = [
+        s.files[1].with_file_name("x1-DxO.tif"),
+        s.files[2].with_file_name("x2-DxO.tif"),
+    ];
+    for (i, out) in outs.iter().enumerate() {
+        write_level(out, 40 + i as u16);
+        s.writer.index_file(out).unwrap();
+    }
+    crate::roots::refresh_view(&s.state, &s.app, &s.worker);
+    land_sent(&s.state, &s.app, &s.worker);
+    {
+        let mut st = s.state.borrow_mut();
+        st.window.write_sidecars = true;
+        let at = st.file_by_path(&outs[0]).expect("listed");
+        let mut mine = Edit::default();
+        mine.light.exposure = 2.0;
+        st.sidecars[at].record(mine);
+        if let Some(row) = st.from_row.get_mut(at) {
+            row.read = true;
+        }
+    }
+    let mut sent = Edit::default();
+    sent.light.exposure = 0.75;
+    let found = |file: &Path, raw: &Path| crate::tool_results::Found {
+        file: file.to_path_buf(),
+        file_hash: Some(greycard_library::hash_file(file).unwrap()),
+        raw: raw.to_path_buf(),
+        raw_hash: Some(greycard_library::hash_file(raw).unwrap()),
+        version: None,
+        sent: sent.clone(),
+        turn: 3,
+        app: "x".into(),
+        corrects_lens: true,
+        again: None,
+    };
+    result_taken(&s.state, &s.app, &s.worker, found(&outs[0], &s.files[1]));
+    {
+        let st = s.state.borrow();
+        let at = st.file_by_path(&outs[0]).unwrap();
+        assert_eq!(st.sidecars[at].current().light.exposure, 2.0);
+    }
+    assert!(Sidecar::find(&outs[0]).is_none(), "nothing written over it");
+    // A session that writes no sidecars holds the edit in memory.
+    {
+        let mut st = s.state.borrow_mut();
+        st.window.write_sidecars = false;
+        let at = st.file_by_path(&outs[1]).unwrap();
+        if let Some(row) = st.from_row.get_mut(at) {
+            row.read = true;
+        }
+    }
+    result_taken(&s.state, &s.app, &s.worker, found(&outs[1], &s.files[2]));
+    {
+        let st = s.state.borrow();
+        let at = st.file_by_path(&outs[1]).unwrap();
+        let held = st
+            .work
+            .merge_edits
+            .get(&outs[1])
+            .map(|e| e.edit.light.exposure);
+        let shown = st.sidecars[at].current().light.exposure;
+        assert!(held == Some(0.75) || shown == 0.75, "{held:?} {shown}");
+        if held.is_none() {
+            assert_eq!(st.sidecars[at].turn, 3);
+        }
+    }
+    teardown(s);
 }
