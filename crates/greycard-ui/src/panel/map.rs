@@ -575,12 +575,26 @@ fn apply_gps_to_files(
         return;
     }
 
-    let had_prev_gps = file_indices
+    // Ensure each target file's sidecar is loaded from disk (or marked read when
+    // no .gcd exists yet) before mutating meta.gps, so new photos create a .gcd
+    // cleanly and unloaded existing .gcd files are never overwritten or lost to
+    // Checked::Took.
+    let mut loaded_indices = Vec::with_capacity(file_indices.len());
+    for &fi in file_indices {
+        if crate::rows::load_file(st, app, fi) {
+            loaded_indices.push(fi);
+        }
+    }
+    if loaded_indices.is_empty() {
+        return;
+    }
+
+    let had_prev_gps = loaded_indices
         .iter()
         .any(|&fi| effective_gps(st, fi, &rt.gps_cache).0.is_some());
 
     if record_undo {
-        let items: Vec<GpsUndoItem> = file_indices
+        let items: Vec<GpsUndoItem> = loaded_indices
             .iter()
             .filter_map(|&fi| {
                 let path = st.files.get(fi)?.clone();
@@ -601,7 +615,7 @@ fn apply_gps_to_files(
     }
 
     let mut changed_files = Vec::new();
-    for &fi in file_indices {
+    for &fi in &loaded_indices {
         if let Some(sc) = st.sidecars.get_mut(fi)
             && sc.meta.gps != edit
         {
@@ -613,8 +627,8 @@ fn apply_gps_to_files(
         }
     }
 
-    for fi in changed_files {
-        sidecars::save_file(st, fi);
+    if !changed_files.is_empty() {
+        sidecars::write_files(st, &changed_files);
     }
 
     refresh_all(st, app, rt, false);
@@ -986,14 +1000,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let mut changed_files = Vec::new();
             for item in action.items {
                 if let Some(fi) = st.files.iter().position(|p| p == &item.path)
+                    && crate::rows::load_file(&mut st, &app, fi)
                     && let Some(sc) = st.sidecars.get_mut(fi)
                 {
                     sc.meta.gps = item.previous_edit;
                     changed_files.push(fi);
                 }
             }
-            for fi in changed_files {
-                sidecars::save_file(&mut st, fi);
+            if !changed_files.is_empty() {
+                sidecars::write_files(&mut st, &changed_files);
             }
             refresh_all(&mut st, &app, &mut rt, false);
             show_toast(&app, &mut rt, tr!("GPS change undone"));
@@ -1699,5 +1714,76 @@ mod tests {
             "photo dragged from virtualized 100-photo strip with sidebar open must geotag"
         );
         assert_eq!(app.get_map_unlocated_count(), 99);
+    }
+
+    #[test]
+    fn geotagging_new_photo_and_unloaded_sidecar_persists_to_disk() {
+        crate::testing::backend();
+        let dir = std::env::temp_dir().join(format!("greycard-map-gcd-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let new_raw = dir.join("brand_new.arw");
+        let existing_raw = dir.join("existing_edit.arw");
+        std::fs::write(&new_raw, b"dummy").expect("write new raw");
+        std::fs::write(&existing_raw, b"dummy").expect("write existing raw");
+
+        // Pre-create a .gcd on disk for `existing_raw` (with rating = 4, no GPS).
+        let mut on_disk = greycard_edit::Sidecar::default();
+        on_disk.meta.set_rating(4);
+        on_disk
+            .save_unchecked(&existing_raw, greycard_edit::Placement::Beside)
+            .expect("write existing .gcd");
+
+        let app = App::new().expect("App::new");
+        app.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+
+        let files = vec![new_raw.clone(), existing_raw.clone()];
+        let mut st = State::empty(files, &app);
+        st.views.shown = vec![0, 1];
+        st.window.write_sidecars = true;
+        st.window.placement = greycard_edit::Placement::Beside;
+        // Simulate library index rows whose sidecars have NOT been loaded from disk yet.
+        for r in &mut st.from_row {
+            r.read = false;
+        }
+        let state = Rc::new(Shared::new(st));
+        let worker = Rc::new(crate::worker::Worker::headless(|_| {}));
+        install(&app, &state, &worker);
+
+        app.set_left_hidden(true);
+        app.set_grid_open(true);
+        app.set_map_open(true);
+        app.invoke_map_opened();
+        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(1200.0, 800.0),
+        });
+
+        assert_eq!(app.get_map_unlocated_count(), 2);
+        assert_eq!(app.get_map_geotagged_count(), 0);
+
+        // Drag first card (brand_new.arw, no .gcd yet) onto map.
+        crate::testing::drag(&app, &[(60.0, 720.0), (150.0, 500.0), (400.0, 300.0)]);
+        assert_eq!(app.get_map_geotagged_count(), 1);
+        assert_eq!(app.get_map_unlocated_count(), 1);
+
+        // Drag remaining card (existing_edit.arw, unloaded .gcd on disk) onto map.
+        crate::testing::drag(&app, &[(60.0, 720.0), (200.0, 500.0), (500.0, 320.0)]);
+        assert_eq!(app.get_map_geotagged_count(), 2);
+        assert_eq!(app.get_map_unlocated_count(), 0);
+
+        // Verify both .gcd files on disk carry GPS and existing_edit kept its rating.
+        let loaded_new = greycard_edit::Sidecar::load_as_file(&new_raw)
+            .expect("load new .gcd")
+            .expect("new .gcd must exist on disk");
+        assert!(matches!(loaded_new.meta.gps, GpsEdit::Set(_)));
+
+        let loaded_existing = greycard_edit::Sidecar::load_as_file(&existing_raw)
+            .expect("load existing .gcd")
+            .expect("existing .gcd must exist on disk");
+        assert!(matches!(loaded_existing.meta.gps, GpsEdit::Set(_)));
+        assert_eq!(loaded_existing.meta.rating, 4);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
