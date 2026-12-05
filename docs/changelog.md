@@ -205,6 +205,8 @@ design note behind it.
 - On a Mac with a wide-gamut display, the picture in the window matches its export, and the
   interface keeps its colors (issue 376,
   [§816](https://github.com/jessolmstead/greycard/blob/master/docs/notes/816-a-macs-window-tagged-with-the-monitors-space.md)).
+- **Delete rejects folder** on a rejects folder emptied outside greycard takes it and its
+  count out of the folder tree (issue 430).
 - A folder added to the library while an import is still copying into it has all its
   subfolders indexed, as does an import onto a share (issue 398).
 - A folder added to the library is walked at once, ahead of the launch's walks, so its

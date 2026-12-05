@@ -1403,7 +1403,7 @@ pub fn dcim_root(p: &Path, home: Option<&Path>) -> Option<PathBuf> {
 /// Whether `a` is where a file system is mounted: its device differs
 /// from its parent's (the root of a drive on Windows).
 #[cfg(unix)]
-fn is_mount_point(a: &Path) -> bool {
+pub fn is_mount_point(a: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
     match a.parent() {
@@ -1413,7 +1413,7 @@ fn is_mount_point(a: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_mount_point(a: &Path) -> bool {
+pub fn is_mount_point(a: &Path) -> bool {
     a.parent().is_none()
 }
 

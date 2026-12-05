@@ -340,7 +340,10 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, which: Which) {
                     return;
                 }
                 Ok(m) if m.is_dir() => {}
-                _ => {
+                gone => {
+                    if gone.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                        forget_rejects(st, &dir);
+                    }
                     app.set_status(tr!("there is no rejects folder at {}", shown(&dir)).into());
                     return;
                 }
@@ -359,6 +362,7 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, which: Which) {
                 }
             };
             if frames.is_empty() {
+                forget_rejects(st, &dir);
                 app.set_status(tr!("{} has no frames in it", shown(&dir)).into());
                 return;
             }
@@ -371,6 +375,33 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, which: Which) {
         }
     };
     ask_sheet(st, app, which, over);
+}
+
+/// A rejects folder with no frames, or none on disk at all, leaves the
+/// index as a folder truly gone does: an empty one is taken away if
+/// nothing at all is in it, then the indexer's pass over a folder gone
+/// marks its rows missing, so its row and its count leave the tree. The
+/// index takes an empty folder with rows for a drive that is away and
+/// leaves it (§160), so the folder is removed first. Never a root or a
+/// mount point, never a folder with anything left in it.
+fn forget_rejects(st: &State, dir: &Path) {
+    if st.views.library.roots.list().iter().any(|r| r == dir) {
+        return;
+    }
+    if dir.exists() {
+        if crate::import::is_mount_point(dir) {
+            return;
+        }
+        delete::remove_if_empty(dir);
+        if dir.exists() {
+            return;
+        }
+    }
+    if let Some(indexer) = &st.views.index {
+        indexer
+            .asker()
+            .changes(vec![greycard_library::Change::Tree(dir.to_path_buf())]);
+    }
 }
 
 /// What a delete is over: the frames, the folders it may reach, how
@@ -1555,5 +1586,133 @@ pub(crate) mod tests {
     #[should_panic(expected = "a test reached the system trash")]
     fn a_test_build_has_no_way_to_the_system_trash() {
         let _ = system_trash(&[PathBuf::from("/nowhere/at/all")]);
+    }
+
+    /// The next word the indexer says that `want` takes.
+    fn heard(rx: &std::sync::mpsc::Receiver<Told>, want: impl Fn(&Told) -> bool) -> Told {
+        loop {
+            let told = rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the indexer answers");
+            if want(&told) {
+                return told;
+            }
+        }
+    }
+
+    /// An open folder with a rejects folder beside it holding two
+    /// frames, both indexed, the window over the open folder with the
+    /// indexer in it. The rejects folder is canonical.
+    fn indexed_rejects(
+        what: &str,
+    ) -> (
+        PathBuf,
+        PathBuf,
+        PathBuf,
+        Rc<Shared>,
+        Rc<Worker>,
+        App,
+        std::sync::mpsc::Receiver<Told>,
+    ) {
+        let dir = scratch(what);
+        let files = shoot(&dir);
+        let rejects = cull::rejects_dir(&dir);
+        std::fs::create_dir_all(&rejects).unwrap();
+        write_frame(&rejects.join("x.tif"), &R6, 9);
+        write_frame(&rejects.join("y.tif"), &A7, 10);
+        let rejects = dunce::canonicalize(&rejects).unwrap();
+        let db = dir.join("data").join("library.sqlite");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let indexer = Indexer::start(db.clone(), move |told| {
+            let _ = tx.send(told);
+        })
+        .expect("the indexer starts");
+        heard(&rx, |t| matches!(t, Told::Opened(_)));
+        indexer.folders(vec![dir.clone(), rejects.clone()], 1);
+        heard(&rx, |t| matches!(t, Told::Indexed { .. }));
+        let app = window(files.len());
+        let (state, worker) = opened(&app, files);
+        state.borrow_mut().views.index = Some(indexer);
+        (dir, rejects, db, state, worker, app, rx)
+    }
+
+    /// Whether the index's counts for the root list `folder`.
+    fn counted(db: &Path, root: &Path, folder: &Path) -> bool {
+        let root = dunce::canonicalize(root).unwrap();
+        Library::open_read_only(db)
+            .unwrap()
+            .folder_counts_under_canonical(&root)
+            .unwrap()
+            .iter()
+            .any(|(f, _)| f == folder)
+    }
+
+    /// The indexer put down, so the scratch folder can go.
+    fn put_down(state: &Rc<Shared>, worker: Rc<Worker>, dir: &Path) {
+        let indexer = state.borrow_mut().views.index.take().unwrap();
+        indexer.stop(Duration::from_secs(20));
+        drop(worker);
+        crate::testing::remove_dir_retry(dir);
+    }
+
+    /// Issue 430: a rejects folder whose frames went from the disk but
+    /// not the index is an empty folder with rows, which the index takes
+    /// for a drive that is away and leaves. Delete rejects folder takes
+    /// the empty folder away and its rows out of the counts.
+    #[test]
+    fn an_emptied_rejects_folder_is_taken_away_with_its_rows() {
+        let (dir, rejects, db, state, worker, app, rx) = indexed_rejects("emptied");
+        assert!(counted(&db, &dir, &rejects));
+        for name in ["x.tif", "y.tif"] {
+            std::fs::remove_file(rejects.join(name)).unwrap();
+        }
+        assert!(rejects.is_dir());
+        app.invoke_delete_asked("rejects".into());
+        assert!(!rejects.exists(), "{}", app.get_status());
+        heard(
+            &rx,
+            |t| matches!(t, Told::Background { path, .. } if *path == rejects),
+        );
+        assert!(!counted(&db, &dir, &rejects));
+        assert!(counted(&db, &dir, &dir), "the open folder keeps its rows");
+        put_down(&state, worker, &dir);
+    }
+
+    /// The rejects folder already gone from the disk: its rows are
+    /// cleared the same way, and there is no error.
+    #[test]
+    fn a_rejects_folder_gone_from_the_disk_loses_its_rows() {
+        let (dir, rejects, db, state, worker, app, rx) = indexed_rejects("gone");
+        assert!(counted(&db, &dir, &rejects));
+        crate::testing::remove_dir_retry(&rejects);
+        app.invoke_delete_asked("rejects".into());
+        assert!(
+            app.get_status()
+                .starts_with("there is no rejects folder at")
+        );
+        heard(
+            &rx,
+            |t| matches!(t, Told::Background { path, .. } if *path == rejects),
+        );
+        assert!(!counted(&db, &dir, &rejects));
+        assert!(counted(&db, &dir, &dir));
+        put_down(&state, worker, &dir);
+    }
+
+    /// A rejects folder with something in it that is no frame is left as
+    /// it was: the folder stays, its rows stay, and it is said empty of
+    /// frames.
+    #[test]
+    fn a_rejects_folder_that_still_holds_a_file_is_left_alone() {
+        let (dir, rejects, db, state, worker, app, _rx) = indexed_rejects("holding");
+        for name in ["x.tif", "y.tif"] {
+            std::fs::remove_file(rejects.join(name)).unwrap();
+        }
+        std::fs::write(rejects.join("notes.txt"), b"mine").unwrap();
+        app.invoke_delete_asked("rejects".into());
+        assert!(rejects.join("notes.txt").exists());
+        assert!(app.get_status().ends_with("has no frames in it"));
+        assert!(counted(&db, &dir, &rejects));
+        put_down(&state, worker, &dir);
     }
 }
