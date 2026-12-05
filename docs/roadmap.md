@@ -7,6 +7,18 @@ the reasoning lives in `docs/notes.md`.
 
 ## Bugs
 
+- [ ] On Metal the window parts from the CPU by up to 33 levels at one
+      to five pixels of the parity sweep's small frames, each with
+      Black & White, a look table, and masks; skipping Light, the
+      point curves, or Black & White clears it. Real frames stay
+      within a level. Find the stage on a Mac
+- [ ] A Mac window closed full screen with no folder to reopen comes
+      back windowed: the open dialog and the full-screen restore
+      fire together
+- [ ] On a Mac at 105% scale a glyph of a centered label sits a pixel
+      off its row (`text_pixel_grid`), drawn with the system's face
+- [ ] CI's Mac leg requires no GPU, so the viewport's tests have
+      never run on Metal there
 - [ ] Homebrew's cask (homebrew-cask, `greycard`) reads each release:
       the DMGs' names, the app's name, and the minimum macOS are its
       contract, and a raised minimum needs the cask edited by hand.
@@ -359,10 +371,12 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] The Mac's window color fix, hand-tested, then landed (issue
-      376; branch `mac-layer-space`)
-- [ ] A hand run on a Mac and on Windows: Metal and DX12 have not
-      drawn §806's shader variants
+- [ ] The Mac's window color fix (issue 376; branch
+      `mac-layer-space`)
+- [ ] HEIC on a Mac (branch `heic-mac`)
+- [ ] The fill's memory on a Mac (branch `fill-memory-mac`)
+- [ ] A hand run on Windows: DX12 has not drawn §806's shader
+      variants
 - [ ] The strings still owed a sign-off
 - [ ] The fuzz lockfile and the version bumped together
 
