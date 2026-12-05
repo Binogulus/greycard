@@ -1597,9 +1597,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                     vec![file_idx]
                 };
 
-            // Pan to dropped coordinates just like RapidRAW's mapRef.current.panTo.
-            rt.center_lat = coord.lat();
-            rt.center_lon = coord.lon();
+            // Keep the map viewport stationary where the user dropped the photo
+            // (also prevent initial auto-fit from jumping on the very first drop).
+            rt.has_initial_fit = true;
 
             apply_gps_to_files(
                 &mut st,
