@@ -1410,6 +1410,7 @@ mod tests {
             at,
             fingerprint: None,
             bytes: None,
+            hash: None,
         }
     }
 

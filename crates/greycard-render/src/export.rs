@@ -1800,7 +1800,7 @@ pub fn write(
 pub const WEBP_MAX_SIDE: u32 = 16383;
 
 /// The `Software` tag on what the editor writes.
-const SOFTWARE: &str = concat!("greycard ", env!("CARGO_PKG_VERSION"));
+pub const SOFTWARE: &str = concat!("greycard ", env!("CARGO_PKG_VERSION"));
 
 #[cfg(test)]
 mod tests {

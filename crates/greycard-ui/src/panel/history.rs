@@ -2,7 +2,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::tr;
-use greycard_edit::{Edit, Exported, HandedOver, Row};
+use greycard_edit::{Edit, HandedOver, Row};
 use greycard_library::export_record::{Record, no_version, not_kept, record_on_disk, take_seed};
 use greycard_render::finish;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -147,7 +147,8 @@ fn lens_seeded(st: &mut State, app: &App, on: bool) {
 }
 
 /// Note in `source`'s history that `written` was exported from it
-/// under `edit`, with `preset` the export preset the sheet was: on
+/// under `edit`, with `preset` the export preset the sheet was and
+/// `proof` what the record knows the file by: on
 /// the state that is `edit`, which is the one the file was rendered
 /// under whatever the panel has done since (see
 /// [`Sidecar::record_export`]), and the sidecar written as any save
@@ -169,16 +170,9 @@ pub(crate) fn record_export(
     version: Option<&str>,
     written: &Path,
     preset: Option<String>,
-    fingerprint: Option<String>,
-    bytes: Option<u64>,
+    proof: crate::queue::Proof,
 ) {
-    let exported = Exported {
-        file: written.to_string_lossy().into_owned(),
-        preset,
-        at: now(),
-        fingerprint,
-        bytes,
-    };
+    let exported = proof.record(written, preset, now());
     record(st, app, source, edit, version, Record::Export(exported));
 }
 

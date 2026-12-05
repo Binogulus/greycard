@@ -1303,6 +1303,7 @@ fn exported(file: &str, at: u64) -> crate::Exported {
         at,
         fingerprint: None,
         bytes: None,
+        hash: None,
     }
 }
 

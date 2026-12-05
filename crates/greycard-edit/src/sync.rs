@@ -3067,6 +3067,7 @@ mod simulation {
                         at,
                         fingerprint: None,
                         bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -3179,6 +3180,7 @@ mod simulation {
                                         at,
                                         fingerprint: None,
                                         bytes: None,
+                                        hash: None,
                                     },
                                 );
                             }
@@ -4321,6 +4323,7 @@ mod tests {
             at,
             fingerprint: None,
             bytes: None,
+            hash: None,
         };
         a.record_export(&shared, record("/out/desk.jpg", 1));
         a.record(exposed(2.0));
@@ -4516,6 +4519,7 @@ mod tests {
             at: 1,
             fingerprint: None,
             bytes: None,
+            hash: None,
         };
         l.record_export(&l.current.clone(), record.clone());
         a.record(exposed(2.0));
@@ -4999,6 +5003,7 @@ mod tests {
                         at: 1,
                         fingerprint: None,
                         bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -5060,6 +5065,7 @@ mod tests {
                         at: 1,
                         fingerprint: None,
                         bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -5132,6 +5138,7 @@ mod tests {
                 at: 1,
                 fingerprint: None,
                 bytes: None,
+                hash: None,
             },
         );
         lp.record(exposed(-3.0));
@@ -5293,6 +5300,7 @@ mod tests {
                         at: 1,
                         fingerprint: None,
                         bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -5360,6 +5368,7 @@ mod tests {
                     at: 1,
                     fingerprint: None,
                     bytes: None,
+                    hash: None,
                 },
             );
             lp.record(exposed(-3.0));
@@ -5665,6 +5674,7 @@ mod tests {
                 at: 1,
                 fingerprint: None,
                 bytes: None,
+                hash: None,
             },
         );
         s.record(exposed(78.0));

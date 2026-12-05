@@ -1886,92 +1886,79 @@ fn overwrite_asks_about_a_version_s_file() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// Overwrite if changed asks before writing over any file but the one
+/// the frame's newest record proves it wrote: one rewritten since by
+/// another program, one whose record holds no hash (a build from before
+/// it, or one that dropped it), and one nobody recorded are all asked
+/// about. The one that is ours goes to the worker, which hashes it
+/// before it passes it over or writes over it.
 #[test]
-fn overwrite_if_changed_skips_own_matching_overwrites_own_changed_and_asks_for_stranger() {
+fn overwrite_if_changed_asks_about_every_file_not_proved_ours() {
     let dir = crate::testing::scratch_dir("overwrite-if-changed-ui");
     std::fs::create_dir_all(dir.join("export")).unwrap();
-    let files = [
-        dir.join("IMG_0000.CR3"),
-        dir.join("IMG_0001.CR3"),
-        dir.join("IMG_0002.CR3"),
-    ];
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("IMG_000{i}.CR3")))
+        .collect();
     for f in &files {
         std::fs::write(f, b"").unwrap();
     }
-    let out0 = dir.join("export").join("IMG_0000.jpg");
-    let out1 = dir.join("export").join("IMG_0001.jpg");
-    let out2 = dir.join("export").join("IMG_0002.jpg");
-    std::fs::write(&out0, b"exact-bytes").unwrap();
-    std::fs::write(&out1, b"old-export").unwrap();
-    std::fs::write(&out2, b"stranger-file").unwrap();
-
-    let app = crate::testing::window(3);
-    let (state, _worker) = crate::testing::state_for(&app, files.to_vec());
+    let outs: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join("export").join(format!("IMG_000{i}.jpg")))
+        .collect();
+    for out in &outs {
+        std::fs::write(out, b"as-written").unwrap();
+    }
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
     app.set_export_subfolder("export".into());
     app.set_export_on_exists("Overwrite if changed".into());
-    let settings = export::Settings {
-        rights: state.borrow().window.rights(),
-        ..read_sheet(&app).settings()
-    };
-
-    // Frame 0: own export matching current edit, settings, and byte size -> skipped, no prompt.
-    // Frame 1: own export with older fingerprint -> overwritten directly, no prompt.
-    // Frame 2: stranger's file at destination (no export record) -> must prompt.
     {
         let mut st = state.borrow_mut();
-        let e0 = st.sidecars[0].current().clone();
-        let fp0 = queue::export_fingerprint(&e0, &st.sidecars[0].export_facts_hash(), &settings);
-        st.sidecars[0].record_export(
-            &e0,
-            greycard_edit::Exported {
-                file: out0.to_string_lossy().into_owned(),
-                preset: None,
-                at: 1_800_000_000,
-                fingerprint: Some(fp0),
-                bytes: Some(b"exact-bytes".len() as u64),
+        let (bytes, hash) = queue::hash_file(&outs[0]).unwrap();
+        let proof = queue::Proof {
+            fingerprint: Some("then".into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        for (i, proof) in [
+            proof.clone(),
+            proof.clone(),
+            queue::Proof {
+                hash: None,
+                ..proof
             },
-        );
-        let e1 = st.sidecars[1].current().clone();
-        st.sidecars[1].record_export(
-            &e1,
-            greycard_edit::Exported {
-                file: out1.to_string_lossy().into_owned(),
-                preset: None,
-                at: 1_800_000_000,
-                fingerprint: Some("older-fingerprint".into()),
-                bytes: Some(b"old-export".len() as u64),
-            },
-        );
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let edit = st.sidecars[i].current().clone();
+            st.sidecars[i].record_export(&edit, proof.record(&outs[i], None, 1_800_000_000));
+        }
     }
+    // Another program's since, of another size.
+    std::fs::write(&outs[1], b"edited elsewhere").unwrap();
 
-    // Select frames 0 and 1 only: neither is a stranger -> starts immediately without modal.
     app.invoke_select(0);
-    app.invoke_step(1, true);
     app.invoke_export();
-    assert!(!app.get_overwrite_open());
-    let set = state
-        .borrow()
-        .work
-        .exporting
-        .clone()
-        .expect("export started immediately for own files");
-    assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
+    assert!(!app.get_overwrite_open(), "the frame's own file");
+    assert!(state.borrow().work.exporting.is_some());
     state.borrow_mut().work.exporting = None;
 
-    // Now select frame 2 as well: stranger's file opens OverwriteSheet listing ONLY IMG_0002.jpg.
-    app.invoke_step(1, true);
+    for _ in 1..4 {
+        app.invoke_step(1, true);
+    }
     app.invoke_export();
     assert!(app.get_overwrite_open());
-    assert_eq!(app.get_overwrite_title(), "IMG_0002.jpg is there already");
     let listed: Vec<String> = app
         .get_overwrite_files()
         .iter()
         .map(|f| f.to_string())
         .collect();
-    assert_eq!(listed, vec![out2.display().to_string()]);
-    // Confirming Overwrite (2) preserves OverwriteIfChanged rather than switching to Overwrite.
+    let asked: Vec<String> = outs[1..].iter().map(|p| p.display().to_string()).collect();
+    assert_eq!(listed, asked);
+    // Overwrite keeps the policy: the frame's own file is still passed
+    // over when current.
     app.invoke_overwrite_answered(2);
-    assert!(!app.get_overwrite_open());
     let confirmed = state
         .borrow()
         .work
@@ -1979,7 +1966,6 @@ fn overwrite_if_changed_skips_own_matching_overwrites_own_changed_and_asks_for_s
         .clone()
         .expect("export started after confirmation");
     assert_eq!(confirmed.on_exists, export::OnExists::OverwriteIfChanged);
-
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -2349,6 +2335,7 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
             seconds: 1.25,
             note: Some(note.into()),
             left_out: left_out.clone(),
+            proof: Default::default(),
         }),
     );
     let tally = queue::Tally {
@@ -2471,6 +2458,7 @@ fn an_end_that_says_more_than_success_holds_the_card() {
         seconds: 1.0,
         note: note.map(str::to_string),
         left_out: left_out.iter().map(|s| s.to_string()).collect(),
+        proof: Default::default(),
     };
     let tally = |exported, skipped, failed: usize, parts| queue::Tally {
         exported,
@@ -4556,6 +4544,7 @@ fn written(index: usize) -> queue::Done {
         seconds: 0.5,
         note: None,
         left_out: Vec::new(),
+        proof: Default::default(),
     }
 }
 

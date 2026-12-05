@@ -504,6 +504,7 @@ mod tests {
                 at: 1_700_000_100,
                 fingerprint: None,
                 bytes: None,
+                hash: None,
             },
         );
         s
@@ -765,6 +766,7 @@ mod tests {
                 at: 1_700_000_300,
                 fingerprint: None,
                 bytes: None,
+                hash: None,
             },
         ));
         assert!(line.undo());

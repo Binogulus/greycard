@@ -1185,23 +1185,36 @@ pub struct Exported {
     /// When it was written, seconds since the Unix epoch.
     #[serde(default, deserialize_with = "meta::loose")]
     pub at: u64,
-    /// Fingerprint of everything that went into this export (the edit,
-    /// exported metadata and turn, export settings, and author/copyright),
-    /// taken when the export started.
+    /// The fingerprint of everything the export made the file from
+    /// (`greycard_engine::fingerprint`); none when it went without
+    /// something the edit names, so no later export takes it as current.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "meta::loose"
     )]
     pub fingerprint: Option<String>,
-    /// Size in bytes of the file written, to catch a file cut short by
-    /// a crash or replaced externally.
+    /// The size in bytes of the file written: the cheap check before
+    /// [`Self::hash`].
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "meta::loose"
     )]
     pub bytes: Option<u64>,
+    /// BLAKE3 of the bytes written, in hex: whether the file there now
+    /// is the one this export wrote. A record without it never lets an
+    /// export pass the file over.
+    ///
+    /// These three are the sidecar's alone, under no level: a build from
+    /// before them reads the record without them and drops them at its
+    /// next save, and the record then proves nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub hash: Option<String>,
 }
 
 impl Exported {
@@ -2571,14 +2584,10 @@ impl Line {
             .chain(self.last_export.iter())
     }
 
-    /// Whether any export record on this line names `path`.
-    pub fn has_export_for_path(&self, path: &Path) -> bool {
-        self.all_exports()
-            .any(|e| same_export_path(Path::new(&e.file), path))
-    }
-
     /// The most recent export record on this line whose `file` names
-    /// `path`, by timestamp (breaking ties by later appearance).
+    /// `path`, by its time (a tie to the later in the line). Two
+    /// machines' clocks may disagree; the record's hash
+    /// ([`Exported::hash`]) is what says the file is still its file.
     pub fn latest_export_for_path(&self, path: &Path) -> Option<&Exported> {
         let mut best: Option<&Exported> = None;
         for e in self.all_exports() {
@@ -2590,25 +2599,6 @@ impl Line {
             }
         }
         best
-    }
-
-    /// Whether the destination file at `path` already matches this line's
-    /// most recent export to `path` with `fingerprint` and exact file
-    /// size (`bytes`). A record without `fingerprint` or `bytes` counts
-    /// as changed.
-    pub fn matches_export(&self, path: &Path, fingerprint: &str) -> bool {
-        let Some(latest) = self.latest_export_for_path(path) else {
-            return false;
-        };
-        if latest.fingerprint.as_deref() != Some(fingerprint) {
-            return false;
-        }
-        let Some(expected_bytes) = latest.bytes else {
-            return false;
-        };
-        std::fs::metadata(path)
-            .ok()
-            .is_some_and(|m| m.is_file() && m.len() == expected_bytes)
     }
 
     /// The state at `index` among [`Self::states`], oldest first.
@@ -3823,6 +3813,7 @@ mod tests {
             at: 1_790_000_000,
             fingerprint: None,
             bytes: None,
+            hash: None,
         };
         let mut sidecar = Sidecar::default();
         sidecar.record(exposed(1.0));
@@ -3871,6 +3862,7 @@ mod tests {
                 at: 0,
                 fingerprint: None,
                 bytes: None,
+                hash: None,
             }]
         );
     }
@@ -3899,6 +3891,7 @@ mod tests {
             at: 30,
             fingerprint: None,
             bytes: None,
+            hash: None,
         };
         assert!(sidecar.record_export(&exposed(1.0), web.clone()));
         let without = serde_json::to_value(&sidecar).unwrap();
@@ -4632,6 +4625,7 @@ mod tests {
             at: 1,
             fingerprint: None,
             bytes: None,
+            hash: None,
         };
         assert!(s.record_export(&edit, out));
         assert!(rest(&mut s, flip_lens));

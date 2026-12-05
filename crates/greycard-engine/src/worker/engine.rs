@@ -1000,12 +1000,15 @@ pub(super) fn run(
             let mut rendered = frame.edit.clone();
             let label = crate::queue::label(&frame);
             let finished = set.is_last(index);
+            // Taken before the walk reads anything it names: a file
+            // that changes after is then a fingerprint that differs.
+            let print = crate::fingerprint::of(&set, &frame);
             let mut work = || {
                 // The name the policy chose, which the status line says:
                 // the one written, not the one asked for; taken once a
                 // set before this one has its files on the disk.
                 writer.wait_for_names(&set);
-                let resolved = crate::queue::resolve(&set, &frame);
+                let resolved = crate::queue::resolve(&set, &frame, &print);
                 deliver(Outcome::SetFrameStarted {
                     set: set.clone(),
                     index,
@@ -1295,13 +1298,33 @@ pub(super) fn run(
                             (held + reserve) >> 20
                         );
                     }
+                    // A file written without something its edit names gets
+                    // no fingerprint: whatever was missing, no later
+                    // export can take it for current.
+                    let fingerprint = left_out.is_empty().then_some(print);
                     let work: super::writer::Work = Box::new(move || match unwritten.write() {
-                        Ok(()) => crate::queue::Done::Exported {
-                            path,
-                            seconds: start.elapsed().as_secs_f64(),
-                            note,
-                            left_out,
-                        },
+                        Ok(()) => {
+                            // Read back on the writer's thread: what the
+                            // record will know the file by.
+                            let (bytes, hash) = match crate::queue::hash_file(&path) {
+                                Ok((bytes, hash)) => (Some(bytes), Some(hash)),
+                                Err(e) => {
+                                    tracing::warn!("{}: not read back: {e}", path.display());
+                                    (None, None)
+                                }
+                            };
+                            crate::queue::Done::Exported {
+                                path,
+                                seconds: start.elapsed().as_secs_f64(),
+                                note,
+                                left_out,
+                                proof: crate::queue::Proof {
+                                    fingerprint,
+                                    bytes,
+                                    hash,
+                                },
+                            }
+                        }
                         Err(message) => crate::queue::Done::Failed { message },
                     });
                     writer.hand(owed, work, &deliver, beside);

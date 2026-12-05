@@ -1883,6 +1883,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     seconds,
                     note,
                     left_out,
+                    proof,
                 } => {
                     tracing::info!("exported {at}: {} in {seconds:.2} s", path.display());
                     if let Some(note) = &note {
@@ -1907,8 +1908,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         version.as_deref(),
                         &path,
                         set.preset.clone(),
-                        set.fingerprint(index).map(str::to_string),
-                        std::fs::metadata(&path).ok().map(|m| m.len()),
+                        proof,
                     );
                 }
                 queue::Done::Skipped { path } => {
@@ -2406,6 +2406,10 @@ pub(crate) fn set_stems(st: &State, frames: &SetFrames, pattern: &str) -> Vec<St
     stems
 }
 
+/// The sidecar of the file at `source` as an export reads it: the one
+/// the window holds for a file it lists and has read, and otherwise the
+/// one beside it, since a row standing in for an unread sidecar
+/// carries no records.
 fn with_frame_sidecar<R>(
     st: &State,
     source: &Path,
@@ -2421,29 +2425,15 @@ fn with_frame_sidecar<R>(
     }
 }
 
-fn frame_export_fingerprint(
+/// [`queue::ours`] of the frame of `source` and `version` for `out`.
+fn frame_ours(
     st: &State,
     source: &Path,
-    edit: &greycard_edit::Edit,
-    settings: &export::Settings,
-) -> String {
-    let facts_hash = with_frame_sidecar(st, source, |s| s.export_facts_hash())
-        .unwrap_or_else(|| greycard_edit::Sidecar::default().export_facts_hash());
-    queue::export_fingerprint(edit, &facts_hash, settings)
-}
-
-fn frame_matches_export(
-    st: &State,
-    source: &Path,
-    version: Option<&str>,
+    version: Option<&queue::Version>,
     out: &Path,
-    fingerprint: &str,
-) -> bool {
-    with_frame_sidecar(st, source, |s| s.matches_export(version, out, fingerprint)).unwrap_or(false)
-}
-
-fn frame_has_export_for(st: &State, source: &Path, version: Option<&str>, out: &Path) -> bool {
-    with_frame_sidecar(st, source, |s| s.has_export_for_path(version, out)).unwrap_or(false)
+) -> Option<queue::Ours> {
+    let version = version.map(|v| v.id.as_str());
+    with_frame_sidecar(st, source, |s| queue::ours(s, version, out)).flatten()
 }
 
 /// Send `frames` to the worker as a set, into `folder`, or with none
@@ -2489,22 +2479,14 @@ pub(crate) fn start_set(
         settings.format,
         on_exists,
     );
-    let mut fingerprints = Vec::with_capacity(frames.len());
     let frames: Vec<queue::Frame> = frames
         .into_iter()
         .zip(outs)
         .map(
             |((source, edit, turn, seed_blend, version), (out, moved_from))| {
-                let fp = frame_export_fingerprint(st, &source, &edit, &settings);
-                let unchanged = on_exists == export::OnExists::OverwriteIfChanged
-                    && frame_matches_export(
-                        st,
-                        &source,
-                        version.as_ref().map(|v| v.id.as_str()),
-                        &out,
-                        &fp,
-                    );
-                fingerprints.push(Some(fp));
+                let ours = (on_exists == export::OnExists::OverwriteIfChanged)
+                    .then(|| frame_ours(st, &source, version.as_ref(), &out))
+                    .flatten();
                 queue::Frame {
                     time_shift: time_shift_of(st, &source),
                     said: Box::new(said_of(st, &source)),
@@ -2513,7 +2495,7 @@ pub(crate) fn start_set(
                     version,
                     turn,
                     seed_blend,
-                    unchanged,
+                    ours,
                     out,
                     moved_from,
                 }
@@ -2523,8 +2505,7 @@ pub(crate) fn start_set(
     let set = Arc::new(
         queue::Set::new(frames.len(), folder, settings, on_exists)
             .with_preset(preset)
-            .with_sub(sub)
-            .with_fingerprints(fingerprints),
+            .with_sub(sub),
     );
     tracing::info!(
         "exporting {} {}: {}",
@@ -2575,47 +2556,39 @@ pub(crate) struct Pending {
 
 /// `start_set`, unless the policy is Overwrite and some of the files
 /// the set would write are there, or the policy is OverwriteIfChanged
-/// and some of the files that would be overwritten are not named by
-/// this frame's own export records: then the overwrite sheet names
-/// every one of them and the set waits for its answer. Only an export
-/// the editor names the files of comes here; a file the desktop's
-/// chooser named was confirmed in the chooser. The set's stems are
-/// named once, so the question and the set take the same names.
+/// and some of those are not the frame's own, as its newest record for
+/// the file says it wrote it ([`queue::ours`]): then the overwrite
+/// sheet names every one of them and the set waits for its answer. A
+/// file the record says is ours is hashed on the worker before it is
+/// passed over or written over, and one that hashes otherwise is
+/// written beside ([`queue::resolve`]): nobody's file is written over
+/// unasked. Only an export the editor names the files of comes here; a
+/// file the desktop's chooser named was confirmed in the chooser. The
+/// set's stems are named once, so the question and the set take the
+/// same names.
 fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnExists) {
     if matches!(
         on_exists,
         export::OnExists::Overwrite | export::OnExists::OverwriteIfChanged
     ) {
-        let settings = export::Settings {
-            rights: st.window.rights(),
-            ..set.settings.clone()
-        };
         let outs = queue::named_as(
             &set_sources(&set.frames),
             &set.stems,
             set.folder.as_deref(),
             set.sub.as_deref(),
-            settings.format,
+            set.settings.format,
             on_exists,
         );
         let there: Vec<PathBuf> = set
             .frames
             .iter()
             .zip(outs)
-            .filter_map(|((source, edit, _, _, version), (path, _))| {
-                if !path.exists() {
-                    return None;
-                }
-                if on_exists == export::OnExists::OverwriteIfChanged {
-                    let vid = version.as_ref().map(|v| v.id.as_str());
-                    let fp = frame_export_fingerprint(st, source, edit, &settings);
-                    if frame_matches_export(st, source, vid, &path, &fp)
-                        || frame_has_export_for(st, source, vid, &path)
-                    {
-                        return None;
-                    }
-                }
-                Some(path)
+            .filter_map(|((source, _, _, _, version), (path, _))| {
+                let ours = || {
+                    on_exists == export::OnExists::OverwriteIfChanged
+                        && frame_ours(st, source, version.as_ref(), &path).is_some()
+                };
+                (path.exists() && !ours()).then_some(path)
             })
             .collect();
         if !there.is_empty() {
