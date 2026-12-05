@@ -27,6 +27,7 @@ fn the_window_pass_says_a_rename_it_completes() {
         wanted: Arc::new(AtomicU64::new(1)),
         files: Arc::new(AtomicUsize::new(0)),
         folders: Arc::new(AtomicBool::new(false)),
+        added: Arc::new(AtomicUsize::new(0)),
         lightroom: Arc::new(Mutex::new(None)),
         busy: Arc::new(Busy::default()),
         score: mpsc::channel().0,
@@ -4443,8 +4444,9 @@ fn a_root_back_has_its_watches_asked_for_again() {
 
 /// A root taken out of the library is not tried again: a change under it
 /// that comes after is looked at once, skipped, and dropped. The root's
-/// first look is held until both asks are sent, so the taking out comes
-/// before any look again could be due.
+/// first look is begun before the taking out is sent (a walk still
+/// queued goes with its root unlooked at), and held until both asks are
+/// sent, so the taking out comes before any look again could be due.
 #[test]
 fn nothing_retries_a_root_taken_out() {
     let dir = scratch("local-taken-out");
@@ -4452,9 +4454,11 @@ fn nothing_retries_a_root_taken_out() {
     std::fs::create_dir_all(usb.join("day")).unwrap();
     let looks = Arc::new(AtomicUsize::new(0));
     let asked = Arc::new(AtomicBool::new(false));
-    let (counted, sent) = (looks.clone(), asked.clone());
+    let begun = Arc::new(AtomicBool::new(false));
+    let (counted, sent, looking) = (looks.clone(), asked.clone(), begun.clone());
     let guard = local_guard(
         Box::new(move |_| {
+            looking.store(true, Ordering::SeqCst);
             let until = Instant::now() + Duration::from_secs(20);
             while !sent.load(Ordering::SeqCst) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(5));
@@ -4466,6 +4470,11 @@ fn nothing_retries_a_root_taken_out() {
     );
     let (indexer, rx) = indexer_in(&dir, guard);
     indexer.roots(vec![usb.clone()]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while !begun.load(Ordering::SeqCst) {
+        assert!(Instant::now() < until, "the root's look begun");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     indexer.forget_pending_under(usb.clone());
     indexer
         .asker()

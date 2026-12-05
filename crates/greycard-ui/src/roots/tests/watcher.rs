@@ -737,12 +737,30 @@ pub(super) fn settle(
     worker: &Rc<Worker>,
     rx: &std::sync::mpsc::Receiver<crate::library::Told>,
 ) {
+    settle_noting(state, app, worker, rx, &mut Vec::new());
+}
+
+/// [`settle`], with the paths of the passes in the background noted in
+/// the order their reports landed.
+fn settle_noting(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    rx: &std::sync::mpsc::Receiver<crate::library::Told>,
+    landed: &mut Vec<PathBuf>,
+) {
     let until = Instant::now() + Duration::from_secs(20);
+    let mut hand = |told: crate::library::Told| {
+        if let crate::library::Told::Background { path, .. } = &told {
+            landed.push(path.clone());
+        }
+        if !matches!(told, crate::library::Told::Opened(_)) {
+            crate::library::told(app, told);
+        }
+    };
     loop {
         while let Ok(told) = rx.try_recv() {
-            if !matches!(told, crate::library::Told::Opened(_)) {
-                crate::library::told(app, told);
-            }
+            hand(told);
         }
         land_sent(state, app, worker);
         let busy = state
@@ -754,7 +772,7 @@ pub(super) fn settle(
         if !busy {
             // A word said as it went idle.
             if let Ok(told) = rx.recv_timeout(Duration::from_millis(100)) {
-                crate::library::told(app, told);
+                hand(told);
                 continue;
             }
             return;
@@ -1036,4 +1054,223 @@ fn an_imports_folder_left_mid_pass_has_its_frames_indexed() {
     };
     assert_eq!(count, names.len());
     leave_indexed(state, worker, &dir);
+}
+
+/// Three roots launched, each of two folders of more than a batch (so a
+/// walk under way has a batch's end to give way at), the first's walk
+/// held at its first file until `release`; every file that walk looks
+/// at noted in `seen`.
+struct HeldLaunch {
+    dir: PathBuf,
+    pictures: PathBuf,
+    launched: Vec<PathBuf>,
+    app: App,
+    state: Rc<Shared>,
+    worker: Rc<Worker>,
+    rx: std::sync::mpsc::Receiver<crate::library::Told>,
+    release: std::sync::mpsc::Sender<()>,
+    seen: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+fn held_launch(what: &str) -> HeldLaunch {
+    use std::sync::atomic::AtomicBool;
+    let dir = scratch(what);
+    let pictures = dir.join("Pictures");
+    let launched: Vec<PathBuf> = (0..3).map(|i| pictures.join(format!("r{i}"))).collect();
+    for (i, root) in launched.iter().enumerate() {
+        for (j, folder) in [root.clone(), root.join("a")].iter().enumerate() {
+            std::fs::create_dir_all(folder).unwrap();
+            for k in 0..60u16 {
+                let seed = 1000 + 200 * i as u16 + 100 * j as u16 + k;
+                write_frame(&folder.join(format!("f{k:03}.tif")), &R6, seed);
+            }
+        }
+        on(root, None);
+    }
+    let (reached, at) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (reached, released) = (Mutex::new(reached), Mutex::new(released));
+    let held = AtomicBool::new(false);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (first, noted) = (launched[0].clone(), seen.clone());
+    let guard = crate::library::Guard {
+        each_file: Some(Arc::new(move |file: &Path| {
+            if !file.starts_with(&first) {
+                return;
+            }
+            noted.lock().unwrap().push(file.to_path_buf());
+            if !held.swap(true, Ordering::SeqCst) {
+                let _ = reached.lock().unwrap().send(());
+                let _ = released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(20));
+            }
+        })),
+        ..crate::library::Guard::default()
+    };
+    let (app, state, worker, rx) = indexed_window_with(&dir, guard);
+    for root in &launched {
+        state.borrow_mut().views.library.roots.add(root).unwrap();
+    }
+    if let Some(indexer) = &state.borrow().views.index {
+        indexer.launch(launched.clone(), Vec::new());
+    }
+    at.recv_timeout(Duration::from_secs(20))
+        .expect("the first launch walk under way");
+    HeldLaunch {
+        dir,
+        pictures,
+        launched,
+        app,
+        state,
+        worker,
+        rx,
+        release,
+        seen,
+    }
+}
+
+/// A folder of one frame with three folders of one frame each under it,
+/// on a local disk, as the reporter's: the folders under it to look for.
+fn folder_with_folders(at: &Path, seed: u16) -> Vec<PathBuf> {
+    std::fs::create_dir_all(at).unwrap();
+    write_frame(&at.join("a.tif"), &R5, seed);
+    let subs: Vec<PathBuf> = ["2019", "birds", "garden"]
+        .iter()
+        .map(|s| at.join(s))
+        .collect();
+    for (i, sub) in subs.iter().enumerate() {
+        std::fs::create_dir_all(sub).unwrap();
+        write_frame(&sub.join("b.tif"), &R5, seed + 1 + i as u16);
+    }
+    on(at, None);
+    subs
+}
+
+impl HeldLaunch {
+    /// `folder` added from the pane; with `watched`, its watcher up a
+    /// moment later, as a local disk's is, which walks it again; else
+    /// that build still out.
+    fn add(&self, folder: &Path, watched: bool) {
+        add(&self.state, &self.app, &self.worker, folder);
+        land_sent(&self.state, &self.app, &self.worker);
+        for plan in builds() {
+            if watched {
+                build_in_place(&mut self.state.borrow_mut(), plan);
+            }
+        }
+    }
+
+    /// The held walk let go, and the passes' reports in the order they
+    /// landed once the indexer is idle.
+    fn release(&self) -> Vec<PathBuf> {
+        self.release.send(()).unwrap();
+        let mut landed = Vec::new();
+        settle_noting(&self.state, &self.app, &self.worker, &self.rx, &mut landed);
+        landed
+    }
+
+    fn count_under(&self, folder: &Path) -> usize {
+        let st = self.state.borrow();
+        let reader = st.views.index_reader.as_ref().unwrap();
+        reader.count_under(folder).unwrap()
+    }
+
+    fn leave(self) {
+        builds();
+        leave_indexed(self.state, self.worker, &self.dir);
+    }
+}
+
+/// Whether each of `added` landed before every launch walk.
+fn added_first(landed: &[PathBuf], added: &[&Path], launched: &[PathBuf]) -> bool {
+    let first_of = |p: &Path| landed.iter().position(|l| l == p);
+    added.iter().all(|a| {
+        first_of(a).is_some_and(|a| launched.iter().all(|r| first_of(r).is_some_and(|r| a < r)))
+    })
+}
+
+/// Issue 398 as reported: a folder added while the launch's walks are
+/// still going, on a library whose walks take minutes on their disk. Its
+/// walk, folders under it and all, goes before the launch walks still
+/// waiting, and the walk under way gives way to it; behind them, the
+/// folders under it were missing from the tree for minutes. Whether or
+/// not its watcher is up by then, which walks it again.
+#[test]
+fn a_root_added_while_the_launch_walks_is_walked_first() {
+    for watched in [false, true] {
+        let held = held_launch("added-during-launch");
+        let added = held.pictures.join("yard");
+        let subs = folder_with_folders(&added, 90);
+        held.add(&added, watched);
+        let landed = held.release();
+        let under: Vec<usize> = subs.iter().map(|s| held.count_under(s)).collect();
+        let first = added_first(&landed, &[&added], &held.launched);
+        held.leave();
+        assert_eq!(under, [1, 1, 1], "watched {watched}");
+        assert!(first, "watched {watched}: {landed:?}");
+    }
+}
+
+/// Two folders added a moment apart while a launch walk is under way:
+/// each counted until the indexer takes it up, so the walk under way
+/// gives way to both, and both are walked before the launch's.
+#[test]
+fn two_roots_added_together_are_both_walked_first() {
+    let held = held_launch("two-added");
+    let (yard, pond) = (held.pictures.join("yard"), held.pictures.join("pond"));
+    folder_with_folders(&yard, 90);
+    folder_with_folders(&pond, 95);
+    held.add(&yard, false);
+    held.add(&pond, false);
+    let waiting = held
+        .state
+        .borrow()
+        .views
+        .index
+        .as_ref()
+        .unwrap()
+        .adds_waiting();
+    let landed = held.release();
+    let after = held
+        .state
+        .borrow()
+        .views
+        .index
+        .as_ref()
+        .unwrap()
+        .adds_waiting();
+    let first = added_first(&landed, &[&yard, &pond], &held.launched);
+    let under = (held.count_under(&yard), held.count_under(&pond));
+    held.leave();
+    assert_eq!((waiting, after), (2, 0));
+    assert!(first, "{landed:?}");
+    assert_eq!(under, (4, 4));
+}
+
+/// A launch walk stopped partway for a root added, its own root then
+/// taken out: dropped with its kept walk, not walked again from its root
+/// and dropped only after.
+#[test]
+fn a_launch_walk_stopped_for_an_add_goes_with_its_root() {
+    let held = held_launch("stopped-then-removed");
+    let added = held.pictures.join("yard");
+    folder_with_folders(&added, 90);
+    held.add(&added, false);
+    remove(&held.state, &held.app, &held.worker, &held.launched[0]);
+    let landed = held.release();
+    let seen = held.seen.lock().unwrap().clone();
+    let gone = held.launched[0].clone();
+    held.leave();
+    let mut once = seen.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        seen.len(),
+        "a file of the root taken out looked at twice"
+    );
+    assert!(seen.len() < 120, "the stopped walk went on: {}", seen.len());
+    assert!(!landed.contains(&gone), "{landed:?}");
 }

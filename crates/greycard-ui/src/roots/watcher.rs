@@ -90,7 +90,7 @@ pub(crate) fn watch_again(st: &mut State, app: &App) {
 /// archive's watch, or a root whose watch hangs, would hold it.
 pub(crate) fn watch_then_walk(st: &mut State, app: &App, roots: Vec<PathBuf>) {
     if let Some(indexer) = &st.views.index {
-        indexer.roots(roots.clone());
+        indexer.added(roots.clone());
         for root in roots {
             if !st.views.library.walk_after_watch.contains(&root) {
                 st.views.library.walk_after_watch.push(root);

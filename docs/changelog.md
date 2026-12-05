@@ -194,6 +194,8 @@ design note behind it.
 
 - A folder added to the library while an import is still copying into it has all its
   subfolders indexed, as does an import onto a share (issue 398).
+- A folder added to the library is walked at once, ahead of the launch's walks, so its
+  subfolders no longer wait minutes on a slow disk (issue 398).
 - Switching frames no longer makes the last frame's AI masks on the new one, drops the new
   frame's cached masks, or blanks the masks of the picture still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in
