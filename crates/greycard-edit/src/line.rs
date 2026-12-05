@@ -1218,6 +1218,36 @@ pub struct Exported {
 }
 
 impl Exported {
+    /// Whether `other` is this export as another copy of the sidecar
+    /// keeps it: the same file, preset, and time, with the proofs above
+    /// the same wherever both copies have them. A build from before the
+    /// proofs drops them, and its copy is still this export.
+    pub fn is(&self, other: &Exported) -> bool {
+        fn agree<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
+            a.is_none() || b.is_none() || a == b
+        }
+        self.file == other.file
+            && self.preset == other.preset
+            && self.at == other.at
+            && agree(&self.fingerprint, &other.fingerprint)
+            && agree(&self.bytes, &other.bytes)
+            && agree(&self.hash, &other.hash)
+    }
+
+    /// The proofs `other` ([`Self::is`] this export) has and this copy
+    /// lost.
+    pub fn take_proofs(&mut self, other: &Exported) {
+        if self.fingerprint.is_none() {
+            self.fingerprint.clone_from(&other.fingerprint);
+        }
+        if self.bytes.is_none() {
+            self.bytes = other.bytes;
+        }
+        if self.hash.is_none() {
+            self.hash.clone_from(&other.hash);
+        }
+    }
+
     /// The file's name, without its folder.
     pub fn file_name(&self) -> &str {
         Path::new(&self.file)
