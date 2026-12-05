@@ -1969,6 +1969,67 @@ fn overwrite_if_changed_asks_about_every_file_not_proved_ours() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// Keep both under Overwrite if changed, with three frames' own current
+/// files and one stranger's: only the stranger's file, which the sheet
+/// named, is written beside; the set keeps its policy, so the frames'
+/// own files are passed over, not doubled.
+#[test]
+fn keep_both_under_overwrite_if_changed_writes_beside_only_what_was_named() {
+    let dir = crate::testing::scratch_dir("keep-both-if-changed");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("IMG_000{i}.CR3")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let outs: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join("export").join(format!("IMG_000{i}.jpg")))
+        .collect();
+    for out in &outs {
+        std::fs::write(out, b"as-written").unwrap();
+    }
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    {
+        let mut st = state.borrow_mut();
+        let (bytes, hash) = queue::hash_file(&outs[0]).unwrap();
+        let proof = queue::Proof {
+            fingerprint: Some("current".into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        for (i, out) in outs.iter().enumerate().take(3) {
+            let edit = st.sidecars[i].current().clone();
+            st.sidecars[i].record_export(&edit, proof.clone().record(out, None, 1_800_000_000));
+        }
+    }
+    app.invoke_select(0);
+    for _ in 1..4 {
+        app.invoke_step(1, true);
+    }
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    let listed: Vec<String> = app
+        .get_overwrite_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    assert_eq!(listed, vec![outs[3].display().to_string()]);
+    app.invoke_overwrite_answered(1);
+    let set = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started after Keep both");
+    assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
+    assert_eq!(set.beside, vec![outs[3].clone()]);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// `{date}` and `{camera}` come from the index's row and read
 /// nothing from a file it holds; a file it does not hold is read
 /// once while the sheet is up, however often the line asks.

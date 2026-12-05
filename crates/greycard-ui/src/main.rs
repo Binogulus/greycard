@@ -872,6 +872,7 @@ impl State {
                 export_said: None,
                 export_pending: None,
                 export_pending_policy: export::OnExists::Overwrite,
+                export_pending_there: Vec::new(),
                 export_queue: Vec::new(),
                 export_queue_file: None,
                 queue_run: None,

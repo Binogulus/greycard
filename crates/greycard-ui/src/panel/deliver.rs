@@ -2446,6 +2446,18 @@ pub(crate) fn start_set(
     set: Pending,
     on_exists: export::OnExists,
 ) -> Option<Arc<queue::Set>> {
+    start_set_beside(st, app, set, on_exists, Vec::new())
+}
+
+/// [`start_set`], the files `beside` names written beside what is
+/// there ([`queue::Set::beside`]).
+fn start_set_beside(
+    st: &mut State,
+    app: &App,
+    set: Pending,
+    on_exists: export::OnExists,
+    beside: Vec<PathBuf>,
+) -> Option<Arc<queue::Set>> {
     let Pending {
         frames,
         folder,
@@ -2505,7 +2517,8 @@ pub(crate) fn start_set(
     let set = Arc::new(
         queue::Set::new(frames.len(), folder, settings, on_exists)
             .with_preset(preset)
-            .with_sub(sub),
+            .with_sub(sub)
+            .with_beside(beside),
     );
     tracing::info!(
         "exporting {} {}: {}",
@@ -2609,29 +2622,37 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             st.work.export_choosing = true;
             st.work.export_pending = Some(set);
             st.work.export_pending_policy = on_exists;
+            st.work.export_pending_there = there;
             return;
         }
     }
     start_set(st, app, set, on_exists);
 }
 
-/// The overwrite sheet's answer: 0 no, 1 keep both (the set under
-/// Increment), 2 overwrite (under the policy that opened the sheet).
+/// The overwrite sheet's answer: 0 no, 1 keep both, 2 overwrite (under
+/// the policy that opened the sheet). Keep both under Overwrite puts the
+/// set under Increment: every file there was named, and one put there
+/// since goes beside too. Under Overwrite if changed only the files the
+/// sheet named go beside; the rest are the frames' own, and keep the
+/// policy, so one stranger among a set does not double the set.
 fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
     app.set_overwrite_open(false);
+    let there = std::mem::take(&mut st.work.export_pending_there);
     let Some(p) = st.work.export_pending.take() else {
         return;
     };
-    let on_exists = match answer {
-        1 => export::OnExists::Increment,
-        2 => st.work.export_pending_policy,
+    let policy = st.work.export_pending_policy;
+    let (on_exists, beside) = match answer {
+        1 if policy == export::OnExists::OverwriteIfChanged => (policy, there),
+        1 => (export::OnExists::Increment, Vec::new()),
+        2 => (policy, Vec::new()),
         _ => {
             st.work.export_choosing = false;
             app.set_status(tr!("export canceled").into());
             return;
         }
     };
-    start_set(st, app, p, on_exists);
+    start_set_beside(st, app, p, on_exists, beside);
 }
 
 /// The Subfolder field as the export reads it: the line under the

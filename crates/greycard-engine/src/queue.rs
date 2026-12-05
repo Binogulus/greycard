@@ -118,6 +118,10 @@ pub struct Set {
     /// The export preset the sheet was when the set began, for each
     /// frame's history; none when the sheet was not one as saved.
     pub preset: Option<String>,
+    /// The files the overwrite sheet named and was answered Keep both
+    /// for: each written beside what is there, as Increment writes,
+    /// while the set's other frames keep its policy ([`resolve`]).
+    pub beside: Vec<PathBuf>,
     /// What every frame's fingerprint takes from the set, made by the
     /// worker as it takes the set's first frame
     /// ([`crate::fingerprint::of`]).
@@ -141,6 +145,7 @@ impl Set {
             settings,
             on_exists,
             preset: None,
+            beside: Vec::new(),
             print: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
             canceled: Stop::new(),
@@ -157,6 +162,12 @@ impl Set {
     /// no folder of its own.
     pub fn with_sub(self, sub: Option<PathBuf>) -> Self {
         Self { sub, ..self }
+    }
+
+    /// The set, the files `beside` names written beside what is there
+    /// ([`Set::beside`]).
+    pub fn with_beside(self, beside: Vec<PathBuf>) -> Self {
+        Self { beside, ..self }
     }
 
     /// Where the frames go, for the status line and the log: "to
@@ -336,13 +347,19 @@ pub fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
 /// is another's put there since, which nobody was asked about: written
 /// beside, as Increment writes, never over and never passed over.
 pub fn resolve(set: &Set, frame: &Frame, fingerprint: &str) -> Resolved {
-    let resolved = match (set.on_exists, &frame.ours) {
+    // Keep both, answered for this file.
+    let policy = if set.beside.contains(&frame.out) {
+        OnExists::Increment
+    } else {
+        set.on_exists
+    };
+    let resolved = match (policy, &frame.ours) {
         (OnExists::OverwriteIfChanged, Some(ours)) if frame.out.exists() => {
             if let Some(held) = ours.holding(&frame.out) {
                 let current = held
                     .iter()
                     .any(|w| w.fingerprint.as_deref() == Some(fingerprint));
-                set.on_exists.resolve_for(&frame.out, current)
+                policy.resolve_for(&frame.out, current)
             } else {
                 tracing::info!(
                     "{}: not the file its record wrote; written beside it",
@@ -1408,6 +1425,42 @@ mod tests {
         assert_eq!(
             resolve(&set, &frame, "desk"),
             Resolved::Replaced(out.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Keep both, answered for the file the sheet named: that file is
+    /// written beside what is there, while the set's own current file
+    /// is still passed over under its policy.
+    #[test]
+    fn keep_both_writes_beside_only_the_files_it_was_answered_for() {
+        let dir = crate::testing::scratch_dir("if-changed-beside");
+        let (mine, stranger) = (dir.join("IMG_0001.jpg"), dir.join("IMG_0002.jpg"));
+        std::fs::write(&mine, b"ours-ours!").unwrap();
+        std::fs::write(&stranger, b"theirs").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        s.record_export(&edit, record(&mine, 200, "current"));
+        let set = Set::new(
+            2,
+            Some(dir.clone()),
+            Settings::default(),
+            OnExists::OverwriteIfChanged,
+        )
+        .with_beside(vec![stranger.clone()]);
+        let source = dir.join("IMG_0001.CR3");
+        let ours = changed_frame(&source, &mine, super::ours(&s, None, &mine));
+        assert_eq!(
+            resolve(&set, &ours, "current"),
+            Resolved::Skipped(mine.clone())
+        );
+        let theirs = changed_frame(&source, &stranger, None);
+        assert_eq!(
+            resolve(&set, &theirs, "current"),
+            Resolved::Renamed {
+                path: dir.join("IMG_0002-1.jpg"),
+                asked: stranger.clone()
+            }
         );
         crate::testing::remove_dir_retry(&dir);
     }
