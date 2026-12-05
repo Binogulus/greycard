@@ -231,21 +231,33 @@ pub fn label_of(source: &Path, version: Option<&Version>) -> String {
     }
 }
 
-/// What a frame's newest record for its file says was written there
-/// ([`greycard_edit::Exported`]): the file's size and hash, and the
-/// fingerprint of what made it.
+/// What a frame's records for its file say was written there
+/// ([`greycard_edit::Exported`]), those of the size the file is now:
+/// each file's hash, and the fingerprint of what made it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ours {
     pub bytes: u64,
+    pub written: Vec<Written>,
+}
+
+/// One record's file: its hash, and the fingerprint of what made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
     pub hash: String,
     pub fingerprint: Option<String>,
 }
 
 impl Ours {
-    /// Whether the file at `path` is still the one written: its size
-    /// first, then its bytes' hash. A file that will not read is not.
-    pub fn holds(&self, path: &Path) -> bool {
-        sized(path, self.bytes) && hash_file(path).is_ok_and(|(_, hash)| hash == self.hash)
+    /// The records whose file is the one at `path` now, by its size
+    /// and then its bytes' hash, the file read once: none for a file of
+    /// another size, one that will not read, or one no record wrote.
+    pub fn holding(&self, path: &Path) -> Option<Vec<&Written>> {
+        if !sized(path, self.bytes) {
+            return None;
+        }
+        let (_, hash) = hash_file(path).ok()?;
+        let held: Vec<_> = self.written.iter().filter(|w| w.hash == hash).collect();
+        (!held.is_empty()).then_some(held)
     }
 }
 
@@ -254,19 +266,30 @@ fn sized(path: &Path, bytes: u64) -> bool {
 }
 
 /// [`Ours`] of `sidecar`'s `version` (none for the file's own line) for
-/// the file `out`: its newest record there, when that record has a size
-/// and a hash and the file there is that size. Only the size is looked
-/// at here, for the window's thread; [`resolve`] hashes the file on the
-/// worker's. The window asks before writing over any file this is none
-/// for, and a set sends it on each frame, so the two take one answer.
+/// the file `out`: its records there with a size and a hash, those of
+/// the size the file is now, any of them, whatever its time. Only the
+/// size is looked at here, for the window's thread; [`resolve`] hashes
+/// the file on the worker's. The window asks before writing over any
+/// file this is none for, and a set sends it on each frame, so the two
+/// take one answer.
 pub fn ours(sidecar: &greycard_edit::Sidecar, version: Option<&str>, out: &Path) -> Option<Ours> {
-    let record = sidecar.latest_export_for(version, out)?;
-    let ours = Ours {
-        bytes: record.bytes?,
-        hash: record.hash.clone()?,
-        fingerprint: record.fingerprint.clone(),
-    };
-    sized(out, ours.bytes).then_some(ours)
+    let bytes = std::fs::metadata(out).ok().filter(|m| m.is_file())?.len();
+    // The line's last export is also its state's: one record, once.
+    let mut written: Vec<Written> = Vec::new();
+    for r in sidecar.exports_for(version, out) {
+        if let (Some(b), Some(hash)) = (r.bytes, &r.hash)
+            && b == bytes
+        {
+            let w = Written {
+                hash: hash.clone(),
+                fingerprint: r.fingerprint.clone(),
+            };
+            if !written.contains(&w) {
+                written.push(w);
+            }
+        }
+    }
+    (!written.is_empty()).then_some(Ours { bytes, written })
 }
 
 /// What an export's record knows its file by: the fingerprint of what
@@ -307,16 +330,18 @@ pub fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
 /// this one is written beside it.
 ///
 /// Under [`OnExists::OverwriteIfChanged`] a file there is passed over
-/// only when it is the one the frame's newest record wrote ([`Ours`],
-/// by its hash) and that record's fingerprint is `fingerprint`, this
-/// export's. One the record says is ours but that hashes otherwise is
-/// another's put there since, which nobody was asked about: written
+/// only when a record of the frame's wrote it ([`Ours`], by its hash)
+/// with `fingerprint`, this export's; one a record wrote otherwise,
+/// an earlier state's, is written over in place. One no record wrote
+/// is another's put there since, which nobody was asked about: written
 /// beside, as Increment writes, never over and never passed over.
 pub fn resolve(set: &Set, frame: &Frame, fingerprint: &str) -> Resolved {
     let resolved = match (set.on_exists, &frame.ours) {
         (OnExists::OverwriteIfChanged, Some(ours)) if frame.out.exists() => {
-            if ours.holds(&frame.out) {
-                let current = ours.fingerprint.as_deref() == Some(fingerprint);
+            if let Some(held) = ours.holding(&frame.out) {
+                let current = held
+                    .iter()
+                    .any(|w| w.fingerprint.as_deref() == Some(fingerprint));
                 set.on_exists.resolve_for(&frame.out, current)
             } else {
                 tracing::info!(
@@ -1248,7 +1273,7 @@ mod tests {
     }
 
     /// A frame of `source` to `out` under Overwrite if changed, with
-    /// what its newest record says it wrote there.
+    /// what its records say they wrote there.
     fn changed_frame(source: &Path, out: &Path, ours: Option<Ours>) -> Frame {
         Frame {
             source: source.to_path_buf(),
@@ -1274,9 +1299,9 @@ mod tests {
         .record(out, None, at)
     }
 
-    /// A file is passed over only when its bytes hash as the frame's
-    /// newest record says it wrote them and that record's fingerprint is
-    /// this export's. Another file of the same size there is not ours:
+    /// A file is passed over only when its bytes hash as a record of the
+    /// frame's says it wrote them and that record's fingerprint is this
+    /// export's. Another file of the same size there is not ours:
     /// written beside, never passed over and never written over unasked.
     #[test]
     fn a_file_is_passed_over_only_when_its_bytes_are_the_record_s() {
@@ -1323,10 +1348,10 @@ mod tests {
     }
 
     /// A record proves the file only with a size and a hash, and only
-    /// while the file is that size; any record names the file by its
-    /// path, and the newest of them is the one asked.
+    /// while the file is that size; a record names the file by its path,
+    /// and every one of them is asked.
     #[test]
-    fn ours_needs_the_newest_record_s_size_and_hash() {
+    fn ours_needs_a_record_s_size_and_hash() {
         let dir = crate::testing::scratch_dir("if-changed-ours");
         let out = dir.join("IMG_0001.jpg");
         let other = dir.join("web").join("IMG_0001.jpg");
@@ -1345,7 +1370,8 @@ mod tests {
         assert_eq!(super::ours(&s, None, &out), None);
         s.record_export(&edit, record(&out, 200, "f"));
         let ours = super::ours(&s, None, &out).expect("proved");
-        assert_eq!(ours.fingerprint.as_deref(), Some("f"));
+        assert_eq!(ours.written.len(), 1);
+        assert_eq!(ours.written[0].fingerprint.as_deref(), Some("f"));
         assert_eq!(super::ours(&s, None, &other), None, "another path");
         std::fs::write(&out, b"1234").unwrap();
         assert_eq!(super::ours(&s, None, &out), None, "cut short");
@@ -1353,11 +1379,11 @@ mod tests {
     }
 
     /// Two machines whose clocks disagree: the record the later export
-    /// left has the earlier time, so the one asked for is the earlier
-    /// export's. Its hash is not the file's, so the file is never passed
-    /// over, whichever fingerprint is this export's.
+    /// left has the earlier time. The file is the one whose hash it is,
+    /// whatever the times: passed over for its fingerprint, written over
+    /// in place for the other, never beside.
     #[test]
-    fn a_skewed_clock_never_passes_a_file_over() {
+    fn a_skewed_clock_takes_the_record_the_file_hashes_as() {
         let dir = crate::testing::scratch_dir("if-changed-clocks");
         let out = dir.join("IMG_0001.jpg");
         let mut s = greycard_edit::Sidecar::default();
@@ -1376,13 +1402,47 @@ mod tests {
         );
         let frame = changed_frame(&dir.join("IMG_0001.CR3"), &out, super::ours(&s, None, &out));
         assert_eq!(
-            frame.ours.as_ref().unwrap().fingerprint.as_deref(),
-            Some("desk")
+            resolve(&set, &frame, "laptop"),
+            Resolved::Skipped(out.clone())
         );
-        for print in ["desk", "laptop"] {
-            let resolved = resolve(&set, &frame, print);
-            assert!(resolved.path().is_some(), "{print}: {resolved:?}");
-        }
+        assert_eq!(
+            resolve(&set, &frame, "desk"),
+            Resolved::Replaced(out.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Our own export at the path, edited since, with a later record of
+    /// another version's file there before it (two versions to one
+    /// name): the file is the older record's, so it is written over in
+    /// place, never doubled beside itself, and passed over while the
+    /// edit is that record's.
+    #[test]
+    fn our_older_file_edited_since_is_written_over_in_place() {
+        let dir = crate::testing::scratch_dir("if-changed-older");
+        let out = dir.join("IMG_0001.jpg");
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        std::fs::write(&out, b"the other!").unwrap();
+        let theirs = record(&out, 300, "the other version");
+        std::fs::write(&out, b"ours, then").unwrap();
+        s.record_export(&edit, record(&out, 100, "then"));
+        s.record_export(&edit, theirs);
+        let set = Set::new(
+            1,
+            Some(dir.clone()),
+            Settings::default(),
+            OnExists::OverwriteIfChanged,
+        );
+        let frame = changed_frame(&dir.join("IMG_0001.CR3"), &out, super::ours(&s, None, &out));
+        assert_eq!(
+            resolve(&set, &frame, "edited since"),
+            Resolved::Replaced(out.clone())
+        );
+        assert_eq!(
+            resolve(&set, &frame, "then"),
+            Resolved::Skipped(out.clone())
+        );
         crate::testing::remove_dir_retry(&dir);
     }
 }

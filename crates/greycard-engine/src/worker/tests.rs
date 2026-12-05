@@ -10268,8 +10268,10 @@ fn overwrite_if_changed_passes_over_only_its_own_current_file() {
     };
     let ours_of = |proof: &Proof| Ours {
         bytes: proof.bytes.unwrap(),
-        hash: proof.hash.clone().unwrap(),
-        fingerprint: proof.fingerprint.clone(),
+        written: vec![crate::queue::Written {
+            hash: proof.hash.clone().unwrap(),
+            fingerprint: proof.fingerprint.clone(),
+        }],
     };
     let meta = greycard_edit::Meta::default();
 

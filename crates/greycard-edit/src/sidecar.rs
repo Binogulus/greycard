@@ -962,10 +962,15 @@ impl Sidecar {
         self.line.record_export(edit, exported)
     }
 
-    /// [`Line::latest_export_for_path`] on `version` (none for version
-    /// 0).
-    pub fn latest_export_for(&self, version: Option<&str>, path: &Path) -> Option<&Exported> {
-        self.line(version)?.latest_export_for_path(path)
+    /// [`Line::exports_for_path`] on `version` (none for version 0).
+    pub fn exports_for<'a>(
+        &'a self,
+        version: Option<&str>,
+        path: &'a Path,
+    ) -> impl Iterator<Item = &'a Exported> + 'a {
+        self.line(version)
+            .into_iter()
+            .flat_map(move |line| line.exports_for_path(path))
     }
 
     /// [`Line::record_handed`] on version 0.

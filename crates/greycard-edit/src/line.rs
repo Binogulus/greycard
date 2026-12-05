@@ -1262,16 +1262,6 @@ impl Exported {
     }
 }
 
-fn same_export_path(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
-}
-
 /// A raw handed to another app by Edit in: the app, by the name the
 /// Settings sheet shows, and when.
 ///
@@ -2614,21 +2604,30 @@ impl Line {
             .chain(self.last_export.iter())
     }
 
-    /// The most recent export record on this line whose `file` names
-    /// `path`, by its time (a tie to the later in the line). Two
-    /// machines' clocks may disagree; the record's hash
-    /// ([`Exported::hash`]) is what says the file is still its file.
-    pub fn latest_export_for_path(&self, path: &Path) -> Option<&Exported> {
-        let mut best: Option<&Exported> = None;
-        for e in self.all_exports() {
-            if !same_export_path(Path::new(&e.file), path) {
-                continue;
+    /// Every export record on this line whose `file` names `path`, in
+    /// no order: which of them wrote the file there is the hash's to say
+    /// ([`Exported::hash`]), never the time, as two machines' clocks may
+    /// disagree. The file names are compared first, so a record of
+    /// another file costs no look at the disk; two paths of one name
+    /// spelled otherwise are resolved, `path` once.
+    pub fn exports_for_path<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> impl Iterator<Item = &'a Exported> + 'a {
+        let resolved = std::cell::OnceCell::new();
+        self.all_exports().filter(move |e| {
+            let file = Path::new(&e.file);
+            if file.file_name() != path.file_name() {
+                return false;
             }
-            if best.is_none_or(|b| e.at >= b.at) {
-                best = Some(e);
+            if file == path {
+                return true;
             }
-        }
-        best
+            let Some(path) = resolved.get_or_init(|| path.canonicalize().ok()) else {
+                return false;
+            };
+            file.canonicalize().is_ok_and(|f| f == *path)
+        })
     }
 
     /// The state at `index` among [`Self::states`], oldest first.
