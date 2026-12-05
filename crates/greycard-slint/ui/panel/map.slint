@@ -566,126 +566,53 @@ export component MapSheet inherits Rectangle {
             }
 
             // ============================================================
-            // Top-Left Controls: Back to Grid + GPS Count Badge + Zoom +/-
+            // Top-Left Close Button (identical to Lightbox's X button)
             // ============================================================
-            VerticalLayout {
+            back-btn := Rectangle {
                 x: 16px;
                 y: 16px;
-                width: self.preferred-width;
-                height: self.preferred-height;
-                spacing: 8px;
+                accessible-role: button;
+                accessible-label: @tr("Close map view");
+                accessible-action-default => { root.close-map(); }
+                width: Theme.control-height;
+                height: Theme.control-height;
+                border-radius: Theme.radius-md;
+                background: back-ta.pressed ? #ffffff33
+                    : back-ta.has-hover ? #ffffff1f
+                    : Theme.over-plate-dense;
+                animate background { duration: Theme.quick; }
 
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    // Close Map View button (identical to Lightbox's X button)
-                    back-btn := Rectangle {
-                        accessible-role: button;
-                        accessible-label: @tr("Close map view");
-                        accessible-action-default => { root.close-map(); }
-                        width: Theme.control-height;
-                        height: Theme.control-height;
-                        border-radius: Theme.radius-md;
-                        background: back-ta.pressed ? #ffffff33
-                            : back-ta.has-hover ? #ffffff1f
-                            : Theme.over-plate-dense;
-                        animate background { duration: Theme.quick; }
-
-                        Image {
-                            source: @image-url("../icons/x.svg");
-                            colorize: Theme.over-text;
-                            width: Theme.icon;
-                            height: Theme.icon;
-                        }
-
-                        back-ta := TipArea {
-                            words: @tr("Close map view") + " (Esc)";
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.close-map(); }
-                        }
-                    }
-
-                    // GPS count badge
-                    Rectangle {
-                        height: Theme.control-height;
-                        border-radius: 8px;
-                        background: #111827e6;
-                        border-width: 1px;
-                        border-color: #37415166;
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 12px;
-                            spacing: 6px;
-                            alignment: center;
-
-                            Image {
-                                width: 14px;
-                                height: 14px;
-                                source: @image-url("../icons/map-pin.svg");
-                                colorize: #38bdf8;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: @tr("{} / {} with GPS coordinates", root.geotagged-count, root.total-count);
-                                color: #f3f4f6;
-                                font-size: 12px;
-                                font-weight: 500;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
+                Image {
+                    source: @image-url("../icons/x.svg");
+                    colorize: Theme.over-text;
+                    width: Theme.icon;
+                    height: Theme.icon;
                 }
 
-                // Zoom +/- stacked buttons (Leaflet style)
-                Rectangle {
-                    width: 32px;
-                    height: 64px;
-                    border-radius: 8px;
-                    background: #111827e6;
-                    border-width: 1px;
-                    border-color: #37415188;
-                    clip: true;
+                back-ta := TipArea {
+                    words: @tr("Close map view") + " (Esc)";
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.close-map(); }
+                }
+            }
 
-                    VerticalLayout {
-                        spacing: 0px;
-                        Rectangle {
-                            height: 31px;
-                            background: zin-ta.has-hover ? #1f2937 : transparent;
-                            zin-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.zoom-step(1); }
-                            }
-                            Text {
-                                text: "+";
-                                color: zin-ta.has-hover ? #38bdf8 : #e5e7eb;
-                                font-size: 16px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                        Rectangle {
-                            height: 1px;
-                            background: #37415188;
-                        }
-                        Rectangle {
-                            height: 32px;
-                            background: zout-ta.has-hover ? #1f2937 : transparent;
-                            zout-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.zoom-step(-1); }
-                            }
-                            Text {
-                                text: "−";
-                                color: zout-ta.has-hover ? #38bdf8 : #e5e7eb;
-                                font-size: 16px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
+            // ============================================================
+            // Top-Center GPS Count (Lightbox style, no icon)
+            // ============================================================
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 16px;
+                width: gps-count-text.preferred-width + 2 * Theme.space-3;
+                height: Theme.control-height;
+                border-radius: Theme.radius-md;
+                background: Theme.over-plate-dense;
+
+                gps-count-text := Text {
+                    text: @tr("{} / {} with GPS coordinates", root.geotagged-count, root.total-count);
+                    color: Theme.over-text;
+                    font-size: Theme.font-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
 
@@ -832,12 +759,10 @@ export component MapSheet inherits Rectangle {
                 height: self.preferred-height;
                 spacing: 8px;
 
-                // 1. Toggle Unlocated Strip
+                // 1. Toggle Unlocated Strip (no count badge — count is already shown in bottom-left strip bar)
                 MapIconButton {
                     icon: @image-url("../icons/map-pin-off.svg");
                     active: root.dock-open;
-                    badge-text: root.unlocated-count > 99 ? "99+"
-                        : (root.unlocated-count > 0 ? root.unlocated-count : "");
                     tooltip: @tr("Unlocated photos panel");
                     clicked => { root.toggle-dock(); }
                 }
@@ -876,12 +801,60 @@ export component MapSheet inherits Rectangle {
                     tooltip: @tr("Select map style");
                     clicked => { root.style-menu-open = !root.style-menu-open; }
                 }
+
+                // 6. Zoom In (+)
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    background: zin-ta.has-hover ? #1f2937ee : #111827e6;
+                    border-color: #37415188;
+
+                    zin-ta := TipArea {
+                        words: @tr("Zoom in");
+                        mouse-cursor: pointer;
+                        clicked => { root.zoom-step(1); }
+                    }
+                    Text {
+                        text: "+";
+                        color: zin-ta.has-hover ? #f3f4f6 : #9ca3af;
+                        font-size: 18px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 7. Zoom Out (−)
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    background: zout-ta.has-hover ? #1f2937ee : #111827e6;
+                    border-color: #37415188;
+
+                    zout-ta := TipArea {
+                        words: @tr("Zoom out");
+                        mouse-cursor: pointer;
+                        clicked => { root.zoom-step(-1); }
+                    }
+                    Text {
+                        text: "−";
+                        color: zout-ta.has-hover ? #f3f4f6 : #9ca3af;
+                        font-size: 18px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
             }
 
-            // Map Style Dropdown Menu
+            // Map Style Dropdown Menu (opens beside the Layers button without covering +/-)
             if root.style-menu-open: Rectangle {
-                x: parent.width - 196px;
-                y: 232px;
+                x: parent.width - 240px;
+                y: 192px;
                 width: 180px;
                 height: style-menu-col.preferred-height + 12px;
                 border-radius: 12px;
