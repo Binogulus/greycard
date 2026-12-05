@@ -334,11 +334,13 @@ struct CachedGpsEntry {
     lon: Option<f64>,
 }
 
-/// Persistent + in-memory cache of native EXIF GPS coordinates probed from files.
+/// Persistent + in-memory cache of native EXIF GPS coordinates and unloaded
+/// `.gcd` sidecar GPS overrides probed from disk.
 pub struct NativeGpsCache {
     cache_path: Option<PathBuf>,
     entries: Arc<Mutex<HashMap<PathBuf, CachedGpsEntry>>>,
     probing: Arc<Mutex<HashSet<PathBuf>>>,
+    sidecar_gps: Arc<Mutex<HashMap<PathBuf, GpsEdit>>>,
 }
 
 impl NativeGpsCache {
@@ -357,6 +359,7 @@ impl NativeGpsCache {
             cache_path,
             entries: Arc::new(Mutex::new(map)),
             probing: Arc::new(Mutex::new(HashSet::new())),
+            sidecar_gps: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -382,6 +385,58 @@ impl NativeGpsCache {
             _ => None,
         };
         Some(coord)
+    }
+
+    /// Look up the `.gcd` sidecar GPS override read from disk for an unloaded row.
+    pub fn get_sidecar_gps(&self, path: &Path) -> Option<GpsEdit> {
+        let map = self.sidecar_gps.lock().unwrap();
+        map.get(path).copied()
+    }
+
+    /// Update the cached `.gcd` sidecar GPS override in memory.
+    pub fn set_sidecar_gps(&self, path: PathBuf, edit: GpsEdit) {
+        let mut map = self.sidecar_gps.lock().unwrap();
+        map.insert(path, edit);
+    }
+
+    /// Read `.gcd` sidecars in parallel on a background thread for library rows
+    /// whose sidecars haven't been lazily loaded into `State::sidecars` yet.
+    /// Calls `on_done` if any sidecar carried a non-empty GPS override.
+    pub fn probe_sidecar_gps(
+        &self,
+        paths: Vec<PathBuf>,
+        on_done: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let sidecar_gps = Arc::clone(&self.sidecar_gps);
+        let _ = std::thread::Builder::new()
+            .name("greycard-map-gcd-probe".into())
+            .spawn(move || {
+                use rayon::prelude::*;
+
+                let found: Vec<(PathBuf, GpsEdit)> = paths
+                    .par_iter()
+                    .filter_map(|path| {
+                        let sc = greycard_edit::Sidecar::load_as_file(path).ok().flatten()?;
+                        if sc.meta.gps != GpsEdit::None {
+                            Some((path.clone(), sc.meta.gps))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                if !found.is_empty() {
+                    let mut map = sidecar_gps.lock().unwrap();
+                    for (path, edit) in found {
+                        map.insert(path, edit);
+                    }
+                    drop(map);
+                    on_done();
+                }
+            });
     }
 
     /// Spawn a background `rayon` probe for any paths not yet cached.

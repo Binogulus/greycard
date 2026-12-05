@@ -116,11 +116,22 @@ pub(crate) fn notify_view_changed(st: &mut State, app: &App) {
                 changed
             };
             if folder_changed {
+                let unloaded: Vec<PathBuf> = st
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter(|(fi, _)| !crate::rows::file_is_loaded(st, *fi))
+                    .map(|(_, p)| p.clone())
+                    .collect();
                 let app_w = app.as_weak();
                 let on_probe_done: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
                     schedule_refresh(app_w.clone());
                 });
-                rt.borrow()
+                let rt_ref = rt.borrow();
+                rt_ref
+                    .gps_cache
+                    .probe_sidecar_gps(unloaded, Arc::clone(&on_probe_done));
+                rt_ref
                     .gps_cache
                     .probe_missing(st.files.clone(), on_probe_done);
             }
@@ -169,7 +180,8 @@ fn schedule_refresh(app_weak: Weak<App>) {
         if let (Some(state), Some(rt)) = (state, rt) {
             let mut st = state.borrow_mut();
             let mut rt = rt.borrow_mut();
-            refresh_all(&mut st, &app, &mut rt, false);
+            let allow_fit = !rt.has_initial_fit;
+            refresh_all(&mut st, &app, &mut rt, allow_fit);
         }
     });
 }
@@ -237,11 +249,16 @@ fn effective_gps(
     let path = &st.files[file_idx];
     let native = gps_cache.get(path).flatten();
     let has_native = native.is_some();
-    let sidecar_gps = st
+    let mem_gps = st
         .sidecars
         .get(file_idx)
         .map(|s| s.meta.gps)
         .unwrap_or(GpsEdit::None);
+    let sidecar_gps = if crate::rows::file_is_loaded(st, file_idx) || mem_gps != GpsEdit::None {
+        mem_gps
+    } else {
+        gps_cache.get_sidecar_gps(path).unwrap_or(GpsEdit::None)
+    };
 
     match sidecar_gps {
         GpsEdit::Set(coord) => (Some(coord), has_native, true),
@@ -628,6 +645,7 @@ fn apply_gps_to_files(
         }
         if let Some(p) = st.files.get(fi) {
             rt.dock_selected.remove(p);
+            rt.gps_cache.set_sidecar_gps(p.clone(), edit);
         }
     }
 
@@ -801,18 +819,31 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let paths_to_probe = {
+            let (paths_to_probe, unloaded_paths) = {
                 let mut st = state.borrow_mut();
                 let mut rt_ref = rt.borrow_mut();
                 refresh_all(&mut st, &app, &mut rt_ref, true);
-                st.files.clone()
+                let unloaded: Vec<PathBuf> = st
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter(|(fi, _)| !crate::rows::file_is_loaded(&st, *fi))
+                    .map(|(_, p)| p.clone())
+                    .collect();
+                (st.files.clone(), unloaded)
             };
 
             let app_w = app.as_weak();
             let on_probe_done: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
                 schedule_refresh(app_w.clone());
             });
-            rt.borrow().gps_cache.probe_missing(paths_to_probe, on_probe_done);
+            let rt_ref = rt.borrow();
+            rt_ref
+                .gps_cache
+                .probe_sidecar_gps(unloaded_paths, Arc::clone(&on_probe_done));
+            rt_ref
+                .gps_cache
+                .probe_missing(paths_to_probe, on_probe_done);
         });
     }
 
@@ -1015,6 +1046,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                     && let Some(sc) = st.sidecars.get_mut(fi)
                 {
                     sc.meta.gps = item.previous_edit;
+                    rt.gps_cache
+                        .set_sidecar_gps(item.path.clone(), item.previous_edit);
                     changed_files.push(fi);
                 }
             }
@@ -1836,5 +1869,42 @@ mod tests {
             "pin dragged onto Unlocated strip must have its GPS removed"
         );
         assert_eq!(app.get_map_unlocated_count(), 1);
+    }
+
+    #[test]
+    fn reopening_map_reads_saved_gcd_gps_for_unloaded_rows() {
+        crate::testing::backend();
+        let dir = std::env::temp_dir().join(format!("greycard-map-reopen-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let raw = dir.join("saved_pos.arw");
+        std::fs::write(&raw, b"dummy").expect("write raw");
+        let saved_coord = GpsCoord::from_degrees(45.4642, 9.1914).unwrap();
+        let mut sc = greycard_edit::Sidecar::default();
+        sc.meta.gps = GpsEdit::Set(saved_coord);
+        sc.save_unchecked(&raw, greycard_edit::Placement::Beside)
+            .expect("write .gcd");
+
+        // Fresh cache & State simulating a cold restart with unloaded library rows.
+        let cache = NativeGpsCache::load();
+        let (tx, rx) = std::sync::mpsc::channel();
+        cache.probe_sidecar_gps(
+            vec![raw.clone()],
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("sidecar probe must notify");
+
+        let app = App::new().expect("App::new");
+        let mut st = State::empty(vec![raw.clone()], &app);
+        st.from_row[0].read = false;
+        let (coord, _, is_mod) = effective_gps(&st, 0, &cache);
+        assert_eq!(coord, Some(saved_coord));
+        assert!(is_mod);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
