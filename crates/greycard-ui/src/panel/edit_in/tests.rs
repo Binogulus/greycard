@@ -262,6 +262,7 @@ fn edit_in_exports_beside_the_raw_and_hands_the_file_over() {
                     seconds: 1.5,
                     note: None,
                     left_out: Vec::new(),
+                    proof: Default::default(),
                 },
             },
         );
@@ -483,6 +484,7 @@ fn edit_in_as(s: &Setup, i: usize, write: &dyn Fn(&Path)) -> PathBuf {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );
@@ -1762,6 +1764,7 @@ fn a_tiff_app_takes_its_arguments_at_the_press() {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );
@@ -2428,6 +2431,7 @@ fn an_export_is_noted_as_written_here() {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );

@@ -80,6 +80,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The off-card record keys on the build, its commit too
     // (`greycard_ai::runtime::set_build_label`).
     greycard_ai::runtime::set_build_label(greycard_version::KEY);
+    // So is an export's fingerprint (`greycard_engine::fingerprint::set_build`).
+    greycard_engine::fingerprint::set_build(greycard_version::KEY);
     // The budget on the buffers a raw's length the library's readers
     // hold at once, from the machine's memory, before any reads.
     if let Some(ram) = greycard_ai::ram::physical() {

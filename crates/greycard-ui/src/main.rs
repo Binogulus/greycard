@@ -371,7 +371,8 @@ struct Cli {
     #[arg(long)]
     long_edge: Option<u32>,
     /// What an export does when a file of that name is there already:
-    /// increment, overwrite or skip; without it, the sheet's choice
+    /// increment, overwrite, overwrite-if-changed, or skip; without it,
+    /// the sheet's choice
     #[arg(long, value_name = "WHAT", value_parser = on_exists_named)]
     on_exists: Option<export::OnExists>,
     /// Paint this adjustment's mask over the picture (its index, from
@@ -870,6 +871,8 @@ impl State {
                 export_one_line: None,
                 export_said: None,
                 export_pending: None,
+                export_pending_policy: export::OnExists::Overwrite,
+                export_pending_there: Vec::new(),
                 export_queue: Vec::new(),
                 export_queue_file: None,
                 queue_run: None,
@@ -1155,8 +1158,9 @@ fn root_mapping(text: &str) -> Result<(String, PathBuf), String> {
 
 /// A policy named on the command line.
 fn on_exists_named(name: &str) -> Result<export::OnExists, String> {
-    export::OnExists::from_name(name)
-        .ok_or_else(|| format!("want increment, overwrite or skip, not {name}"))
+    export::OnExists::from_name(name).ok_or_else(|| {
+        format!("want increment, overwrite, overwrite-if-changed, or skip, not {name}")
+    })
 }
 
 pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>) {

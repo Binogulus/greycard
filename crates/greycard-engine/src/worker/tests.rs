@@ -44,6 +44,7 @@ fn run_fake_set(
                 time_shift: 0,
                 said: Default::default(),
                 seed_blend: false,
+                ours: None,
                 moved_from: None,
                 out: dir.join("out").join(format!("{n}.jpg")),
             }
@@ -7717,6 +7718,7 @@ fn a_set_short_by_the_engines_own_sets_waits_for_nothing() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join(format!("waits-none-{i}.jpg")),
             moved_from: None,
         }
@@ -7790,6 +7792,7 @@ fn a_set_short_of_the_card_waits_once() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join(format!("waits-once-{i}.jpg")),
             moved_from: None,
         }
@@ -8135,6 +8138,7 @@ fn a_set_short_of_the_card_gives_it_back_once() {
         time_shift: 0,
         said: Default::default(),
         seed_blend: false,
+        ours: None,
         out: dir.join(format!("short-set-{i}.jpg")),
         moved_from: None,
     };
@@ -8156,7 +8160,8 @@ fn a_set_short_of_the_card_gives_it_back_once() {
 /// A set of two frames, each with a big removal the card is short of
 /// at 1024 and nothing to give back: the first frame is refused at 1024
 /// after its tries and tried again, where it runs at 512; the second,
-/// its set met short, falls to 512 at once. Both are written.
+/// its set met short, falls to 512 at once. Both are written, and with
+/// no fingerprint: a card with the room would make other files.
 #[test]
 fn a_set_short_of_1024_alone_is_written_at_512() {
     const GIB: u64 = 1 << 30;
@@ -8165,8 +8170,11 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
     let tx = Mutex::new(tx);
     let worker = Worker::new(move |o| {
         if let Outcome::SetFrameDone { done, .. } = o {
-            let failed = matches!(done, crate::queue::Done::Failed { .. });
-            tx.lock().unwrap().send(failed).unwrap();
+            let printed = match &done {
+                crate::queue::Done::Exported { proof, .. } => Some(proof.fingerprint.is_some()),
+                _ => None,
+            };
+            tx.lock().unwrap().send(printed).unwrap();
         }
     });
     worker.fill_by_test(0.9);
@@ -8197,6 +8205,7 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         time_shift: 0,
         said: Default::default(),
         seed_blend: false,
+        ours: None,
         out: dir.join(format!("short-set-big-{i}.jpg")),
         moved_from: None,
     };
@@ -8205,10 +8214,10 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         frames: vec![frame(0), frame(1)],
     });
     for i in 0..2 {
-        let failed = rx
+        let printed = rx
             .recv_timeout(std::time::Duration::from_secs(120))
             .expect("a frame done");
-        assert!(!failed, "frame {i} written at 512");
+        assert_eq!(printed, Some(false), "frame {i} written at 512, unprinted");
     }
     worker.stop();
     crate::testing::remove_dir_retry(&dir);
@@ -8269,6 +8278,7 @@ fn a_canceled_set_is_not_tried_again_at_512() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join("short-set-cancel.jpg"),
             moved_from: None,
         }],
@@ -10170,6 +10180,7 @@ fn a_set_queued_behind_another_sees_its_last_file() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: out.clone(),
             moved_from: None,
         };
@@ -10211,6 +10222,112 @@ fn a_set_queued_behind_another_sees_its_last_file() {
     }
 }
 
+/// Overwrite if changed on the worker: a frame's file is recorded by
+/// its size, its bytes' hash, and the fingerprint of what made it; the
+/// same frame again passes it over; a label changed since writes it
+/// again; a file of the same size put there since is written beside;
+/// and a frame written without a look its edit names is recorded with
+/// no fingerprint, so no export after takes it for current.
+#[test]
+fn overwrite_if_changed_passes_over_only_its_own_current_file() {
+    use crate::queue::{Done, Ours, Proof};
+    let (dir, paths) = dngs("if-changed", &["frame.dng"], 320, 240);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let worker = Worker::new(move |o| {
+        if let Outcome::SetFrameDone { done, .. } = o {
+            tx.lock().unwrap().send(done).unwrap();
+        }
+    });
+    let out = dir.join("out.jpg");
+    let frame = |edit: Edit, meta: &greycard_edit::Meta, ours: Option<Ours>| crate::queue::Frame {
+        source: paths[0].clone(),
+        edit,
+        version: None,
+        turn: 0,
+        time_shift: 0,
+        said: Box::new(greycard_render::export::said_of(meta)),
+        seed_blend: false,
+        ours,
+        out: out.clone(),
+        moved_from: None,
+    };
+    let export = |frame: crate::queue::Frame| {
+        let set = Arc::new(crate::queue::Set::new(
+            1,
+            None,
+            greycard_render::export::Settings::default(),
+            greycard_render::export::OnExists::OverwriteIfChanged,
+        ));
+        worker.send(Job::ExportSet {
+            set,
+            frames: vec![frame],
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the worker answers")
+    };
+    let ours_of = |proof: &Proof| Ours {
+        bytes: proof.bytes.unwrap(),
+        written: vec![crate::queue::Written {
+            hash: proof.hash.clone().unwrap(),
+            fingerprint: proof.fingerprint.clone(),
+        }],
+    };
+    let meta = greycard_edit::Meta::default();
+
+    let first = export(frame(Edit::default(), &meta, None));
+    let Done::Exported { path, proof, .. } = &first else {
+        panic!("{first:?}")
+    };
+    assert_eq!(*path, out);
+    assert!(proof.fingerprint.is_some(), "nothing left out: {proof:?}");
+    let (bytes, hash) = crate::queue::hash_file(&out).unwrap();
+    assert_eq!(
+        (proof.bytes, proof.hash.as_ref()),
+        (Some(bytes), Some(&hash))
+    );
+    let ours = ours_of(proof);
+
+    let again = export(frame(Edit::default(), &meta, Some(ours.clone())));
+    assert_eq!(again, Done::Skipped { path: out.clone() });
+
+    let labeled = greycard_edit::Meta {
+        label: greycard_edit::meta::Label::Red,
+        ..meta.clone()
+    };
+    let relabeled = export(frame(Edit::default(), &labeled, Some(ours.clone())));
+    let Done::Exported { path, proof, .. } = &relabeled else {
+        panic!("{relabeled:?}")
+    };
+    assert_eq!(*path, out, "written over: it was ours");
+    let ours = ours_of(proof);
+
+    let theirs = vec![0x5au8; ours.bytes as usize];
+    std::fs::write(&out, &theirs).unwrap();
+    let beside = export(frame(Edit::default(), &labeled, Some(ours.clone())));
+    let Done::Exported { path, .. } = &beside else {
+        panic!("{beside:?}")
+    };
+    assert_ne!(*path, out, "a stranger of our size is written beside");
+    assert_eq!(std::fs::read(&out).unwrap(), theirs, "and left as it was");
+
+    let mut wants = Edit::default();
+    wants.look_lut.lut = greycard_edit::look::LutChoice::Named("Nowhere here".into());
+    wants.look_lut.strength = 1.0;
+    let without = export(frame(wants, &labeled, None));
+    let Done::Exported {
+        left_out, proof, ..
+    } = &without
+    else {
+        panic!("{without:?}")
+    };
+    assert!(!left_out.is_empty(), "the look is not here");
+    assert_eq!(proof.fingerprint, None, "{proof:?}");
+    assert!(proof.hash.is_some());
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A set's frames are written on the writer's thread, said from there,
 /// where the machine has room for a frame beside the next develop; with
 /// too little free, or nothing read of it, each is written and said on
@@ -10245,6 +10362,7 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
                 time_shift: 0,
                 said: Default::default(),
                 seed_blend: false,
+                ours: None,
                 out: dir.join(format!("beside-{i}.jpg")),
                 moved_from: None,
             })
