@@ -1787,6 +1787,10 @@ clears or a tester asks for it.
 - [ ] A `{lens}` token and other EXIF fields in an export's and an
       import's names, and the file's date chosen over the capture
       date (issue 382)
+- [ ] A quick region for the scopes on any tab, no mask made, with a
+      key to turn it on and off (discussion 59)
+- [ ] A setting to show our own develop in the grid for a frame not
+      yet edited, in place of the camera's JPEG (discussion 385)
 - [ ] A lens named by hand for a frame whose file names none, a
       manual lens, written as the export's LensModel (issue 343)
 - [ ] An export's "If it exists" gains Overwrite if changed, skipping
