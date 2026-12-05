@@ -1312,4 +1312,47 @@ mod tests {
 
         greycard_core::testing::remove_dir_retry(&dir);
     }
+
+    /// Review probe: a color label is written into the file's XMP
+    /// (`xmp:Label`), so a changed label must not leave the file current.
+    #[test]
+    fn probe_a_changed_label_changes_the_fingerprint() {
+        let edit = Edit::default();
+        let mut s = greycard_edit::Sidecar::default();
+        let base = export_fingerprint(&edit, &s.export_facts_hash(), &Settings::default());
+        s.meta.label = greycard_edit::meta::Label::Red;
+        assert_ne!(
+            export_fingerprint(&edit, &s.export_facts_hash(), &Settings::default()),
+            base
+        );
+    }
+
+    /// Review probe: another file of the same size at our path is not
+    /// the file we wrote.
+    #[test]
+    fn probe_a_same_size_stranger_is_not_current() {
+        let dir = crate::testing::scratch_dir("probe-same-size");
+        let out = dir.join("IMG_0001.jpg");
+        std::fs::write(&out, b"ours-ours!").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        let fp = export_fingerprint(&edit, &s.export_facts_hash(), &Settings::default());
+        s.record_export(
+            &edit,
+            greycard_edit::Exported {
+                file: out.to_string_lossy().into_owned(),
+                preset: None,
+                at: 200,
+                fingerprint: Some(fp.clone()),
+                bytes: Some(10),
+            },
+        );
+        assert!(s.matches_export(None, &out, &fp));
+        std::fs::write(&out, b"theirs!!!!").unwrap();
+        assert!(
+            !s.matches_export(None, &out, &fp),
+            "a stranger of the same size"
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
 }
