@@ -1732,7 +1732,8 @@ clears or a tester asks for it.
 - [ ] The crop frame easier to take hold of: an edge is grabbed along
       its whole length today, but a tester found only the corners
       (reddit, 2026-11-14); measure the edges' reach, widen it, and
-      show the resize cursor over it
+      show the resize cursor over it; the corners too, which
+      answer only within 10 px, fiddly on a trackpad (issue 401)
 - [ ] Level quicker to reach in the crop: a key for it, and a drag
       with a modifier or the right button that draws the ruler
       without the button first (reddit, 2026-11-14)
@@ -1790,6 +1791,8 @@ clears or a tester asks for it.
 - [ ] A second pass over the roots once the launch's watch is up, and
       over a root back from a lost disk; a watch that fails to start
       retried, not only logged (after issue 398)
+- [ ] The grid header's filters chosen by the user, so one never
+      used takes no room (discussion 59)
 - [ ] A setting for which lens source From the file prefers, lensfun
       or an LCP (issue 386)
 - [ ] A key that steps frames while a slider or the crop holds the
