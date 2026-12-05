@@ -765,51 +765,6 @@ export component MapSheet inherits Rectangle {
             }
 
             // ============================================================
-            // Drag-Over-Map Drop Highlight & Banner
-            // ============================================================
-            if root.dock-drag-over-map: Rectangle {
-                width: 100%;
-                height: 100%;
-                border-width: 2px;
-                border-color: #38bdf8;
-                background: #0284c714;
-
-                Rectangle {
-                    x: (parent.width - self.width) / 2;
-                    y: 16px;
-                    height: 36px;
-                    border-radius: 10px;
-                    background: #111827f2;
-                    border-width: 1px;
-                    border-color: #38bdf8;
-                    drop-shadow-blur: 16px;
-                    drop-shadow-color: #00000099;
-
-                    HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 16px;
-                        spacing: 8px;
-                        alignment: center;
-
-                        Image {
-                            width: 15px;
-                            height: 15px;
-                            source: @image-url("../icons/map-pin.svg");
-                            colorize: #38bdf8;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: @tr("Drop onto map to geotag");
-                            color: #f3f4f6;
-                            font-size: 12px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-            }
-
-            // ============================================================
             // Reposition Mode Banner
             // ============================================================
             if root.repositioning: Rectangle {
@@ -1058,38 +1013,23 @@ export component MapSheet inherits Rectangle {
             }
 
             // ============================================================
-            // Bottom-Center Toast Notification
+            // Bottom-Center Notice Toast (greycard standard notice plate)
             // ============================================================
             if root.toast-text != "": Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: parent.height - self.height - 28px;
-                height: 34px;
-                border-radius: 10px;
-                background: #111827f2;
-                border-width: 1px;
-                border-color: #38bdf888;
-                drop-shadow-blur: 16px;
-                drop-shadow-color: #000000aa;
+                width: toast-word.preferred-width + 2 * Theme.space-4;
+                height: 36px;
+                border-radius: Theme.radius-md;
+                background: Theme.over-plate-dense;
 
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 8px;
-                    alignment: center;
-                    Image {
-                        width: 14px;
-                        height: 14px;
-                        source: @image-url("../icons/map-pin.svg");
-                        colorize: #38bdf8;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: root.toast-text;
-                        color: #f3f4f6;
-                        font-size: 12px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
+                toast-word := Text {
+                    text: root.toast-text;
+                    color: Theme.over-text;
+                    font-size: Theme.font-md;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
 
@@ -1099,11 +1039,12 @@ export component MapSheet inherits Rectangle {
             Rectangle {
                 x: parent.width - self.width - 8px;
                 y: parent.height - self.height - 6px;
+                width: attr-row.preferred-width;
                 height: 20px;
                 border-radius: 4px;
                 background: #0b0f19bf;
 
-                HorizontalLayout {
+                attr-row := HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
                     Text {
@@ -1152,10 +1093,6 @@ export component MapSheet inherits Rectangle {
                     MenuItem {
                         title: @tr("Open in Develop");
                         activated => { root.photo-activated(root.pin-menu-row); }
-                    }
-                    MenuItem {
-                        title: @tr("Reposition");
-                        activated => { root.pin-reposition-start(root.pin-menu-row); }
                     }
                     if root.pin-menu-can-revert: MenuItem {
                         title: @tr("Revert to camera GPS");
