@@ -1248,6 +1248,179 @@ fn a_gpu_error_in_the_lens_falls_back_and_an_unsupported_size_keeps_the_context(
     }
 }
 
+/// A device error in the defringe (a card too small for its working
+/// set says so as an error of its own) falls back to the reference
+/// for that frame and keeps the context, as a picture the device
+/// cannot hold does. A device allowed 20 workgroups a dimension cannot
+/// run the 400x320's 25 tiles across; one whose textures stop at 256
+/// a side cannot hold it. On a picture that is not a raw, with the
+/// sharpen off, so the defringe is the one op on the device; on a
+/// device that can, it runs there. The context kept then defringes a
+/// picture small enough for it, as the reference does.
+#[test]
+fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
+    use greycard_gpu::wgpu::Limits;
+    let Some(own) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe fallback check");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut quiet = Edit::default();
+    quiet.sharpen.enabled = false;
+    let input = picture_input(&develop_turned(&frame, &quiet, 0, &mut None));
+    let mut edit = quiet.clone();
+    edit.lens.enabled = true;
+    edit.lens.defringe = true;
+    edit.lens.defringe_threshold = 0.0;
+    let mut cpu = None;
+    develop_picture(&input, &edit, &mut cpu, &mut None);
+    let cpu = cpu.expect("a base");
+
+    let mut gpu = Some(own);
+    let mut base = None;
+    develop_picture(&input, &edit, &mut base, &mut gpu);
+    assert!(base.expect("a base").on_gpu, "the defringe on the device");
+
+    for limits in [
+        Limits {
+            max_compute_workgroups_per_dimension: 20,
+            ..Limits::default()
+        },
+        Limits {
+            max_texture_dimension_2d: 256,
+            ..Limits::default()
+        },
+    ] {
+        let Some(ctx) = context_with(limits.clone()) else {
+            skipped("the defringe fallback check");
+            return;
+        };
+        let mut gpu = Some(ctx);
+        let mut base = None;
+        develop_picture(&input, &edit, &mut base, &mut gpu);
+        let b = base.expect("a base");
+        assert!(!b.on_gpu, "{limits:?}");
+        assert_eq!(b.image.data, cpu.image.data, "{limits:?}");
+        assert!(gpu.is_some(), "the context is kept: {limits:?}");
+        // And the context kept still works: a picture it can take is
+        // defringed on it, as the reference does.
+        let small = picture_input(&develop_turned(
+            &Arc::new(aberrated_frame(200, 160)),
+            &quiet,
+            0,
+            &mut None,
+        ));
+        let mut reference = None;
+        develop_picture(&small, &edit, &mut reference, &mut None);
+        let reference = reference.expect("a base");
+        let mut base = None;
+        develop_picture(&small, &edit, &mut base, &mut gpu);
+        let b = base.expect("a base");
+        assert!(b.on_gpu, "on the kept context: {limits:?}");
+        let apart = b
+            .image
+            .data
+            .iter()
+            .zip(&reference.image.data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(apart < 1e-4, "{apart} from the reference: {limits:?}");
+    }
+}
+
+/// The defringe on the device asks the card for no room, as the CA and
+/// the lens do not: its run is under the figure for a base in the
+/// making ([`crate::memory::COST`]). What it holds on the device is
+/// the picture's upload, 12 a pixel, and bands of a fixed size; with
+/// the picture it reads back into memory, 12 more, it is under the
+/// figure on unified memory from 12 MP, and its memory's share under
+/// the discrete card's at any size. Measured at two sizes past a band,
+/// the difference giving the rate and the rest the fixed part.
+#[test]
+fn the_gpu_defringe_is_under_the_making_figure() {
+    use crate::memory::COST;
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe's memory check");
+        return;
+    };
+    let held = |w: usize, h: usize| {
+        let mut image = greycard_core::image::WorkingImage::new(w, h);
+        for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let t = ((i * 7 + i / w * 13) % 17) as f32 / 170.0;
+            px.copy_from_slice(&[0.4 + t, 0.4, 0.4 - t]);
+        }
+        let options = greycard_core::develop::defringe::DefringeOptions::default();
+        let (_, _, run) = ctx
+            .defringe_run(
+                &image,
+                &options,
+                None,
+                (greycard_gpu::SUBMIT_BUDGET, &|| false),
+            )
+            .expect("a run");
+        run.held as f64
+    };
+    let (w, h0, h1) = (4096, 1536, 3072);
+    let (small, large) = (held(w, h0), held(w, h1));
+    let rate = (large - small) / (w * (h1 - h0)) as f64;
+    let fixed = small - rate * (w * h0) as f64;
+    println!(
+        "the defringe holds {rate:.2} B a pixel and {:.0} MB",
+        fixed / 1e6
+    );
+    assert!(rate < 12.5, "{rate} a pixel on the device");
+    assert!(fixed < 256e6, "{fixed} bytes whatever the size");
+    let at = |mp: f64| rate + fixed / (mp * 1e6) + 12.0;
+    assert!(
+        at(12.0) < COST.making_unified as f64,
+        "{} at 12 MP",
+        at(12.0)
+    );
+    assert!(12.0 < COST.making_memory as f64);
+}
+
+/// A walk told to give way inside the defringe on the device stops
+/// there, between its submissions, as it does inside the sharpen, and
+/// says so.
+#[test]
+fn a_walk_gives_way_inside_the_gpu_defringe() {
+    use crate::stages::{Purpose, Stage, stages};
+    use crate::walk::{Hold, Kept, NoModels, Stopped, plan, walk};
+    struct Inside(std::cell::Cell<usize>);
+    impl Hold for Inside {
+        fn give_way_inside(&self, stage: &Stage) -> bool {
+            assert!(matches!(stage, Stage::Defringe(_)), "{}", stage.name());
+            self.0.set(self.0.get() + 1);
+            true
+        }
+    }
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe's give-way");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut edit = Edit::default();
+    edit.sharpen.enabled = false;
+    let input = picture_input(&develop_turned(&frame, &edit, 0, &mut None)).walked();
+    edit.lens.enabled = true;
+    edit.lens.defringe = true;
+    let mut steps = stages(&edit, &Purpose::Viewport, &input.facts(0), None);
+    steps.steps.truncate(steps.at(Keep::Base).unwrap() + 1);
+    let places = plan(&steps, &Purpose::Viewport, true);
+    let hold = Inside(std::cell::Cell::new(0));
+    let stopped = walk(
+        &steps,
+        &places,
+        &input,
+        &mut Kept::new(),
+        &mut NoModels,
+        &mut Some(ctx),
+        &hold,
+    );
+    assert!(matches!(stopped, Err(Stopped::GaveWay("defringe"))));
+    assert_eq!(hold.0.get(), 1);
+}
+
 /// The Detail section on the GPU: a move runs the local contrast
 /// there from the patched picture's upload, which is kept for the
 /// next; the dehaze runs there after it, from the same upload, its
