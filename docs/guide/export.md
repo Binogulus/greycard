@@ -32,20 +32,36 @@ clear in hand.
 
 | Row | Choices | Default | What it does |
 |---|---|---|---|
-| **Format** | **JPEG**, **PNG**, **TIFF 16-bit**, **WebP** | JPEG | JPEG for sharing. PNG is lossless. TIFF 16-bit keeps the most tonal detail, for printing or further work in another editor. WebP is lossless too, and smaller than a PNG; it takes no side longer than 16383 px. |
+| **Format** | **JPEG**, **PNG**, **TIFF 8-bit**, **TIFF 16-bit**, **WebP** | JPEG | JPEG for sharing. PNG is lossless. TIFF 16-bit keeps the most tonal detail, for printing or further work in another editor. TIFF 8-bit is the same file with 8-bit samples, dithered as a PNG is. WebP is lossless too, and smaller than a PNG; it takes no side longer than 16383 px. |
 | **Quality** | 50 to 100 | 92 | JPEG only. Higher is a larger file with fewer artifacts. |
 | **Long edge** | **Full**, **4096**, **2048**, **1024**, **Custom** | Full | The size of the picture's longer side, in pixels. An export is never made larger than the picture. |
 | **Pixels** | a number | 1600 | Shown with **Custom**. The sheet shows the size that comes out, such as 1600 × 1067. |
 | **Sharpen** | **Off**, **Low**, **Standard**, **High** | Standard | Sharpens the picture after it is made smaller, since shrinking softens it. It does nothing at **Full** size, and the label is dimmed then. A frame whose edit has an [Output sharpen](develop.md#output-sharpen) takes that instead, and the sheet says so. |
-| **Color** | **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB**, **Gray Gamma 2.2** | sRGB | sRGB for the web and most screens. Display P3 for recent phones and Macs. Rec.2020 for the widest color. Adobe RGB for a print lab or a workflow that asks for it; it has its own gamma, and the file's profile says so. Gray Gamma 2.2 writes one grey channel; see [Grey](#grey). |
+| **Color** | **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB**, **ProPhoto RGB**, **Gray Gamma 2.2**, or a profile from **From a file...** | sRGB | sRGB for the web and most screens. Display P3 for recent phones and Macs. Rec.2020 for the widest color. Adobe RGB for a print lab or a workflow that asks for it; it has its own gamma, and the file's profile says so. ProPhoto RGB for a workflow that works in it. **From a file...** exports to an RGB matrix ICC profile you load; see [A profile from a file](#a-profile-from-a-file). Gray Gamma 2.2 writes one grey channel; see [Grey](#grey). |
 | **Embed profile** | on or off | on | Writes the color profile into the file, so other programs show its colors correctly. Leave it on. |
 | **Metadata** | **All**, **No edit**, **None** | All | What the file says about where it came from. See below. |
 | **Subfolder** | a folder name | empty | Where the file goes. See [Where the files go](#where-the-files-go). |
 | **Name** | a pattern | `{name}` | What each file is called. See [The file's name](#the-files-name). |
-| **If it exists** | **Increment**, **Overwrite**, **Skip** | Increment | What happens when a file of that name is already there. See [When a file is already there](#when-a-file-is-already-there). |
+| **If it exists** | **Increment**, **Overwrite**, **Overwrite if changed**, **Skip** | Increment | What happens when a file of that name is already there. See [When a file is already there](#when-a-file-is-already-there). |
 | **Watermark** | **Off**, **Text**, **Image** | Off | A mark laid over the picture. See [Watermark](#watermark). |
 | **Border** | **Off**, four colors, **Match** | Off | A band of color around the picture. See [Border](#border). |
 | **Folder** | **Choose...** | the last folder chosen | Where **Export** writes, at the foot of the sheet. See [Where the files go](#where-the-files-go). |
+
+### A profile from a file
+
+**From a file...**, under the color spaces, opens a chooser for an ICC
+profile, and the export is made in it. Each profile you load stays on
+the list as a row of its own, by its description, and the last five
+are kept. A profile that is not an RGB matrix profile is refused, and
+the status line says "not loaded" and names the file.
+
+### Eight bits
+
+A JPEG, PNG, TIFF 8-bit, or WebP has 256 levels a channel, so a smooth
+gradient such as a sky can band. These exports are dithered, with
+noise too fine to see, so it does not. A JPEG is dithered at
+**Quality** 95 and above, where its compression keeps the dither; below
+that it is rounded.
 
 ### Grey
 
@@ -74,7 +90,11 @@ shows shifted tones.
   location, and your author and copyright are left out.
 
 Under **All** and **No edit**, the frame's star rating and color label
-go in too, as Lightroom writes them; a reject is not written.
+go in too, as Lightroom writes them (`xmp:Rating` and `xmp:Label`); a
+reject is not written. The frame's title, caption, and place from its
+**METADATA** section (a sublocation, a city, a state or province, and
+a country) go in as well. A Nikon raw whose camera recorded the time
+only in its World Time setting keeps its time zone.
 
 ### Watermark
 
@@ -237,9 +257,17 @@ The name must go down from the raw's folder. A full path, or one with
 
 - **Increment** writes beside it as `IMG_0001-1.jpg`.
 - **Overwrite** replaces it.
+- **Overwrite if changed** passes over a file that is already what
+  this export would write, and writes over a file greycard made that
+  is out of date, such as after you edited the frame, without asking.
+  A file greycard did not make is asked about on the sheet below,
+  where **Keep both** writes beside it. A frame whose last export was
+  made without something its edit names, such as a model that was not
+  downloaded, is never passed over.
 - **Skip** leaves it and writes nothing.
 
-Under **Overwrite**, greycard first checks for files it would replace.
+Under **Overwrite**, greycard first checks for files it would replace;
+under **Overwrite if changed**, for files it did not make.
 If any are there, a sheet lists every one by its full path and asks:
 
 - **Keep both** (the default, and what Enter does) writes each new
@@ -251,7 +279,8 @@ If any are there, a sheet lists every one by its full path and asks:
 
 The status line shows progress. For several frames, the **Export...**
 button becomes **Stop export**. Click it or press Esc to finish the
-frame in hand and leave the rest.
+frame in hand and leave the rest. In every view, a running export also
+shows on one card, with a bar and its count.
 
 If an edit uses something this computer has not got, such as a
 Subject mask whose model is not downloaded, the file is still written
@@ -379,6 +408,8 @@ typed, with a pair of double quotes around one that holds spaces;
 `{file}` stands for the files, and without it they come last. No
 shell reads them. A desktop entry on Linux takes none. On a Mac, an
 app that is already running gets the files but none of the arguments.
+Settings saved by this version lose the raw apps, and the names and
+arguments, if 0.13.1 opens and saves them.
 
 ## An export in History
 
@@ -421,7 +452,7 @@ where they go.
 | `--all` | With a folder: writes every frame of the opened folder, in the folder's order. Give the folder's path; not with `--also` or `--preset`. |
 | `--export-preset NAME` | Uses a saved export preset. Without it, the sheet as you last left it. |
 | `--long-edge N` | Long side in pixels. Never enlarges. |
-| `--on-exists WHAT` | `increment`, `overwrite` or `skip`. |
+| `--on-exists WHAT` | `increment`, `overwrite`, `overwrite-if-changed`, or `skip`. |
 | `--version-name NAME` | Exports each frame's version of that name instead of the frame's own edit, named `IMG_0001-NAME.jpg` in a folder, and recorded in the version's history. A frame with no version of that name stops the run. |
 | `--preset NAME` | Applies a develop preset first, saved as a step in the history of the frame opened: the file given, or in a folder the one you last had open. Not with `--all`; lay a preset over many files with `greycard presets --apply NAME <files>`, then export. |
 | `--cpu` | Develops on the CPU alone, without the GPU. Slower, and the same file on every machine. The editor's `--export` takes `--cpu-ops` for this. |

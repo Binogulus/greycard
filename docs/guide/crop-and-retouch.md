@@ -46,6 +46,7 @@ arrow in a section's header puts back that section alone.
 | **Original** | The frame's own shape. |
 | **1:1**, **3:2**, **4:3**, **5:4**, **7:5**, **16:9**, **16:10**, **65:24** | That ratio. 65:24 is the XPan panorama. |
 | **Custom** | Type your own ratio as width:height, such as `7:3`. |
+| A ratio you typed | A ratio typed in **Custom** and accepted, with Enter or by leaving the box, joins the list, between the ratios above and **Custom**, latest first, and stays. Eight are kept. |
 
 A frame with no crop of its own opens its crop at **Original**, so
 dragging a corner keeps the frame's shape; only opening the crop
@@ -58,8 +59,10 @@ frame back to no crop.
 
 **Portrait** means the crop is tall: on, 3:2 becomes 2:3. It reads
 the same way under **Original**, a ratio and **Custom**, so on a photo
-shot on end it is on for the frame's own shape. Under **Free** the
-crop can be any shape, so the switch is greyed and does nothing.
+shot on end it is on for the frame's own shape. The row shows the ratio the
+crop holds, and the switch's hint says what a click makes it, such as
+"Stands 3:2 up as 2:3." Under **Free** the crop can be any shape, so
+the switch is greyed and does nothing.
 A square is the same either way up, so picking **1:1** turns the
 switch off and greys it too.
 
@@ -198,6 +201,10 @@ pins show the repair and its source, joined by a line. Drag the source
 pin to copy from somewhere else, or the repair's pin to move the
 repair.
 
+For a straight stroke, click once, then Shift+click: the tool draws a
+line between the two. Each further Shift+click goes on from the last
+end. A Shift drag still moves the picture.
+
 ### The repair's settings
 
 **Size**, **Feather** and **Opacity** show while a tool is in hand,
@@ -233,6 +240,11 @@ The model downloads the first time you choose **Fill**: about 210 MB,
 once. greycard shows you its license first. If a sidecar with a fill
 opens on a machine without the model, the area is left as it was until
 the model is downloaded, and the status line says so.
+
+A fill that did not run keeps a warning sign at its row in the list,
+and the picture shows as it was under it. If it could not be made, a
+click on the sign tries again. If it waits for its model, a click
+fetches the model.
 
 There are two engines. LaMa fills on any machine and at any size. On a
 machine with a GPU, the generative remove makes up what was behind what

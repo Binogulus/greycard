@@ -482,11 +482,18 @@ menu. On a Mac, Control+click does the same.
 - **Lightbox**, or **Leave lightbox** (see
   [the lightbox](culling.md#the-lightbox))
 - **Rating**, **Pick**, **Reject**, **Unflag**, **Label**
-- **Add to collection**, and **Remove from** the collection that is
-  open (see [Collections](library.md#collections))
+- **Clear history**, greyed unless the history has a step between the
+  Original and the current state (see [History](#history))
+- **Add to collection**, and **Remove from** each collection the frame
+  is in, in any view (see [Collections](library.md#collections))
+- **Go to folder**, which shows the frame in its own folder, selected,
+  when you are looking at a collection, a search, or All roots
+  (it is left out when that folder is already shown)
 - **Reveal in file manager** (on Linux it opens the folder without
   selecting the file)
 - **Export...**, or **Export N frames...** over a selection
+- **Delete...**, last, which opens the delete sheet as the Delete key
+  does
 - **Move back to** a folder, for frames in a rejects folder (see
   [Culling](culling.md))
 - **Back up to** or **Bring back to**, for library roots with an

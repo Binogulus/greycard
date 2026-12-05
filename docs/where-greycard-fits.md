@@ -3,7 +3,7 @@
 A raw editor for professional work, with accurate, natural color and
 rendering, that keeps your folders in charge and runs on Linux, macOS,
 and Windows. This page says what it is built on, how it sits beside
-the other editors, and what is built so far. Updated for 0.13.0,
+the other editors, and what is built so far. Updated for 0.14.0,
 November 2026.
 
 ## The tenets
@@ -117,7 +117,7 @@ computers share edits through a drive or NAS of your own.
 
 ## Where it stands
 
-Built, as of 0.13.0:
+Built, as of 0.14.0:
 
 - **Pipeline.** rawler decoding. Linear Rec.2020 from the camera
   matrix to the monitor profile, soft proofing, AgX as a second
@@ -164,8 +164,11 @@ Built, as of 0.13.0:
   preview when the drive is offline. Compare, versions side by side, stacks, a rejects folder
   with a way back, delete to the trash.
 - **Export.** Embedded profiles and EXIF, Adobe RGB beside sRGB,
-  Display P3, Rec.2020, and a grey space, presets, watermark, border,
-  a queue that survives a restart, a headless `--export`.
+  Display P3, Rec.2020, ProPhoto RGB, a grey space, and an ICC profile
+  you load, 8-bit and 16-bit TIFF, dithered 8-bit files, a caption and
+  place in the file, presets, watermark, border, an Overwrite if
+  changed that skips what is current, a queue that survives a restart,
+  a headless `--export`.
 - **Merge.** A bracket to HDR, on a tripod or by hand, frames shot
   turning to a panorama, and a focus stack, each to a linear DNG that edits as a
   raw, with the frames denoised first if asked.

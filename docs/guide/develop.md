@@ -523,8 +523,9 @@ section on; a raw that already has a sidecar keeps its own. **Lens**, near the t
 picks whose profile corrects it. **From the file**, the default, is the
 lens the file names. **Maker**, above it, narrows the list to one
 maker's lenses, or **All**. The field beside **Maker**, **Find a
-lens**, narrows it further to the lenses whose name or maker holds
-every word typed, such as "24-70" or "sigma art". The line under
+lens**, narrows it further to the lenses whose name, maker, or another
+name for the lens holds every word typed, such as "24-70" or "sigma
+art". It lists the best matches as you type. The line under
 **Lens** names the profile found and its source, lensfun or an Adobe
 profile, or says why none was:
 
@@ -709,8 +710,11 @@ their color.
 Adds film grain. It follows the crop and looks the same at any export
 size. At the fit zoom you may hardly see it, so check it at 1:1.
 
-- **Amount** (0 to 100%).
+- **Amount** (0 to 200%).
 - **Size** (0.1 to 2‰ of the frame's width).
+- **Roughness** (0 to 100, default 50): lower draws the grain more
+  even, higher gathers it into clusters. The default is the grain as
+  it was before the slider.
 - **Cubic** or **Tabular**: classic film grain, or the finer and more
   even grain of modern film.
 
@@ -753,10 +757,9 @@ A method made for the other kind of sensor, carried by a preset, a
 sync or a paste, is left off an X-Trans frame and the status line
 says so; the same goes the other way round.
 
-One part of the develop doesn't work on X-Trans yet: the measured
-radius of **Auto radius** in **SHARPEN**, which uses its default
-radius instead. Both denoisers and the hot pixel repair work as on
-any raw. The chromatic aberration
+**Auto radius** in **SHARPEN** measures its radius on an X-Trans raw as
+on any other. Both denoisers and the hot pixel repair work as on any
+raw. The chromatic aberration
 correction runs too, but takes out less of a fringe than on other
 raws for now, and little of a blue one.
 

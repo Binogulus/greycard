@@ -80,15 +80,20 @@ thin colored line under the thumbnail instead of a tint. In the
 develop view the badge also shows over the picture for a moment after
 a key, and stays while the strip is hidden.
 
+A star rating given in the camera shows on the frame and goes into its
+first sidecar. A rating in an XMP beside the raw stands over the
+camera's, and a rating you give stands over both.
+
 Ratings, flags and labels are saved in the frame's `.gcd`. With
 **Write XMP sidecars** on in Settings, ratings and labels go into the
 XMP too, for Lightroom or darktable; picks and rejects stay in the
 `.gcd`.
 
-## Keywords and a title
+## Keywords, a title, and a place
 
-The **METADATA** section holds the frame's **Title** and its
-**Keywords**. It is under the CULLING section in Cull, the last on
+The **METADATA** section holds the frame's **Title**, **Caption**,
+**Keywords**, and place: **Sublocation**, **City**, **State/Province**,
+and **Country**. It is under the CULLING section in Cull, the last on
 the Develop tab, and in the left pane beside the grid, under the
 import buttons.
 
@@ -106,6 +111,9 @@ selected, a keyword only some of them carry is dimmed (click its word
 to put it on the rest), and titles that differ show as **Mixed**; a
 title typed there replaces all of them. **Ctrl+Z** takes back a
 keyword or a title like a rating.
+
+The caption and the place fields work as the title does. All of them
+are written into the frame's [exports](export.md#metadata) too.
 
 Keywords and the title are saved in the `.gcd`, and with **Write XMP
 sidecars** on they go into the XMP as well. The filter's **Keyword**

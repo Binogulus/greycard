@@ -42,8 +42,10 @@ a slider, you get the camera's rendering of the changed picture.
   indexed before a maker was read reads that maker's frames again on
   its next pass.
 - **About 20 frames or more** of one body and one style. A group is
-  sampled down to about 40. A group under 20 can borrow a look (see
-  below) or is skipped.
+  sampled down to about 40, or up to 80 when too few of those line up
+  with their JPEGs. A JPEG with in-camera grain or a strong film
+  simulation does not make a group fail. A group under 20 can borrow
+  a look (see below) or is skipped.
 - **The scene-adaptive settings off**, where you can. These change the
   camera's JPEG from scene to scene, so a frame shot with them on
   teaches the look less. They come in two kinds, below.

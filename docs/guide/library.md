@@ -123,7 +123,14 @@ and the filmstrip:
 - a **picture with a down arrow** on a frame that has been exported;
 - a **bookmark** on a frame that is in a collection (see
   [Collections](#collections));
-- **+JPEG** on a raw with the camera's JPEG beside it (below).
+- **+JPEG** on a raw with the camera's JPEG beside it (below);
+- an **hourglass** while the tile's picture is behind the frame's edit,
+  and a **warning triangle** where making it from the edit failed.
+
+Hold the pointer on the marks and the tile says which picture it
+shows, "Showing the edit" or "Showing the camera preview", and why a
+picture is behind or failed: "Updating to show the edit..." or
+"Couldn't render the edit".
 
 A frame shows every mark it has. The exported mark stays after you
 undo past the export, or the export's row leaves the history. A
@@ -286,7 +293,7 @@ Under them are chips read from the cameras' data: **Camera**,
 **Keyword**. They fill in once greycard has indexed the folder.
 Beside them is **Kind**, from the file's name: **Raw**, **JPEG**,
 **PNG** or **TIFF**, shown when the frames shown hold more than one. Keywords are added in the **METADATA** section (see
-[Keywords and a title](culling.md#keywords-and-a-title)) or brought
+[Keywords and a title](culling.md#keywords-a-title-and-a-place)) or brought
 in with a Lightroom catalog or an XMP.
 
 When the chips do not fit the row, it scrolls sideways: turn the
@@ -444,8 +451,9 @@ it; the grid, the filmstrip and the lightbox then show its frames.
   else to the last one you added to or made this session. When every
   selected frame is in it already, **B** takes them out. With no
   collection yet, it asks for a name for a new one.
-- While a collection is open, the frame menu has **Remove from**
-  *collection*. The frames themselves are not touched.
+- The frame menu has **Remove from** *collection* for every collection
+  the frame is in, in any view, not only while that collection is
+  open. The frames themselves are not touched.
 
 A name with slashes, such as `Clients/2026/Cover`, puts the
 collection in a set: the list sorts by set, and shows the set muted

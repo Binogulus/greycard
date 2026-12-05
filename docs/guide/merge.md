@@ -76,7 +76,8 @@ stitched into one wide frame.
   its crop and straightening, its retouching, and its masks, which were
   placed on one frame.
 - When that edit uses the learned denoiser, each frame is denoised as
-  it is read.
+  it is read. For Fujifilm X-Trans frames that is the tier's X-Trans
+  network.
 
 From the command line: `greycard merge pano IMG_0001.CR3 IMG_0002.CR3
 IMG_0003.CR3`, with `--reference` to pick the frame the others are

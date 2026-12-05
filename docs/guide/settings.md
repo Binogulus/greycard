@@ -415,4 +415,10 @@ On Linux, and on any system where they are set, the standard
 `XDG_STATE_HOME` variables move these folders.
 
 `GREYCARD_MODELS_CPU=1` runs the learned models on the CPU alone,
-without the generative remove; the picture itself keeps the GPU.
+without the generative remove; the picture itself keeps the GPU. Set
+it when starting greycard, for a GPU too slow for the masks and the
+denoiser.
+
+On Linux under Wayland, `WGPU_BACKEND=gl` in the environment is set
+aside for the run, since the window cannot start on it there, and the
+log says so. Other values, and other systems, are left alone.

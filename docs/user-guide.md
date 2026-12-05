@@ -79,6 +79,8 @@ editor:
   Nikon's High Efficiency raws (TicoRAW) don't open yet; only a build
   from source with the `nikon-he` feature reads them
   ([building.md](building.md)).
+- **Large pictures.** A JPEG, PNG, or TIFF of more than 500 megapixels
+  is refused.
 - **Copies or a backup.** greycard never changes a raw file, but it is
   a test build.
 - **On Linux, a file chooser.** greycard asks the desktop's file
@@ -312,6 +314,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+Shift+E | Export |
 | Ctrl+E | Export with the last settings |
 | Ctrl+, | Settings |
+| Ctrl+Q | Quit, on Linux and Windows |
 | ? | The keys sheet |
 | Esc | Close a sheet, put a tool down, leave the crop, let go of a set, or go back to one frame |
 
