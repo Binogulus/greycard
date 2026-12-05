@@ -1862,6 +1862,8 @@ Keeping the project's pace one we can hold, after 0.14.0.
 - [ ] A folder emptied on disk told from an unmounted drive: the
       mount points recorded when indexed, and only those kept when
       empty (issue 430; a library schema change)
+- [ ] A color label of its own for each version of a frame, kept in
+      our sidecar, the frame's own still the XMP's (issue 431)
 - [ ] The grid header's filters chosen by the user, so one never
       used takes no room (discussion 59)
 - [ ] A setting for which lens source From the file prefers, lensfun
