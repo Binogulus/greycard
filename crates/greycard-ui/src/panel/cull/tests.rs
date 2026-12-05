@@ -4207,6 +4207,56 @@ fn the_shot_lines_follow_the_focus_in_culling() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// With a version in the list, a cell is not its file's place: the
+/// shot lines are read at the cell's own file.
+#[test]
+fn the_shot_lines_read_the_cells_own_file_with_a_version_before_it() {
+    use crate::versions::Cell;
+    use greycard_library::fixture::{A7, R5, R6, write_frame};
+    let dir = crate::testing::scratch_dir("cull-shot-cell");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    let files: Vec<PathBuf> = ["a.tif", "b.tif", "c.tif"]
+        .iter()
+        .map(|n| dir.join(n))
+        .collect();
+    write_frame(&files[0], &R5, 1);
+    write_frame(&files[1], &A7, 2);
+    write_frame(&files[2], &R6, 3);
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_folder(&dir, &mut |_| {}).unwrap();
+    drop(writer);
+    let app = window(files.len());
+    let (state, _worker) = state_for(&app, files);
+    state.borrow_mut().views.index_reader =
+        Some(greycard_library::Library::open_read_only(&db).unwrap());
+    app.invoke_select(0);
+    crate::library::refresh_ids(&mut state.borrow_mut());
+    enter_cull(&mut state.borrow_mut(), &app, 1);
+    {
+        let mut st = state.borrow_mut();
+        // File 0 has a version, so cell 2 is file 1's own.
+        let cell = |file, version: Option<&str>| Cell {
+            file,
+            version: version.map(Arc::from),
+        };
+        st.cells = vec![
+            cell(0, None),
+            cell(0, Some("v")),
+            cell(1, None),
+            cell(2, None),
+        ];
+        st.current = Some(2);
+    }
+    show_shot(&state.borrow(), &app);
+    assert!(app.get_shot_camera().contains("ILCE-7M4"));
+    assert!(app.get_shot_exposure().contains("ISO 3200"));
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A culling key held down is one press. The window's repeats of
 /// it are dropped before they reach the browser, so with move-on
 /// on a held 3 rates one frame and steps once, not a run of them.
