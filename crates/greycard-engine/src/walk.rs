@@ -188,6 +188,10 @@ pub struct Meta {
     /// one (`RawFrame::own_render`): what the finish renders with when
     /// the edit asks for that render (`ProfileTone::of`).
     pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
+    /// A removal made below its size for the card's memory is in the
+    /// picture ([`Models::stepped_down`]): carried with it, so an export
+    /// that starts past the retouch still knows.
+    pub stepped_down: bool,
 }
 
 impl Meta {
@@ -208,6 +212,7 @@ impl Meta {
             range_shift: None,
             eight_bit: false,
             own_curve: None,
+            stepped_down: false,
         }
     }
 
@@ -465,6 +470,12 @@ pub trait Models {
 
     /// Whether a fill left unmade in `retouch` could be made now.
     fn could_fill_more(&mut self, retouch: &Retouch, picture: &WorkingImage) -> bool;
+
+    /// Whether a fill made or served since this was last asked is a
+    /// removal made below its size for the card's memory, taken.
+    fn stepped_down(&mut self) -> bool {
+        false
+    }
 
     /// The retouch is about to ask for its fills, over `picture`: a
     /// chance to count what is ahead before the first is asked.
@@ -1919,6 +1930,7 @@ fn start(
                     .own_render()
                     .then(|| frame.dng.tone_curve.clone())
                     .flatten(),
+                stepped_down: false,
             },
         ),
         Input::Picture { image, meta } => (
@@ -1938,6 +1950,7 @@ fn start(
                 range_shift: None,
                 eight_bit: meta.bits == 8,
                 own_curve: None,
+                stepped_down: false,
             },
         ),
     };
@@ -2013,6 +2026,8 @@ fn attempt(
         {
             return Err(failed(format!("failed at the {name}, as a test has it")));
         }
+        // What the step before put in the picture, before a keep holds it.
+        st.meta.stepped_down |= models.stepped_down();
         match step {
             Step::Keep(keep) => {
                 places.push(Place::Cpu);
@@ -2267,6 +2282,7 @@ fn attempt(
     }
     walked.unmade = st.retouch.as_ref().map(|a| a.unmade.clone());
     walked.buf = st.buf;
+    st.meta.stepped_down |= models.stepped_down();
     walked.meta = st.meta;
     walked.taps = st.taps;
     walked.places = places;

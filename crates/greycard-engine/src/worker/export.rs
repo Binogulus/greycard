@@ -378,6 +378,11 @@ pub(super) fn walk_for_export(
     })?;
     drop(input);
     debug_assert!(walked.without.is_empty(), "an export runs its fills");
+    // A removal made below its size in a picture an earlier walk kept:
+    // said to the worker as one made now is.
+    if walked.meta.stepped_down {
+        models.step_down();
+    }
     // Canceled in its last stage or its masks, after the walk's last
     // check: stopped, whatever it met on the way, so a canceled frame
     // short of the card is never failed and tried again.

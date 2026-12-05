@@ -17,6 +17,9 @@ enum Made {
         start: Instant,
         note: Option<String>,
         left_out: Vec<String>,
+        /// A run made less than it asks for, for the card's memory
+        /// ([`Ai::take_stepped_down`]): the file gets no fingerprint.
+        stepped: bool,
     },
 }
 
@@ -1042,6 +1045,11 @@ pub(super) fn run(
                         ai.free_memory_by_test = free_by_test_at;
                     }
                     ai.set_card_release(release);
+                    // A step-down an earlier job met is not this try's.
+                    ai.take_stepped_down();
+                    if let Some(o) = set_ai.as_mut() {
+                        o.take_stepped_down();
+                    }
                     let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let note = resolved.note();
                         let Some(path) = resolved.path().map(std::path::Path::to_path_buf) else {
@@ -1129,6 +1137,8 @@ pub(super) fn run(
                                 start,
                                 note,
                                 left_out,
+                                stepped: ai.take_stepped_down()
+                                    | set_ai.as_mut().is_some_and(Ai::take_stepped_down),
                             },
                             // Stopped by the set's cancel: nothing written,
                             // and the folder made for it gone again.
@@ -1272,6 +1282,7 @@ pub(super) fn run(
                     start,
                     note,
                     left_out,
+                    stepped,
                 } => {
                     let held = unwritten.held();
                     let reserve = super::writer::reserve(
@@ -1298,10 +1309,10 @@ pub(super) fn run(
                             (held + reserve) >> 20
                         );
                     }
-                    // A file written without something its edit names gets
-                    // no fingerprint: whatever was missing, no later
-                    // export can take it for current.
-                    let fingerprint = left_out.is_empty().then_some(print);
+                    // A file written without something its edit names, or
+                    // with a run made less for the card's memory, gets no
+                    // fingerprint: no later export can take it for current.
+                    let fingerprint = (left_out.is_empty() && !stepped).then_some(print);
                     let work: super::writer::Work = Box::new(move || match unwritten.write() {
                         Ok(()) => {
                             // Read back on the writer's thread: what the

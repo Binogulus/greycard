@@ -8160,7 +8160,8 @@ fn a_set_short_of_the_card_gives_it_back_once() {
 /// A set of two frames, each with a big removal the card is short of
 /// at 1024 and nothing to give back: the first frame is refused at 1024
 /// after its tries and tried again, where it runs at 512; the second,
-/// its set met short, falls to 512 at once. Both are written.
+/// its set met short, falls to 512 at once. Both are written, and with
+/// no fingerprint: a card with the room would make other files.
 #[test]
 fn a_set_short_of_1024_alone_is_written_at_512() {
     const GIB: u64 = 1 << 30;
@@ -8169,8 +8170,11 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
     let tx = Mutex::new(tx);
     let worker = Worker::new(move |o| {
         if let Outcome::SetFrameDone { done, .. } = o {
-            let failed = matches!(done, crate::queue::Done::Failed { .. });
-            tx.lock().unwrap().send(failed).unwrap();
+            let printed = match &done {
+                crate::queue::Done::Exported { proof, .. } => Some(proof.fingerprint.is_some()),
+                _ => None,
+            };
+            tx.lock().unwrap().send(printed).unwrap();
         }
     });
     worker.fill_by_test(0.9);
@@ -8210,10 +8214,10 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         frames: vec![frame(0), frame(1)],
     });
     for i in 0..2 {
-        let failed = rx
+        let printed = rx
             .recv_timeout(std::time::Duration::from_secs(120))
             .expect("a frame done");
-        assert!(!failed, "frame {i} written at 512");
+        assert_eq!(printed, Some(false), "frame {i} written at 512, unprinted");
     }
     worker.stop();
     crate::testing::remove_dir_retry(&dir);
