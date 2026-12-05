@@ -1,11 +1,12 @@
 # Settings
 
 The Settings sheet holds the choices that belong to your computer
-rather than to a picture, in six categories down its left side:
-Interface, Library, Editing, Models, Keys, and About. Click one, or press the
-up and down arrows or Ctrl+Tab, to show it; Tab goes on into its
-rows. The sheet opens at the category you left it at. It also lists
-the lasting choices you make elsewhere: the canvas, the monitor and
+rather than to a picture, in seven categories down its left side:
+Interface, Library, Editing, Export, Models, Keys, and About. Click
+one, or press the up and down arrows or Ctrl+Tab, to show it; Tab goes
+on into its rows. Each category is a few groups, each under a heading
+in capitals. The sheet opens at the category you left it at. It also
+lists the lasting choices you make elsewhere: the canvas, the monitor and
 soft proof profiles, and the export's format and color space. A
 change in either place shows in both. This chapter lists each choice
 in the order the sheet shows it, then where greycard keeps its files.
@@ -72,7 +73,21 @@ Arch, `fonts-noto-cjk` on Debian and Ubuntu,
 `google-noto-sans-cjk-fonts` on Fedora); without it their text shows
 as boxes.
 
-### One section open at a time
+### Workspace
+
+#### Canvas
+
+The surround behind the picture, **Black**, **Dark grey**, **Mid
+grey**, **Light grey**, or **White**: the same choice as the swatches
+beside **Canvas** in the Develop tab's **MONITOR** section.
+
+#### Show actual pixels at 200% and above
+
+Off by default: past 100% the picture is magnified smoothly. On, each
+pixel shows as a crisp block at whole zooms (200%, 300%, 400%), as an
+export writes it. See [Develop](develop.md).
+
+#### One section open at a time
 
 Off by default. On, opening a section of the develop panel folds every
 other section of its tab, so the one you are working in has the room.
@@ -83,11 +98,26 @@ pane's sections are not touched. Turning it on folds nothing until the
 next section opens. A section you open by its title is scrolled into
 view as the others fold: all of it if it fits, else from its title.
 
-### Reset section order
+#### Reset section order
 
 Puts the sections of every tab and of the left pane back in their first
 order, after you have dragged them around. It can be pressed once
 something has moved.
+
+### Color management
+
+#### Monitor
+
+The monitor's color profile, the same choice as the **MONITOR**
+section's, with a chosen file's path and **Choose...** under the row
+when it is **File**.
+
+#### Soft proof
+
+The profile and, on the row under it, the intent, **Perceptual** or
+**Relative**, the soft proof shows the picture through: the same
+choices as the **SOFT PROOF** section's, which still turns the proof
+on and off.
 
 ## Library
 
@@ -107,9 +137,9 @@ does from the folder tree when it is a root or under one: its folders
 as tiles, or everything under it with **With subfolders** on. Under no
 root, the last folder opens.
 
-The row under it picks the view: **Loupe** (default), one frame, or
-**Library**, the grid. A file you open greycard with opens in the
-Loupe whatever this says.
+**Start view**, the row under it, picks the view: **Loupe** (default),
+one frame, or **Library**, the grid. A file you open greycard with
+opens in the Loupe whatever this says.
 
 ### Show the filter bar
 
@@ -170,19 +200,22 @@ Picks and rejects have no XMP field, so they stay in the `.gcd`.
 
 ### RAW+JPEG
 
-#### Treat a JPEG beside its raw as a separate frame
+#### JPEG beside a raw
 
-Off by default: the camera's JPEG beside its raw (`IMG_0001.JPG`
-beside `IMG_0001.CR3`) goes with the raw as one frame, marked
-**+JPEG**. Turn it on and each JPEG is a frame of its own, with its
-own rating and its own sidecar, and moving or deleting the raw leaves
-it where it is. The open folder changes at once. See
+**One frame** (default): the camera's JPEG beside its raw
+(`IMG_0001.JPG` beside `IMG_0001.CR3`) goes with the raw as one frame,
+marked **+JPEG**. **Separate frames**: each JPEG is a frame of its own,
+with its own rating and its own sidecar, and moving or deleting the raw
+leaves it where it is. The open folder changes at once. See
 [A raw and its camera JPEG](library.md#a-raw-and-its-camera-jpeg).
 
 ### Thumbnails
 
-The first line says what the cache holds, such as "312 thumbnails
-kept, 2.5 MB of 300 MB."
+A line each for the thumbnails and for the local previews says how
+many are kept, their size against the limit, and the percentage, such
+as "312 · 2.5 MB of 300 MB · 1%", with a bar under it that fills as
+the limit nears. With the cache off, or while it is still counted, one
+line says so instead.
 
 | Item | Default | What it does |
 |---|---|---|
@@ -195,43 +228,28 @@ move or rename it.
 
 ### Network folders
 
-#### Rescan every
+#### Rescan network folders
 
-10 minutes by default. A library folder on a network share can't be
-watched for changes, so greycard looks it over this often instead. 0
-means only when greycard starts. Folders on your own drives are
-watched and need no rescan.
+On by default, with **Rescan every** at 10 minutes. A library folder
+on a network share can't be watched for changes, so greycard looks it
+over this often instead. Turn the switch off, or type 0 minutes, and a
+share is looked over only when greycard starts. Folders on your own
+drives are watched and need no rescan.
 
 ## Editing
 
-### Canvas
+### New edits
 
-The surround behind the picture, **Black**, **Dark grey**, **Mid
-grey**, **Light grey**, or **White**: the same choice as the swatches
-beside **Canvas** in the Develop tab's **MONITOR** section.
+What a frame starts with before you have touched it.
 
-### Monitor
-
-The monitor's color profile, the same choice as the **MONITOR**
-section's, with a chosen file's path and **Choose...** under the row
-when it is **File**.
-
-### Soft proof
-
-The profile and the intent, **Perceptual** or **Relative**, the soft
-proof shows the picture through: the same choices as the **SOFT
-PROOF** section's, which still turns the proof on and off.
-
-### Lens corrections on new edits
+#### Lens corrections on new edits
 
 On by default: whether a raw's new edit starts with the **LENS**
 section on. Changing it reaches every raw you have not edited, the
 open folder's too; a raw with an edit keeps its own. See
 [Lens](develop.md#lens).
 
-### Crop
-
-#### Aspect
+#### Crop
 
 The aspect a frame's crop opens at when the frame has no crop of its
 own: as you press **Crop**, **Draw**, **Level**, **Verticals** or
@@ -251,9 +269,7 @@ move to while cropping is not cropped until you touch its crop. A
 frame you have already cropped keeps its crop and its aspect. See
 [Cropping](crop-and-retouch.md#cropping).
 
-### Retouch
-
-#### Fill
+#### Retouch
 
 What makes a new Fill, **Patch**, **Fast**, or **Best**: the same
 choice as the buttons above the Retouch tab's list. See
@@ -264,7 +280,9 @@ choice as the buttons above the Retouch tab's list. See
 Says whether any of the develop presets that come with greycard are
 missing from your list. **Restore** puts back the ones you removed.
 
-### Export
+## Export
+
+### Defaults
 
 #### Format
 
@@ -276,14 +294,16 @@ sheet's **Format** row.
 The color space an export is written in, the same choice as the Export
 sheet's **Color** row.
 
-#### Edit in
+### Edit in
 
 The apps the frame menu's **Edit in** opens a frame in, one a row by
 name, in the order you added them. **Add...** picks another; **×**
 takes one off. See
 [Edit in another app](export.md#edit-in-another-app).
 
-#### Author and Copyright
+### Metadata
+
+**Author** and **Copyright**.
 
 Your name and your copyright notice, written into every export: EXIF
 Artist and Copyright, and the XMP's `dc:creator` and `dc:rights`.
@@ -294,7 +314,8 @@ line](export.md#from-the-command-line).
 
 ## Models
 
-Every model greycard knows, with its license, its size, and where it
+Every model greycard knows, under what it is for (**MASKS**,
+**REMOVE**, **DENOISE**), with its license, its size, and where it
 stands: in the store, downloading, or skipped, with why. **Download all**
 downloads every model this computer can run that is not in the store
 yet, one at a time; the button shows how much that is. Without a GPU
@@ -316,8 +337,8 @@ action's key, then press the new one. See
 
 ## About
 
-The version you are running, then the check for a newer one, then
-the folders greycard keeps its files in (see
+Under **UPDATES** the version you are running and the check for a
+newer one, then the folders greycard keeps its files in (see
 [Where greycard keeps its files](#where-greycard-keeps-its-files)).
 
 ### Updates

@@ -167,6 +167,7 @@ fn develop_prepared_binned(
         width,
         height,
         pattern: None,
+        gain_table: prepared.gain_table.clone().map(|at| at.binned(bin)),
         // The clip codes, when read, stay the full-size mosaic's.
         ..prepared
     };

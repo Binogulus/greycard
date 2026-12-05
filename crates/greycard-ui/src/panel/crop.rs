@@ -128,15 +128,26 @@ fn show_aspect(app: &App, aspect: Aspect) {
 }
 
 /// A custom ratio typed and accepted, or left: kept in the list, the
-/// latest first, and chosen from it. A ratio that is a preset is chosen
-/// as that preset; one the box cannot read stays as it was.
+/// latest first, and chosen from it. A ratio of a preset's shape (6:4,
+/// 1.5, or 2:3 for 3:2, as the crop lays any ratio down) is chosen as
+/// that preset, and one of a kept ratio's shape as that entry; one the
+/// box cannot read stays as it was.
 fn keep_typed(state: &Rc<Shared>, app: &App) {
     if app.get_aspect_name() != "Custom" {
         return;
     }
     let aspect = Aspect::from_name("Custom", app.get_aspect_custom().as_str());
+    let shape = |a: Aspect| a.ratio(1.0, 1.0, false);
+    let same = |a: Aspect| matches!((shape(a), shape(aspect)), (Some(x), Some(y)) if (x - y).abs() <= 1e-4 * y);
+    if let Some((preset, _)) = geometry::PRESETS.iter().find(|(_, a)| same(*a)) {
+        app.set_aspect_name((*preset).into());
+        return;
+    }
+    let kept = saved_now(app)
+        .into_iter()
+        .find(|t| same(Aspect::from_name("Custom", t)));
     let (name, custom) = aspect.name();
-    match custom {
+    match kept.or(custom) {
         _ if aspect == Aspect::Free => {}
         None => app.set_aspect_name(name.into()),
         Some(text) => {

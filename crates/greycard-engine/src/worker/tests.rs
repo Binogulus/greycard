@@ -5979,6 +5979,7 @@ fn the_edits_pictures_are_refined() {
             white: developed.white.clone(),
             detail: developed.detail.clone(),
             camera: developed.camera,
+            own_curve: developed.own_curve.clone(),
         };
         (
             developed.guide.picture.is_some(),

@@ -16,6 +16,14 @@
 //! Analysis*, set it out). Before the first point and past the last the
 //! curve holds the end point's value.
 //!
+//! A file's own render with a negative `BaselineExposure` puts that
+//! exposure in its curve rather than before it
+//! ([`ToneCurve::after_negative_exposure`]): a ramp that keeps white at
+//! one, ported from rawler's `ToneCurve::negative_exposure`
+//! (`dng/profile_render/tone_curve.rs` in dnglab's rawler, LGPL-2.1,
+//! copyright 2026 Daniel Vogelbacher), which follows the DNG SDK's
+//! exposure tone (Adobe).
+//!
 //! The spline is sampled once into a table that the CPU and the shader
 //! read by linear interpolation, so the two read the same numbers.
 //! [`TABLE_STEPS`] says how fine and why.
@@ -70,9 +78,37 @@ impl ToneCurve {
             return None;
         }
         let spline = Spline::through(points);
+        Self::sampled(points, |x| spline.at(x))
+    }
+
+    /// This curve after the ramp a negative `BaselineExposure` of `ev`
+    /// stops is in the file's own render: the ramp's slope is `2^ev` up
+    /// to a quarter, then a parabola through white at one, smooth where
+    /// they meet (the module's doc). Itself for an `ev` of none or over.
+    pub fn after_negative_exposure(&self, ev: f32) -> ToneCurve {
+        if ev.is_nan() || ev >= 0.0 {
+            return self.clone();
+        }
+        let slope = f64::from(ev).exp2();
+        let a = 16.0 / 9.0 * (1.0 - slope);
+        let b = slope - 0.5 * a;
+        let c = 1.0 - a - b;
+        let ramp = |x: f64| {
+            if x <= 0.25 {
+                x * slope
+            } else {
+                (a * x + b) * x + c
+            }
+        };
+        let spline = Spline::through(&self.points);
+        Self::sampled(&self.points, |x| spline.at(ramp(x))).unwrap_or_else(|| self.clone())
+    }
+
+    /// The curve `f` sampled into the table, made from `points`.
+    fn sampled(points: &[[f32; 2]], f: impl Fn(f64) -> f64) -> Option<ToneCurve> {
         let mut table = Vec::with_capacity(TABLE_STEPS + 1);
         for i in 0..=TABLE_STEPS {
-            let y = spline.at(i as f64 / TABLE_STEPS as f64);
+            let y = f(i as f64 / TABLE_STEPS as f64);
             if !y.is_finite() {
                 return None;
             }
@@ -197,6 +233,30 @@ impl Spline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ramp of a negative exposure: the exposure's slope in the
+    /// shadows, white kept, and nothing for none (rawler's cases).
+    #[test]
+    fn a_negative_exposure_ramps_into_the_curve() {
+        let line = ToneCurve::new(&[[0.0, 0.0], [1.0, 1.0]]).unwrap();
+        assert_eq!(line.after_negative_exposure(0.0), line);
+        assert_eq!(line.after_negative_exposure(0.5), line);
+        let ramped = line.after_negative_exposure(-1.0);
+        assert!((ramped.at(0.2) - 0.1).abs() < 1e-6);
+        assert!((ramped.at(1.0) - 1.0).abs() < 1e-6);
+        // Smooth at a quarter: the parabola's value and slope there are
+        // the line's.
+        let (lo, hi) = (
+            ramped.at(0.25 - 1.0 / 1024.0),
+            ramped.at(0.25 + 1.0 / 1024.0),
+        );
+        assert!(((hi - lo) * 512.0 - 0.5).abs() < 1e-3);
+        // Through a curve: the curve at the ramp's value.
+        let s = ToneCurve::new(&[[0.0, 0.0], [0.3, 0.5], [1.0, 1.0]]).unwrap();
+        let r = s.after_negative_exposure(-0.5);
+        let at = 0.2_f32 * (-0.5_f32).exp2();
+        assert!((r.at(0.2) - s.at(at)).abs() < 1e-4);
+    }
 
     /// The natural spline through (0, 0), (0.5, 0.75), (1, 1), worked by
     /// hand: one inner point, `h = 0.5` both sides, chords of slope 1.5

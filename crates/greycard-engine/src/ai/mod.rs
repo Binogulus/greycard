@@ -144,6 +144,10 @@ pub struct Ai {
     fill_fallback: bool,
     /// The preview of base develop `stamp`, and its luma.
     preview: Option<(u64, Rgb8, Vec<f32>)>,
+    /// The open frame's own render's curve (`walk::Meta::own_curve`),
+    /// which the preview is finished under where the edit asks for the
+    /// file's own render, as the window finishes it ([`Ai::frame_curve`]).
+    own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     embedding: Option<(u64, Embedding)>,
     /// The People model and its phrase table, loaded on the first part.
     sam3: Option<Sam3>,
@@ -416,6 +420,7 @@ impl Ai {
             due_at_512: HashMap::new(),
             fill_fallback: false,
             preview: None,
+            own_curve: None,
             embedding: None,
             sam3: None,
             presets: None,
@@ -522,6 +527,21 @@ impl Ai {
         crate::mask_base::print(self.file.as_deref(), edit, turn, size)
     }
 
+    /// The open frame's own render's curve, from the develop the masks
+    /// are made on (`walk::Meta::own_curve`): the models' preview is
+    /// finished under it where the edit asks for the file's own render,
+    /// so the models see the picture the window shows. A new curve makes
+    /// the preview again, and what was made on the one before goes.
+    pub fn frame_curve(&mut self, curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>) {
+        if self.own_curve != curve {
+            self.own_curve = curve;
+            self.preview = None;
+            self.embedding = None;
+            self.encodings.clear();
+            self.people = None;
+        }
+    }
+
     /// The open file, which the frame's depth picture is read from.
     pub fn open_file(&self) -> Option<&Path> {
         self.file.as_deref()
@@ -545,6 +565,7 @@ impl Ai {
         self.short_at_1024.clear();
         self.due_at_512.clear();
         self.preview = None;
+        self.own_curve = None;
         self.embedding = None;
         self.scene = None;
         self.sky_cut = None;

@@ -30,6 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use greycard_core::decode::Probe;
 use greycard_core::raw::{Shot, camera_name};
+use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::Meta;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
@@ -116,7 +117,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 24;
+pub const SCHEMA_VERSION: i32 = 25;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -238,7 +239,13 @@ macro_rules! taken_at {
 /// the file unchanged, a new file's probe an I/O error cut short (the
 /// row is written all the same, so the frame shows), NULL otherwise.
 /// The step marks the Panasonic and Olympus or OM rows with no lens,
-/// whose lens names a later reader finds, so each is read once.
+/// whose lens names a later reader finds, so each is read once. Schema
+/// 25 adds `own_render`: 1 for a DNG that carries its own render
+/// (`Probe::own_render`, a phone's), which a new edit of it starts
+/// with, 0 otherwise; read with the lift, whose NULL still says the
+/// frame's start is not read. The step marks every DNG row's start
+/// unread, and the next pass over its folder reads the file's IFDs
+/// for it, once.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -356,6 +363,10 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET exif_unread = 1 WHERE (lens IS NULL OR lens = '')
              AND (make LIKE 'Panasonic%' OR make LIKE 'OLYMPUS%' OR make LIKE 'OM Digital%');",
     ),
+    (
+        24,
+        "UPDATE files SET lift = NULL WHERE lower(name) LIKE '%.dng';",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -369,6 +380,7 @@ const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
     (22, "camera_stars", "INTEGER"),
     (23, "style_failed", "TEXT"),
     (23, "exif_unread", "INTEGER"),
+    (24, "own_render", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
@@ -533,7 +545,8 @@ CREATE TABLE IF NOT EXISTS files (
     lift          REAL,
     camera_stars  INTEGER,
     style_failed  TEXT,
-    exif_unread   INTEGER
+    exif_unread   INTEGER,
+    own_render    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -628,7 +641,7 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.rating, files.flag, files.label, files.keywords, files.missing_since, \
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
-    files.camera_frame, files.lift";
+    files.camera_frame, files.lift, files.own_render";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -639,7 +652,7 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
      v.develop_key) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
     files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
-    files.lift, files.camera_stars";
+    files.lift, files.camera_stars, files.own_render";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -774,9 +787,10 @@ pub struct Exif {
     /// ([`FOCUS_SQL`]); `None` for a file not scored yet, one with no
     /// preview, and one that would not read.
     pub focus: Option<f32>,
-    /// The lift the frame's capture gives a new edit of it, in stops
-    /// (`Probe::exposure_lift`), read with the EXIF; `None` for none.
-    pub lift: Option<f32>,
+    /// What the frame gives a new edit of it, read with the EXIF: its
+    /// capture's lift in stops (`Probe::exposure_lift`) and whether its
+    /// file carries its own render (`Probe::own_render`).
+    pub start: FrameStart,
 }
 
 /// A row's focus score in SQL, over a `files` row: nought to one, the
@@ -905,7 +919,10 @@ impl Exif {
             style: StyleTags::default(),
             mosaic: None,
             focus: None,
-            lift: greycard_edit::baseline::lift(probe.exposure_lift),
+            start: FrameStart {
+                lift: greycard_edit::baseline::lift(probe.exposure_lift),
+                own_render: probe.own_render,
+            },
         }
     }
 
@@ -1099,12 +1116,12 @@ pub struct RowMeta {
     /// be read from the file's head), `Some(None)` where they say the
     /// camera framed the whole.
     pub camera_frame: Option<Option<greycard_core::raw::CameraFrame>>,
-    /// The lift the frame's capture gives a new edit of it
-    /// (`Edit::lift`), as the index read it from the file's head: what
-    /// a listing gives the frame's start without opening the raw.
-    /// `Some(None)` for none; `None` for a RAF row not read yet, until a
-    /// pass fills it, which a load of the frame reads for itself.
-    pub lift: Option<Option<f32>>,
+    /// What the frame gives a new edit of it (its capture's lift, its
+    /// file's own render), as the index read it from the file's head:
+    /// what a listing gives the frame's start without opening the raw.
+    /// `None` for a RAF or DNG row not read yet, until a pass fills it,
+    /// which a load of the frame reads for itself.
+    pub start: Option<FrameStart>,
     /// The stars the raw's own head gives, `Some(0)` for none, apart
     /// from `meta.rating`; `None` until the index has read them. What a
     /// load of a frame with no `.gcd` lays, with no raw read, and what
@@ -3166,7 +3183,12 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 .as_deref()
                 .and_then(FileMosaic::from_text),
             focus: focus_of_column(row.get(31)?),
-            lift: greycard_edit::baseline::lift(row.get::<_, Option<f64>>(33)?.map(|v| v as f32)),
+            start: FrameStart {
+                lift: greycard_edit::baseline::lift(
+                    row.get::<_, Option<f64>>(33)?.map(|v| v as f32),
+                ),
+                own_render: row.get::<_, i64>(34)? != 0,
+            },
         },
         meta,
         sidecar: row
@@ -3209,9 +3231,13 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
         camera_frame: row
             .get::<_, Option<String>>(from + 18)?
             .map(|t| camera_frame_of_column(Some(t))),
-        lift: row
-            .get::<_, Option<f64>>(from + 19)?
-            .map(|v| greycard_edit::baseline::lift(Some(v as f32))),
+        start: match row.get::<_, Option<f64>>(from + 19)? {
+            Some(v) => Some(FrameStart {
+                lift: greycard_edit::baseline::lift(Some(v as f32)),
+                own_render: row.get::<_, i64>(from + 21)? != 0,
+            }),
+            None => None,
+        },
         camera_stars: row
             .get::<_, Option<i64>>(from + 20)?
             .map(|v| v.clamp(0, 5) as u8),
@@ -3221,6 +3247,23 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone's frame at its start, its own render on, is no develop;
+    /// with the own render turned off it is one, so the frame shows its
+    /// edited mark and a picture of ours, not the phone's JPEG.
+    #[test]
+    fn turning_a_phones_own_render_off_is_an_edit() {
+        let raw = Path::new("IMG_0001.DNG");
+        let start = FrameStart {
+            lift: None,
+            own_render: true,
+        }
+        .start(greycard_edit::Edit::default());
+        assert!(is_default_edit(&start, raw, None));
+        let mut off = start.clone();
+        off.own_render = Some(false);
+        assert!(!is_default_edit(&off, raw, None));
+    }
 
     /// A frame an earlier build recorded at its start (an export of it,
     /// a snapshot) holds that start at the sharpen's twenty iterations,

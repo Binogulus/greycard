@@ -120,6 +120,19 @@ pub struct Edit {
         deserialize_with = "lift_read"
     )]
     pub lift: Option<f32>,
+    /// The file's own render (a phone's DNG: its gain table map and its
+    /// tone curve at its own `BaselineExposure`): `None` for a frame
+    /// whose file carries none and for every edit made before it, which
+    /// renders as it always did; `Some(true)` from the frame's start
+    /// where the file carries one (`baseline::FrameStart`); `Some(false)`
+    /// turned off, which is a develop where the start is not
+    /// ([`Edit::develops_as`]). A fact of the frame as the lift is, in no
+    /// section or part, so no preset, paste, sync, or style carries it
+    /// from frame to frame. Rendered on the file's own profile only
+    /// ([`Edit::wants_own_render`]). Left out of a sidecar at none, and
+    /// held by its level in a file (`levels.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_render: Option<bool>,
     /// The frame's turn ([`crate::Sidecar::turn`]) this edit's
     /// positions were placed under: the crop, the keystone, a held
     /// aspect, the masks and the repair patches are in the frame that
@@ -367,20 +380,35 @@ impl Edit {
     }
 
     /// Whether this is `other` but for the process each was made under
-    /// ([`Edit::process`]) and the lift its frame's capture gave it
-    /// ([`Edit::lift`]): what a state develops, not the rendering it
-    /// was made for. The rule for a default: a state an earlier process
-    /// made at the defaults is still no develop.
+    /// ([`Edit::process`]), the lift its frame's capture gave it
+    /// ([`Edit::lift`]), and the file's own render as its frame starts
+    /// it, none or on ([`Edit::own_render`]): what a state develops, not
+    /// the rendering it was made for. The own render turned off is a
+    /// develop. The rule for a default: a state an earlier process made
+    /// at the defaults is still no develop.
     pub fn develops_as(&self, other: &Edit) -> bool {
-        if self.process == other.process && self.lift == other.lift {
+        let off = |e: &Edit| e.own_render == Some(false);
+        if self.process == other.process
+            && self.lift == other.lift
+            && self.own_render == other.own_render
+        {
             return self == other;
         }
-        // Nor the lift the frame's capture gives its start: a fact of
-        // the frame, not a develop ([`Edit::lift`]).
+        // Nor the facts of the frame its start was given.
         let mut same = self.clone();
         same.process = other.process;
         same.lift = other.lift;
+        if off(self) == off(other) {
+            same.own_render = other.own_render;
+        }
         same == *other
+    }
+
+    /// Whether the file's own render is asked for: on
+    /// ([`Edit::own_render`]), with the file's own profile. Whether the
+    /// file carries one is the frame's to say (`RawFrame::own_render`).
+    pub fn wants_own_render(&self) -> bool {
+        self.own_render == Some(true) && self.camera.profile.is_embedded()
     }
 
     /// A raw's default with the lens section off: a fresh edit's start
@@ -647,6 +675,7 @@ impl Default for Edit {
             camera: Camera::default(),
             retouch: retouch::Retouch::default(),
             lift: None,
+            own_render: None,
             placed_under: 0,
             unturned: false,
         }

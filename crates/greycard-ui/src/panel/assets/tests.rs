@@ -3281,3 +3281,35 @@ fn find_a_lens_lists_the_bodys_mount_first_within_a_rank() {
         .collect();
     assert_eq!(shown, ["Zeta 50mm", "Alpha 50mm (Nikon F)", "Beta 50mm"]);
 }
+
+/// On the file's own profile of a frame that carries its own render,
+/// the tone curve's switch is that render: the edit reads it into
+/// `own_render`, only where it moved, and never into the DCP curve's
+/// switch; a DCP chosen and the file's own again keeps it.
+#[test]
+fn the_switch_on_the_files_own_profile_is_its_own_render() {
+    let (app, state, _worker) = profile_window();
+    let mut start = state.borrow().develop.edit.clone();
+    assert!(start.camera.profile.is_embedded());
+    start.own_render = Some(true);
+    app.set_camera_profile_has_curve(true);
+    app.set_camera_tone_curve(tone_switch(&start));
+    assert!(app.get_camera_tone_curve());
+    assert_eq!(read_edit(&app, &start, None).own_render, Some(true));
+    app.set_camera_tone_curve(false);
+    let off = read_edit(&app, &start, None);
+    assert_eq!(off.own_render, Some(false));
+    assert!(!off.camera.tone_curve, "not the DCP curve's switch");
+    // An edit that never had the render, read with the switch off as
+    // it shows, keeps none.
+    let plain = state.borrow().develop.edit.clone();
+    assert_eq!(read_edit(&app, &plain, None).own_render, None);
+    // Off, then a DCP and the file's own again: off still.
+    state.borrow_mut().develop.edit = off;
+    app.set_camera_profile("Camera/Canon EOS 850D/Camera Standard".into());
+    app.invoke_camera_profile_picked();
+    app.set_camera_profile("".into());
+    app.invoke_camera_profile_picked();
+    assert!(state.borrow().develop.edit.camera.profile.is_embedded());
+    assert_eq!(state.borrow().develop.edit.own_render, Some(false));
+}

@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- An iPhone ProRAW or other phone DNG opens with the file's own tone rendering, close to the
+  phone's picture and no longer three stops dark; existing edits are unchanged (issue 284,
+  [§808](https://github.com/jessolmstead/greycard/blob/master/docs/notes/808-a-phones-dng-opens-with-its-own-render.md)).
 - **PERSPECTIVE** has a **Stretch** and a **Shear**, to give a building its own proportions back
   after a strong correction. Thanks to @TobiasGrothmann (PR 336, discussion 149,
   [§803](https://github.com/jessolmstead/greycard/blob/master/docs/notes/803-a-stretch-and-a-shear-beside-the-tilts.md))!
@@ -18,6 +21,9 @@ design note behind it.
 - The crop's **Aspect** list has 7:5 and 16:10, and the **Portrait** switch shows the ratio
   it holds and says what a click makes it. Thanks to @christianheussy (PR 356, issue 280,
   [§794](https://github.com/jessolmstead/greycard/blob/master/docs/notes/794-crop-aspects-7-5-and-16-10.md))!
+- A ratio typed in the crop's **Custom** box joins the **Aspect** list and stays there, the
+  latest eight kept. Thanks to @christianheussy (PR 367, issue 280,
+  [§807](https://github.com/jessolmstead/greycard/blob/master/docs/notes/807-the-crop-list-keeps-typed-ratios.md))!
 - **Find a lens** lists its matches as you type, best first, and finds a lens by
   its maker or another name. Thanks to @fmontagut (PR 347,
   [§795](https://github.com/jessolmstead/greycard/blob/master/docs/notes/795-find-a-lens-shows-its-matches.md))!
@@ -116,6 +122,12 @@ design note behind it.
 
 ### The window
 
+- In Sharpen, Lens, Noise, and Light, the switches line up where the slider tracks start,
+  their labels in the label column. Thanks to @TobiasGrothmann (PR 366,
+  [§809](https://github.com/jessolmstead/greycard/blob/master/docs/notes/809-switches-on-the-label-column.md))!
+- Settings is tidier: headed groups on every page, a page for Export, the canvas and color
+  management under Interface, and a bar for how full the cache is. Thanks to @TobiasGrothmann (PR 366,
+  [§810](https://github.com/jessolmstead/greycard/blob/master/docs/notes/810-the-settings-sheet-tidied.md))!
 - The Dutch translation was reviewed by a native speaker and reads
   more naturally. Thanks to @edbaak (PR 308)!
 - Ctrl+Q quits on Linux and Windows, for a window manager that draws no close button (issue 300).
@@ -176,6 +188,8 @@ design note behind it.
 
 ### Fixes
 
+- Switching frames no longer makes the last frame's AI masks on the new one, drops the new
+  frame's cached masks, or blanks the masks of the picture still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in
   blotches; edits with weights set render a little differently
   ([§802](https://github.com/jessolmstead/greycard/blob/master/docs/notes/802-a-black-and-white-weight-read-from-a-wide-mean.md), issue 369).

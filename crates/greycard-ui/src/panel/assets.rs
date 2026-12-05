@@ -1265,6 +1265,28 @@ fn chosen_lacks_curve(st: &State) -> bool {
         .any(|e| &e.name == name && !e.tone_curve)
 }
 
+/// What the tone curve's switch shows for `edit`: on the file's own
+/// profile, whether the edit asks for the frame's own render
+/// (`Edit::wants_own_render`); on a DCP, whether it asks for the DCP's
+/// curve.
+pub(crate) fn tone_switch(edit: &greycard_edit::Edit) -> bool {
+    if edit.camera.profile.is_embedded() {
+        edit.wants_own_render()
+    } else {
+        edit.camera.tone_curve
+    }
+}
+
+/// Whether the open frame carries its own render (`RawFrame::own_render`),
+/// which the tone curve's switch takes on the file's own profile
+/// ([`tone_switch`]).
+pub(crate) fn own_render_offered(st: &State) -> bool {
+    st.develop
+        .frame
+        .as_ref()
+        .is_some_and(|(f, _)| f.own_render())
+}
+
 /// What the CAMERA PROFILE section lists for the open file: the
 /// file's own calibrations first, then the profiles in the profile
 /// directory that were made for this camera, one row a profile however
@@ -1350,15 +1372,18 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
     // and as the edit has it for a file not there, so a step of the
     // edit does not take the switch off (`read_edit` reads it only
     // where shown).
-    app.set_camera_profile_has_curve(
-        !embedded
-            && match st.develop.profiles.iter().find(|e| e.name == chosen) {
-                Some(e) => e.tone_curve,
-                // Not read yet: shown, so it does not hide once off.
-                None if pending => true,
-                None => edit.tone_curve,
-            },
-    );
+    // On the file's own profile, the switch is the file's own render,
+    // for a frame that carries one.
+    app.set_camera_profile_has_curve(if embedded {
+        own_render_offered(st)
+    } else {
+        match st.develop.profiles.iter().find(|e| e.name == chosen) {
+            Some(e) => e.tone_curve,
+            // Not read yet: shown, so it does not hide once off.
+            None if pending => true,
+            None => edit.tone_curve,
+        }
+    });
     app.set_camera_profile_note(
         match (st.develop.profiles.len(), hidden) {
             (0, _) if pending => String::new(),
@@ -2160,7 +2185,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 );
             }
             show_profiles(&st, &st.develop.edit.camera, &app);
-            app.set_camera_tone_curve(st.develop.edit.camera.tone_curve);
+            app.set_camera_tone_curve(tone_switch(&st.develop.edit));
             develop_soon(&mut st, state.clone(), worker.clone(), app.as_weak());
             // The profile picked by its file, so a header rewritten in
             // place since is read again and its switch follows.

@@ -818,3 +818,7 @@ in its section; the roadmap and the changelog only point at it.
 - [§804. Wheel markers drawn as vectors over a cached backdrop](notes/804-wheel-markers-drawn-as-vectors.md) (2026-12-03)
 - [§805. Dependencies optimized in a debug build](notes/805-dependencies-optimized-in-a-debug-build.md) (2026-12-03)
 - [§806. A shader for the kind of edit](notes/806-a-shader-for-the-kind-of-edit.md) (2026-12-04)
+- [§807. The crop's list keeps the ratios typed in it](notes/807-the-crop-list-keeps-typed-ratios.md) (2026-12-04)
+- [§808. A phone's DNG opens with its own render](notes/808-a-phones-dng-opens-with-its-own-render.md) (2026-12-04)
+- [§809. Switches on the label column](notes/809-switches-on-the-label-column.md) (2026-12-04)
+- [§810. The Settings sheet tidied](notes/810-the-settings-sheet-tidied.md) (2026-12-04)

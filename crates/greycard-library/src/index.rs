@@ -66,6 +66,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::Meta;
 use greycard_edit::{Placement, Sidecar};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
@@ -436,8 +437,9 @@ struct Row {
     exif_unread: bool,
     /// Whether the file's kind of mosaic has been read into the row.
     mosaic_read: bool,
-    /// Whether the lift the file's capture gives a new edit has been
-    /// read into the row (schema 22): a RAF's is read from its head.
+    /// Whether what the frame gives a new edit (its capture's lift, its
+    /// file's own render) has been read into the row (schema 22, the
+    /// own render 25): a RAF's or a DNG's is read from its head.
     lift_read: bool,
     /// The camera's own stars as the raw's head gave them, 0 for none;
     /// `None` until read (a row from a build before them, schema 23).
@@ -1959,7 +1961,7 @@ enum Plan {
         Row,
         Option<Read<StyleTags>>,
         Option<Read<FileMosaic>>,
-        Option<Option<f32>>,
+        Option<FrameStart>,
         Option<Option<Exif>>,
     ),
     /// The file changed on disk: hashed and probed again.
@@ -2064,8 +2066,8 @@ struct Ahead {
     /// went; one that failed the pass does not make again.
     style: Option<Read<StyleTags>>,
     mosaic: Option<Read<FileMosaic>>,
-    /// The lift read ahead, for a row that had not had it read.
-    lift: Option<Option<f32>>,
+    /// The frame's start read ahead, for a row that had not had it read.
+    lift: Option<FrameStart>,
     sidecar: Option<SidecarNow>,
     summary: Summary,
     /// What the reads ahead read of a raw with an XMP beside it, for
@@ -2849,9 +2851,9 @@ fn write_looked(
                     tx.prepare_cached("UPDATE files SET mosaic = ? WHERE id = ?")?
                         .execute(params![FileMosaic::text(mosaic), row.id])?;
                 }
-                if let Some(lift) = lift.filter(|_| !row.lift_read) {
-                    tx.prepare_cached("UPDATE files SET lift = ? WHERE id = ?")?
-                        .execute(params![lift_column(lift), row.id])?;
+                if let Some(start) = lift.filter(|_| !row.lift_read) {
+                    tx.prepare_cached("UPDATE files SET lift = ?, own_render = ? WHERE id = ?")?
+                        .execute(params![lift_column(start), start.own_render, row.id])?;
                 }
                 // A camera's frame read anew changes the key of an edit
                 // with no crop: the row's keys are written again.
@@ -2951,8 +2953,8 @@ fn write_looked(
                         "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash, \
                          make, model, camera, lens, iso, focal, aperture, shutter, taken, \
                          maker, style, style_fixed, peripheral, style_read, mosaic, \
-                         camera_frame, lift, exif_unread) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+                         camera_frame, lift, own_render, exif_unread) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
                     )?
                     .execute(params![
                         key,
@@ -2977,7 +2979,8 @@ fn write_looked(
                         exif.style.peripheral,
                         FileMosaic::text(exif.mosaic),
                         exif.style.camera_frame_text(),
-                        lift_column(exif.lift),
+                        lift_column(exif.start),
+                        exif.start.own_render,
                         unread.then_some(1),
                     ])?;
                     let id = tx.last_insert_rowid();
@@ -3066,7 +3069,8 @@ fn update_file(
         "UPDATE files SET size = ?, mtime = ?, hash = ?, make = ?, model = ?, \
          camera = ?, lens = ?, iso = ?, focal = ?, aperture = ?, shutter = ?, \
          taken = ?, maker = ?, style = ?, style_fixed = ?, peripheral = ?, style_read = 1, \
-         style_failed = NULL, camera_frame = ?, mosaic = ?, lift = ?, focus = NULL, missing_since = NULL, \
+         style_failed = NULL, camera_frame = ?, mosaic = ?, lift = ?, own_render = ?, focus = NULL, \
+         missing_since = NULL, \
          whole_hash = NULL, exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
@@ -3088,7 +3092,8 @@ fn update_file(
         exif.style.peripheral,
         exif.style.camera_frame_text(),
         FileMosaic::text(exif.mosaic),
-        lift_column(exif.lift),
+        lift_column(exif.start),
+        exif.start.own_render,
         id
     ])?;
     Ok(())
@@ -3121,7 +3126,7 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
         "UPDATE files SET make = ?, model = ?, camera = ?, lens = ?, iso = ?, focal = ?, \
          aperture = ?, shutter = ?, taken = ?, maker = ?, style = ?, style_fixed = ?, \
          peripheral = ?, style_read = 1, style_failed = NULL, camera_frame = ?, mosaic = ?, \
-         lift = ?, exif_unread = NULL WHERE id = ?",
+         lift = ?, own_render = ?, exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
         exif.make,
@@ -3139,7 +3144,8 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
         exif.style.peripheral,
         exif.style.camera_frame_text(),
         FileMosaic::text(exif.mosaic),
-        lift_column(exif.lift),
+        lift_column(exif.start),
+        exif.start.own_render,
         id
     ])?;
     Ok(())
@@ -3727,26 +3733,28 @@ fn style_tags(
     }
 }
 
-/// A file's lift alone (`Exif::lift`), for a row from before the index
-/// kept it: a RAF's read from its head, once; any other file has none
-/// and is not opened.
-fn read_lift(path: &Path) -> Option<f32> {
-    let raf = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("raf"));
-    if !raf {
-        return None;
+/// A file's start alone (`Exif::start`), for a row from before the
+/// index kept it: a RAF's lift read from its head, or a DNG's own
+/// render from its IFDs, once; any other file has none and is not
+/// opened.
+fn read_lift(path: &Path) -> FrameStart {
+    let is = |ext: &str| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    };
+    if !is("raf") && !is("dng") {
+        return FrameStart::default();
     }
     disk_call();
     #[cfg(test)]
     LIFT_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    greycard_edit::baseline::lift(greycard_core::decode::exposure_lift_path(path))
+    greycard_edit_io::on_disk::frame_start(path)
 }
 
-/// The `lift` column of a lift read: the stops, or 0 for none, so a row
-/// read is never taken for one not read (NULL).
-fn lift_column(lift: Option<f32>) -> f64 {
-    lift.map_or(0.0, f64::from)
+/// The `lift` column of a frame's start: the stops, or 0 for none, so a
+/// row read is never taken for one not read (NULL).
+fn lift_column(start: FrameStart) -> f64 {
+    start.lift.map_or(0.0, f64::from)
 }
 
 /// How many times a pass read each file for its maker's tags alone.
@@ -7404,6 +7412,7 @@ pub(crate) mod tests {
                     "ALTER TABLE files DROP COLUMN exif_unread; \
                      ALTER TABLE files DROP COLUMN style_failed; \
                      ALTER TABLE files DROP COLUMN camera_stars; ALTER TABLE files DROP COLUMN lift; \
+                     ALTER TABLE files DROP COLUMN own_render; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -7487,6 +7496,72 @@ pub(crate) mod tests {
                 .any(|p| p.starts_with(&shoot_dir)),
             "no sidecar read"
         );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 24 library's DNG rows have their start read again on the
+    /// next pass, from the file's IFDs, one read each and never again,
+    /// and a phone's DNG's row says it carries its own render; its other
+    /// rows are left read. A listing then starts the phone's frame with
+    /// its own render on, from the row, opening no raw.
+    #[test]
+    fn a_schema_24_librarys_dng_rows_learn_their_own_render_once() {
+        use greycard_core::testing::own_render::{MapAt, own_render_dng};
+        use std::sync::atomic::Ordering;
+        let dir = scratch("migrate-24");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let phone = shoot_dir.join("IMG_0001.DNG");
+        std::fs::write(&phone, own_render_dng(MapAt::RawImage)).unwrap();
+        let tif = shoot_dir.join("other.tif");
+        image::RgbImage::new(2, 2).save(&tif).unwrap();
+        let starts = |lib: &Library| -> Vec<(String, Option<f64>, i64)> {
+            lib.conn
+                .prepare("SELECT name, lift, own_render FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let read = [
+            ("IMG_0001.DNG".to_string(), Some(0.0), 1),
+            ("other.tif".to_string(), Some(0.0), 0),
+        ];
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            assert_eq!(starts(&lib), read, "a new row reads it with the EXIF");
+            lib.conn
+                .execute_batch(
+                    "ALTER TABLE files DROP COLUMN own_render; PRAGMA user_version = 24;",
+                )
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert_eq!(
+            starts(&lib),
+            [
+                ("IMG_0001.DNG".to_string(), None, 0),
+                ("other.tif".to_string(), Some(0.0), 0),
+            ]
+        );
+        let before = LIFT_READS.load(Ordering::Relaxed);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(LIFT_READS.load(Ordering::Relaxed) - before, 1, "once");
+        assert_eq!(starts(&lib), read);
+        let paths = [phone.clone(), tif.clone()];
+        let rows = lib.rows_of_with(&paths, &mut |p| p.to_path_buf()).unwrap();
+        let held: Vec<_> = paths
+            .iter()
+            .zip(&rows)
+            .map(|(p, r)| crate::held::from_row(p, r.as_ref().unwrap(), true, Default::default()))
+            .collect();
+        assert!(held[0].sidecar.line.current().wants_own_render());
+        assert_eq!(held[1].sidecar.line.current().own_render, None);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }

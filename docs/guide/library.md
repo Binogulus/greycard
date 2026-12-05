@@ -230,8 +230,8 @@ away. See [Culling](culling.md).
 A local root is watched, so a frame added or changed there shows up
 right away. A share (NFS, SMB and the like) can't be watched, so
 greycard looks it over every 10 minutes instead. Change that under
-**NETWORK FOLDERS**, **Rescan every**, in **Settings...** (0 for
-never).
+**NETWORK FOLDERS**, **Rescan every**, in **Settings...**, or turn
+**Rescan network folders** off (0 minutes does the same) for never.
 
 If a share stops answering, greycard sets it aside after about three
 seconds and carries on with your other roots. The status line says,

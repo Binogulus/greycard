@@ -1,6 +1,7 @@
 //! The `Toggle`'s layout: the switch beside its label, or at the
-//! row's right edge where a use asks; a label too long for the row cut
-//! so the switch stays in it; and a click flipping it only on the
+//! row's right edge where a use asks, or where the sliders' label
+//! column ends; a label too long for the row cut so the switch stays
+//! in it, or on a column wrapped; and a click flipping it only on the
 //! label, the gap, and the switch. Tried on a bench of our own, one
 //! switch whose row we size and label as no panel does, and on the
 //! editor's own rows.
@@ -22,6 +23,7 @@ mod bench_ui {
             in property <string> label;
             in property <length> row-width: 300px;
             in property <bool> at-end;
+            in property <length> column;
             in-out property <bool> on;
             in property <bool> enabled: true;
             in property <string> tip;
@@ -32,6 +34,7 @@ mod bench_ui {
             out property <length> switch-x: t.switch-x;
             out property <length> target-x: t.target-x;
             out property <length> target-width: t.target-width;
+            out property <length> row-height: t.height;
             // What holds the keys behind the row, as the window's own scope
             // does: focused at the start, and whether it still is.
             out property <bool> behind-focused: behind.has-focus;
@@ -43,6 +46,7 @@ mod bench_ui {
                 width: root.row-width;
                 label: root.label;
                 switch-at-end: root.at-end;
+                column: root.column;
                 enabled: root.enabled;
                 tip: root.tip;
                 checked <=> root.on;
@@ -152,12 +156,13 @@ fn an_unlabeled_switch_keeps_the_right_edge() {
 /// own, beside its label or at the edge.
 #[test]
 fn a_long_label_never_pushes_the_switch_out() {
-    for at_end in [false, true] {
+    for (at_end, column) in [(false, 0.0), (true, 0.0), (false, 400.0)] {
         let b = bench(LONG, at_end);
+        b.set_column(column);
         for row in [300.0, 160.0, 60.0, 42.0, SWITCH] {
             b.set_row_width(row);
             let p = parts(&b);
-            let says = format!("at the end {at_end}, a row of {row}: {p:?}");
+            let says = format!("at the end {at_end}, a column of {column}, a row of {row}: {p:?}");
             assert!(left(p.label) >= left(p.row), "{says}");
             if p.label.1.width > 0.0 {
                 assert!(right(p.label) + GAP <= left(p.switch) + 0.01, "{says}");
@@ -182,6 +187,82 @@ fn a_long_label_never_pushes_the_switch_out() {
         );
         assert_eq!(p.label.1.width, 0.0);
     }
+}
+
+/// On a column the switch starts where the column ends, whatever its
+/// label's length, and the label keeps the row's left: a column of
+/// switches lines up, as the sliders' tracks do. The target runs from
+/// the label to the switch, the run between them in it; the row past
+/// the switch flips nothing.
+#[test]
+fn on_a_column_the_switch_starts_where_the_column_ends() {
+    const COLUMN: f32 = 82.0;
+    let b = bench("Radius", false);
+    b.set_column(COLUMN);
+    for label in ["Radius", "Auto radius", LONG] {
+        b.set_label(label.into());
+        let p = parts(&b);
+        assert_eq!(left(p.label), left(p.row), "{label}: {p:?}");
+        assert_eq!(left(p.switch), left(p.row) + COLUMN, "{label}: {p:?}");
+        assert!(
+            right(p.label) + GAP <= left(p.switch) + 0.01,
+            "{label}: {p:?}"
+        );
+        assert_eq!(
+            (left(p.target), right(p.target)),
+            (left(p.label), right(p.switch)),
+            "{label}"
+        );
+    }
+    b.set_label("Radius".into());
+    let p = parts(&b);
+    assert!(right(p.label) + GAP < left(p.switch) - 10.0, "{p:?}");
+    click_at(&b, right(p.switch) + 10.0);
+    assert!(!b.get_on(), "the row past the switch");
+    assert!(b.get_behind_focused(), "nor does it take the keys");
+    click_at(&b, left(p.switch) - 6.0);
+    assert!(b.get_on(), "the run between the label and the switch");
+    click_at(&b, left(p.switch) + SWITCH / 2.0);
+    assert!(!b.get_on(), "the switch");
+}
+
+/// A label longer than its column wraps in it, a gap short of the
+/// switch, rather than lose its words: the row grows by its lines and
+/// the switch stays where the column ends. Off a column the same label
+/// keeps one line, cut, as before; the edge placement and a switch
+/// with no label take no column.
+#[test]
+fn on_a_column_a_long_label_wraps_before_the_switch() {
+    const COLUMN: f32 = 82.0;
+    let b = bench("Chromatic aberration", false);
+    let one_line = b.get_row_height();
+    assert_eq!(one_line, ROW_H);
+    b.set_column(COLUMN);
+    let p = parts(&b);
+    assert_eq!(left(p.switch), left(p.row) + COLUMN, "{p:?}");
+    assert_eq!(right(p.label) + GAP, left(p.switch), "{p:?}");
+    // Two lines of a small face (GitHub's Ubuntu runner's) are no
+    // taller than the row, so the row need not grow for them; the
+    // longer label below takes more lines than any face fits in it.
+    let two_lines = b.get_row_height();
+    assert!(two_lines >= one_line, "wrapped: {two_lines}");
+    b.set_label(LONG.into());
+    let p = parts(&b);
+    assert_eq!(left(p.switch), left(p.row) + COLUMN, "{p:?}");
+    assert_eq!(p.label.1.width, COLUMN - GAP, "{p:?}");
+    assert!(b.get_row_height() > two_lines, "more lines");
+    b.set_column(0.0);
+    assert_eq!(b.get_row_height(), one_line, "off the column, one line");
+    b.set_column(COLUMN);
+
+    b.set_at_end(true);
+    assert_eq!(b.get_row_height(), one_line, "at the end, one line");
+    let p = parts(&b);
+    assert_eq!(right(p.switch), right(p.row), "at the end: {p:?}");
+    b.set_at_end(false);
+    b.set_label("".into());
+    let p = parts(&b);
+    assert_eq!(right(p.switch), right(p.row), "no label: {p:?}");
 }
 
 /// At the edge, the switch keeps the row's right and the label sits a
@@ -271,6 +352,67 @@ fn the_editors_switches_sit_where_their_rows_ask() {
     let was = was_sub;
     click(&app, left(sub.label) + 4.0, middle_y(sub.row));
     assert_eq!(app.get_folder_tree_subfolders(), !was, "the words");
+}
+
+/// In the editor: the switches of the sections that have sliders too,
+/// Light, Noise, Sharpen, and Lens, start where those sliders' tracks
+/// do, at the panel's label column, at the default panel and at a wide
+/// one.
+#[test]
+fn the_develop_switches_start_at_the_tracks() {
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    app.set_panel_tab("Develop".into());
+    app.set_highlight_fill_shown(true);
+    app.set_collapsed_light(false);
+    app.set_collapsed_noise(false);
+    app.set_collapsed_sharpen(false);
+    app.set_collapsed_lens(false);
+    let mut columns = Vec::new();
+    for wide in [false, true] {
+        if wide {
+            app.set_right_size(460.0);
+            crate::testing::settle(&app);
+            crate::testing::settle(&app);
+        }
+        let column = app.global::<crate::LabelColumn>().get_width();
+        columns.push(column);
+        for id in [
+            "LightSection::highlight-fill-switch",
+            "NoiseSection::denoise-toggle",
+            "SharpenSection::auto-radius-toggle",
+            "SharpenSection::auto-threshold-toggle",
+            "SharpenSection::show-mask-toggle",
+            "LensSection::profile-toggle",
+            "LensSection::distortion-switch",
+            "LensSection::ca-switch",
+            "LensSection::vignetting-switch",
+            "LensSection::auto-scale-toggle",
+            "LensSection::defringe-toggle",
+        ] {
+            let t = crate::testing::toggle_by_id(&app, id);
+            assert_eq!(left(t.label), left(t.row), "{id}, wide {wide}: {t:?}");
+            assert_eq!(
+                left(t.switch),
+                left(t.row) + column,
+                "{id}, wide {wide}: {t:?}"
+            );
+        }
+        // The longest label wraps onto a second line, whole, at the
+        // default panel, where the column is narrowest: it keeps to its
+        // column, a gap short of the switch, and the row is as tall as
+        // its lines, which in a small face is the row's own height.
+        if !wide {
+            let ca = crate::testing::toggle_by_id(&app, "LensSection::ca-switch");
+            assert!(ca.row.1.height >= ROW_H, "Chromatic aberration: {ca:?}");
+            assert!(
+                right(ca.label) + GAP <= left(ca.switch),
+                "Chromatic aberration: {ca:?}"
+            );
+        }
+    }
+    assert!(columns[1] > columns[0], "the column widened: {columns:?}");
 }
 
 /// The pointer moved onto `x` on the row and left to rest there.

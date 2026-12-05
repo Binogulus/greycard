@@ -358,6 +358,9 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         profile_look: true,
         // Settled per file once it is decoded, as the demosaic is.
         look_baseline: 0.0,
+        // The develop tool tones with its own curves: a phone's own
+        // render is the editor's and the export's.
+        gain_table: None,
         // Settled per file once its mosaic is known
         // (`demosaic_for`).
         demosaic: demosaic.unwrap_or_default(),

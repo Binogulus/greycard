@@ -37,7 +37,8 @@ fn every_part_is_marked() {
     let none = specialize(WGSL, Features::NONE).len();
     for (name, part) in Features::NAMES {
         assert!(
-            WGSL.contains(&format!("// #if {name}\n")),
+            // By the line, trimmed: a Windows checkout ends them CRLF.
+            WGSL.lines().any(|l| l.trim() == format!("// #if {name}")),
             "no part is marked {name}"
         );
         assert!(
@@ -278,8 +279,11 @@ fn each_variant_draws_the_full_shaders_picture() {
             );
             assert!(variants.holds(case.parts), "{}", case.name);
             drop(variants);
-            let differ = whole.iter().zip(&part).filter(|(a, b)| a != b).count();
-            assert_eq!(differ, 0, "{} at {zoom}: {differ} bytes differ", case.name);
+            super::variants::assert_the_same_picture(
+                &part,
+                &whole,
+                &format!("{} at {zoom}", case.name),
+            );
         }
     }
 }

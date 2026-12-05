@@ -353,6 +353,24 @@ pub fn merge_tag_path(path: impl AsRef<Path>) -> Result<Option<crate::merge::Tag
     style::merge_tag_stream(std::io::BufReader::new(std::fs::File::open(path.as_ref())?))
 }
 
+/// Whether the file at `path` carries its own render
+/// (`RawFrame::own_render`), read from its IFDs with no decode: a
+/// phone's DNG. False for any other file, which is not opened, and for
+/// one that will not read (said in the log).
+pub fn own_render_path(path: impl AsRef<Path>) -> bool {
+    let path = path.as_ref();
+    if !may_be_dng(path) {
+        return false;
+    }
+    let read = || -> Result<bool> {
+        style::own_render_stream(std::io::BufReader::new(std::fs::File::open(path)?))
+    };
+    read().unwrap_or_else(|e| {
+        log::debug!("{}: its own render not read: {e}", path.display());
+        false
+    })
+}
+
 /// The camera's frame of a raw: the rectangle of the sensor, in
 /// samples, that the photographer framed in camera (an aspect ratio
 /// chosen on the body), when the file keeps more of the sensor than

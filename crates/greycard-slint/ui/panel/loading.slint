@@ -4,6 +4,7 @@
 // it takes no clicks and no keys, which go on to whatever is under it.
 
 import { Theme } from "../theme.slint";
+import { Meter } from "../controls.slint";
 
 export component LoadingCard inherits Rectangle {
     /// How much of the load is done, 0 to 1.
@@ -32,7 +33,7 @@ export component LoadingCard inherits Rectangle {
     // The status plate's ground: the frames under it stay visible,
     // the words readable over any of them.
     background: !root.plate ? transparent : root.light-ground ? Theme.over-plate-dense : #000000b3;
-    track := Rectangle {
+    track := Meter {
         // A fraction below nothing says there is nothing to count: the
         // words stand and the bar's place is kept.
         opacity: root.fraction < 0 ? 0 : 1;
@@ -40,16 +41,8 @@ export component LoadingCard inherits Rectangle {
         y: Theme.space-3;
         width: parent.width - 2 * root.side;
         height: 3px;
-        border-radius: 1.5px;
-        background: root.plate ? Theme.over-track : Theme.border-strong;
-        clip: true;
-        Rectangle {
-            x: 0;
-            width: parent.width * clamp(root.fraction, 0, 1);
-            height: 100%;
-            border-radius: 1.5px;
-            background: Theme.accent;
-        }
+        fill: root.fraction;
+        ground: root.plate ? Theme.over-track : Theme.border-strong;
     }
     words := Text {
         x: root.side;

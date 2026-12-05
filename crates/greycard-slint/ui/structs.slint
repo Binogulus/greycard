@@ -30,11 +30,20 @@ export struct BindRow {
     wide: bool,
 }
 
-/// A line of the Settings sheet's Models category: the model as the
-/// registry names it (up to its first comma), what it is for, its
+/// A line of the Settings sheet's cache section: what is kept, how
+/// much of it in words, and how full its cap is, 0 to 1.
+export struct CacheLine {
+    name: string,
+    words: string,
+    fill: float,
+}
+
+/// A line of the Settings sheet's Models category: the heading of its
+/// kind (the registry's `Kind`), the model as the registry names it (up to its first comma), what it is for, its
 /// license's name, its size, and where it stands: in the store,
 /// fetching, skipped and why.
 export struct ModelLine {
+    section: string,
     name: string,
     purpose: string,
     license: string,

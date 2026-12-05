@@ -360,6 +360,41 @@ pub(crate) fn merge_tag_stream(file: impl Read + Seek) -> Result<Option<crate::m
     })
 }
 
+/// Whether a DNG carries its own render (`RawFrame::own_render`), read
+/// from its IFDs with no value read: a gain table map
+/// (`ProfileGainTableMap2` on IFD 0, or `ProfileGainTableMap` on IFD 0
+/// or a SubIFD) and IFD 0's `ProfileToneCurve`, and no merge tag of
+/// ours. False for a file that is not TIFF-based.
+pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
+    const TONE_CURVE: u16 = 50940;
+    const GAIN_TABLE: u16 = 52525;
+    const GAIN_TABLE_2: u16 = 52544;
+    const SUB_IFDS: u16 = 330;
+    let mut tiff = Tiff::new(file)?;
+    let head = tiff.read_at(0, 2.min(tiff.len))?;
+    if head != b"II" && head != b"MM" {
+        return Ok(false);
+    }
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    if find(&ifd0, TONE_CURVE).is_none() || find(&ifd0, TAG_DNG_PRIVATE_DATA).is_some() {
+        return Ok(false);
+    }
+    if find(&ifd0, GAIN_TABLE_2).is_some() || find(&ifd0, GAIN_TABLE).is_some() {
+        return Ok(true);
+    }
+    let subs = find(&ifd0, SUB_IFDS)
+        .and_then(|f| tiff.ints(&f))
+        .unwrap_or_default();
+    for at in subs.into_iter().take(8) {
+        if let Ok(ifd) = tiff.ifd(at as u64, 0, endian)
+            && find(&ifd, GAIN_TABLE).is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn read_merge_tag(file: impl Read + Seek) -> Result<Option<crate::merge::Tag>> {
     let mut tiff = Tiff::new(file)?;
     let head = tiff.read_at(0, 2.min(tiff.len))?;
@@ -2684,6 +2719,34 @@ pub(crate) mod tests {
         out.extend_from_slice(&8u32.to_le_bytes());
         out.extend(ifd_bytes(8, entries));
         out
+    }
+
+    /// A file carries its own render with IFD 0's tone curve and a gain
+    /// table map: the second tag on IFD 0, or the first on IFD 0 or a
+    /// SubIFD, as an iPhone keeps it. Not with the curve or a map alone,
+    /// and not for a merge of ours, which says so in its private data.
+    #[test]
+    fn a_dng_with_a_map_and_a_curve_offers_its_own_render() {
+        let curve = (50940, 11, 4, vec![0; 16]);
+        let map2 = (52544, UNDEFINED, 4, vec![0; 4]);
+        let map1 = (52525, UNDEFINED, 4, vec![0; 4]);
+        let ours = (TAG_DNG_PRIVATE_DATA, 1, 4, vec![0; 4]);
+        let own = |bytes: Vec<u8>| own_render_stream(Cursor::new(bytes)).unwrap();
+        assert!(own(tiff(&[curve.clone(), map2.clone()])));
+        assert!(own(tiff(&[curve.clone(), map1.clone()])));
+        assert!(!own(tiff(std::slice::from_ref(&curve))));
+        assert!(!own(tiff(std::slice::from_ref(&map2))));
+        assert!(!own(tiff(&[curve.clone(), map2, ours])));
+        // The first tag on the raw image's SubIFD, after IFD 0.
+        let with_sub = |at: u32| vec![curve.clone(), (330, LONG, 1, at.to_le_bytes().to_vec())];
+        let len = ifd_bytes(8, &with_sub(0)).len();
+        let at = 8 + len;
+        let mut file = b"II*\0".to_vec();
+        file.extend_from_slice(&8u32.to_le_bytes());
+        file.extend(ifd_bytes(8, &with_sub(at as u32)));
+        file.extend(ifd_bytes(at, &[map1]));
+        assert!(own(file));
+        assert!(!own(b"not a raw at all".to_vec()));
     }
 
     fn i16s(v: &[i16]) -> Vec<u8> {

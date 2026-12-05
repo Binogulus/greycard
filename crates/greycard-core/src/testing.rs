@@ -5,6 +5,7 @@
 //! which the core's tests run too.
 
 pub mod dcp;
+pub mod own_render;
 pub mod raf;
 
 /// A test's folder removed, tried again for a while when the system

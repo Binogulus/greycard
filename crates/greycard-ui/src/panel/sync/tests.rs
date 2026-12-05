@@ -1760,7 +1760,7 @@ fn a_fresh_dr400_frame_keeps_its_lift_in_what_is_recorded_before_its_decode() {
             st.sidecars[f] = Sidecar::default();
             st.from_row[f] = crate::rows::FromRow {
                 read: false,
-                lift: (f == 2).then_some(Some(2.0)),
+                start: (f == 2).then_some(greycard_edit::baseline::FrameStart::lifted(Some(2.0))),
                 ..crate::rows::FromRow::read()
             };
         }
@@ -4550,7 +4550,7 @@ fn a_version_with_no_state_a_save_takes_carries_the_lift() {
     let id = theirs
         .new_version_from_original(
             Edit {
-                lift: greycard_edit_io::on_disk::frame_lift(&raf),
+                lift: greycard_edit_io::on_disk::frame_start(&raf).lift,
                 ..Edit::default()
             },
             None,
@@ -4589,7 +4589,7 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
     std::fs::write(&raf, raf_head(Some(1), Some(400), None)).unwrap();
     let app = window(1);
     let (state, _worker) = state_for(&app, vec![raf]);
-    let row = |lift| greycard_library::RowMeta {
+    let row = |start| greycard_library::RowMeta {
         id: 1,
         hash: "ab".repeat(32),
         mtime: 1,
@@ -4605,7 +4605,7 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         edited_at: None,
         focus: None,
         camera_frame: None,
-        lift,
+        start,
         camera_stars: None,
     };
     {
@@ -4613,7 +4613,7 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         st.sidecars[0] = Sidecar::default();
         st.from_row[0] = crate::rows::FromRow {
             read: false,
-            lift: None,
+            start: None,
             ..crate::rows::FromRow::read()
         };
         crate::rows::lift_standing_in(&mut st, 0);
@@ -4621,7 +4621,11 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         assert_eq!(st.sidecars[0].current().lift, Some(2.0), "opened lifted");
         crate::rows::apply_row(&mut st, 0, &row(None));
         assert_eq!(st.sidecars[0].current().lift, Some(2.0), "unread row");
-        crate::rows::apply_row(&mut st, 0, &row(Some(Some(2.0))));
+        crate::rows::apply_row(
+            &mut st,
+            0,
+            &row(Some(greycard_edit::baseline::FrameStart::lifted(Some(2.0)))),
+        );
         assert_eq!(st.sidecars[0].current().lift, Some(2.0));
     }
     crate::testing::remove_scratch(state, &dir);

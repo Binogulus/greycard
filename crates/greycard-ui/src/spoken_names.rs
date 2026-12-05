@@ -60,7 +60,7 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 34] = [
+const LEAST: [(&str, [usize; 3]); 35] = [
     ("Cull", [53, 27, 13]),
     ("the Crop tab", [51, 1, 2]),
     ("the Develop tab", [73, 27, 14]),
@@ -88,10 +88,11 @@ const LEAST: [(&str, [usize; 3]); 34] = [
     ("the rejects sheet", [75, 27, 14]),
     ("the root sheet", [75, 27, 14]),
     ("the settings sheet, About", [78, 28, 14]),
-    ("the settings sheet, Editing", [75, 28, 23]),
-    ("the settings sheet, Interface", [75, 28, 17]),
+    ("the settings sheet, Editing", [75, 28, 17]),
+    ("the settings sheet, Export", [76, 27, 18]),
+    ("the settings sheet, Interface", [75, 29, 22]),
     ("the settings sheet, Keys", [114, 27, 14]),
-    ("the settings sheet, Library", [74, 31, 17]),
+    ("the settings sheet, Library", [74, 31, 19]),
     ("the settings sheet, Models", [75, 27, 14]),
     ("the sync sheet", [77, 27, 14]),
     ("the time shift sheet", [76, 27, 15]),
@@ -460,7 +461,7 @@ fn walk() -> Vec<(String, Survey)> {
     for (name, open) in sheets {
         open(&app, true);
         if name == "the settings sheet" {
-            for category in ["Interface", "Library", "Editing", "Models", "Keys", "About"] {
+            for category in crate::settings::CATEGORIES {
                 app.set_settings_category(category.into());
                 look(&format!("{name}, {category}"), &app);
             }

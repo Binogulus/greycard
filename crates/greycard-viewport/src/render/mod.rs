@@ -456,7 +456,8 @@ impl Renderer {
 
     /// Under [`VariantBuild::Checked`]: every draw through a variant
     /// since the last check, as the target held it, is the full
-    /// shader's to the byte.
+    /// shader's: to the byte where the driver compiles the two alike,
+    /// within a level's rounding where it does not.
     #[cfg(test)]
     pub(crate) fn check_variants(&self) {
         let checks = std::mem::take(&mut *self.checks.lock().unwrap());
@@ -465,16 +466,7 @@ impl Renderer {
                 self.read_texture(&drawn).expect("read the variant's draw"),
                 self.read_texture(&full).expect("read the full shader's"),
             );
-            let differ = drawn
-                .as_raw()
-                .iter()
-                .zip(full.as_raw())
-                .filter(|(a, b)| a != b)
-                .count();
-            assert_eq!(
-                differ, 0,
-                "a variant's draw differs from the full shader's in {differ} bytes"
-            );
+            variants::assert_the_same_picture(drawn.as_raw(), full.as_raw(), "a variant's draw");
         }
     }
 

@@ -806,21 +806,10 @@ msgstr "Dibujar"
 msgid "Aspect"
 msgstr "Proporción"
 
-#. Crop aspect choices
+#. Export size: the full size, with the pixel counts beside it
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Custom"
 msgstr "Personalizada"
-
-#. Crop aspect choices
-#: crates/greycard-slint/ui/panel/crop.slint
-msgid "Free"
-msgstr "Libre"
-
-#. Crop aspect choices
-#: crates/greycard-slint/ui/panel/crop.slint
-msgctxt "aspect"
-msgid "Original"
-msgstr "Original"
 
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Custom aspect"
@@ -1189,6 +1178,7 @@ msgctxt "watermark place"
 msgid "Bottom right"
 msgstr "Abajo a la derecha"
 
+#. Settings: the category names on the sheet's left
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Export"
 msgstr "Exportar"
@@ -2948,8 +2938,8 @@ msgid "Settings"
 msgstr "Preferencias"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "INTERFACE"
-msgstr "INTERFAZ"
+msgid "APPEARANCE"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Type and controls, on top of the system's own scaling."
@@ -3017,6 +3007,14 @@ msgstr "Ancha"
 msgid "Language"
 msgstr "Idioma"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "WORKSPACE"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Show actual pixels at 200% and above"
+msgstr "Mostrar píxeles reales a partir del 200 %"
+
 #. Interface: the develop panel's sections
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "One section open at a time"
@@ -3028,8 +3026,13 @@ msgid "Reset section order"
 msgstr "Restablecer orden de secciones"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "LIBRARY"
-msgstr "BIBLIOTECA"
+#, fuzzy
+msgid "COLOR MANAGEMENT"
+msgstr "GRADACIÓN DE COLOR"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "STARTUP"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Start in"
@@ -3043,10 +3046,14 @@ msgstr "Carpeta elegida"
 msgid "Last folder"
 msgstr "Última carpeta"
 
-#. that picks the view greycard opens in, Loupe or Library
+#. Library: the view a launch opens on, Loupe or Library
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Start view"
 msgstr "Vista inicial"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "GRID"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Show the filter bar"
@@ -3128,17 +3135,29 @@ msgstr "Escribir archivos auxiliares XMP"
 msgid "Rating, label and keywords, for Lightroom and darktable."
 msgstr "Valoración, etiqueta y palabras clave, para Lightroom y darktable."
 
+#. Raw+JPEG: what the camera's JPEG beside a raw is
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Treat a JPEG beside its raw as a separate frame"
-msgstr "Tratar un JPEG junto a su raw como una foto aparte"
+#, fuzzy
+msgid "JPEG beside a raw"
+msgstr "junto a sus raw"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "IMG_0001.JPG is a frame of its own, with its own rating."
-msgstr "IMG_0001.JPG es una foto propia, con su propia valoración."
+#, fuzzy
+msgid "One frame"
+msgstr "{n} foto"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Separate frames"
+msgstr "todas las fotos"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG."
 msgstr "IMG_0001.JPG va con IMG_0001.CR3: una sola foto, marcada +JPEG."
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "IMG_0001.JPG is a frame of its own, with its own rating."
+msgstr "IMG_0001.JPG es una foto propia, con su propia valoración."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "THUMBNAILS"
@@ -3167,6 +3186,15 @@ msgstr ""
 msgid "NETWORK FOLDERS"
 msgstr "CARPETAS DE RED"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Rescan network folders"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Shares can't be watched, so they're rescanned."
+msgstr ""
+"Las carpetas compartidas no se pueden vigilar, así que se vuelven a examinar."
+
 #. Network folders: before the minutes field
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Rescan every"
@@ -3178,13 +3206,8 @@ msgid "minutes, 0 for never"
 msgstr "minutos, 0 para nunca"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Shares can't be watched, so they're rescanned."
+msgid "NEW EDITS"
 msgstr ""
-"Las carpetas compartidas no se pueden vigilar, así que se vuelven a examinar."
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Show actual pixels at 200% and above"
-msgstr "Mostrar píxeles reales a partir del 200 %"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Lens corrections on new edits"
@@ -3192,8 +3215,19 @@ msgstr "Correcciones de lente en ediciones nuevas"
 
 #. Editing: the aspect a new crop opens at
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Free"
+msgstr "Libre"
+
+#. Editing: the aspect a new crop opens at
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Last used"
 msgstr "Última usada"
+
+#. Editing: the aspect a new crop opens at
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgctxt "aspect"
+msgid "Original"
+msgstr "Original"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "An uncropped frame's crop opens at the aspect last picked."
@@ -3215,8 +3249,8 @@ msgid "Restores removed built-in presets."
 msgstr "Restaura los preajustes integrados que se quitaron."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "EXPORT"
-msgstr "EXPORTAR"
+msgid "DEFAULTS"
+msgstr ""
 
 #. Edit in: the name an app goes by, blank for its own
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -3273,25 +3307,21 @@ msgid "Copyright"
 msgstr "Copyright"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "MODELS"
-msgstr "MODELOS"
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "KEYS"
-msgstr "TECLAS"
+msgid "DOWNLOADS"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset to defaults"
 msgstr "Restablecer valores predeterminados"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "UPDATES"
+msgstr "ACTUALIZACIONES"
+
 #. About: the version row
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
 msgstr "Versión"
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "UPDATES"
-msgstr "ACTUALIZACIONES"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
@@ -7734,23 +7764,24 @@ msgid_plural "Off. {n} pictures from before, {mb} MB."
 msgstr[0] "Desactivado. {n} imagen de antes, {mb} MB."
 msgstr[1] "Desactivado. {n} imágenes de antes, {mb} MB."
 
+#. Cache: a kind's count and size, its cap now off
 #: crates/greycard-ui/src/panel/prefs.rs
-msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
-msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
-msgstr[0] "{n} miniatura guardada, {mb} MB de {cap} MB."
-msgstr[1] "{n} miniaturas guardadas, {mb} MB de {cap} MB."
+msgid "{n} · {size}, from before"
+msgstr ""
+
+#. Cache: a kind's count, its size, its cap and how full
+#: crates/greycard-ui/src/panel/prefs.rs
+msgid "{n} · {size} of {cap} · {pct}%"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/prefs.rs
-msgid "{thumbs} {n} preview from before, {mb} MB."
-msgid_plural "{thumbs} {n} previews from before, {mb} MB."
-msgstr[0] "{thumbs} {n} vista previa de antes, {mb} MB."
-msgstr[1] "{thumbs} {n} vistas previas de antes, {mb} MB."
+msgid "Thumbnails"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/prefs.rs
-msgid "{thumbs} {n} local preview, {mb} MB of {cap} MB."
-msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
-msgstr[0] "{thumbs} {n} vista previa local, {mb} MB de {cap} MB."
-msgstr[1] "{thumbs} {n} vistas previas locales, {mb} MB de {cap} MB."
+#, fuzzy
+msgid "Local previews"
+msgstr "vista previa de la cámara"
 
 #: crates/greycard-ui/src/panel/prefs.rs
 #, fuzzy
@@ -9434,6 +9465,39 @@ msgstr "Comprobando..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "la página de la versión está abierta en el navegador: {url}"
+
+#~ msgid "INTERFACE"
+#~ msgstr "INTERFAZ"
+
+#~ msgid "LIBRARY"
+#~ msgstr "BIBLIOTECA"
+
+#~ msgid "Treat a JPEG beside its raw as a separate frame"
+#~ msgstr "Tratar un JPEG junto a su raw como una foto aparte"
+
+#~ msgid "EXPORT"
+#~ msgstr "EXPORTAR"
+
+#~ msgid "MODELS"
+#~ msgstr "MODELOS"
+
+#~ msgid "KEYS"
+#~ msgstr "TECLAS"
+
+#~ msgid "{n} thumbnail kept, {mb} MB of {cap} MB."
+#~ msgid_plural "{n} thumbnails kept, {mb} MB of {cap} MB."
+#~ msgstr[0] "{n} miniatura guardada, {mb} MB de {cap} MB."
+#~ msgstr[1] "{n} miniaturas guardadas, {mb} MB de {cap} MB."
+
+#~ msgid "{thumbs} {n} preview from before, {mb} MB."
+#~ msgid_plural "{thumbs} {n} previews from before, {mb} MB."
+#~ msgstr[0] "{thumbs} {n} vista previa de antes, {mb} MB."
+#~ msgstr[1] "{thumbs} {n} vistas previas de antes, {mb} MB."
+
+#~ msgid "{thumbs} {n} local preview, {mb} MB of {cap} MB."
+#~ msgid_plural "{thumbs} {n} local previews, {mb} MB of {cap} MB."
+#~ msgstr[0] "{thumbs} {n} vista previa local, {mb} MB de {cap} MB."
+#~ msgstr[1] "{thumbs} {n} vistas previas locales, {mb} MB de {cap} MB."
 
 #~ msgid "the engine's denoise: the learned one failed ({message})"
 #~ msgstr "la reducción de ruido del motor: la aprendida falló ({message})"

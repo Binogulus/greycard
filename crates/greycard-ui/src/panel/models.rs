@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 
-use greycard_ai::{MODELS, Model, Runtime};
+use greycard_ai::{Kind, MODELS, Model, Runtime};
 #[cfg(not(test))]
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
@@ -220,6 +220,26 @@ fn short(name: &'static str) -> &'static str {
     name.split(',').next().unwrap_or(name)
 }
 
+/// The heading over the lines of a kind of model, the registry's
+/// [`Kind`]: a kind added there is a heading to add here, or the
+/// build fails.
+fn section(kind: Kind) -> String {
+    match kind {
+        Kind::Mask => tr!("Masks"),
+        Kind::Remove => tr!("Remove"),
+        Kind::Denoise => tr!("Denoise"),
+    }
+}
+
+/// The registry's models in the order the sheet lists them: each by
+/// its place in `MODELS`, a kind together in `Kind`'s order, the
+/// registry's order kept within it.
+fn listed() -> Vec<(usize, &'static Model)> {
+    let mut all: Vec<_> = MODELS.iter().enumerate().collect();
+    all.sort_by_key(|(_, m)| m.kind);
+    all
+}
+
 /// `s` with its first letter a capital.
 fn capital(s: &str) -> String {
     let mut chars = s.chars();
@@ -329,10 +349,10 @@ pub(crate) fn show(st: &mut State, app: &App) {
     }
     let plan = plan_of(st);
     let all = &st.sheets.models;
-    let lines: Vec<ModelLine> = MODELS
-        .iter()
-        .enumerate()
+    let lines: Vec<ModelLine> = listed()
+        .into_iter()
         .map(|(i, m)| ModelLine {
+            section: section(m.kind).into(),
             name: short(m.name).into(),
             purpose: capital(m.purpose).into(),
             license: m.license.name.into(),
@@ -789,8 +809,8 @@ mod tests {
     fn line(app: &App, model: &Model) -> ModelLine {
         lines(app)
             .into_iter()
-            .zip(MODELS)
-            .find(|(_, m)| m.id == model.id)
+            .zip(listed())
+            .find(|(_, (_, m))| m.id == model.id)
             .map(|(l, _)| l)
             .unwrap()
     }
@@ -837,6 +857,33 @@ mod tests {
         assert!(long.chars().count() <= 28 && long.ends_with('…'), "{long}");
     }
 
+    /// Every model the registry knows is listed under the heading of
+    /// the kind the registry gives it, never one told from its words.
+    /// Each kind's lines come together, in `Kind`'s order, and each
+    /// kind has a heading.
+    #[test]
+    fn every_model_is_listed_under_its_kind() {
+        let store = store("kinds", &[]);
+        let (app, _state) = window(cpu(), &store);
+        app.set_settings_category("Models".into());
+        app.invoke_settings_asked();
+        let shown = lines(&app);
+        assert_eq!(shown.len(), MODELS.len());
+        for m in MODELS {
+            assert_eq!(line(&app, m).section.as_str(), section(m.kind), "{}", m.id);
+        }
+        let mut headings: Vec<String> = Vec::new();
+        for l in &shown {
+            if headings.last().map(String::as_str) != Some(l.section.as_str()) {
+                headings.push(l.section.to_string());
+            }
+        }
+        let kinds = [Kind::Mask, Kind::Remove, Kind::Denoise];
+        assert_eq!(headings, kinds.map(section));
+        assert!(kinds.iter().all(|k| !section(*k).is_empty()));
+        assert_eq!(line(&app, &greycard_ai::FILL).section, "Remove");
+    }
+
     /// The category lists every model the registry knows, by its name,
     /// what it is for, its license, its size, and where it stands.
     #[test]
@@ -847,7 +894,7 @@ mod tests {
         app.invoke_settings_asked();
         let shown = lines(&app);
         assert_eq!(shown.len(), MODELS.len());
-        for (l, m) in shown.iter().zip(MODELS) {
+        for (l, (_, m)) in shown.iter().zip(listed()) {
             assert_eq!(l.name, short(m.name));
             assert_eq!(l.size, size_words(bytes(m)));
             assert_eq!(l.license, m.license.name);

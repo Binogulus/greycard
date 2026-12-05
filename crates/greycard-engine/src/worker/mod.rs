@@ -1209,6 +1209,13 @@ impl FrameDevelop {
         })
     }
 
+    /// The developed picture before its finish, in the working space:
+    /// for a test that renders it another way.
+    #[cfg(test)]
+    pub(crate) fn image(&self) -> &WorkingImage {
+        &self.image
+    }
+
     /// A picture standing in for a develop, with no base: for a test
     /// of the finish.
     #[cfg(any(test, feature = "testing"))]
@@ -1227,6 +1234,7 @@ impl FrameDevelop {
                 kind: Default::default(),
                 camera: None,
                 eight_bit: false,
+                own_curve: None,
             },
             left_out: Vec::new(),
         }

@@ -184,6 +184,10 @@ pub struct Meta {
     /// 8-bit grid already, and an 8-bit export of it is rounded, never
     /// dithered (`export::Settings::dither`).
     pub eight_bit: bool,
+    /// The tone curve of the frame's own render, for a raw that offers
+    /// one (`RawFrame::own_render`): what the finish renders with when
+    /// the edit asks for that render (`ProfileTone::of`).
+    pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
 }
 
 impl Meta {
@@ -203,6 +207,7 @@ impl Meta {
             monochrome: false,
             range_shift: None,
             eight_bit: false,
+            own_curve: None,
         }
     }
 
@@ -1438,11 +1443,13 @@ fn turnless(steps: &[Step]) -> Vec<Step> {
                 profile,
                 profile_look,
                 look_baseline,
+                gain_table,
                 ..
             }) => Step::Op(Stage::IntoWorking {
                 profile: profile.clone(),
                 profile_look: *profile_look,
                 look_baseline: *look_baseline,
+                gain_table: *gain_table,
                 orientation: Orientation::Normal,
             }),
             s => s.clone(),
@@ -1908,6 +1915,10 @@ fn start(
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
                 eight_bit: false,
+                own_curve: frame
+                    .own_render()
+                    .then(|| frame.dng.tone_curve.clone())
+                    .flatten(),
             },
         ),
         Input::Picture { image, meta } => (
@@ -1926,6 +1937,7 @@ fn start(
                 monochrome: false,
                 range_shift: None,
                 eight_bit: meta.bits == 8,
+                own_curve: None,
             },
         ),
     };
@@ -2503,6 +2515,7 @@ fn cpu_op(
                     width,
                     height,
                     pattern: None,
+                    gain_table: prepared.gain_table.clone().map(|at| at.binned(*bin)),
                     // The clip codes, when read, stay the full-size
                     // mosaic's.
                     ..prepared
@@ -2575,7 +2588,14 @@ fn cpu_op(
                 _ => unreachable!("the file's warp is camera RGB's"),
             }
         }
-        Stage::IntoWorking { orientation, .. } => {
+        Stage::IntoWorking {
+            orientation,
+            gain_table,
+            ..
+        } => {
+            // The map is the move's alone: the prepare before it is the
+            // same with the map or without, and keeps its key.
+            st.settings.gain_table = *gain_table;
             let swapped = |o: Orientation| {
                 matches!(
                     o,

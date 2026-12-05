@@ -915,7 +915,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.stood_view = crate::panel::cull::stood_view(&st, generation);
             // The picture held from the last file gives way, fitted,
             // unless this frame was zoomed into since.
-            if st.develop.held.take().is_some() && st.develop.stood_view.is_none() {
+            let held = st.develop.held.is_some();
+            crate::panel::mask::held_let_go(&mut st);
+            if held && st.develop.stood_view.is_none() {
                 st.develop.zoom = 0.0;
             }
             // A new source, or a fit view, is centered on the next
@@ -1318,7 +1320,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 // look, and a camera picture standing in for a develop
                 // that failed comes down with it.
                 let stood_in = develop_landed(&mut st, app, generation);
-                if st.develop.held.take().is_some() || stood_in {
+                let held = st.develop.held.is_some();
+                crate::panel::mask::held_let_go(&mut st);
+                if held || stood_in {
                     app.window().request_redraw();
                 }
                 // A snapshot, a screenshot or an export waits for a
@@ -1355,6 +1359,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     shape.name(),
                     file.as_deref().map(file_name).unwrap_or_default()
                 );
+                return;
+            }
+            // Made for a shape the open frame's edit does not hold
+            // (changed since, or another frame's): nothing to draw it
+            // for, and no find to say.
+            if !crate::panel::mask::holds(&st, key, &shape) {
+                tracing::debug!(
+                    "mask: a {} raster at {key:?} is of no shape the open edit holds; let go",
+                    shape.name()
+                );
+                if st.develop.asked.get(&key) == Some(&shape) {
+                    st.develop.asked.remove(&key);
+                    st.develop.quiet.remove(&key);
+                }
                 return;
             }
             // Not asked for (made again by the worker for a fill over

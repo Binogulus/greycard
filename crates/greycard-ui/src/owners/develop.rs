@@ -486,6 +486,10 @@ pub(crate) struct Develop {
     /// the new file's develop lands, rather than the new look over the
     /// old picture.
     pub(crate) held: Option<Edit>,
+    /// The masks `held` is drawn with: its frame's learned rasters and
+    /// depth map as they were when it was held, kept while it is and
+    /// let go with it (`panel::mask::held_let_go`).
+    pub(crate) held_masks: panel::mask::HeldMasks,
     pub(crate) status_kept: Option<slint::SharedString>,
     /// The view (the frame's size, the center, and the frame laid out)
     /// before a peek, put back after it: a hover over a row is not to

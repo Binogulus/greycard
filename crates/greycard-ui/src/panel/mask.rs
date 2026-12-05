@@ -625,6 +625,74 @@ pub(crate) fn bake_locals(
     (locals, wants)
 }
 
+/// The masks of an earlier frame's picture still drawn under its held
+/// edit (`develop.held`): its learned rasters and depth map, and the
+/// brushes' rasters made for it, apart from the open frame's own.
+#[derive(Default)]
+pub(crate) struct HeldMasks {
+    learned: HashMap<Key, (Shape, Arc<Raster>)>,
+    rasters: HashMap<(u64, usize), Arc<Raster>>,
+    depth: Option<Arc<greycard_edit::brush::Raster16>>,
+}
+
+#[cfg(test)]
+impl HeldMasks {
+    /// Whether nothing is kept.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.learned.is_empty() && self.rasters.is_empty() && self.depth.is_none()
+    }
+}
+
+/// The frame of `file` is held on screen under its edit: the masks
+/// made for it are kept with that edit, before another frame's open
+/// lets them go (`learned_for`). Another file's, or none, keep nothing.
+pub(crate) fn hold_masks(st: &mut State, file: Option<&Path>) {
+    let d = &mut st.develop;
+    d.held_masks = if file.is_some() && d.learned_of.as_deref() == file {
+        HeldMasks {
+            learned: d.learned.clone(),
+            rasters: HashMap::new(),
+            depth: d.depth.clone(),
+        }
+    } else {
+        HeldMasks::default()
+    };
+}
+
+/// The held edit goes: its masks with it.
+pub(crate) fn held_let_go(st: &mut State) {
+    st.develop.held = None;
+    st.develop.held_masks = HeldMasks::default();
+}
+
+/// The baked locals of `edit`, the edit the viewport draws under
+/// (`startup::view_edit`), and the learned shapes still wanting their
+/// raster. Under the held edit, an earlier frame's picture still drawn,
+/// they are baked from the rasters held with it and want nothing: the
+/// worker has another frame open, and the open frame's own rasters are
+/// not that edit's to drop.
+pub(crate) fn bake_drawn(
+    st: &mut State,
+    edit: &Edit,
+    aspect: f32,
+    white: Option<&greycard_edit::WhiteShift>,
+) -> (Vec<Local>, Vec<(Key, Shape)>) {
+    if st.develop.held.is_some() {
+        let held = &mut st.develop.held_masks;
+        let (mut locals, _) =
+            bake_locals(edit, &mut held.rasters, &mut held.learned, aspect, white);
+        depth_locals(edit, &mut locals, held.depth.as_ref());
+        return (locals, Vec::new());
+    }
+    // Nothing held: nor are its masks, however the hold went.
+    st.develop.held_masks = HeldMasks::default();
+    let depth = depth_held(st);
+    let d = &mut st.develop;
+    let (mut locals, mut wants) = bake_locals(edit, &mut d.rasters, &mut d.learned, aspect, white);
+    wants.extend(depth_locals(edit, &mut locals, depth.as_ref()));
+    (locals, wants)
+}
+
 /// Whether the Depth shape is offered, read again (the Masks tab shown,
 /// a model fetched): a model in the store since it was last looked for,
 /// fetched or placed by hand, lets the Depth shapes that failed for
@@ -876,6 +944,24 @@ pub(crate) fn asked_as(shape: &Shape) -> Shape {
     } else {
         shape.clone()
     }
+}
+
+/// Whether an edit of the open frame holds `shape` at `key`, as its
+/// mask is asked of the worker (`asked_as`): the panel's, or that of a
+/// history or snapshot row of it under the pointer. Not the edit held
+/// while an earlier frame's picture is still drawn (`develop.held`):
+/// its shapes are that frame's, and a mask asked for them would be made
+/// on this frame's picture and taken for one of this frame's own.
+pub(crate) fn holds(st: &State, key: Key, shape: &Shape) -> bool {
+    std::iter::once(&st.develop.edit)
+        .chain(st.develop.peek.as_ref())
+        .any(|edit| {
+            edit.adjustments
+                .iter()
+                .find(|a| a.id == key.0)
+                .and_then(|a| a.mask.components.get(key.1))
+                .is_some_and(|c| asked_as(&c.shape) == *shape)
+        })
 }
 
 /// Whether the user asked for the mask of `shape` at `key` in this
@@ -1167,8 +1253,22 @@ pub(crate) fn asks_at_open(st: &State, edit: &Edit) -> Vec<(Key, &'static greyca
 }
 
 /// Ask the worker for the learned masks wanted and not yet asked for;
-/// where the model is not in the store, offer to fetch it.
+/// where the model is not in the store, offer to fetch it. Only those
+/// of the open frame's own edit ([`holds`]): just after another frame
+/// is chosen, the draw bakes the last frame's edit over its picture
+/// still on screen, and wants its masks, which the worker would make
+/// on the frame it has open now.
 pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
+    wants.retain(|(key, shape)| {
+        let own = holds(st, *key, shape);
+        if !own {
+            tracing::debug!(
+                "mask: the drawn edit's {} at {key:?} is not the open frame's; not asked",
+                shape.name()
+            );
+        }
+        own
+    });
     for want in reasks_due(st) {
         if !wants.iter().any(|(k, _)| *k == want.0) {
             wants.push(want);

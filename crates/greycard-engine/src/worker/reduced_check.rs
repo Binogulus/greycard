@@ -404,6 +404,7 @@ fn the_reduced_develop_is_the_full_one_within_the_limit() {
                 white: developed.white.clone(),
                 detail: developed.detail.clone(),
                 camera: developed.camera,
+                own_curve: developed.own_curve.clone(),
             };
             let made = crate::edited_pictures::make(&developed.image, &finish).unwrap();
             let reduced_ms = started.elapsed().as_secs_f64() * 1e3;
@@ -553,6 +554,7 @@ fn the_reduced_develop_of_the_samples_timed() {
                 white: developed.white.clone(),
                 detail: developed.detail.clone(),
                 camera: developed.camera,
+                own_curve: developed.own_curve.clone(),
             };
             let before_finish = started.elapsed().as_secs_f64();
             let made = crate::edited_pictures::make(&developed.image, &finish).unwrap();

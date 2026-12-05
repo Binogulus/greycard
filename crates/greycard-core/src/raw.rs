@@ -790,6 +790,16 @@ pub struct DngTags {
     /// carried under it), not the maker's word for the camera. Read
     /// only for a file that carries the tag.
     pub ours: bool,
+    /// The file's `ProfileGainTableMap2`, or else its raw image's
+    /// `ProfileGainTableMap`: a phone's local tone mapping, over the
+    /// image `opcode_area` names. Part of the file's own render
+    /// ([`RawFrame::own_render`]); none for a map that will not read
+    /// (said in the log).
+    pub gain_table: Option<std::sync::Arc<crate::gain_table::GainTableMap>>,
+    /// The `ProfileToneCurve` of the file's own profile (IFD 0): the
+    /// curve its maker renders it with. The embedded profile carries it
+    /// (`color::Profile::from_frame`).
+    pub tone_curve: Option<std::sync::Arc<crate::tone_curve::ToneCurve>>,
 }
 
 /// What greycard's DNG writer puts first in the `Software` tag of every
@@ -1009,6 +1019,20 @@ fn number(v: f32) -> String {
 }
 
 impl RawFrame {
+    /// Whether the file carries its own render beyond its colors: a
+    /// `ProfileGainTableMap` and the `ProfileToneCurve` its maker
+    /// renders it with, as a phone's DNG does. Its tone alone: a
+    /// profile's `ProfileHueSatMap` and `ProfileLookTable` (a Pixel's)
+    /// are not read with it (`color::Profile::from_frame`). Never one of
+    /// ours (a merge, a linear DNG of a develop), whose tags are not the
+    /// maker's.
+    pub fn own_render(&self) -> bool {
+        self.dng.gain_table.is_some()
+            && self.dng.tone_curve.is_some()
+            && !self.dng.ours
+            && self.dng.merged.is_none()
+    }
+
     /// Check the invariants a decoder must uphold.
     pub fn validate(&self) -> Result<()> {
         let expected = self.width * self.height * self.channels;

@@ -30,6 +30,8 @@ pub struct Model {
     pub name: &'static str,
     /// What it is for, in a few words, for a listing to print.
     pub purpose: &'static str,
+    /// The kind of work it does, which a listing groups it by.
+    pub kind: Kind,
     /// Who made it and where the weights were published.
     pub source: &'static str,
     pub license: License,
@@ -42,6 +44,17 @@ pub struct Model {
     /// directory of its own ([`Model::dir`]).
     pub beside: Option<&'static str>,
     pub files: &'static [File],
+}
+
+/// The kind of work a model does, in the order a listing shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// A mask: what in the picture is a subject, the sky, a person.
+    Mask,
+    /// What was behind what the remove takes out.
+    Remove,
+    /// Learned denoise and demosaic.
+    Denoise,
 }
 
 /// A model file greycard changed and publishes under the upstream
@@ -116,6 +129,7 @@ pub const SUBJECT: Model = Model {
     id: "birefnet-lite-2024-fp16",
     name: "BiRefNet lite (Zheng et al.), fp16, ONNX export by onnx-community",
     purpose: "the Subject and Background masks",
+    kind: Kind::Mask,
     source: "https://github.com/ZhengPeng7/BiRefNet and https://huggingface.co/onnx-community/BiRefNet_lite-ONNX",
     license: License {
         name: "MIT",
@@ -168,6 +182,7 @@ pub const SUBJECT_WEBGPU: Model = Model {
     id: "birefnet-lite-2024-fp16-webgpu",
     name: "BiRefNet lite (Zheng et al.), fp16, ONNX export by onnx-community, rewritten by greycard for WebGPU",
     purpose: "the Subject and Background masks, on the GPU",
+    kind: Kind::Mask,
     source: "https://github.com/ZhengPeng7/BiRefNet and https://huggingface.co/onnx-community/BiRefNet_lite-ONNX, rewritten by https://github.com/jessolmstead/greycard (tools/ai/birefnet_webgpu.py)",
     license: License {
         name: "MIT",
@@ -192,6 +207,7 @@ pub const SAM: Model = Model {
     id: "sam2.1-hiera-small-fp32",
     name: "Segment Anything 2.1, Hiera small (Meta), ONNX export by onnx-community",
     purpose: "the Object mask, from points and boxes",
+    kind: Kind::Mask,
     source: "https://github.com/facebookresearch/sam2 and https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX",
     license: License {
         name: "Apache-2.0",
@@ -244,6 +260,7 @@ pub const SAM3: Model = Model {
     id: "sam3-fp16-top16-1",
     name: "SAM 3 (Meta), fp16 image encoder, ONNX export by greycard",
     purpose: "the People mask: a person, or a part of one, asked for by name",
+    kind: Kind::Mask,
     source: "https://github.com/facebookresearch/sam3 and https://huggingface.co/facebook/sam3, exported by https://github.com/jessolmstead/greycard (tools/ai/sam3_trial/export.py, fp16.py, table.py)",
     license: License {
         name: "SAM License",
@@ -312,6 +329,7 @@ pub const SKY: Model = Model {
     id: "eomt-s-coco-panoptic-640",
     name: "EoMT-S (Kerssies et al.), COCO panoptic 640, ONNX export by greycard",
     purpose: "the Sky mask: where the picture's sky is",
+    kind: Kind::Mask,
     source: "https://github.com/tue-mps/eomt and https://huggingface.co/tue-mps/coco_panoptic_eomt_small_640_2x (backbone: DINOv2, https://github.com/facebookresearch/dinov2, Apache-2.0), exported by https://github.com/jessolmstead/greycard (tools/ai/eomt_export.py)",
     license: License {
         name: "MIT",
@@ -361,6 +379,7 @@ pub const DEPTH: Model = Model {
     id: "da3-metric-large-1",
     name: "Depth Anything 3 Metric Large (ByteDance Seed), ONNX export by greycard",
     purpose: "the Depth mask: how far each part of the picture is",
+    kind: Kind::Mask,
     source: "https://github.com/ByteDance-Seed/Depth-Anything-3 and https://huggingface.co/depth-anything/DA3METRIC-LARGE (revision 4010e39), exported by https://github.com/jessolmstead/greycard (tools/ai/da3_export.py)",
     license: License {
         name: "Apache-2.0",
@@ -393,6 +412,7 @@ pub const FILL: Model = Model {
     id: "big-lama-dynamic-fp32",
     name: "LaMa (Suvorov et al.), big-lama, ONNX export by greycard",
     purpose: "the eraser: what was behind what it removes",
+    kind: Kind::Remove,
     source: "https://github.com/advimman/lama (big-lama), exported by https://github.com/jessolmstead/greycard (tools/ai/lama_export.py) and published at https://huggingface.co/jessolmstead/greycard-lama",
     license: License {
         name: "Apache-2.0",
@@ -431,6 +451,7 @@ pub const REMOVE: Model = Model {
     id: "rorem-mixed-fp16",
     name: "RORem-mixed (Li et al.), fp16, ONNX export by greycard",
     purpose: "the generative remove: what was behind what it removes, on the GPU",
+    kind: Kind::Remove,
     source: "RORem (Li et al., CVPR 2025), https://github.com/leeruibin/RORem and https://huggingface.co/LetsThink/RORem (revision 22d02de), a fine-tune of https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1; exported by https://github.com/jessolmstead/greycard and published at https://huggingface.co/jessolmstead/greycard-rorem",
     license: License {
         name: "CreativeML Open RAIL++-M",
@@ -517,6 +538,7 @@ pub const REMOVE_FAST: Model = Model {
     id: "rorem-mixed-fast-fp16",
     name: "RORem-mixed, distilled to four steps by greycard (LCM LoRA), fp16, ONNX export by greycard",
     purpose: "the generative remove in four steps: quicker, rougher on large areas",
+    kind: Kind::Remove,
     source: "an LCM LoRA distilled from RORem-mixed (Li et al., CVPR 2025, https://huggingface.co/LetsThink/RORem) by https://github.com/jessolmstead/greycard, after Latent Consistency Models (Luo et al., 2023); published at https://huggingface.co/jessolmstead/greycard-rorem-fast",
     license: License {
         name: "CreativeML Open RAIL++-M",
@@ -583,6 +605,7 @@ pub const DENOISE_FAST: Model = Model {
     id: "greycard-denoise-fast-v19",
     name: "greycard denoise, fast (v19)",
     purpose: "learned denoise and demosaic, the speed tier",
+    kind: Kind::Denoise,
     source: DENOISE_SOURCE,
     license: DENOISE_LICENSE,
     modified: None,
@@ -600,6 +623,7 @@ pub const DENOISE_BALANCED: Model = Model {
     id: "greycard-denoise-balanced-v15",
     name: "greycard denoise, balanced (v15)",
     purpose: "learned denoise and demosaic, the middle tier",
+    kind: Kind::Denoise,
     source: DENOISE_SOURCE,
     license: DENOISE_LICENSE,
     modified: None,
@@ -617,6 +641,7 @@ pub const DENOISE_BEST: Model = Model {
     id: "greycard-denoise-best-v20",
     name: "greycard denoise, best (v20)",
     purpose: "learned denoise and demosaic, the quality tier",
+    kind: Kind::Denoise,
     source: DENOISE_SOURCE,
     license: DENOISE_LICENSE,
     modified: None,
@@ -648,6 +673,7 @@ pub const DENOISE_XTRANS_FAST: Model = Model {
     id: "greycard-denoise-xtrans-fast-1",
     name: "greycard denoise for X-Trans, fast (xtrans-fast-1)",
     purpose: "learned denoise and demosaic on X-Trans, the speed tier",
+    kind: Kind::Denoise,
     source: DENOISE_SOURCE,
     license: DENOISE_LICENSE,
     modified: None,
@@ -665,6 +691,7 @@ pub const DENOISE_XTRANS_BALANCED: Model = Model {
     id: "greycard-denoise-xtrans-balanced-1",
     name: "greycard denoise for X-Trans, balanced (xtrans-balanced-1)",
     purpose: "learned denoise and demosaic on X-Trans, the middle tier",
+    kind: Kind::Denoise,
     source: DENOISE_SOURCE,
     license: DENOISE_LICENSE,
     modified: None,
@@ -682,6 +709,7 @@ pub const DENOISE_XTRANS_BEST: Model = Model {
     id: "greycard-denoise-xtrans-best-1",
     name: "greycard denoise for X-Trans, best (xtrans-best-1)",
     purpose: "learned denoise and demosaic on X-Trans, the quality tier",
+    kind: Kind::Denoise,
     source: DENOISE_SOURCE,
     license: DENOISE_LICENSE,
     modified: None,

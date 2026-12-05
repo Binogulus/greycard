@@ -16,6 +16,7 @@ pub mod dehaze;
 pub mod denoise;
 pub mod dual;
 pub mod gain_map;
+pub mod gain_table;
 pub mod highlight_fill;
 pub mod highlights;
 pub mod hotpixels;
@@ -99,6 +100,12 @@ pub struct DevelopSettings {
     /// default: nothing else reads them, and nothing they are read
     /// for changes the picture.
     pub clip_codes: bool,
+    /// The file's own `ProfileGainTableMap` applied in the move into
+    /// the working space, its input read at these stops over the
+    /// develop (the file's render's exposure: [`gain_table`]'s doc);
+    /// `None` leaves the map off, as it is by default. A frame with no
+    /// map has nothing to apply.
+    pub gain_table: Option<f32>,
 }
 
 // The editor's thumbnail of a raw with no preview is a develop under
@@ -121,6 +128,7 @@ impl Default for DevelopSettings {
             hot_pixels: Some(hotpixels::HotPixelOptions::default()),
             orientation: None,
             clip_codes: false,
+            gain_table: None,
         }
     }
 }
@@ -523,6 +531,12 @@ pub struct Prepared {
     /// ([`clipcodes::ClipCodes`]): a binned develop carries them as they
     /// were, for its consumer to pool.
     pub clip_codes: Option<clipcodes::ClipCodes>,
+    /// The file's gain table map and where this buffer sits in its
+    /// image, for a file with one: applied in the move into the
+    /// working space ([`finish`]) when the settings ask for it
+    /// ([`DevelopSettings::gain_table`]). A bin of the buffer says so
+    /// here.
+    pub gain_table: Option<gain_table::PlacedGainTable>,
 }
 
 impl Prepared {
@@ -768,6 +782,7 @@ fn prepare_inner(
         orientation: settings.orientation.unwrap_or(frame.orientation),
         monochrome: frame.layout == SensorLayout::Monochrome,
         clip_codes,
+        gain_table: gain_table::placed_of(frame),
     };
     if let (Some(pattern), Some(options)) = (&prepared.pattern, &settings.chromatic_aberration)
         && ca_runs(pattern)
@@ -968,6 +983,12 @@ pub fn finish(
         && !map.is_identity()
     {
         profile::MapStage::new(map)?.apply(&mut image);
+    }
+    // The file's gain table map, where DNG puts it: after the profile's
+    // map and before its look table, and before the turn, while the
+    // picture is still the image the map is over.
+    if let (Some(stops), Some(at)) = (settings.gain_table, &prepared.gain_table) {
+        gain_table::apply(&mut image, at, stops);
     }
     // Then its look table, where DNG puts it: after the map and before
     // the tone curve, which is the consumer's. DNG reads it after the
@@ -2521,6 +2542,92 @@ pub(crate) mod tests {
                     "{tag:?} + {q}"
                 );
                 assert_eq!(turned.image.data, plain.image.data, "{tag:?} + {q}");
+            }
+        }
+    }
+
+    /// The file's gain table map in the develop: off unless asked, a
+    /// gain of its grid where the picture sits before any turn, so each
+    /// orientation develops the map turned with the picture, a crop
+    /// reads it where it sits, and a bin at its blocks' middles.
+    #[test]
+    fn the_gain_table_map_follows_the_picture() {
+        use crate::gain_table::GainTableMap;
+        let mut frame = flat_frame();
+        // A ramp across and down, so a map read in the wrong place, or
+        // turned wrong, reads another gain.
+        frame.dng.gain_table = Some(std::sync::Arc::new(GainTableMap {
+            points_v: 2,
+            points_h: 2,
+            points_n: 1,
+            spacing_v: 1.0,
+            spacing_h: 1.0,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            weights: [0.0; 5],
+            gamma: 1.0,
+            gains: vec![1.0, 2.0, 3.0, 5.0],
+        }));
+        let plain = develop(&frame, &DevelopSettings::default()).unwrap().image;
+        let with = |o: Option<Orientation>| {
+            let settings = DevelopSettings {
+                gain_table: Some(0.4),
+                orientation: o,
+                ..Default::default()
+            };
+            develop(&frame, &settings).unwrap().image
+        };
+        let mapped = with(None);
+        assert_ne!(mapped.data, plain.data);
+        let (w, h) = (mapped.width, mapped.height);
+        for y in 0..h {
+            for x in 0..w {
+                let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                let gain = frame.dng.gain_table.as_ref().unwrap().gain([0.0; 3], u, v);
+                let i = (y * w + x) * 3;
+                assert!((mapped.data[i] - plain.data[i] * gain).abs() < 1e-5);
+            }
+        }
+        for tag in (1..=8u16).map(|c| Orientation::from_exif(c).unwrap()) {
+            assert_eq!(
+                with(Some(tag)).data,
+                orient(mapped.clone(), tag).data,
+                "{tag:?}"
+            );
+        }
+        // A crop inside the image the map is over reads it there.
+        let mut cropped = frame.clone();
+        cropped.crop = Some(Rect {
+            x: 2,
+            y: 0,
+            width: 2,
+            height: 4,
+        });
+        let settings = DevelopSettings {
+            gain_table: Some(0.4),
+            ..Default::default()
+        };
+        let part = develop(&cropped, &settings).unwrap().image;
+        for y in 0..part.height {
+            for x in 0..part.width {
+                let (i, j) = ((y * part.width + x) * 3, (y * w + x + 2) * 3);
+                assert!((part.data[i] - mapped.data[j]).abs() < 1e-5);
+            }
+        }
+        // Binned by 2: each pixel at its block's middle.
+        let binned = reduced::develop_reduced_by(&frame, &settings, None, 2).unwrap();
+        let image = &binned.developed.image;
+        assert_eq!((image.width, image.height), (2, 2));
+        let unmapped = reduced::develop_reduced_by(&frame, &DevelopSettings::default(), None, 2)
+            .unwrap()
+            .developed
+            .image;
+        for y in 0..2 {
+            for x in 0..2 {
+                let (u, v) = ((x as f32 + 0.5) / 2.0, (y as f32 + 0.5) / 2.0);
+                let gain = frame.dng.gain_table.as_ref().unwrap().gain([0.0; 3], u, v);
+                let i = (y * 2 + x) * 3;
+                assert!((image.data[i] - unmapped.data[i] * gain).abs() < 1e-5);
             }
         }
     }

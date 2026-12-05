@@ -356,7 +356,15 @@ the reasoning lives in `docs/notes.md`.
 
 ## Next
 
-0.14.0: not yet chosen.
+0.14.0: what testers reported against 0.13 is fixed, and a Mac's
+window shows a picture's colors as its export does. Before the cut:
+
+- [ ] The Mac's window color fix, hand-tested, then landed (issue
+      376; branch `mac-layer-space`)
+- [ ] A hand run on a Mac and on Windows: Metal and DX12 have not
+      drawn §806's shader variants
+- [ ] The strings still owed a sign-off
+- [ ] The fuzz lockfile and the version bumped together
 
 
 ### Speed
@@ -571,19 +579,12 @@ ask for first.
       a steeper top shoulder to try; and that body at ISO 80 to 100
       (where it writes black 64, not 1024) opens 0.4 stops over its
       JPEG, cause unknown. No DR200 frame was measured
-- [ ] The rest of a phone's DNG (§474, §513; issue 284): the file's
-      `BaselineExposure` applied as our neutral plus its value, once
-      the neutral is measured from one Adobe-converted DNG of a
-      reference body; the 3 MB ProfileGainTableMap, the phone's local
-      tone mapping, most of the gap left to its own picture;
-      `WarpFisheye` and `FixVignetteRadial`. Test set: three Pixel 9
-      DNGs, and one iPhone 12 Pro ProRAW (2026-11-29): since 0.13.0's
-      linearization table it opens 0.45 EV over its preview where
-      0.12.0 opened it 6 EV under; its gain table map (a 6x8 grid of
-      257 levels, lifting shadows one to two stops) and the sky are
-      what is left. A 48 MP ProRAW and a JPEG XL one are unseen:
-      rawler decodes JPEG XL tiles, and asserts where a stream's size
-      and its tile disagree
+- [ ] The rest of a phone's DNG (§474, §513, §808): `WarpFisheye`
+      and `FixVignetteRadial`. A 48 MP ProRAW and a JPEG XL one are
+      unseen: rawler decodes JPEG XL tiles, and asserts where a
+      stream's size and its tile disagree
+- [ ] Depth's fill pixels laid in without the file's gain map, as
+      the depth picture is made (§808)
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate
@@ -687,7 +688,8 @@ ask for first.
       old edit can take it without choosing another profile and back;
       new words (§639)
 - [ ] A DNG's own embedded hue map and look table on the embedded
-      route, which reads the matrices only (§639)
+      route, which reads the matrices only (§639); a Pixel 9's own
+      render stays 9 to 13 ΔE00 from its preview without it (§808)
 - [ ] An Adobe lens profile's off-center optic and its green-channel
       and tangential chromatic terms, unmapped in §497 (a center field
       in core's LensCorrection first)
@@ -1205,9 +1207,6 @@ clears or a tester asks for it.
 - [ ] The perspective guide's two lines kept on the picture with
       ends to drag, the correction following them, until Done: a
       line a little off is nudged, not drawn again (issue 307)
-- [ ] Delete on the frame menu, for the frames selected: the Delete
-      key and **Delete selection...** do it today, and a right click
-      is where it was looked for (pixls, 2026-12-02)
 - [ ] The metering mode and the exposure compensation beside a
       frame's other capture data, and that data in a tooltip over a
       frame in the Library (a tester, 2026-12-02)
@@ -1785,6 +1784,11 @@ clears or a tester asks for it.
       shows Remmina's icon and is grouped with it (issue 294, Ubuntu
       20.04 on Wayland); how it was installed and started not yet
       known
+- [ ] A `{lens}` token and other EXIF fields in an export's and an
+      import's names, and the file's date chosen over the capture
+      date (issue 382)
+- [ ] A lens named by hand for a frame whose file names none, a
+      manual lens, written as the export's LensModel (issue 343)
 - [ ] An export's "If it exists" gains Overwrite if changed, skipping
       a frame not changed since its last export, as darktable has it
       (issue 293, PR 338). With the Name's folders (§792) the Name
@@ -2084,10 +2088,6 @@ clears or a tester asks for it.
 - [ ] An export batch timed in the window's own queue and on a small
       or integrated GPU, where a tester's job took days (discussion
       59, 2026-11-06); a batch from the command line is timed (§761)
-- [ ] An aarch64 Linux package for the ARM laptops and Asahi Macs:
-      a release leg on GitHub's ARM runner, ONNX Runtime's
-      linux-aarch64 build in the registry, the AppImage tooling for
-      ARM (issue 105, 2026-11-09)
 - [ ] Low: a window listing all of a file's metadata, the maker
       notes' named values among it (whether the flash fired cannot be
       told from METADATA today); read-only first, the editable fields

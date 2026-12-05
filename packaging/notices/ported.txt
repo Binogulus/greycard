@@ -122,6 +122,14 @@ image-rs developers:
     IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
+From rawler (https://github.com/dnglab/dnglab), LGPL-2.1, copyright
+2026 Daniel Vogelbacher: a DNG's ProfileGainTableMap read and looked
+up (rawler/src/dng/camera_profile_tags.rs,
+rawler/src/dng/profile_render/gain_table_map.rs), and the ramp of a
+negative BaselineExposure in a profile's tone curve
+(rawler/src/dng/profile_render/tone_curve.rs). Its license's text
+is with the crates' notices: rawler is one of them.
+
 From OpenColorIO (https://opencolorio.org), the shadows curve of its
 GradingToneTransform (src/OpenColorIO/ops/gradingtone), used by AgX's
 shadows:

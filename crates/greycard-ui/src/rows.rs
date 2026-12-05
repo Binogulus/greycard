@@ -90,13 +90,13 @@ pub(crate) fn lift_standing_in(st: &mut State, file: usize) {
     let (Some(row), Some(path)) = (st.from_row.get(file), st.files.get(file)) else {
         return;
     };
-    if row.read || row.lift.is_some() {
+    if row.read || row.start.is_some() {
         return;
     }
-    let lift = greycard_edit_io::on_disk::frame_lift(path);
+    let start = greycard_edit_io::on_disk::frame_start(path);
     let path = path.clone();
-    st.from_row[file].lift = Some(lift);
-    greycard_edit_io::on_disk::lift_unrecorded(&path, &mut st.sidecars[file], Lift::Known(lift));
+    st.from_row[file].start = Some(start);
+    greycard_edit_io::on_disk::lift_unrecorded(&path, &mut st.sidecars[file], Lift::Known(start));
 }
 
 /// [`from_disk`] with what is known of the frame's capture lift and
@@ -129,7 +129,7 @@ pub(crate) fn held_start(st: &State, file: usize, sidecar: &mut Sidecar) {
     };
     let line = st.sidecars.get(file).map(|s| &s.line);
     let lift = match (line, st.from_row.get(file)) {
-        (Some(l), _) if !l.recorded() => Lift::Known(l.current().lift),
+        (Some(l), _) if !l.recorded() => greycard_edit_io::on_disk::start_of(l.current()),
         (_, Some(row)) => row.lift(),
         _ => Lift::Read,
     };
@@ -1932,15 +1932,15 @@ pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     // The capture's lift a pass read since (a row from before the
     // column), on the stand-in's lines; a row not read for it changes
     // nothing.
-    if let (Some(lift), Some(path)) = (row.lift, st.files.get(file)) {
+    if let (Some(start), Some(path)) = (row.start, st.files.get(file)) {
         let path = path.clone();
-        let was = st.sidecars[file].line.current().lift;
+        let was = st.sidecars[file].line.current().clone();
         greycard_edit_io::on_disk::lift_unrecorded(
             &path,
             &mut st.sidecars[file],
-            Lift::Known(lift),
+            Lift::Known(start),
         );
-        moved |= st.sidecars[file].line.current().lift != was;
+        moved |= *st.sidecars[file].line.current() != was;
     }
     // The versions as the row lists them now, on the stand-in: a name
     // changed shows on its cell, and one made or deleted elsewhere
@@ -2992,7 +2992,7 @@ mod unreadable {
             assert_eq!((row.camera_stars, row.meta.rating), (Some(3), 3));
             // The lift as a pass reads it into the row: this head is
             // too bare for the probe that gives a new row its own.
-            row.lift = Some(Some(2.0));
+            row.start = Some(greycard_edit::baseline::FrameStart::lifted(Some(2.0)));
         }
         let app = window(N);
         let (state, _worker) = state_for(&app, raws.clone());
@@ -3061,7 +3061,7 @@ mod camera_frames {
             edited_at: None,
             focus: None,
             camera_frame,
-            lift: None,
+            start: None,
             camera_stars: None,
         }
     }

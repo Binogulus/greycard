@@ -2830,3 +2830,30 @@ fn a_typed_ratio_joins_the_list_and_outlives_the_session() {
     assert_eq!(app.get_aspect_custom(), "9:4");
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A ratio typed in a shape the list already has (6:4, 1.5, or 2:3 for
+/// 3:2; 14:6 or 3:7 for a kept 7:3) is chosen as that entry, not kept
+/// again: the crop lays any ratio down, so each is the same crop.
+#[test]
+fn a_typed_ratio_of_a_listed_shape_picks_that_entry() {
+    use slint::Model;
+    let app = window(2);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    super::show_aspects(&app, &[]);
+    let plain = app.get_aspect_keys().row_count();
+    let type_in = |text: &str| {
+        pick(&app, "Custom");
+        app.set_aspect_custom(text.into());
+        app.invoke_custom_accepted();
+        app.get_aspect_name().to_string()
+    };
+    for typed in ["6:4", "1.5", "2:3", "3/2"] {
+        assert_eq!(type_in(typed), "3:2", "{typed}");
+    }
+    assert_eq!(type_in("2:2"), "1:1");
+    assert_eq!(type_in("7:3"), "7:3");
+    for typed in ["14:6", "3:7"] {
+        assert_eq!(type_in(typed), "7:3", "{typed}");
+    }
+    assert_eq!(app.get_aspect_keys().row_count(), plain + 1);
+}

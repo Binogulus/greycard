@@ -246,8 +246,9 @@ export component LensSection inherits Section {
             clicked => { root.fetch-lenses(); }
         }
     }
-    Toggle {
+    profile-toggle := Toggle {
         label: @tr("Profile");
+        column: LabelColumn.width;
         enabled: root.lens-available;
         checked <=> root.lens-profile-on;
         toggled => { root.develop-changed(); }
@@ -260,6 +261,7 @@ export component LensSection inherits Section {
     property <string> no-data: @tr("Not in the lens profile.");
     distortion-switch := Toggle {
         label: @tr("Distortion");
+        column: LabelColumn.width;
         tip: root.profile-applies && !root.lens-has-distortion ? root.no-data : "";
         enabled: root.lens-available && root.lens-profile-on && root.lens-has-distortion;
         checked <=> root.lens-distortion;
@@ -267,6 +269,7 @@ export component LensSection inherits Section {
     }
     ca-switch := Toggle {
         label: @tr("Chromatic aberration");
+        column: LabelColumn.width;
         tip: root.profile-applies && !root.lens-has-ca ? root.no-data : "";
         enabled: root.lens-available && root.lens-profile-on && root.lens-has-ca && !root.lens-ca-measured;
         checked <=> root.lens-ca;
@@ -274,6 +277,7 @@ export component LensSection inherits Section {
     }
     vignetting-switch := Toggle {
         label: @tr("Vignetting");
+        column: LabelColumn.width;
         tip: root.profile-applies && !root.lens-has-vignetting ? root.no-data : "";
         enabled: root.lens-available && root.lens-profile-on && root.lens-has-vignetting;
         checked <=> root.lens-vignetting;
@@ -321,8 +325,9 @@ export component LensSection inherits Section {
         text: (root.lens-ca-blue >= 0 ? "+" : "") + round(root.lens-ca-blue * 10000) / 10 + "\u{2030}";
         changed(v) => { root.develop-changed(); }
     }
-    Toggle {
+    auto-scale-toggle := Toggle {
         label: @tr("Auto scale");
+        column: LabelColumn.width;
         checked <=> root.lens-auto-scale;
         toggled => { root.develop-changed(); }
     }
@@ -342,8 +347,9 @@ export component LensSection inherits Section {
     // Axial aberration and purple fringing: a
     // different fault from the lateral one the
     // profile and the two sliders above correct.
-    Toggle {
+    defringe-toggle := Toggle {
         label: @tr("Defringe");
+        column: LabelColumn.width;
         checked <=> root.lens-defringe;
         toggled => { root.develop-changed(); }
     }
