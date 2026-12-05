@@ -6220,9 +6220,9 @@ export component App inherits Window {
     }
 
     if root.grid-open && root.map-open: MapSheet {
-        x: root.left-w;
+        x: 0;
         y: 0;
-        width: root.width - root.left-w;
+        width: root.width;
         height: root.height;
         map-image: root.map-image;
         attribution: root.map-attribution;
@@ -6293,7 +6293,7 @@ export component App inherits Window {
     // and over the grid, which covers everything else. Put away by F7
     // or Tab: gone altogether. At zero width its wrapping texts would
     // grow tall.
-    if !root.left-hidden: Rectangle {
+    if !root.left-hidden && !(root.grid-open && root.map-open): Rectangle {
         x: 0;
         y: 0;
         width: root.left-w;
@@ -6961,7 +6961,7 @@ export component App inherits Window {
     // declared after, and the sheets. The Develop panel's and the
     // strip's are the Loupe's: the grid covers both.
     property <length> size-from;
-    if !root.left-hidden: left-edge := DragEdge {
+    if !root.left-hidden && !(root.grid-open && root.map-open): left-edge := DragEdge {
         along-y: false;
         x: root.left-w - 4px;
         y: 0;
