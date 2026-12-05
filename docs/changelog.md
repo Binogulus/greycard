@@ -188,6 +188,8 @@ design note behind it.
 
 ### Fixes
 
+- A folder added to the library while an import is still copying into it has all its
+  subfolders indexed, as does an import onto a share (issue 398).
 - Switching frames no longer makes the last frame's AI masks on the new one, drops the new
   frame's cached masks, or blanks the masks of the picture still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in

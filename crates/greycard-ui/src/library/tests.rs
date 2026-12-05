@@ -4478,3 +4478,90 @@ fn nothing_retries_a_root_taken_out() {
     indexer.stop(Duration::from_secs(20));
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A folder opened before it was a root (an import's destination, the
+/// grid on it when the import ended) and then added: the root's pass
+/// walks the whole tree, not only the folder the window's pass read.
+#[test]
+fn a_folder_opened_and_then_added_has_its_subfolders_indexed() {
+    let dir = scratch("opened-then-added");
+    let dest = dir.join("photos");
+    let day = dest.join("day");
+    std::fs::create_dir_all(&day).unwrap();
+    write_frame(&dest.join("a.tif"), &R5, 1);
+    write_frame(&dest.join("b.tif"), &R6, 2);
+    write_frame(&day.join("c.tif"), &R5, 3);
+    write_frame(&day.join("d.tif"), &A7, 4);
+    let (indexer, rx) = indexer_in(&dir, Guard::default());
+    indexer.folders(vec![dest.clone()], 1);
+    wait_for(&rx, &|t| matches!(t, Told::Indexed { .. }));
+    assert_eq!(indexed_under(&dir, &dest), 2);
+    indexer.roots(vec![dest.clone()]);
+    wait_for(
+        &rx,
+        &|t| matches!(t, Told::Background { path, launch: true, .. } if *path == dest),
+    );
+    assert_eq!(indexed_under(&dir, &day), 2, "the subfolder's frames");
+    assert_eq!(indexed_under(&dir, &dest), 4);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// [`a_folder_opened_and_then_added_has_its_subfolders_indexed`] with the
+/// passes over each other: the root added while the window's pass over
+/// the folder is still reading, and the window asking for its folder
+/// again while the root's walk is under way, so the walk stops and is
+/// taken up where it stopped.
+#[test]
+fn a_root_added_under_the_windows_pass_walks_its_whole_tree() {
+    let dir = scratch("added-under-pass");
+    let dest = dir.join("photos");
+    let days = [dest.join("day1"), dest.join("day2")];
+    for (i, folder) in [&dest, &days[0], &days[1]].into_iter().enumerate() {
+        std::fs::create_dir_all(folder).unwrap();
+        for j in 0..6 {
+            let seed = (i * 6 + j) as u16 + 1;
+            write_frame(&folder.join(format!("f{j}.tif")), &R5, seed);
+        }
+    }
+    // Two holds: the window's pass at its first file, until the root is
+    // added; the root's walk at its first file in `day1`, until the
+    // window asks for its folder again, which stops the walk before
+    // `day2`.
+    let (reached, at) = mpsc::channel::<u8>();
+    let (release, released) = mpsc::channel::<()>();
+    let (reached, released) = (Mutex::new(reached), Mutex::new(released));
+    let held = [AtomicBool::new(false), AtomicBool::new(false)];
+    let day1 = days[0].clone();
+    let guard = Guard {
+        each_file: Some(Arc::new(move |file: &Path| {
+            let gate = if file.starts_with(&day1) { 1 } else { 0 };
+            if !held[gate].swap(true, Ordering::SeqCst) {
+                let _ = reached.lock().unwrap().send(gate as u8);
+                let _ = released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(20));
+            }
+        })),
+        ..Guard::default()
+    };
+    let (indexer, rx) = indexer_in(&dir, guard);
+    indexer.folders(vec![dest.clone()], 1);
+    assert_eq!(at.recv_timeout(Duration::from_secs(20)), Ok(0));
+    indexer.roots(vec![dest.clone()]);
+    release.send(()).unwrap();
+    assert_eq!(at.recv_timeout(Duration::from_secs(20)), Ok(1));
+    indexer.folders(vec![dest.clone()], 2);
+    release.send(()).unwrap();
+    wait_for(
+        &rx,
+        &|t| matches!(t, Told::Background { path, launch: true, .. } if *path == dest),
+    );
+    for day in &days {
+        assert_eq!(indexed_under(&dir, day), 6, "{}", day.display());
+    }
+    assert_eq!(indexed_under(&dir, &dest), 18);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}

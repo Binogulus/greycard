@@ -1787,6 +1787,9 @@ clears or a tester asks for it.
 - [ ] A `{lens}` token and other EXIF fields in an export's and an
       import's names, and the file's date chosen over the capture
       date (issue 382)
+- [ ] A second pass over the roots once the launch's watch is up, and
+      over a root back from a lost disk; a watch that fails to start
+      retried, not only logged (after issue 398)
 - [ ] A setting for which lens source From the file prefers, lensfun
       or an LCP (issue 386)
 - [ ] A key that steps frames while a slider or the crop holds the
