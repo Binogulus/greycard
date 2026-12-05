@@ -2732,6 +2732,7 @@ fn merged(
         map_show_thumbnails,
         map_dock_open,
         map_dock_width,
+        map_zoom,
         ui_scale_system,
         // The file's for a run opened with `--hide-panels`.
         hide_left,
@@ -2816,6 +2817,7 @@ fn merged(
     settings.map_show_thumbnails = map_show_thumbnails;
     settings.map_dock_open = map_dock_open;
     settings.map_dock_width = map_dock_width;
+    settings.map_zoom = map_zoom;
     settings.ui_scale_system = crate::window_fit::scale::system_seen().unwrap_or(ui_scale_system);
     if panes_from_file {
         settings.hide_left = hide_left;
@@ -3193,6 +3195,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         map_show_thumbnails: true,
         map_dock_open: true,
         map_dock_width: 190.0,
+        map_zoom: None,
     }
 }
 

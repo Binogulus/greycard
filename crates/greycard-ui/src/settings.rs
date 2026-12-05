@@ -354,6 +354,9 @@ pub struct Settings {
     /// Map View: height of the Unlocated photos strip in logical pixels.
     #[serde(default = "default_map_dock_width")]
     pub map_dock_width: f32,
+    /// Map View: last zoom level persisted across sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_zoom: Option<f64>,
 }
 
 fn default_map_style() -> String {
@@ -914,6 +917,7 @@ impl Default for Settings {
             map_show_thumbnails: true,
             map_dock_open: true,
             map_dock_width: default_map_dock_width(),
+            map_zoom: None,
         }
     }
 }
@@ -1605,6 +1609,7 @@ mod tests {
             map_show_thumbnails: false,
             map_dock_open: false,
             map_dock_width: 240.0,
+            map_zoom: Some(14.0),
         };
         let text = serde_json::to_string(&mine).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), mine);

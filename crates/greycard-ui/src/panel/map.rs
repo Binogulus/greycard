@@ -33,6 +33,10 @@ struct MapRuntime {
     center_lat: f64,
     center_lon: f64,
     zoom: f64,
+    /// Last user zoom level persisted across sessions (`Settings::map_zoom`).
+    saved_zoom: Option<f64>,
+    /// Target photo to center the map on when opening Map View (from Library or Map selection).
+    pending_focus_path: Option<PathBuf>,
     viewport_w: f64,
     viewport_h: f64,
     has_initial_fit: bool,
@@ -180,7 +184,7 @@ fn schedule_refresh(app_weak: Weak<App>) {
         if let (Some(state), Some(rt)) = (state, rt) {
             let mut st = state.borrow_mut();
             let mut rt = rt.borrow_mut();
-            let allow_fit = !rt.has_initial_fit;
+            let allow_fit = !rt.has_initial_fit || rt.pending_focus_path.is_some();
             refresh_all(&mut st, &app, &mut rt, allow_fit);
         }
     });
@@ -382,8 +386,20 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
 
     let total_count = geotagged.len() + unlocated_rows.len();
 
-    // Perform initial fit once when geotagged photos first appear for this folder.
-    if (allow_initial_fit || !rt.has_initial_fit) && !geotagged.is_empty() && !rt.has_initial_fit {
+    // Center on the last selected photo (from Library or Map) whenever it has GPS,
+    // preserving the persisted zoom level across sessions.
+    if let Some(target) = rt.pending_focus_path.as_ref()
+        && let Some(sel) = geotagged.iter().find(|g| &g.path == target)
+    {
+        rt.center_lat = sel.lat;
+        rt.center_lon = sel.lon;
+        rt.zoom = rt.saved_zoom.unwrap_or(16.0).clamp(MIN_ZOOM, MAX_ZOOM);
+        rt.has_initial_fit = true;
+        rt.pending_focus_path = None;
+    } else if (allow_initial_fit || !rt.has_initial_fit)
+        && !geotagged.is_empty()
+        && !rt.has_initial_fit
+    {
         rt.has_initial_fit = true;
         let act = active_path(st);
         if let Some(sel) = act
@@ -392,13 +408,13 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
         {
             rt.center_lat = sel.lat;
             rt.center_lon = sel.lon;
-            rt.zoom = 16.0;
+            rt.zoom = rt.saved_zoom.unwrap_or(16.0).clamp(MIN_ZOOM, MAX_ZOOM);
         } else {
             let coords: Vec<(f64, f64)> = geotagged.iter().map(|g| (g.lat, g.lon)).collect();
             let (clat, clon, z) = fit_bounds(&coords, rt.viewport_w, rt.viewport_h, 60.0, 16.0);
             rt.center_lat = clat;
             rt.center_lon = clon;
-            rt.zoom = z;
+            rt.zoom = rt.saved_zoom.unwrap_or(z).clamp(MIN_ZOOM, MAX_ZOOM);
         }
     }
 
@@ -699,24 +715,41 @@ fn apply_gps_to_files(
     show_toast(app, rt, msg);
 }
 
-fn persist_settings(st: &mut State, rt: &MapRuntime) {
+fn persist_settings(st: &State, rt: &MapRuntime) {
     if let Some(file) = &st.window.settings_file {
         let style = rt.style.as_str().to_string();
         let show_thumbs = rt.show_thumbnails;
         let dock_open = rt.dock_open;
         let dock_width = rt.dock_width;
+        let map_zoom = rt.saved_zoom;
         settings::Settings::change_at(file, |kept| {
             kept.map_style = style;
             kept.map_show_thumbnails = show_thumbs;
             kept.map_dock_open = dock_open;
             kept.map_dock_width = dock_width;
+            kept.map_zoom = map_zoom;
+        });
+    }
+}
+
+fn persist_last_file(st: &mut State) {
+    st.culling.owed = None;
+    if let Some(file) = &st.window.settings_file
+        && let Some(active) = active_path(st)
+    {
+        let canonical = std::fs::canonicalize(&active)
+            .unwrap_or(active)
+            .to_string_lossy()
+            .into_owned();
+        settings::Settings::change_at(file, |kept| {
+            kept.shared.last_file = canonical;
         });
     }
 }
 
 /// Install all Map View callbacks onto `app`.
 pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
-    let (init_style, init_thumbs, init_dock_open, init_dock_w) = {
+    let (init_style, init_thumbs, init_dock_open, init_dock_w, init_zoom) = {
         let st = state.borrow();
         let loaded = st
             .window
@@ -730,6 +763,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             loaded.map_show_thumbnails,
             loaded.map_dock_open,
             loaded.map_dock_width.clamp(120.0, 440.0),
+            loaded.map_zoom.map(|z| z.clamp(MIN_ZOOM, MAX_ZOOM)),
         )
     };
 
@@ -777,7 +811,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         dock_width: init_dock_w,
         center_lat: 20.0,
         center_lon: 0.0,
-        zoom: 2.0,
+        zoom: init_zoom.unwrap_or(2.0),
+        saved_zoom: init_zoom,
+        pending_focus_path: None,
         viewport_w: 1000.0,
         viewport_h: 700.0,
         has_initial_fit: false,
@@ -821,7 +857,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             };
             let (paths_to_probe, unloaded_paths) = {
                 let mut st = state.borrow_mut();
+                if let Some(fi) = st.current.and_then(|c| st.cells.get(c)).map(|c| c.file)
+                    && !crate::rows::file_is_loaded(&st, fi)
+                {
+                    let _ = crate::rows::load_file(&mut st, &app, fi);
+                }
                 let mut rt_ref = rt.borrow_mut();
+                rt_ref.pending_focus_path = active_path(&st);
                 refresh_all(&mut st, &app, &mut rt_ref, true);
                 let unloaded: Vec<PathBuf> = st
                     .files
@@ -927,12 +969,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 rt.viewport_h,
             );
             rt.zoom = new_zoom;
+            rt.saved_zoom = Some(rt.zoom);
             let (wx, wy) = lat_lon_to_world_px(lat_under, lon_under, rt.zoom);
             let new_cx = wx - (f64::from(mx) - rt.viewport_w * 0.5);
             let new_cy = wy - (f64::from(my) - rt.viewport_h * 0.5);
             let (nlat, nlon) = world_px_to_lat_lon(new_cx, new_cy, rt.zoom);
             rt.center_lat = clamp_lat(nlat);
             rt.center_lon = normalize_lon(nlon);
+            persist_settings(&st, &rt);
             render_map_and_pins(&st, &app, &mut rt);
         });
     }
@@ -945,7 +989,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             };
             let st = state.borrow();
             let mut rt = rt.borrow_mut();
-            rt.zoom = (rt.zoom + f64::from(dir)).round().clamp(MIN_ZOOM, MAX_ZOOM);
+            let new_zoom = (rt.zoom + f64::from(dir)).round().clamp(MIN_ZOOM, MAX_ZOOM);
+            if (new_zoom - rt.zoom).abs() < 1e-4 {
+                return;
+            }
+            rt.zoom = new_zoom;
+            rt.saved_zoom = Some(rt.zoom);
+            persist_settings(&st, &rt);
             render_map_and_pins(&st, &app, &mut rt);
         });
     }
@@ -967,6 +1017,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             rt.center_lat = clat;
             rt.center_lon = clon;
             rt.zoom = z.floor().clamp(MIN_ZOOM, 16.0);
+            rt.saved_zoom = Some(rt.zoom);
+            persist_settings(&st, &rt);
             render_map_and_pins(&st, &app, &mut rt);
         });
     }
@@ -1075,6 +1127,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             }
             app.invoke_frame_clicked(row, ctrl, shift);
             let mut st = state.borrow_mut();
+            persist_last_file(&mut st);
             let mut rt = rt.borrow_mut();
             refresh_all(&mut st, &app, &mut rt, false);
         });
@@ -1119,7 +1172,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 row
             };
             app.invoke_select(next_row);
-            let st = state.borrow();
+            let mut st = state.borrow_mut();
+            persist_last_file(&mut st);
             let mut rt = rt.borrow_mut();
             render_map_and_pins(&st, &app, &mut rt);
         });
@@ -1151,7 +1205,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 row
             };
             app.invoke_select(next_row);
-            let st = state.borrow();
+            let mut st = state.borrow_mut();
+            persist_last_file(&mut st);
             let mut rt = rt.borrow_mut();
             render_map_and_pins(&st, &app, &mut rt);
         });
@@ -1904,6 +1959,80 @@ mod tests {
         let (coord, _, is_mod) = effective_gps(&st, 0, &cache);
         assert_eq!(coord, Some(saved_coord));
         assert!(is_mod);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persists_zoom_and_centers_on_selected_photo_across_restart() {
+        crate::testing::backend();
+        let dir = std::env::temp_dir().join(format!("greycard-map-zoom-focus-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let settings_path = dir.join("settings.json");
+
+        let milan = GpsCoord::from_degrees(45.4642, 9.1914).unwrap();
+        let rome = GpsCoord::from_degrees(41.9028, 12.4964).unwrap();
+        let files = vec![dir.join("milan.arw"), dir.join("rome.arw")];
+
+        // Session 1: open map, change zoom to 12, verify it is persisted to settings.json.
+        {
+            let app = App::new().expect("App::new");
+            let mut st = State::empty(files.clone(), &app);
+            st.views.shown = vec![0, 1];
+            st.current = Some(0);
+            st.window.write_sidecars = false;
+            st.window.settings_file = Some(settings_path.clone());
+            st.sidecars[0].meta.gps = GpsEdit::Set(milan);
+            st.sidecars[1].meta.gps = GpsEdit::Set(rome);
+            let state = Rc::new(Shared::new(st));
+            let worker = Rc::new(crate::worker::Worker::headless(|_| {}));
+            install(&app, &state, &worker);
+
+            app.set_map_open(true);
+            app.invoke_map_opened();
+            // Step zoom down from initial 16 to 12.
+            app.invoke_map_zoom_step(-4);
+
+            let saved: settings::Settings =
+                serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+            assert_eq!(saved.map_zoom, Some(12.0));
+        }
+
+        // Session 2: cold restart with the second photo (Rome) selected.
+        {
+            let app = App::new().expect("App::new");
+            let mut st = State::empty(files.clone(), &app);
+            st.views.shown = vec![0, 1];
+            st.current = Some(1);
+            st.window.write_sidecars = false;
+            st.window.settings_file = Some(settings_path.clone());
+            st.sidecars[0].meta.gps = GpsEdit::Set(milan);
+            st.sidecars[1].meta.gps = GpsEdit::Set(rome);
+            let state = Rc::new(Shared::new(st));
+            let worker = Rc::new(crate::worker::Worker::headless(|_| {}));
+            install(&app, &state, &worker);
+
+            app.set_map_open(true);
+            app.invoke_map_opened();
+
+            let rt = MAP_RT.with(|c| c.borrow().clone()).unwrap();
+            let rt = rt.borrow();
+            assert!(
+                (rt.zoom - 12.0).abs() < 1e-6,
+                "expected restored zoom 12.0, got {}",
+                rt.zoom
+            );
+            assert!(
+                (rt.center_lat - rome.lat()).abs() < 1e-4
+                    && (rt.center_lon - rome.lon()).abs() < 1e-4,
+                "expected map centered on Rome ({}, {}), got ({}, {})",
+                rome.lat(),
+                rome.lon(),
+                rt.center_lat,
+                rt.center_lon
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
