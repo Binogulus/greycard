@@ -1835,6 +1835,9 @@ clears or a tester asks for it.
       retried, not only logged (after issue 398)
 - [ ] The log kept longer: a couple of days' sessions, not the last
       four (issue 398)
+- [ ] A folder emptied on disk told from an unmounted drive: the
+      mount points recorded when indexed, and only those kept when
+      empty (issue 430; a library schema change)
 - [ ] The grid header's filters chosen by the user, so one never
       used takes no room (discussion 59)
 - [ ] A setting for which lens source From the file prefers, lensfun
