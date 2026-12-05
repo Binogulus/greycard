@@ -9524,6 +9524,10 @@ msgid "Map View"
 msgstr "Vista mappa"
 
 #: crates/greycard-slint/ui/panel/map.slint
+msgid "Close map view"
+msgstr "Chiudi vista mappa"
+
+#: crates/greycard-slint/ui/panel/map.slint
 msgid "Grid"
 msgstr "Griglia"
 

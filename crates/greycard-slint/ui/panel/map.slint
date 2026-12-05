@@ -578,45 +578,36 @@ export component MapSheet inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
 
-                    // Back to Grid button
+                    // Close Map View button (identical to Lightbox's X button)
                     back-btn := Rectangle {
-                        height: 32px;
-                        border-radius: 8px;
-                        background: back-ta.has-hover ? #1f2937f2 : #111827e6;
-                        border-width: 1px;
-                        border-color: #37415188;
+                        accessible-role: button;
+                        accessible-label: @tr("Close map view");
+                        accessible-action-default => { root.close-map(); }
+                        width: Theme.control-height;
+                        height: Theme.control-height;
+                        border-radius: Theme.radius-md;
+                        background: back-ta.pressed ? #ffffff33
+                            : back-ta.has-hover ? #ffffff1f
+                            : Theme.over-plate-dense;
+                        animate background { duration: Theme.quick; }
 
-                        back-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.close-map(); }
+                        Image {
+                            source: @image-url("../icons/x.svg");
+                            colorize: Theme.over-text;
+                            width: Theme.icon;
+                            height: Theme.icon;
                         }
 
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 12px;
-                            spacing: 6px;
-                            alignment: center;
-
-                            Image {
-                                width: 14px;
-                                height: 14px;
-                                source: @image-url("../icons/grid-2x2.svg");
-                                colorize: #e5e7eb;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: @tr("Grid");
-                                color: #f3f4f6;
-                                font-size: 12px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
+                        back-ta := TipArea {
+                            words: @tr("Close map view") + " (Esc)";
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.close-map(); }
                         }
                     }
 
                     // GPS count badge
                     Rectangle {
-                        height: 32px;
+                        height: Theme.control-height;
                         border-radius: 8px;
                         background: #111827e6;
                         border-width: 1px;
