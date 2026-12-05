@@ -114,10 +114,17 @@ pub(super) fn run(
         }
         Err(e) => tracing::warn!("no model store: {e}"),
     }
-    let mut lenses: Option<Arc<greycard_lens::Database>> = greycard_lens::Store::user()
-        .ok()
-        .and_then(|s| s.load())
-        .map(|(db, _)| Arc::new(db));
+    // The database held, and its name as the develop key says it, from
+    // the folder it was loaded from: what an export's fingerprint says.
+    let (mut lenses, mut lens_name): (Option<Arc<greycard_lens::Database>>, Option<String>) =
+        greycard_lens::Store::user()
+            .ok()
+            .and_then(|s| s.load())
+            .map(|(db, dir)| {
+                let name = crate::edited_pictures::lens_database_named(&dir);
+                (Some(Arc::new(db)), Some(name))
+            })
+            .unwrap_or_default();
     set_lenses(lenses.clone());
     // The Adobe lens profiles listed ahead, off this thread, so an open
     // lists them from the listing held and never waits on the walk.
@@ -338,8 +345,9 @@ pub(super) fn run(
                     q = lock.lock().expect("worker queue");
                     continue;
                 }
-                if let Some(db) = q.lenses.take() {
+                if let Some((db, name)) = q.lenses.take() {
                     lenses = Some(db);
+                    lens_name = Some(name);
                     set_lenses(lenses.clone());
                     edited.set_lenses(crate::edited_pictures::lens_database());
                     forget_bases(&mut base, &mut shelf, gpu.as_ref());
@@ -1005,7 +1013,7 @@ pub(super) fn run(
             let finished = set.is_last(index);
             // Taken before the walk reads anything it names: a file
             // that changes after is then a fingerprint that differs.
-            let print = crate::fingerprint::of(&set, &frame);
+            let print = crate::fingerprint::of(&set, &frame, lens_name.as_deref());
             let mut work = || {
                 // The name the policy chose, which the status line says:
                 // the one written, not the one asked for; taken once a
