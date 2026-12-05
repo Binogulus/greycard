@@ -21,6 +21,7 @@ pub const TILE_SIZE: f64 = 256.0;
 pub const MIN_ZOOM: f64 = 2.0;
 pub const MAX_ZOOM: f64 = 19.0;
 pub const MAX_CLUSTER_RADIUS: f64 = 30.0;
+pub const COINCIDENT_CLUSTER_RADIUS: f64 = 10.0;
 pub const DISABLE_CLUSTERING_AT_ZOOM: f64 = 16.0;
 
 /// Available map tile styles, matching RapidRAW's three layers.
@@ -218,8 +219,12 @@ pub fn cluster_markers(
     remembered_active: &HashMap<PathBuf, usize>,
 ) -> Vec<MapCluster> {
     let margin = 160.0;
-    let disable_cluster = zoom >= DISABLE_CLUSTERING_AT_ZOOM;
-    let radius_sq = MAX_CLUSTER_RADIUS * MAX_CLUSTER_RADIUS;
+    let radius = if zoom >= DISABLE_CLUSTERING_AT_ZOOM {
+        COINCIDENT_CLUSTER_RADIUS
+    } else {
+        MAX_CLUSTER_RADIUS
+    };
+    let radius_sq = radius * radius;
 
     // Project visible (plus margin) items.
     let mut projected: Vec<(usize, f64, f64)> = Vec::with_capacity(items.len());
@@ -243,29 +248,22 @@ pub fn cluster_markers(
     }
 
     let mut clusters: Vec<(f64, f64, Vec<usize>)> = Vec::new();
-
-    if disable_cluster {
-        for (idx, sx, sy) in projected {
-            clusters.push((sx, sy, vec![idx]));
+    for (idx, sx, sy) in projected {
+        let mut joined = false;
+        for c in &mut clusters {
+            let dx = sx - c.0;
+            let dy = sy - c.1;
+            if dx * dx + dy * dy <= radius_sq {
+                let n = c.2.len() as f64;
+                c.0 = (c.0 * n + sx) / (n + 1.0);
+                c.1 = (c.1 * n + sy) / (n + 1.0);
+                c.2.push(idx);
+                joined = true;
+                break;
+            }
         }
-    } else {
-        for (idx, sx, sy) in projected {
-            let mut joined = false;
-            for c in &mut clusters {
-                let dx = sx - c.0;
-                let dy = sy - c.1;
-                if dx * dx + dy * dy <= radius_sq {
-                    let n = c.2.len() as f64;
-                    c.0 = (c.0 * n + sx) / (n + 1.0);
-                    c.1 = (c.1 * n + sy) / (n + 1.0);
-                    c.2.push(idx);
-                    joined = true;
-                    break;
-                }
-            }
-            if !joined {
-                clusters.push((sx, sy, vec![idx]));
-            }
+        if !joined {
+            clusters.push((sx, sy, vec![idx]));
         }
     }
 
@@ -545,7 +543,7 @@ mod tests {
             &items,
             45.46425,
             9.19145,
-            16.0,
+            17.0,
             1000.0,
             800.0,
             &empty_sel,
@@ -554,5 +552,24 @@ mod tests {
             &empty_rem,
         );
         assert_eq!(split.len(), 2);
+
+        // Coincident photos at the exact same location must stay clustered (keeping badge) even at zoom 19.
+        let mut coincident = items.clone();
+        coincident[1].lat = coincident[0].lat;
+        coincident[1].lon = coincident[0].lon;
+        let stacked_at_max_zoom = cluster_markers(
+            &coincident,
+            45.4642,
+            9.1914,
+            19.0,
+            1000.0,
+            800.0,
+            &empty_sel,
+            None,
+            None,
+            &empty_rem,
+        );
+        assert_eq!(stacked_at_max_zoom.len(), 1);
+        assert_eq!(stacked_at_max_zoom[0].members.len(), 2);
     }
 }

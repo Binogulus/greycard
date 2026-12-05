@@ -1799,4 +1799,42 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn dragging_map_pin_onto_unlocated_strip_removes_gps() {
+        crate::testing::backend();
+        let app = App::new().expect("App::new");
+        app.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+
+        let files = vec![PathBuf::from("/tmp/greycard-test-pin-to-strip.arw")];
+        let mut st = State::empty(files, &app);
+        st.views.shown = vec![0];
+        st.window.write_sidecars = false;
+        st.sidecars[0].meta.gps = GpsEdit::Set(GpsCoord::from_degrees(45.4642, 9.1914).unwrap());
+        let state = Rc::new(Shared::new(st));
+        let worker = Rc::new(crate::worker::Worker::headless(|_| {}));
+        install(&app, &state, &worker);
+
+        app.set_left_hidden(true);
+        app.set_grid_open(true);
+        app.set_map_open(true);
+        app.invoke_map_opened();
+        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(1200.0, 800.0),
+        });
+
+        assert_eq!(app.get_map_geotagged_count(), 1);
+        assert_eq!(app.get_map_unlocated_count(), 0);
+
+        // Pin is centered in map-area (width 1200, height 610 -> tip at (600, 305),
+        // card occupies y = 177..293). Drag from card center down into the bottom strip (y = 720).
+        crate::testing::drag(&app, &[(600.0, 240.0), (600.0, 480.0), (600.0, 720.0)]);
+
+        assert_eq!(
+            app.get_map_geotagged_count(),
+            0,
+            "pin dragged onto Unlocated strip must have its GPS removed"
+        );
+        assert_eq!(app.get_map_unlocated_count(), 1);
+    }
 }
