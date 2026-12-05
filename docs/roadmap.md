@@ -1118,6 +1118,30 @@ Not yet in a track or in Next. An item joins one when its "waits on"
 clears or a tester asks for it.
 
 
+#### The project
+
+Keeping the project's pace one we can hold, after 0.14.0.
+
+- [ ] A pull request template and a CONTRIBUTING section on what a
+      fix brings: a test that fails without it, how the bug is
+      reached, one fix a pull request, an issue first for a feature
+- [ ] CI telling a pull request what it lacks: code changed with no
+      test, and the changelog, roadmap, or notes index edited
+- [ ] A first review of every new pull request written before we
+      read it: reachable or not, tested or not, a verdict
+- [ ] Replies in batches: drafts by kind approved in one sitting, a
+      bot asking for the log and version a bug report lacks, and a
+      stale request for information closed
+- [ ] A release every two weeks with a freeze two days before, and
+      patch releases between; the rhythm published in the README,
+      CONTRIBUTING, and on the site
+- [ ] A scope page, what greycard is not, written with the roadmap's
+      tidy; and the items a pull request is welcome for marked
+- [ ] Review rights on an area for a contributor who knows it, and
+      the house rules written as a maintainer's guide
+- [ ] Funding looked at again: GitHub Sponsors beside Ko-fi, toward
+      CI minutes
+
 #### Editor
 
 - [ ] The panels on the other side, or all on one side, for a
