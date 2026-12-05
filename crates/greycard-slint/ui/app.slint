@@ -6998,7 +6998,7 @@ export component App inherits Window {
     // arrow is its way back. Quiet in the loupe with all three away,
     // as the others, and in the lightbox, which shows nothing but the
     // pictures until the pointer asks; there its ground is the canvas.
-    EdgeArrow {
+    if !(root.grid-open && root.map-open): EdgeArrow {
         x: root.left-w;
         y: root.grid-open ? (root.height - self.height) / 2 : root.arrow-top(self.x, root.left-w + root.arrow-crop-left);
         width: 16px;
