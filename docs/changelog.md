@@ -96,7 +96,7 @@ design note behind it.
   (discussion 59).
 - A frame keeps a caption and a location (sublocation, city, state or
   province, country) in the Metadata panel, written into its exports
-  (issue 106).
+  with its title (issue 106).
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
   in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
   issue 223)!

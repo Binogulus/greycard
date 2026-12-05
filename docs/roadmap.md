@@ -1787,6 +1787,13 @@ clears or a tester asks for it.
 - [ ] A `{lens}` token and other EXIF fields in an export's and an
       import's names, and the file's date chosen over the capture
       date (issue 382)
+- [ ] A setting for which lens source From the file prefers, lensfun
+      or an LCP (issue 386)
+- [ ] A key that steps frames while a slider or the crop holds the
+      arrows (issue 387)
+- [ ] The export's Folder row offers the frame's own folder again
+      once a folder was chosen (issue 389)
+- [ ] A DNG that carries the edit to another program (issue 352)
 - [ ] A quick region for the scopes on any tab, no mask made, with a
       key to turn it on and off (discussion 59)
 - [ ] A setting to show our own develop in the grid for a frame not
