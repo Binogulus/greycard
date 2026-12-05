@@ -1650,6 +1650,22 @@ pub fn write(
     source: Option<&RawMetadata>,
     origin: &Origin,
 ) -> Result<()> {
+    write_seen(rendered, settings, path, source, origin, |_| {})
+}
+
+/// [`write`], `seen` given the file's bytes as they go to the disk:
+/// what an export's record knows the file by, with no second pass over
+/// it and no moment between the write and a read-back for another
+/// program to put its own in. Every format is encoded whole in memory
+/// before it is written, so `seen` has the whole file at once.
+pub fn write_seen(
+    rendered: &Rendered,
+    settings: &Settings,
+    path: &Path,
+    source: Option<&RawMetadata>,
+    origin: &Origin,
+    seen: impl FnOnce(&[u8]),
+) -> Result<()> {
     use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
     use image::{ExtendedColorType, ImageEncoder};
     // A grey space's picture is one channel and a color space's three;
@@ -1792,6 +1808,7 @@ pub fn write(
         bytes = exif::with_packet(bytes, |limit| packet(limit).unwrap_or_default());
     }
     std::fs::write(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+    seen(&bytes);
     Ok(())
 }
 
@@ -3804,6 +3821,58 @@ mod tests {
     #[test]
     fn a_webp_under_none_carries_no_author_or_copyright() {
         none_carries_no_rights(Format::WebP);
+    }
+
+    /// What `write_seen` is given is the file on the disk, byte for byte,
+    /// in every format, with its metadata in.
+    #[test]
+    fn what_is_seen_is_the_file_written() {
+        let (w, h) = (9u32, 5u32);
+        let eight: Vec<u8> = (0..w * h * 3).map(|i| (i * 7) as u8).collect();
+        let sixteen: Vec<u16> = (0..w * h * 3).map(|i| (i * 1_009) as u16).collect();
+        let metadata = RawMetadata {
+            exif: Default::default(),
+            model: "EOS R6m2".into(),
+            make: "Canon".into(),
+            lens: None,
+            unique_image_id: None,
+            rating: None,
+        };
+        let dir = scratch("seen");
+        for format in [
+            Format::Jpeg,
+            Format::Png,
+            Format::Tiff,
+            Format::Tiff8,
+            Format::WebP,
+        ] {
+            let pixels = match format {
+                Format::Tiff => Pixels::Sixteen(sixteen.clone()),
+                _ => Pixels::Eight(eight.clone()),
+            };
+            let rendered = Rendered {
+                width: w,
+                height: h,
+                pixels,
+            };
+            let settings = Settings {
+                format,
+                ..Settings::default()
+            };
+            let path = dir.join(format!("seen.{}", format.extension()));
+            let mut seen = Vec::new();
+            write_seen(
+                &rendered,
+                &settings,
+                &path,
+                Some(&metadata),
+                &Origin::default(),
+                |b| seen = b.to_vec(),
+            )
+            .unwrap();
+            assert!(!seen.is_empty(), "{}", format.name());
+            assert!(std::fs::read(&path).unwrap() == seen, "{}", format.name());
+        }
     }
 
     /// A WebP is lossless: every 8-bit value comes back as written,

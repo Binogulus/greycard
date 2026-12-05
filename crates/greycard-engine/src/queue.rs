@@ -305,8 +305,8 @@ pub fn ours(sidecar: &greycard_edit::Sidecar, version: Option<&str>, out: &Path)
 
 /// What an export's record knows its file by: the fingerprint of what
 /// made it, none when it went without something the edit names; and
-/// the size and BLAKE3 of the bytes written, none when they would not
-/// read back.
+/// the size and BLAKE3 of the bytes written, hashed as they went to
+/// the disk (`export::write_seen`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proof {
     pub fingerprint: Option<String>,

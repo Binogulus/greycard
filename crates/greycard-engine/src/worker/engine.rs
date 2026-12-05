@@ -1322,28 +1322,19 @@ pub(super) fn run(
                     // fingerprint: no later export can take it for current.
                     let fingerprint = (left_out.is_empty() && !stepped).then_some(print);
                     let work: super::writer::Work = Box::new(move || match unwritten.write() {
-                        Ok(()) => {
-                            // Read back on the writer's thread: what the
-                            // record will know the file by.
-                            let (bytes, hash) = match crate::queue::hash_file(&path) {
-                                Ok((bytes, hash)) => (Some(bytes), Some(hash)),
-                                Err(e) => {
-                                    tracing::warn!("{}: not read back: {e}", path.display());
-                                    (None, None)
-                                }
-                            };
-                            crate::queue::Done::Exported {
-                                path,
-                                seconds: start.elapsed().as_secs_f64(),
-                                note,
-                                left_out,
-                                proof: crate::queue::Proof {
-                                    fingerprint,
-                                    bytes,
-                                    hash,
-                                },
-                            }
-                        }
+                        // What the record will know the file by, hashed as
+                        // it was written.
+                        Ok((bytes, hash)) => crate::queue::Done::Exported {
+                            path,
+                            seconds: start.elapsed().as_secs_f64(),
+                            note,
+                            left_out,
+                            proof: crate::queue::Proof {
+                                fingerprint,
+                                bytes: Some(bytes),
+                                hash: Some(hash),
+                            },
+                        },
                         Err(message) => crate::queue::Done::Failed { message },
                     });
                     writer.hand(owed, work, &deliver, beside);
