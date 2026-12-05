@@ -162,6 +162,10 @@ design note behind it.
 
 ### Speed
 
+- On the graphics card, capture sharpening, CA correction, dehaze, and the demosaic run
+  faster, with the same output. Thanks to @alanqchen (PRs 390 to 395,
+  [§811](https://github.com/jessolmstead/greycard/blob/master/docs/notes/811-the-capture-sharpens-iteration-in-one-pass.md)
+  to §815)!
 - A slider's frame runs only the code its edit uses, so a plain edit draws faster, most at 1:1
   ([§806](https://github.com/jessolmstead/greycard/blob/master/docs/notes/806-a-shader-for-the-kind-of-edit.md), issue 372).
 - While a slider or a brush moves, prefetches, saved thumbnails, and other frames' previews wait,
