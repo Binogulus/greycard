@@ -240,8 +240,7 @@ impl Colors {
 /// whose sum is one only to rounding leave green an ulp off a clipped
 /// patch's level, of either sign, and the resample's overshoot guard
 /// turns that sign into half a correction. The GPU's sum, rounded
-/// otherwise, then read the patch's edge otherwise (the
-/// note `docs/notes/x-trans-ca-correction-on-the-gpu.md`).
+/// otherwise, then read the patch's edge otherwise (§821).
 #[inline]
 fn estimate(
     samples: &[f32],
