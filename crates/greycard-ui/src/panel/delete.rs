@@ -1636,15 +1636,18 @@ pub(crate) mod tests {
         (dir, rejects, db, state, worker, app, rx)
     }
 
-    /// Whether the index's counts for the root list `folder`.
+    /// Whether the index's counts for the root list `folder`, asked by
+    /// its canonical name as the index keys it; a folder that is gone
+    /// is asked by the name given.
     fn counted(db: &Path, root: &Path, folder: &Path) -> bool {
         let root = dunce::canonicalize(root).unwrap();
+        let folder = dunce::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
         Library::open_read_only(db)
             .unwrap()
             .folder_counts_under_canonical(&root)
             .unwrap()
             .iter()
-            .any(|(f, _)| f == folder)
+            .any(|(f, _)| *f == folder)
     }
 
     /// The indexer put down, so the scratch folder can go.
