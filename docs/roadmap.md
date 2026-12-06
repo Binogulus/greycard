@@ -1962,8 +1962,10 @@ Keeping the project's pace one we can hold, after 0.14.0.
 - [ ] A Depth mask: built over a depth map a model estimates
       (Near, Far, and their fades), and hidden until its model is
       hosted: the registry's two URLs want their commit and DEPTH
-      moves from UNLISTED to MODELS. Waits on where the weights
-      live. Still to build: a phone's embedded depth where the file
+      moves from UNLISTED to MODELS. Run by hand and found good
+      (2026-12-06); the branch `depth-mask` is a week behind and is
+      merged with master and landed after 0.14.0. Waits on where the
+      weights live. Still to build: a phone's embedded depth where the file
       carries one (issue 217). The map is what a depth blur needs too
 - [ ] A plain blur: a Gaussian blur slider in a mask and in Develop,
       for softening a background by hand (a tester, email)
