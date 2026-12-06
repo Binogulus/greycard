@@ -373,10 +373,6 @@ the reasoning lives in `docs/notes.md`.
 
 ## Next
 
-0.14.0: what testers reported against 0.13 is fixed, and a Mac's
-window shows a picture's colors as its export does. Before the cut:
-
-- [ ] The gates green on the last landing
 
 ### Speed
 

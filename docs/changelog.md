@@ -201,8 +201,8 @@ of them from contributors.
   to §815)!
 - The AMaZE demosaic on the graphics card is about a third faster again. Thanks to @alanqchen (PR 396,
   [§818](https://github.com/jessolmstead/greycard/blob/master/docs/notes/818-the-gpu-amaze-in-fewer-passes.md))!
-- The profiled denoise runs on the graphics card: a 24 to 60 MP frame's takes about a second
-  where it took 30 to 70. Thanks to @jeffreycjohnson (PR 397,
+- The profiled denoise runs on the graphics card: a 26 to 40 MP frame's takes under a second
+  where it took 5 to 8. Thanks to @jeffreycjohnson (PR 397,
   [§820](https://github.com/jessolmstead/greycard/blob/master/docs/notes/820-the-profiled-denoise-on-the-gpu.md))!
 - Chromatic aberration on a Fujifilm X-Trans raw is corrected on the graphics card; edited
   frames' cached pictures are remade once. Thanks to @jeffreycjohnson (PR 400,
