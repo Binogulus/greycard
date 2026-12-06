@@ -575,9 +575,10 @@ ask for first.
       linear DNG do not carry it; the camera match develops without
       it, and its pairs at these settings register poorly (discussion
       247); Reset to Original reads the RAF's head at each history
-      refresh for a frame whose history was trimmed; D-Range Priority
-      and the other makers' modes wait on a file that says by how
-      much
+      refresh for a frame whose history was trimmed; the other
+      makers' modes wait on a file that says by how much (D-Range
+      Priority is §823, and its Weak and Strong frames have been sent:
+      to be kept as test files)
 - [ ] The DR lift measured on real frames (2026-11-30): 18 DR400
       frames of a GFX 100S II sit 0.06 stops under their camera JPEGs
       (sd 0.07), flat from shadow to highlight, and the camera's own
@@ -2388,6 +2389,13 @@ Keeping the project's pace one we can hold, after 0.14.0.
 - [ ] A mark on the presets the edit now matches, every section a
       preset carries equal to the frame's, so several may show
       (issue 424); and a key for Reset to Original (issue 423)
+- [ ] History said by the setting: a step for each setting touched,
+      not one named for its section when two move within the rest;
+      then Compress history beside Clear history, a step kept for
+      each setting by its last change, never past a preset, a sync, a
+      paste, an export, or a mask added. Compress makes states where
+      Clear only removes them, so the sidecars' join is settled first
+      (issue 436)
 - [ ] The `.gcp` preset format written down in the guide: it is
       plain JSON, and nothing says so (issue 420)
 - [ ] Presets given more room on the left: a tab of its own or a
