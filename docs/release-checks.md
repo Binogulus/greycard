@@ -1,0 +1,61 @@
+# Checks before a release
+
+The gates and CI run on Linux, and CI's Mac and Windows runners have
+no real graphics card. These are the checks that only a real Mac and a
+real Windows machine can make, run on the commit about to be tagged.
+Fifteen minutes a machine, most of it waiting.
+
+## On each machine
+
+In a checkout of the repository, on the commit to be tagged:
+
+```
+git fetch origin && git checkout origin/master
+```
+
+### 1. The GPU against the CPU
+
+Every GPU op and the window's shader are tested against their CPU
+reference. With `GREYCARD_REQUIRE_GPU=1` a test that finds no card
+fails instead of passing empty.
+
+On a Mac (Metal):
+
+```
+GREYCARD_REQUIRE_GPU=1 cargo test -p greycard-gpu -p greycard-viewport
+```
+
+On Windows, once on each backend (PowerShell):
+
+```
+$env:GREYCARD_REQUIRE_GPU=1; $env:WGPU_BACKEND="dx12"; cargo test -p greycard-gpu -p greycard-viewport
+$env:WGPU_BACKEND="vulkan"; cargo test -p greycard-gpu -p greycard-viewport
+```
+
+Every line must end `test result: ok`. A failure is a release blocker
+until it is understood: copy the failing test's output into an issue.
+
+### 2. The app, by hand
+
+Start it with `cargo run --release -p greycard-ui` and, on a folder of
+raws:
+
+- [ ] A raw opens and a slider follows the pointer without a wait.
+- [ ] A Subject mask is made, and shows.
+- [ ] A Fill set to Best completes on a small area.
+- [ ] An export of that frame is written, and at 100% looks like the
+      window: same color, same brightness.
+- [ ] The Library scrolls and its thumbnails fill in.
+- [ ] Quit, start again: the edit is as it was left.
+
+### 3. The log
+
+The log must hold no `ERROR` line from the session:
+
+- macOS: `~/Library/Logs/greycard/greycard-ui.log`
+- Windows: `%LOCALAPPDATA%\greycard\logs\greycard-ui.log`
+
+## When something fails
+
+It goes on the roadmap's Next list for the release, and the release
+waits or ships with the limit said in its changelog.
