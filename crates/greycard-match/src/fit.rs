@@ -878,7 +878,9 @@ where
     let mut rr: f64 = r.iter().map(|v| (*v as f64) * (*v as f64)).sum();
     let tol = rr * 1e-12;
     for _ in 0..iterations {
-        if rr <= tol {
+        // A NaN residual fails every comparison, so we stop on it here
+        // rather than run on.
+        if rr.is_nan() || rr <= tol {
             break;
         }
         apply(&p, &mut ap);
@@ -887,7 +889,7 @@ where
             .zip(&ap)
             .map(|(a, b)| (*a as f64) * (*b as f64))
             .sum();
-        if pap <= 0.0 {
+        if pap.is_nan() || pap <= 0.0 {
             break;
         }
         let alpha = (rr / pap) as f32;
@@ -919,7 +921,9 @@ fn invert3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if det.abs() < 1e-18 {
+    // A NaN determinant fails `<`, so we refuse it on its own: an
+    // inverse of NaNs would pass for a fit.
+    if !det.is_finite() || det.abs() < 1e-18 {
         return None;
     }
     let inv = [
@@ -1431,6 +1435,26 @@ mod tests {
         let mut m2 = m.clone();
         m2.fit_curves(&[[0.5; 3]; 3], &[[0.4; 3]; 3]);
         assert!(m2.curves.is_none());
+    }
+
+    #[test]
+    fn conjugate_gradient_stops_on_a_nan_right_hand_side() {
+        let calls = std::cell::Cell::new(0);
+        let apply = |v: &[f32], out: &mut [f32]| {
+            calls.set(calls.get() + 1);
+            out.copy_from_slice(v);
+        };
+        let x = conjugate_gradient(apply, &[f32::NAN, 1.0], 1000);
+        assert_eq!(calls.get(), 0);
+        assert!(x.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn invert3_refuses_a_nan_entry() {
+        let mut m = [[2.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 4.0]];
+        assert!(invert3(&m).is_some());
+        m[1][1] = f64::NAN;
+        assert!(invert3(&m).is_none());
     }
 
     #[test]

@@ -274,17 +274,7 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
         // much between them): a broad second surface inflates the
         // residuals' median, which would take it in, but not this.
         if grain[0].is_infinite() {
-            grain = std::array::from_fn(|k| {
-                let mut d = Vec::with_capacity(2 * points.len());
-                for (j, &i) in points.iter().enumerate() {
-                    for o in [i + LAG, i + LAG * cw] {
-                        if o < n && at[o] != usize::MAX {
-                            d.push((residuals[j][k] - residuals[at[o]][k]).abs());
-                        }
-                    }
-                }
-                1.4826 * median(d) / 2f64.sqrt()
-            });
+            grain = grain_of(&points, &at, &residuals, cw, n);
         }
         let cutoff: [f64; 3] = std::array::from_fn(|k| {
             let spread = 1.4826 * median(residuals.iter().map(|r| r[k].abs()).collect());
@@ -506,6 +496,35 @@ fn dot(a: &[f64; 6], b: &[f64; 6]) -> f64 {
 }
 
 /// The median of `v`, 0 for none.
+/// The band's grain per channel from `residuals` (of `points`, whose
+/// place in `points` is `at`, or `usize::MAX`) at pixels [`LAG`] apart,
+/// in a picture `cw` wide and `n` pixels long.
+fn grain_of(
+    points: &[usize],
+    at: &[usize],
+    residuals: &[[f64; 3]],
+    cw: usize,
+    n: usize,
+) -> [f64; 3] {
+    std::array::from_fn(|k| {
+        let mut d = Vec::with_capacity(2 * points.len());
+        for (j, &i) in points.iter().enumerate() {
+            // `i + LAG` at a row's end is the next row's start,
+            // not a neighbour to the right: it counts only where
+            // it is on the same row. The one below is always a
+            // neighbour, while it is in the picture.
+            let right = (i + LAG < n && (i + LAG) / cw == i / cw).then_some(i + LAG);
+            let below = (i + LAG * cw < n).then_some(i + LAG * cw);
+            for o in [right, below].into_iter().flatten() {
+                if at[o] != usize::MAX {
+                    d.push((residuals[j][k] - residuals[at[o]][k]).abs());
+                }
+            }
+        }
+        1.4826 * median(d) / 2f64.sqrt()
+    })
+}
+
 fn median(mut v: Vec<f64>) -> f64 {
     if v.is_empty() {
         return 0.0;
@@ -623,6 +642,26 @@ mod tests {
 
     const W: usize = 256;
     const H: usize = 192;
+
+    #[test]
+    fn a_band_does_not_pair_across_a_row_wrap() {
+        // Eight wide, two rows. Row 0's last column and row 1's first
+        // columns would pair by `i + LAG` alone; the grain must be
+        // the one the first row gives with the second absent.
+        let (cw, n) = (8, 16);
+        let grain_of_points = |points: &[usize], values: &[f64]| {
+            let mut at = vec![usize::MAX; n];
+            for (j, &i) in points.iter().enumerate() {
+                at[i] = j;
+            }
+            let residuals: Vec<[f64; 3]> = values.iter().map(|&v| [v; 3]).collect();
+            grain_of(points, &at, &residuals, cw, n)
+        };
+        let alone = grain_of_points(&[0, 6, 7], &[0.0, 0.1, 0.1]);
+        let with_next = grain_of_points(&[0, 6, 7, 12, 13], &[0.0, 0.1, 0.1, 5.0, 5.0]);
+        assert!(alone[0] > 0.0);
+        assert_eq!(alone, with_next);
+    }
 
     /// A grain of `amount` (its standard deviation, relative), from a
     /// hash of `i`.

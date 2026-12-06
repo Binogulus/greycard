@@ -412,6 +412,17 @@ fn decoder_inputs<'a>(
     Ok(inputs)
 }
 
+/// The decoder's answer, refused when any of it is NaN or infinite.
+fn finite(presence: &[f32], scores: &[f32], boxes: &[f32], masks: &[f32]) -> Result<()> {
+    let all = [presence, scores, boxes, masks];
+    if all.iter().any(|v| v.iter().any(|x| !x.is_finite())) {
+        return Err(
+            runtime::Error::Implausible("the decoder's answer is not finite".into()).into(),
+        );
+    }
+    Ok(())
+}
+
 fn run_decoder(session: &mut Session, encoding: &Encoding, phrase: &Phrase) -> Result<Found> {
     if phrase.mask.len() != CONTEXT || phrase.features.len() != CONTEXT * WIDTH {
         return Err(Error::Table(format!("{}: the wrong size", phrase.text)));
@@ -425,12 +436,7 @@ fn run_decoder(session: &mut Session, encoding: &Encoding, phrase: &Phrase) -> R
     if presence.len() != 1 || boxes.len() != 4 * n || masks.len() != n * MASK * MASK {
         return Err(runtime::Error::Shape(format!("masks {shape}, {n} scores")).into());
     }
-    if !presence[0].is_finite()
-        || scores.iter().any(|s| !s.is_finite())
-        || boxes.iter().any(|b| !b.is_finite())
-    {
-        return Err(runtime::Error::Implausible("the scores are not finite".into()).into());
-    }
+    finite(presence, scores, boxes, masks)?;
     let side = MASK * MASK;
     let instances = (0..n)
         .map(|q| Instance {
@@ -2311,6 +2317,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_nan_in_the_masks_is_refused() {
+        let mut masks = vec![0.5f32; 2 * MASK * MASK];
+        assert!(finite(&[0.9], &[0.5, 0.4], &[0.0; 8], &masks).is_ok());
+        masks[MASK * MASK + 3] = f32::NAN;
+        assert!(matches!(
+            finite(&[0.9], &[0.5, 0.4], &[0.0; 8], &masks),
+            Err(Error::Model(runtime::Error::Implausible(_)))
+        ));
+    }
 
     /// A store with the graphs at their sizes but no phrase table (a
     /// fetch stopped before it) is missing the model, not failing to
