@@ -5,6 +5,17 @@ design note behind it.
 
 ## 0.14.1
 
+### Develop
+
+- Developing a picture is quicker: copies to and from the graphics card go a band at a time
+  ([§831](https://github.com/jessolmstead/greycard/blob/master/docs/notes/831-the-copies-to-and-from-the-gpu-in-bands.md)).
+- Clarity, Structure, chromatic aberration correction, and capture sharpening no longer corrupt now
+  and then on Windows under DX12 ([§828](https://github.com/jessolmstead/greycard/blob/master/docs/notes/828-gpu-dx12-uav-barrier-workaround.md)).
+- A Black & White picture in the viewport matches its export on a Mac and on Windows under DX12
+  ([§829](https://github.com/jessolmstead/greycard/blob/master/docs/notes/829-viewport-wide-mean-f16-rounding.md)).
+- Chromatic aberration correction at the edge of clipped highlights matches the reference on a Mac
+  and under DX12 ([§830](https://github.com/jessolmstead/greycard/blob/master/docs/notes/830-gpu-ca-green-interpolation-pin.md)).
+
 ### Interface
 
 - **Support greycard** in Settings, About opens the project's Ko-fi page.

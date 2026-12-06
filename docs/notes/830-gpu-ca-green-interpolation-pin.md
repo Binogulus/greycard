@@ -1,4 +1,4 @@
-# Pin the quotient in CA green interpolation
+# §830. Pin the quotient in CA green interpolation (2026-12-06)
 
 [A bound that scales with the fit](797-a-bound-that-scales-with-the-fit.md)
 left open why Metal's CA correction differed from the CPU reference near

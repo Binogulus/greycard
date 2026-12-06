@@ -1,6 +1,6 @@
 //! Pictures and planes to and from the device a band of rows at a time,
 //! through two staging buffers taken in turn (the note
-//! `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+//! §831).
 //!
 //! A band's layers lie one after another in staging, each row padded
 //! to the 256 bytes a copy between a buffer and a texture asks, so one
@@ -19,7 +19,7 @@ use crate::{Context, Error, Result};
 /// cost is small beside it, little enough that two cost nothing much
 /// to hold. Measured on an RX 9070 XT at 4 to 96 MB, 16 is as fast as
 /// 32 for half the memory (the note
-/// `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+/// §831).
 const BAND_BYTES: u64 = 16 << 20;
 
 /// Rows a parallel task of the CPU's side takes at once: each maps its

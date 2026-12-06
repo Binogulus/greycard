@@ -1,6 +1,6 @@
 //! The ops that move a whole frame to and from the device, timed at
 //! 40 MP on made-up frames, best of three (the note
-//! `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`). A
+//! §831). A
 //! measurement, run by hand:
 //!
 //!     cargo test --release -p greycard-gpu --test op_timing -- --ignored --nocapture

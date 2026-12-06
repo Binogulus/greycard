@@ -745,7 +745,7 @@ impl Context {
     /// Rows of interleaved RGB `w` wide into a picture texture's rows
     /// from `at` on, its three planes split out in one pass straight
     /// into staging (the note
-    /// `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+    /// §831).
     fn write_rows(&self, texture: &wgpu::Texture, data: &[f32], w: u32, at: u32) -> Result<()> {
         let width = w as usize;
         let height = (data.len() / (width * 3)) as u32;
@@ -766,7 +766,7 @@ impl Context {
     /// A picture on the GPU read back as a working image: for an
     /// export's finish on the CPU, the CLI, and the tests, not a
     /// slider. A band of rows at a time, its three planes in one copy
-    /// (the note `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+    /// (the note §831).
     pub fn download(&self, image: &Image) -> Result<WorkingImage> {
         let (w, h) = (image.width, image.height);
         let mut data = vec![0f32; w as usize * h as usize * 3];

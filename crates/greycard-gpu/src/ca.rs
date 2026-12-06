@@ -916,7 +916,7 @@ impl Context {
 
     /// The mosaic into its texture, a band of rows at a time through
     /// two staging buffers in turn (the note
-    /// `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+    /// §831).
     pub(crate) fn upload_mosaic(
         &self,
         texture: &wgpu::Texture,

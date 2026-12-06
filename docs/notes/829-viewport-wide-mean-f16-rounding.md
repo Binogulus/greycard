@@ -1,4 +1,4 @@
-# Round the viewport wide mean to f16 in integer arithmetic
+# §829. Round the viewport wide mean to f16 in integer arithmetic (2026-12-06)
 
 The Black & White wide mean is rounded to `f16` where it is computed so
 that the per-pixel path, the cached `wide_mean` texture, and CPU export

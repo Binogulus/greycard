@@ -839,3 +839,7 @@ in its section; the roadmap and the changelog only point at it.
 - [§825. HEIC and HEIF through the system's decoder](notes/825-heic-and-heif-through-the-systems-decoder.md) (2026-12-06)
 - [§826. The generative remove on a Mac's unified memory](notes/826-the-generative-remove-on-a-macs-unified-memory.md) (2026-12-06)
 - [§827. The fields outside the states take a level](notes/827-the-fields-outside-the-states-take-a-level.md) (2026-12-06)
+- [§828. Work around missing DX12 UAV barriers after write-only storage textures](notes/828-gpu-dx12-uav-barrier-workaround.md) (2026-12-06)
+- [§829. Round the viewport wide mean to f16 in integer arithmetic](notes/829-viewport-wide-mean-f16-rounding.md) (2026-12-06)
+- [§830. Pin the quotient in CA green interpolation](notes/830-gpu-ca-green-interpolation-pin.md) (2026-12-06)
+- [§831. The copies to and from the GPU in bands](notes/831-the-copies-to-and-from-the-gpu-in-bands.md) (2026-12-06)

@@ -1,4 +1,4 @@
-# The copies to and from the GPU in bands
+# §831. The copies to and from the GPU in bands (2026-12-06)
 
 Every op in greycard-gpu that takes a frame from the CPU or gives one
 back went through the same few functions: `Context::upload` and

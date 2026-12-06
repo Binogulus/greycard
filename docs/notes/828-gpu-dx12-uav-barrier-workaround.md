@@ -1,4 +1,4 @@
-# Work around missing DX12 UAV barriers after write-only storage textures
+# §828. Work around missing DX12 UAV barriers after write-only storage textures (2026-12-06)
 
 Under DX12, GPU local contrast and measured chromatic aberration
 correction produced corrupted output on large images, with local
