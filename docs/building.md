@@ -356,11 +356,16 @@ them fail instead.
 `hooks/pre-push` runs the first two for you on a push that touches
 code, and lets a push of docs alone through at once. The tests it
 leaves to you and to the CI, which runs them on three platforms.
-Turn it on once:
+Turn it on once, from a copy outside the working tree, so that a
+branch you check out or pull cannot change what runs on your machine:
 
 ```sh
-git config core.hooksPath hooks
+mkdir -p ~/.local/share/greycard-hooks
+cp hooks/pre-push ~/.local/share/greycard-hooks/
+git config core.hooksPath ~/.local/share/greycard-hooks
 ```
+
+Copy it again when the file changes, after reading the change.
 
 Some tests are `#[ignore]`d because they want files this repo does
 not carry. `cargo test -- --ignored` runs them, but point

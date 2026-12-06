@@ -6,9 +6,14 @@
 # A push that touches no code (docs, hooks, workflows) is let through
 # at once.
 #
-# Turn it on once, in the working tree:
+# Turn it on once, from a copy kept outside the working tree, so a
+# branch you check out or pull cannot change what runs:
 #
-#     git config core.hooksPath hooks
+#     mkdir -p ~/.local/share/greycard-hooks
+#     cp hooks/pre-push ~/.local/share/greycard-hooks/
+#     git config core.hooksPath ~/.local/share/greycard-hooks
+#
+# Copy it again when this file changes, after reading the change.
 #
 # To push past it the once: GREYCARD_NO_HOOK=1 git push
 
