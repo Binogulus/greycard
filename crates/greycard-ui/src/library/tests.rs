@@ -1459,6 +1459,80 @@ fn a_disabled_facet_row_is_shown_and_takes_no_press() {
     assert_eq!(*pressed.borrow(), ["std"]);
 }
 
+/// The kind's row a window showed disabled, in a folder of one kind,
+/// is live in the next folder of several: its chips counted, a press
+/// narrowing, the chip on still live to be pressed off. A row kept in
+/// place takes the new answer whole, not only its chips.
+#[test]
+fn a_kind_row_once_disabled_is_live_in_a_folder_of_several_kinds() {
+    use crate::testing::{state_for, window};
+    let app = window(0);
+    let kind = |app: &App| -> Vec<FacetRow> {
+        [app.get_filter_facets(), app.get_filter_facets_short()]
+            .iter()
+            .map(|m| {
+                m.iter()
+                    .find(|r| r.code == slot(Facet::Kind))
+                    .expect("a kind row")
+            })
+            .collect()
+    };
+    let chips = |row: &FacetRow| -> Vec<(String, i32, bool)> {
+        row.chips
+            .iter()
+            .map(|c| (c.text.to_string(), c.count, c.on))
+            .collect()
+    };
+    let show = |names: &[&str]| {
+        let files = names
+            .iter()
+            .map(|n| Path::new("/nowhere").join(n))
+            .collect();
+        let (state, worker) = state_for(&app, files);
+        crate::panel::browser::rebuild_browser(&mut state.borrow_mut(), &app);
+        (state, worker)
+    };
+    let held = show(&["a.dng", "b.nef"]);
+    assert!(kind(&app).iter().all(|r| r.inert), "one kind: disabled");
+    drop(held);
+
+    let (state, _worker) = show(&["a.dng", "b.nef", "c.jpg", "d.tif", "e.png"]);
+    for row in kind(&app) {
+        assert!(!row.inert, "several kinds: live");
+        assert_eq!(
+            chips(&row),
+            [
+                ("Raw".to_string(), 2, false),
+                ("JPEG".to_string(), 1, false),
+                ("PNG".to_string(), 1, false),
+                ("TIFF".to_string(), 1, false),
+            ]
+        );
+    }
+    app.invoke_filter_facet_toggled(slot(Facet::Kind), "jpeg".into(), false);
+    assert_eq!(state.borrow().views.shown, [2]);
+    for row in kind(&app) {
+        assert!(!row.inert, "a kind on: live, to be pressed off");
+        assert!(chips(&row).contains(&("JPEG".to_string(), 1, true)));
+    }
+    // A text the JPEG does not hold leaves it at nothing: still on,
+    // still live; the kinds the text leaves are offered, the rest not.
+    app.invoke_filter_text_edited("a.dng".into());
+    assert!(state.borrow().views.shown.is_empty());
+    for row in kind(&app) {
+        assert!(!row.inert);
+        assert_eq!(
+            chips(&row),
+            [("Raw".to_string(), 1, false), ("JPEG".to_string(), 0, true)]
+        );
+    }
+    app.invoke_filter_facet_toggled(slot(Facet::Kind), "jpeg".into(), false);
+    assert_eq!(state.borrow().views.shown, [0]);
+    for row in kind(&app) {
+        assert!(row.inert, "one kind left by the text: disabled");
+    }
+}
+
 /// The indexer's thread: it makes the library, indexes the folders
 /// asked for, and brings a row up to date after a save, saying
 /// each as it goes — on a database of the test's own.

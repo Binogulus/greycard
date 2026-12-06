@@ -22,6 +22,8 @@ design note behind it.
 
 ### Library
 
+- The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
+  been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
   a frame read-only. Update every machine that shares a folder
   ([§827](https://github.com/jessolmstead/greycard/blob/master/docs/notes/827-the-fields-outside-the-states-take-a-level.md)).

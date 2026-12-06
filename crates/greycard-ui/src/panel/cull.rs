@@ -3286,7 +3286,8 @@ fn keep_rows<T: Clone + PartialEq + 'static>(
 
 /// [`keep_rows`] for facet rows, each with its chips: a row that is
 /// still the same facet keeps its chips' list and has the chips put
-/// into it in place, so the row is not made again either.
+/// into it in place, so the row is not made again either; the rest of
+/// the row is the new one's.
 fn keep_facets(now: ModelRc<FacetRow>, set: impl FnOnce(ModelRc<FacetRow>), rows: Vec<FacetRow>) {
     let Some(model) = now.as_any().downcast_ref::<VecModel<FacetRow>>() else {
         set(ModelRc::new(VecModel::from(rows)));
@@ -3305,7 +3306,10 @@ fn keep_facets(now: ModelRc<FacetRow>, set: impl FnOnce(ModelRc<FacetRow>), rows
             match was.chips.as_any().downcast_ref::<VecModel<FacetChip>>() {
                 Some(chips) => {
                     sync_rows(chips, row.chips.iter().collect());
-                    was
+                    FacetRow {
+                        chips: was.chips,
+                        ..row
+                    }
                 }
                 None => row,
             }
