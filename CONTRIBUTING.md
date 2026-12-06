@@ -17,7 +17,8 @@ A fix needs no ceremony: open the pull request. A feature or a
 change of behavior starts as an issue or a discussion, so we can
 shape how it fits before the work is done, and no two people build
 the same thing. The roadmap (`docs/roadmap.md`) says what is planned
-and what each item waits on.
+and what each item waits on; `docs/backlog.md` holds what was asked
+for and not yet decided, and an item there is not a yes.
 
 ## The rules of the code
 
@@ -43,14 +44,23 @@ and what each item waits on.
 
 ## A pull request
 
-One commit carries the code and its notes section. The subject is
-short and imperative; the body says why.
+One fix or one feature a pull request: two fixes are two, so one can
+merge while the other is discussed. One commit carries the code and
+its notes section. The subject is short and imperative; the body says
+why.
+
+A fix brings a test that fails without it, and says how the bug is
+reached: the steps, or the input. A change nothing can reach today
+(a guard, a tidy) says so, and why it is worth carrying. For anything
+on the GPU, say which card and backend it ran on; I run it on mine
+before it merges.
 
 The note goes in as `docs/notes/<slug>.md`, with no number in its
 name or its title. The changelog lines for a tester go in the pull
 request's description. Leave `docs/notes.md`, `docs/changelog.md`,
-and `docs/roadmap.md` alone: every open pull request would edit the
-same lines of them, and two would pick the same next number. At the
+`docs/roadmap.md`, and `docs/backlog.md` alone: every open pull
+request would edit the same lines of them, and two would pick the
+same next number. At the
 merge I number the note, add its index line, place the changelog
 lines under the version, and take the roadmap line off.
 

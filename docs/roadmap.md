@@ -752,9 +752,6 @@ What we mean to build, in no order within a theme.
 - [ ] A fuzz target for the camera style reader, every maker's (§656)
 - [ ] The editor's `--export` flag dropped, one release after §514
       made it an alias of `greycard export`
-- [ ] A pull request template and a CONTRIBUTING section on what a
-      fix brings: a test that fails without it, how the bug is
-      reached, one fix a pull request, an issue first for a feature
 - [ ] CI telling a pull request what it lacks: code changed with no
       test, and the changelog, roadmap, or notes index edited
 - [ ] A first review of every new pull request written before we
