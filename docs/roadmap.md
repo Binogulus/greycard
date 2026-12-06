@@ -404,14 +404,11 @@ What we mean to build, in no order within a theme.
       join by heads: a conflict copy for diverged heads, tombstones
       and the later name winning, and the cap over the joined graph
       (§724 step 7, §734)
-- [ ] A sidecar written again drops what the build does not know: no
-      map keeps unknown keys, a value `meta::loose` cannot read is
-      written back as its default, and only the edit's version gates
-      an older build, so two versions on one synced folder strip each
-      other's sidecar-level fields. A minimum-reader field on the
-      sidecar and an extra map written back (review, 2026-11-11); a
-      fix is built and held on a branch, and with it the note on which
-      versions refuse which
+- [ ] A newer build's unknown keys carried through this build's
+      save, and a value `meta::loose` cannot read kept as it was
+      rather than written back as its default: the fields outside
+      the states now take a level, which stops an older build
+      writing (§827); the carrying is designed there and not built
 - [ ] The join knows a reconciled state by its English label
       (`RECONCILED`, matched by prefix and hashed into the state's
       id), so a reworded or translated label changes the merge across

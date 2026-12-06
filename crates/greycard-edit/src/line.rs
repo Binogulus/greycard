@@ -822,37 +822,37 @@ impl From<LineIn> for Line {
 /// A line as the file has it, written: every state as written, under
 /// the keys and in the order a line has always been written with.
 #[derive(Serialize)]
-struct LineOut<'a> {
+pub(crate) struct LineOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    current: Option<&'a serde_json::Value>,
+    pub(crate) current: Option<&'a serde_json::Value>,
     #[serde(rename = "step", skip_serializing_if = "Option::is_none")]
-    current_label: &'a Option<String>,
+    pub(crate) current_label: &'a Option<String>,
     #[serde(rename = "exported", skip_serializing_if = "Vec::is_empty")]
-    current_exports: &'a Vec<Exported>,
+    pub(crate) current_exports: &'a Vec<Exported>,
     #[serde(rename = "handed_over", skip_serializing_if = "Vec::is_empty")]
-    current_handed: &'a Vec<HandedOver>,
+    pub(crate) current_handed: &'a Vec<HandedOver>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    last_export: &'a Option<Exported>,
+    pub(crate) last_export: &'a Option<Exported>,
     #[serde(rename = "id", skip_serializing_if = "Option::is_none")]
-    current_id: &'a Option<String>,
+    pub(crate) current_id: &'a Option<String>,
     #[serde(rename = "parent", skip_serializing_if = "Option::is_none")]
-    current_parent: &'a Option<String>,
+    pub(crate) current_parent: &'a Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    history: Option<&'a Vec<Step>>,
+    pub(crate) history: Option<&'a Vec<Step>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    undone: Vec<String>,
+    pub(crate) undone: Vec<String>,
     #[serde(skip_serializing_if = "str::is_empty")]
-    line_id: &'a str,
+    pub(crate) line_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    head_at: Option<&'a HeadAt>,
+    pub(crate) head_at: Option<&'a HeadAt>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    snapshots: Option<&'a Vec<Snapshot>>,
+    pub(crate) snapshots: Option<&'a Vec<Snapshot>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    snapshots_removed: &'a BTreeMap<String, u64>,
+    pub(crate) snapshots_removed: &'a BTreeMap<String, u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    cleared: Option<&'a BTreeMap<String, u64>>,
+    pub(crate) cleared: Option<&'a BTreeMap<String, u64>>,
     #[serde(skip_serializing_if = "Sources::is_empty")]
-    sources: &'a Sources,
+    pub(crate) sources: &'a Sources,
 }
 
 impl Serialize for Line {
@@ -1336,28 +1336,32 @@ impl PartialEq<Edit> for Step {
     }
 }
 
+/// A history entry as the file has it, written: its state's keys and
+/// these beside them, the census's (`sidecar/census.rs`) as well as the
+/// struct's.
+#[derive(Serialize)]
+pub(crate) struct StepOut<'a> {
+    #[serde(flatten)]
+    pub(crate) edit: &'a serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) step: &'a Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) exported: &'a Vec<Exported>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) handed_over: &'a Vec<HandedOver>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) id: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) parent: &'a Option<String>,
+}
+
 impl Serialize for Step {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Out<'a> {
-            #[serde(flatten)]
-            edit: &'a serde_json::Value,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            step: &'a Option<String>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            exported: &'a Vec<Exported>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            handed_over: &'a Vec<HandedOver>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            id: &'a Option<String>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            parent: &'a Option<String>,
-        }
         let written = self.written.sparse(&self.edit);
-        Out {
+        StepOut {
             edit: &written.1,
             step: &self.label,
             exported: &self.exports,
@@ -1618,22 +1622,25 @@ fn fill_snapshot_ids(snapshots: &mut [Snapshot]) {
     }
 }
 
+/// A snapshot as the file has it, written: its keys, the census's
+/// (`sidecar/census.rs`) as well as the struct's.
+#[derive(Serialize)]
+pub(crate) struct SnapshotOut<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) name: &'a str,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) named: u64,
+    pub(crate) taken: u64,
+    pub(crate) edit: &'a serde_json::Value,
+}
+
 impl Serialize for Snapshot {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Out<'a> {
-            id: &'a str,
-            name: &'a str,
-            #[serde(skip_serializing_if = "is_zero")]
-            named: u64,
-            taken: u64,
-            edit: &'a serde_json::Value,
-        }
         let written = self.written.sparse(&self.edit);
-        Out {
+        SnapshotOut {
             id: &self.id,
             name: &self.name,
             named: self.named,

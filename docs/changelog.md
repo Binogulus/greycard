@@ -9,6 +9,12 @@ design note behind it.
 
 - **Support greycard** in Settings, About opens the project's Ko-fi page.
 
+### Library
+
+- A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
+  a frame read-only. Update every machine that shares a folder
+  ([§827](https://github.com/jessolmstead/greycard/blob/master/docs/notes/827-the-fields-outside-the-states-take-a-level.md)).
+
 ### Masks
 
 - A **Depth** mask selects by distance, from a depth map a model estimates on your machine; the

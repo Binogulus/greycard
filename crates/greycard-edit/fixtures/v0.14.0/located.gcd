@@ -1,0 +1,56 @@
+{
+  "floors": {
+    "read": 10,
+    "write": 10
+  },
+  "current": {
+    "light": {
+      "exposure": 0.5
+    },
+    "process": 7,
+    "sharpen": {
+      "iterations": 10
+    },
+    "version": 10
+  },
+  "id": "0f8d1aae9faf6bdd1989bca388d9dc332dd0139e9ab2f60608f6384ccf98c764",
+  "parent": "d478de6e20049cd59ba1fb2b2569410a514ba04e1dd5158a2f8e436314840c7f",
+  "history": [
+    {
+      "process": 7,
+      "sharpen": {
+        "iterations": 10
+      },
+      "version": 10,
+      "id": "d478de6e20049cd59ba1fb2b2569410a514ba04e1dd5158a2f8e436314840c7f"
+    }
+  ],
+  "line_id": "341b1e6c49455657",
+  "head_at": {
+    "at": 1796586131
+  },
+  "snapshots": [],
+  "meta": {
+    "rating": 3,
+    "flag": "none",
+    "label": "none",
+    "keywords": [],
+    "title": "",
+    "caption": "",
+    "sublocation": "Bryggen",
+    "city": "Bergen",
+    "state": "Vestland",
+    "country": "Norway"
+  },
+  "meta_at": {
+    "rating": "1764892800 e011fcfbfec2185079e2ec0835dfbfcd 4d067153",
+    "sublocation": "1764892800 e011fcfbfec2185079e2ec0835dfbfcd 1286f4d5",
+    "city": "1764892800 e011fcfbfec2185079e2ec0835dfbfcd 1286f4d5",
+    "state": "1764892800 e011fcfbfec2185079e2ec0835dfbfcd 1286f4d5",
+    "country": "1764892800 e011fcfbfec2185079e2ec0835dfbfcd 1286f4d5"
+  },
+  "saved": 1,
+  "revisions": [
+    "e011fcfbfec2185079e2ec0835dfbfcd 1764892800 host"
+  ]
+}
