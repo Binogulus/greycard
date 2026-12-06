@@ -387,8 +387,6 @@ window shows a picture's colors as its export does. Before the cut:
       D-Range Priority (PR 383): CI, then merged
 - [ ] A hand run on Windows: DX12 has not drawn §806's shader
       variants, and libheif has not run there
-- [ ] One string still owed a sign-off: the learned denoise off
-      this graphics card
 - [ ] The changelog's opening paragraph and its headings tidied
 - [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together

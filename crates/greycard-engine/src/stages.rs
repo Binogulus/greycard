@@ -869,8 +869,7 @@ pub const LEARNED_DENOISER: &str = "the learned denoiser";
 /// (`greycard_ai::runtime::denoisers_off_card`): the status line's
 /// "no denoise: …" and an export's "the denoise: …; none ran". The
 /// same words as the model's refusal to load there
-/// (`greycard_ai::runtime::Error::OffCard`). WORDING PENDING the
-/// user's approval.
+/// (`greycard_ai::runtime::Error::OffCard`).
 pub const OFF_CARD: &str = "the learned denoiser is not on this graphics card";
 
 /// The name a list's skips give the learned highlight fill.

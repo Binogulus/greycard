@@ -559,7 +559,6 @@ pub(crate) fn take_thumbnails(
 /// tier's X-Trans network, as a Bayer raw takes its own.
 pub(crate) fn learned_unavailable(off_card: bool) -> String {
     if off_card {
-        // WORDING PENDING the user's approval.
         tr!("learned: not on this graphics card")
     } else {
         String::new()

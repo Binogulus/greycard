@@ -975,7 +975,7 @@ pub enum Error {
     Short(String),
     /// Not loaded: the card was lost while the model ran on it, and it
     /// is on record as off this card, driver, and build
-    /// ([`denoisers_off_here`]). WORDING PENDING the user's approval.
+    /// ([`denoisers_off_here`]).
     #[error("the learned denoiser is not on this graphics card")]
     OffCard,
     /// Stopped part way: the answer was no longer wanted. Not a failure.
