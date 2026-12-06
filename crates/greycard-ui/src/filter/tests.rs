@@ -389,7 +389,7 @@ fn the_command_line_filter_splits_into_chips_and_text() {
     assert!(
         typed.errors[0]
             .to_string()
-            .contains("raw, jpeg, png or tiff")
+            .contains(&greycard_library::filter::kinds_said())
     );
 }
 
@@ -432,7 +432,11 @@ fn a_kind_is_answered_from_the_path_typed_or_chipped() {
         .into_iter()
         .map(|v| facet_chip_text(Facet::Kind, v))
         .collect();
-    assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF"]);
+    if greycard_core::picture::heif_readable() {
+        assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF", "HEIF"]);
+    } else {
+        assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF"]);
+    }
 
     // `--filter kind:` needs no frame to name its chip: it is on
     // from the start, and the rest wait.

@@ -11,8 +11,10 @@ demosaic is a third faster again. On a Mac with a wide-gamut display
 the window now matches the export. Exports gain Overwrite if changed,
 ProPhoto RGB, your own ICC profile, and 8-bit TIFF, and the Metadata
 panel takes captions and places. A Lightroom import carries the whole
-Transform panel, with Stretch and Shear to hold it. Plus many fixes for
-slow disks and network shares, a dozen of them from contributors.
+Transform panel, with Stretch and Shear to hold it. HEIC and a camera's
+`.HIF` open, by the system's decoder on a Mac and an installed libheif
+elsewhere. Plus many fixes for slow disks and network shares, a dozen
+of them from contributors.
 
 ### Develop
 
@@ -63,6 +65,11 @@ slow disks and network shares, a dozen of them from contributors.
 
 ### Library
 
+- HEIC and HEIF pictures open, an iPhone's among them: on a Mac by the system's decoder, on
+  Linux and Windows by a libheif the system has installed
+  ([§825](https://github.com/jessolmstead/greycard/blob/master/docs/notes/825-heic-and-heif-through-the-systems-decoder.md)).
+- A camera's `.HIF` opens when it is a plain picture, as a Fujifilm's is; one in PQ or HLG, a
+  Canon's or Sony's HDR, is not listed yet.
 - A Lightroom import carries the whole Transform panel, an Upright or the
   sliders, and the crop lands where Lightroom had it. Thanks to
   @TobiasGrothmann (PRs 331 and 362, issue 309,

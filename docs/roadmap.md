@@ -378,13 +378,8 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] HEIC on a Mac, a cut file refused, and a camera's `.HIF` taken
-      by its own transfer, with libheif's read on Linux and Windows
-      (branch `heic-all`): run on a Mac, then landed
 - [ ] The fill's memory on a Mac: the give-back before the next
       develop (branch `fill-memory-mac-fix`), run on a Mac
-- [ ] A hand run on Windows: DX12 has not drawn §806's shader
-      variants, and libheif has not run there
 - [ ] The changelog's opening paragraph and its headings tidied
 - [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together
@@ -2050,11 +2045,12 @@ Keeping the project's pace one we can hold, after 0.14.0.
 - [ ] Turn the picture by dragging on it in the Crop tab, as Lightroom
       does (discussion 59)
 - [ ] A key for a named export preset (discussion 59)
-- [ ] HEIC/HEIF as pictures: HEVC is patent-encumbered, so nothing of
-      ours ships a decoder; macOS through ImageIO, Linux and Windows
-      through a libheif found at runtime and loaded by name as ONNX
-      Runtime is, a file skipped with a log line where none is; AVIF
-      beside it from a pure-Rust decoder
+- [ ] HEIF, what is left (§825): a PQ or HLG file, a Canon's or
+      Sony's `.HIF`, tone-mapped and not refused; an HDR file known
+      only by its ICC profile, or with a `meta` past the head we read,
+      told; a `.HIF` beside its `.RAF` and a HEIC beside its DNG taken
+      as a pair; a run on Windows with a libheif installed and on an
+      older libheif; AVIF beside it from a pure-Rust decoder
 - [ ] A toolbar of common actions, the set the user's, with the
       menu bar (pixls, 2026-10-22)
 - [ ] The toolchain that rendered an export embedded in its metadata,

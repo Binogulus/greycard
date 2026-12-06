@@ -46,6 +46,14 @@ fn camera_picture_sized(
         // about which way up a multi-directory TIFF stands. Its
         // profile too, so a file in a wider space than sRGB shows here
         // as it develops.
+        // A HEIF is the system decoder's (or libheif's), read once for
+        // its samples, profile, and tag alike.
+        if greycard_core::picture::is_heif_path(path) {
+            let (decoded, icc, orientation) =
+                greycard_core::picture::heif_samples_path(path, long_edge)?;
+            let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
+            return Ok((to_srgb.rgb8(&decoded), orientation));
+        }
         let orientation = greycard_core::picture::orientation_path(path)?;
         let mut decoder = greycard_core::picture::picture_decoder(
             image::ImageReader::open(path)?.with_guessed_format()?,

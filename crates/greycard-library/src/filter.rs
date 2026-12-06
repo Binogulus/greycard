@@ -343,10 +343,20 @@ pub fn kind_of(path: &Path) -> Option<&'static str> {
     if !greycard_core::picture::is_picture_path(path) {
         return None;
     }
+    // The image crate reads no HEIF and has no name for one; where the
+    // system's decoder (or libheif) reads it, `.heic` and `.heif` are
+    // one kind, as `.jpg` and `.jpeg` are.
+    if greycard_core::picture::is_heif_path(path) {
+        return Some(HEIF);
+    }
     image::ImageFormat::from_extension(path.extension()?)?
         .to_mime_type()
         .strip_prefix("image/")
 }
+
+/// The kind [`kind_of`] gives a HEIF, where one is read
+/// (`picture::heif_readable`).
+pub const HEIF: &str = "heif";
 
 /// Every kind there is, raw first, then the pictures' in the order
 /// their extensions are listed.
@@ -360,6 +370,12 @@ pub fn kinds() -> Vec<&'static str> {
         }
     }
     out
+}
+
+/// The kinds as a refused `kind:` term lists them: "raw, jpeg, png or
+/// tiff", and "heif" after them where a HEIF is read.
+pub fn kinds_said() -> String {
+    or_list(&kinds())
 }
 
 /// A kind as a filter may spell it: the kind's name, a picture's
@@ -656,7 +672,7 @@ fn parse_term(token: &str) -> Result<Term, ParseError> {
         "kind" => {
             let is = yes_or_not(op, name, &err)?;
             let kind = kind_named(&value)
-                .ok_or_else(|| err(format!("a kind is {}, not {value:?}", or_list(&kinds()))))?;
+                .ok_or_else(|| err(format!("a kind is {}, not {value:?}", kinds_said())))?;
             Ok(Term::Kind { is, kind })
         }
         _ => Err(err(format!(
@@ -1570,14 +1586,23 @@ mod tests {
             assert_eq!(kind(name), None, "{name}");
         }
         // Every extension either list takes has a kind, and the
-        // kinds are four.
+        // kinds are four, with a HEIF's a fifth where one is read.
+        let heif = greycard_core::picture::heif_readable();
         for ext in greycard_core::decode::RAW_EXTENSIONS {
             assert_eq!(kind(&format!("x.{ext}")), Some(RAW), "{ext}");
         }
         for ext in greycard_core::picture::EXTENSIONS {
-            assert!(kind(&format!("x.{ext}")).is_some(), "{ext}");
+            let readable = heif || !greycard_core::picture::HEIF_EXTENSIONS.contains(&ext);
+            assert_eq!(kind(&format!("x.{ext}")).is_some(), readable, "{ext}");
         }
-        assert_eq!(kinds(), ["raw", "jpeg", "png", "tiff"]);
+        if heif {
+            assert_eq!(kinds(), ["raw", "jpeg", "png", "tiff", "heif"]);
+            assert_eq!(kind("IMG_0001.HEIC"), Some(HEIF));
+            assert_eq!(kind("a.heif"), Some(HEIF));
+        } else {
+            assert_eq!(kinds(), ["raw", "jpeg", "png", "tiff"]);
+            assert_eq!(kind("IMG_0001.HEIC"), None);
+        }
     }
 
     #[test]
@@ -1618,7 +1643,7 @@ mod tests {
         // editor does not open is no kind.
         for text in ["kind:nef", "kind:gif", "kind:rawss", "kind:s"] {
             let said = refused(text);
-            assert!(said.contains("raw, jpeg, png or tiff"), "{said}");
+            assert!(said.contains(&kinds_said()), "{said}");
         }
         assert!(refused("kind>raw").contains("takes"));
         assert!(is_term("kind:raw") && is_term("KIND!=jpg"));

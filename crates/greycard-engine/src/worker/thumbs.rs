@@ -274,6 +274,17 @@ pub fn thumbnail(path: &std::path::Path, size: u32) -> anyhow::Result<(u32, u32,
         // The tag and the profile are the picture module's to read,
         // since that is the one the develop reads them by and this
         // thumbnail has to agree with it.
+        // A HEIF is the system decoder's (or libheif's), read once for
+        // its samples, profile, and tag alike.
+        if greycard_core::picture::is_heif_path(path) {
+            // A thumbnail at the size, the system's own or the one the
+            // file carries: no 48 MP decode for a grid tile.
+            let edge = u32::try_from(size).unwrap_or(u32::MAX);
+            let (decoded, icc, orientation) =
+                greycard_core::picture::heif_samples_path(path, Some(edge))?;
+            let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
+            return Ok(picture_thumbnail(&decoded, &to_srgb, orientation, size));
+        }
         let orientation = greycard_core::picture::orientation_path(path)?;
         let mut decoder = greycard_core::picture::picture_decoder(
             image::ImageReader::open(path)?.with_guessed_format()?,

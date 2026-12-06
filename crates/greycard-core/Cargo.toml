@@ -28,6 +28,22 @@ weezl.workspace = true
 # file cannot hold the frame it claims.
 tiff.workspace = true
 
+# A HEIF read by the Mac's own decoder, ImageIO (`picture/imageio.rs`),
+# so nothing of ours carries an HEVC decoder: Core Foundation's types,
+# Core Graphics' images and bitmaps, and an autorelease pool for each
+# read. winit already carries all three on the Mac; ImageIO has no
+# binding in the tree, and its few functions are declared by hand.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+
+# A HEIF read elsewhere through the system's libheif
+# (`picture/libheif.rs`), opened by name at run time and never linked,
+# for the same reason; ort already carries libloading.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+libloading = "0.9"
+
 [dev-dependencies]
 # Deflate TIFF strips built in the tests.
 flate2.workspace = true

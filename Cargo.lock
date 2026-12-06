@@ -2043,8 +2043,12 @@ version = "0.13.1"
 dependencies = [
  "flate2",
  "image",
+ "libloading 0.9.1",
  "libm",
  "log",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "rawcolor",
  "rawler",
  "rayon",

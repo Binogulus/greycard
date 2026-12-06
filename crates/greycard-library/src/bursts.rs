@@ -149,6 +149,16 @@ pub fn read_look(path: &Path) -> Option<Look> {
 /// TIFF, as stored; none for a file with neither, or one that will not
 /// read.
 pub(crate) fn read_preview(path: &Path) -> Option<image::RgbImage> {
+    // A HEIF is the system decoder's (or libheif's), held to the same
+    // cap as the image crate's read below.
+    if greycard_core::picture::is_heif_path(path) {
+        return Some(
+            greycard_core::picture::heif_samples_path(path, None)
+                .ok()?
+                .0
+                .to_rgb8(),
+        );
+    }
     Some(if greycard_core::picture::is_picture_path(path) {
         let reader = image::ImageReader::open(path)
             .ok()?
