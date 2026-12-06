@@ -449,7 +449,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] An export color space "as shot": the camera's setting for a raw,
       the file's own profile for a picture (a pixls tester,
       2026-11-22)
-- [ ] AVIF and JPEG XL as export formats (a pixls tester, 2026-11-22)
+- [ ] AVIF and JPEG XL as export formats (a pixls tester, 2026-11-22;
+      issue 421). JPEG XL waits on a pure-Rust encoder under a
+      permissive license: no CMake or C++ in the build, no AGPL
 - [ ] A key for a named export preset (discussion 59)
 - [ ] The toolchain that rendered an export embedded in its metadata,
       so opening the export can find the source and reapply the edit
