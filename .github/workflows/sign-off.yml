@@ -1,11 +1,12 @@
 # CONTRIBUTING.md asks for every commit signed off (`git commit -s`),
 # the Developer Certificate of Origin. For a GPL project that ports
 # code it is the only record of where a contribution came from, so a
-# pull request is checked for it here: each commit, merges and bots
-# aside, carries a `Signed-off-by` line naming its author's email.
-# The owner's own commits are passed over, as they are on master: the
-# line records where outside code came from, and a test we add to a
-# contributor's branch is not outside code.
+# pull request is checked for it here: each commit, merges aside,
+# carries a `Signed-off-by` line naming its author's email. A pull
+# request the owner or dependabot opened is passed over, by the
+# account that opened it: a commit's author email is free text and
+# proves nothing. So a commit we add to a contributor's branch is
+# signed off as theirs are.
 name: Sign-off
 
 on:
@@ -27,15 +28,16 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          OWNER: jess@jessolmstead.com
+          OPENER: ${{ github.event.pull_request.user.login }}
         run: |
+          case "$OPENER" in
+            jessolmstead|'dependabot[bot]')
+              echo "opened by $OPENER: not checked"
+              exit 0 ;;
+          esac
           missing=0
           for sha in $(git rev-list --no-merges "$BASE..$HEAD"); do
             email=$(git show -s --format=%ae "$sha")
-            case "$email" in
-              *'[bot]@users.noreply.github.com') continue ;;
-              "$OWNER") continue ;;
-            esac
             if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$sha" \
                 | grep -qiF "<$email>"; then
               echo "::error::$(git show -s --format='%h %s' "$sha") has no Signed-off-by line from its author"
