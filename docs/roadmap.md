@@ -17,8 +17,6 @@ working, and what testers report against 0.14.0 is fixed.
       seconds after the start, an AMD card resets during a generative
       fill (issue 434, pixls 61420)
 - [ ] The crop dragged under a Rotate angle (issue 439)
-- [ ] The Depth mask shown: its model is published, and a frame
-      without it offers the download as the other learned masks do
 - [ ] `develop --dng` with `--ai-denoise` writes the learned
       denoiser's samples: today the DNG is the plain demosaic and only
       its embedded preview, `--preview`, and `-o` are denoised, with

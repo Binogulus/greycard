@@ -220,6 +220,10 @@ pub struct Ai {
     /// The depth model's session held while the thumbnails' masks are
     /// made frame after frame ([`Ai::keep_depth`]).
     depth_kept: bool,
+    /// The depth model's session was loaded for Core ML without its
+    /// fp16 file, which is fetched after the model: loaded again once
+    /// the file is here, as a denoiser tier is (`awaiting_fp16`).
+    depth_awaiting_fp16: bool,
     /// The key and fills of the map last given to the window
     /// ([`Ai::gave_depth`]): what a develop's map is stale against.
     depth_given: Option<(Print, Option<u64>)>,
@@ -479,6 +483,7 @@ impl Ai {
             depth_session: None,
             depth_lenses: None,
             depth_kept: false,
+            depth_awaiting_fp16: false,
             depth_given: None,
             #[cfg(any(test, feature = "testing"))]
             depth_test_loaded: false,

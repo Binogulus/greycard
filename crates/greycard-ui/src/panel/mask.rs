@@ -1287,37 +1287,6 @@ pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
                 .is_some_and(crate::ai::subject_original_failed_on_webgpu)
         };
         let sheet_free = st.sheets.fetch.is_none() && !st.sheets.fetching;
-        // The frame's depth map: asked as it is, the model in the store
-        // or not. It cannot be fetched while it is unlisted, so the
-        // worker's answer without it is a failure, said once as any
-        // learned mask's is, and the wait for it ends.
-        if shape.is_depth() {
-            // Not in the store: failed here, said once, and not asked
-            // again (nor the frame decoded for it) until a model is
-            // fetched (`Outcome::Fetched` clears the failures).
-            if !store.as_ref().is_some_and(|s| s.have(&greycard_ai::DEPTH)) {
-                let message = format!("the {} model is not downloaded", greycard_ai::DEPTH.name);
-                tracing::error!("mask: {message}");
-                app.set_status(tr!("mask: {message}", message = message).into());
-                let file = st.develop.learned_of.clone();
-                st.develop.masks_failed.insert(key, (shape.clone(), file));
-                st.develop.mask_tries.insert(key, (MASK_TRIES, message));
-                st.develop.asked.insert(key, shape);
-                continue;
-            }
-            WORKER.with(|w| {
-                if let Some(w) = &*w.borrow() {
-                    w.send(Job::Mask {
-                        key,
-                        shape: shape.clone(),
-                        model: None,
-                    });
-                }
-            });
-            mask_sent(st, key, &shape);
-            st.develop.asked.insert(key, shape);
-            continue;
-        }
         let Some(next) = step_now(st, &shape) else {
             continue;
         };

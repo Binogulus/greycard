@@ -1,6 +1,6 @@
 //! Depth against the real model: set `GREYCARD_MODELS` to a store root
-//! that holds it (`da3-metric-large-1/da3-metric-large.onnx`; it is not
-//! on its host yet, so put there by hand) and run with `--ignored`.
+//! that holds it (`da3-metric-large-1/da3-metric-large.onnx`) and run
+//! with `--ignored`.
 //! Without the variable each test returns at once and passes, as the
 //! other model tests do.
 //!

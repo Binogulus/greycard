@@ -1633,6 +1633,7 @@ impl Ai {
             depth_session,
             depth_lenses: _,
             depth_kept: _,
+            depth_awaiting_fp16: _,
             depth_given: _,
             #[cfg(any(test, feature = "testing"))]
             depth_test_loaded,
@@ -1772,6 +1773,7 @@ impl Ai {
             depth_session,
             depth_lenses: _,
             depth_kept: _,
+            depth_awaiting_fp16: _,
             depth_given: _,
             #[cfg(any(test, feature = "testing"))]
                 depth_test_loaded: _,

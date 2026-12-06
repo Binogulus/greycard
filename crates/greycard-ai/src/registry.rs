@@ -373,8 +373,7 @@ pub fn published(file: &File) -> bool {
 /// weights with a free height and width, made by
 /// `tools/ai/da3_export.py`, which gives these exact bytes with the
 /// versions it names. Its fp16 copy is the file Core ML opens
-/// ([`core_ml_file`]). See `depth`. Not yet on its host, so in
-/// [`UNLISTED`].
+/// ([`core_ml_file`]). See `depth`.
 pub const DEPTH: Model = Model {
     id: "da3-metric-large-1",
     name: "Depth Anything 3 Metric Large (ByteDance Seed), ONNX export by greycard",
@@ -392,7 +391,7 @@ pub const DEPTH: Model = Model {
     beside: None,
     files: &[File {
         name: "da3-metric-large.onnx",
-        url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/0000000000000000000000000000000000000000/da3-metric-large.onnx",
+        url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/fedb379df51d0304b50b4c7b77a5fa878346ebbb/da3-metric-large.onnx",
         bytes: 1_337_142_875,
         sha256: "485e34396e86e6ae8d3e655695234bb83c0e393694638a1ae2295add44ca4ba7",
     }],
@@ -761,7 +760,7 @@ const CORE_ML_FILES: &[(&str, File)] = &[
         DEPTH.id,
         File {
             name: "da3-metric-large-fp16.onnx",
-            url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/0000000000000000000000000000000000000000/da3-metric-large-fp16.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/fedb379df51d0304b50b4c7b77a5fa878346ebbb/da3-metric-large-fp16.onnx",
             bytes: 668_991_570,
             sha256: "4fd4ca1ddc9f28f553dfc9787845e98d7b4b60e4029c0bbe8d76bf561b43bb4b",
         },
@@ -796,6 +795,7 @@ pub const MODELS: &[Model] = &[
     DENOISE_XTRANS_FAST,
     DENOISE_XTRANS_BALANCED,
     DENOISE_XTRANS_BEST,
+    DEPTH,
 ];
 
 /// The denoiser's tiers by the names an edit and the CLI use: the
@@ -848,11 +848,11 @@ pub fn model(id: &str) -> Option<&'static Model> {
 }
 
 /// Models found by [`model`] but not in [`MODELS`], so not in a
-/// listing or in what `greycard models --fetch all` brings: [`DEPTH`],
-/// until its files are on their host and a mask uses it. Its store
-/// directory is found as any model's, so a store it was put in by
-/// hand (`GREYCARD_MODELS` for the model tests) loads it.
-pub const UNLISTED: &[Model] = &[DEPTH];
+/// listing or in what `greycard models --fetch all` brings: one whose
+/// files are not on their host yet. None now. Its store directory is
+/// found as any model's, so a store it was put in by hand
+/// (`GREYCARD_MODELS` for the model tests) loads it.
+pub const UNLISTED: &[Model] = &[];
 
 /// ONNX Runtime as Microsoft publishes it, for a processor the one
 /// greycard ships cannot run on, or a platform greycard ships none
@@ -1351,11 +1351,10 @@ mod tests {
     }
 
     /// Depth carries Apache-2.0 with its text and copyright line, says
-    /// what greycard changed, and names both files; it is found by its
-    /// id but not listed, and the store will not fetch its files until
-    /// they name a commit of their host.
+    /// what greycard changed, and names both files; it is listed, and
+    /// both files name a commit of their host.
     #[test]
-    fn depth_is_found_but_unlisted_until_published() {
+    fn depth_is_listed_and_published() {
         let note = DEPTH.license_note();
         assert!(note.contains("License: Apache-2.0"));
         assert!(note.contains("Copyright 2025 The Depth Anything 3 Team"));
@@ -1366,11 +1365,12 @@ mod tests {
         let fp16 = core_ml_file(&DEPTH).expect("Depth's fp16 file");
         for f in DEPTH.files.iter().chain([fp16]) {
             assert!(note.contains(f.sha256), "{}", f.name);
-            assert!(!published(f), "{} is not on its host yet", f.name);
+            assert!(published(f), "{} is on its host", f.name);
         }
         assert!(fp16.bytes < DEPTH.files[0].bytes);
         assert_eq!(model(DEPTH.id), Some(&DEPTH));
-        assert!(MODELS.iter().all(|m| m.id != DEPTH.id));
+        assert!(MODELS.iter().any(|m| m.id == DEPTH.id));
+        assert!(UNLISTED.iter().all(|m| m.id != DEPTH.id));
         for f in MODELS.iter().flat_map(|m| m.files) {
             assert!(published(f), "{} is listed but not published", f.name);
         }

@@ -5192,12 +5192,22 @@ fn a_depth_map_that_failed_flags_its_rows_and_its_find_is_said_only_when_asked()
         show_failed(&st, &app, &st.develop.edit);
         app.get_shape_failed().iter().collect::<Vec<_>>()
     };
-    // No model: failed for good at once, both rows flagged.
+    // The map failed on its last try (the worker could not make it):
+    // both rows flagged.
     {
         let mut st = state.borrow_mut();
-        st.develop.store = None;
-        crate::panel::mask::ask_for(&mut st, &app, vec![(key, Shape::DEPTH)]);
+        st.develop.asked.insert(key, Shape::DEPTH);
+        st.develop
+            .mask_tries
+            .insert(key, (crate::panel::mask::MASK_TRIES, String::new()));
     }
+    deliver(
+        &app,
+        Outcome::MaskFailed {
+            key,
+            message: "the frame's picture for its depth: unreadable".into(),
+        },
+    );
     assert_eq!(rows(&state), vec![true, true], "every Depth row");
     // Asked again from the second row: the first's ask, the map's, goes.
     app.invoke_retry_shape(1);

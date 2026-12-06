@@ -464,6 +464,7 @@ impl Ai {
         width: usize,
         height: usize,
     ) -> Result<(Vec<u16>, Provider), String> {
+        self.depth_fp16_arrived();
         #[cfg(any(test, feature = "testing"))]
         if let Some(made) = self.depth_by_test {
             // The stand-in loads as the model does: once a session.
@@ -480,6 +481,31 @@ impl Ai {
         self.after_depth_run();
         let (raw, provider) = ran?;
         Ok((map_of(&raw, picture, width, height)?, provider))
+    }
+
+    /// A session loaded for Core ML without its fp16 file, which has
+    /// come since (from the fetch that follows the model's, or the
+    /// background one): let go, so the next run loads it on that file,
+    /// as a denoiser tier is loaded again ([`Ai::denoiser`]). Else, the
+    /// file still awaited, its background fetch asked for, which starts
+    /// at most one and gives up for the process once one has failed.
+    fn depth_fp16_arrived(&mut self) {
+        if !self.depth_awaiting_fp16 {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        if store.core_ml_path(&greycard_ai::DEPTH).is_some() {
+            tracing::info!(
+                "{}: its file for Core ML is here; loading it",
+                greycard_ai::DEPTH.name
+            );
+            self.depth_awaiting_fp16 = false;
+            self.drop_depth_session();
+        } else if self.quiet_fetch {
+            super::models::fetch_core_ml_quietly(&store, &greycard_ai::DEPTH);
+        }
     }
 
     /// After a run: the session let go unless held, the heap given back.
@@ -511,8 +537,15 @@ impl Ai {
             self.depth_session = None;
             self.mask_room(MaskModel::Depth)?;
             let on = self.mask_providers();
+            // Asked before the load: a file that lands while it loads
+            // is then still awaited, and loaded at the next run.
+            let had = store.core_ml_path(&greycard_ai::DEPTH).is_some();
             self.depth_session =
                 Some(greycard_ai::Depth::load(&store, &on, size).map_err(|e| e.to_string())?);
+            self.depth_awaiting_fp16 = !had
+                && on.contains(&Provider::CoreMl)
+                && greycard_ai::registry::core_ml_file(&greycard_ai::DEPTH).is_some()
+                && !greycard_ai::denoise::fp32_refused();
             #[cfg(any(test, feature = "testing"))]
             {
                 self.depth_loads += 1;
@@ -565,12 +598,10 @@ fn depth_slot(
 }
 
 /// Whether the Depth shape is offered: its model is in `store`, or
-/// listed (fetchable). While the model is unlisted
-/// (`greycard_ai::UNLISTED`, its address a placeholder the store
-/// refuses with `Unpublished`), only a store that holds the file by
-/// hand offers it, so no one is shown a mask they cannot have. Moving
-/// `DEPTH` to `MODELS` with its address offers it everywhere, its
-/// fetch offered as the other learned masks' are.
+/// listed (fetchable), as it is. A shape placed without the file has
+/// its fetch offered, as any learned mask's model is. Were it unlisted
+/// (`greycard_ai::UNLISTED`), only a store that holds the file by
+/// hand would offer it, so no one is shown a mask they cannot have.
 pub fn depth_offered(store: Option<&Store>) -> bool {
     greycard_ai::MODELS
         .iter()

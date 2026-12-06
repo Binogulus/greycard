@@ -1985,8 +1985,8 @@ mod tests {
         edit
     }
 
-    /// A frame with a Depth shape and no depth model (unlisted, so not
-    /// to be fetched) is tried once, before anything is decoded, and
+    /// A frame with a Depth shape and no depth model in the store (the
+    /// thumbnails fetch none) is tried once, before anything is decoded, and
     /// not wanted again: the camera's picture stands, no wait.
     #[test]
     fn a_depth_shape_without_its_model_is_tried_once_and_the_camera_s_stands() {

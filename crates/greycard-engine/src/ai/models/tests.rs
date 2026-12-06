@@ -352,3 +352,45 @@ fn a_landscape_shape_waits_on_the_prior_alone() {
     assert_eq!(model_with(&later, |_: &Model| true, &cpu, &[], no), None);
     assert!(!prompted(&later));
 }
+
+/// A Depth shape waits on, and is offered, the depth model as a
+/// learned mask is its own: offered while the store lacks it (none
+/// while the sheet is busy, or once declined or failed), asked for
+/// once it is there.
+#[test]
+fn a_depth_shape_waits_on_the_depth_model() {
+    use greycard_ai::{DEPTH, Provider};
+    let cpu = [Provider::Cpu];
+    let shape = Shape::Depth {
+        near: 0.2,
+        far: 0.9,
+        near_feather: 0.1,
+        far_feather: 0.0,
+    };
+    let nothing = |_: &greycard_ai::Model| false;
+    let depth = |m: &greycard_ai::Model| m.id == DEPTH.id;
+    assert_eq!(
+        model_with(&shape, nothing, &cpu, &[], nothing),
+        Some(&DEPTH)
+    );
+    assert_eq!(
+        step(&shape, nothing, &cpu, &[], &[], true, nothing),
+        Some(Step::Offer(&DEPTH, false))
+    );
+    assert_eq!(
+        step(&shape, nothing, &cpu, &[], &[], false, nothing),
+        Some(Step::Wait)
+    );
+    assert_eq!(
+        step(&shape, nothing, &cpu, &[DEPTH.id], &[], true, nothing),
+        Some(Step::Wait)
+    );
+    assert_eq!(
+        step(&shape, nothing, &cpu, &[], &[DEPTH.id], true, nothing),
+        Some(Step::Wait)
+    );
+    assert_eq!(
+        step(&shape, depth, &cpu, &[], &[], true, nothing),
+        Some(Step::Ask(&DEPTH))
+    );
+}

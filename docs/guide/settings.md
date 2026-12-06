@@ -327,7 +327,7 @@ If one download fails, its line says why and the rest go on. Each
 model's full license is written beside it in the store. A download
 cannot be stopped once it has started. On a Mac, Download all also
 prepares Core ML for Sky and the denoiser, so their first use is as
-quick as the next.
+quick as the next, and brings the Depth model's Core ML file.
 
 ## Keys
 

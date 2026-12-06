@@ -89,7 +89,7 @@ is in `roadmap.md`; nothing planned is counted as done.
 | Camera color | Adobe's | in-house, the best | DxO's | matrix | matrix, DCP | matrix, DCP, and a look fitted from the camera's own JPEG |
 | Demosaic | Adobe's | proprietary | proprietary | RCD, AMaZE | AMaZE, RCD, dual | AMaZE, RCD, dual; Markesteijn for X-Trans |
 | Denoise | AI, local | conventional | DeepPRIME | profiled | profiled | profiled, and a raw-domain network that runs locally |
-| Masks | AI people, sky, objects | layers | limited | parametric, drawn | local adjustments | gradient, radial, brush, by lightness and color; subject, object, sky, landscape, and people's parts by model |
+| Masks | AI people, sky, objects | layers | limited | parametric, drawn | local adjustments | gradient, radial, brush, by lightness and color; subject, object, sky, landscape, depth, and people's parts by model |
 | Retouch | remove, generative | heal, clone | limited | retouch | spot removal | heal, clone, learned fill |
 | Library | the catalog is the truth | sessions and catalogs | weak | database plus sidecars | file browser | folders as truth, index as cache; browsable offline, archive backup; edits on two computers joined through the archive; collections by content, surviving a move |
 | Culling speed | fast, embedded previews | fast | slow | slow | slow | fast, from the embedded JPEG, or a local preview for an offline or network drive |
@@ -142,7 +142,7 @@ Built, as of 0.14.0:
   with its own light, color, white balance, detail, and grain, and an edge
   refined to the picture's. Subject,
   background, sky, landscape (water, foliage, mountain, building),
-  object, and people's parts by model, on your machine.
+  object, people's parts, and depth by model, on your machine.
 - **Library.** Folders watched as roots, a tree, an index that fills
   the filter with chips and takes a filter language. Ratings, flags,
   and labels in the sidecar and in XMP, so they travel to Lightroom

@@ -330,6 +330,28 @@ frame even 41 is a small square on screen, a few screen pixels. Take
 a wider one on a noisy or textured color. The choice is kept between
 runs, not in the edit.
 
+### Depth
+
+A depth shape takes the part of the picture between its **Near** and
+**Far** distance, fading out over **Near fade** nearer than Near and
+**Far fade** farther than Far. A new one takes 0 to 30, with a Far
+fade of 10: the near part of the picture, where a subject usually is.
+
+The scale runs from 0, the nearest thing in the frame, to 100, the
+farthest; the sky is always 100. It is the frame's own: 50 is halfway
+through that frame's depth, not a distance, so the same numbers can
+take different things on two pictures. A Near of 0 takes in the
+nearest, and a Far of 100 everything out to the sky, whatever the
+fades. Dragging Near past Far pushes Far along, and the other way
+round.
+
+Depth uses a learned model, which reads one depth map for the whole
+frame; every Depth shape on the frame reads the same one. The map
+comes from the picture itself, not from any setting: the white
+balance, the tone, the profile, the Detail section, a crop, and a
+look leave it as it is. The lens correction, a turn, and a Fill on
+the frame make it again.
+
 ### What Luminance and Color read
 
 Both read the picture as developed, before any mask's own sliders,
@@ -432,7 +454,7 @@ can tint them if you pull exposure well down.
 
 ## Models download on first use
 
-Subject, Background, Sky, Landscape, Object and People use learned models that greycard
+Subject, Background, Sky, Landscape, Object, People, and Depth use learned models that greycard
 downloads the first time you need one. A sheet names the model, its
 size, where it comes from and its license before anything downloads;
 choose **Download** or **Not now**.
@@ -447,6 +469,7 @@ first used.
 | Sky, Landscape | about 96 MB, plus the Object model for a finer edge on Sky |
 | Object | about 184 MB |
 | People | about 1.04 GB, plus the Subject model for Whole person's edge |
+| Depth | about 1.34 GB, plus 669 MB more on a Mac |
 
 Each is downloaded once. The first Subject or Background mask of a
 session takes a few seconds while the model loads; after that, masks

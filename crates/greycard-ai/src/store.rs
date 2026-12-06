@@ -1621,36 +1621,49 @@ mod tests {
 
     /// A model whose files are not on their host yet is not fetched:
     /// nothing is asked of the network and nothing written, its own
-    /// file and its Core ML one alike; one put in the store by hand is
+    /// file and a Core ML one alike; one put in the store by hand is
     /// had as any other.
     #[test]
     fn an_unpublished_model_is_not_fetched_but_is_had() {
-        use crate::registry::{DEPTH, core_ml_file};
+        use crate::registry::{DEPTH, UNPUBLISHED, core_ml_file};
+        const FILES: &[File] = &[File {
+            url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/0000000000000000000000000000000000000000/da3-metric-large.onnx",
+            ..DEPTH.files[0]
+        }];
+        // The Core ML file as the depth model's was before it was
+        // published. `fetch_core_ml` finds a model's by its id, so the
+        // held model's is fetched as it would fetch it.
+        let fp16 = File {
+            url: "https://huggingface.co/jessolmstead/greycard-depth/resolve/0000000000000000000000000000000000000000/da3-metric-large-fp16.onnx",
+            ..*core_ml_file(&DEPTH).unwrap()
+        };
+        assert!(fp16.url.contains(UNPUBLISHED));
+        let held = Model {
+            id: "held-1",
+            files: FILES,
+            ..DEPTH
+        };
+        assert!(FILES[0].url.contains(UNPUBLISHED));
         let root = scratch("unpublished");
         let store = Store::at(&root);
         let progress = |_: Progress| panic!("nothing is downloaded");
         assert!(matches!(
-            store.fetch(&DEPTH, progress),
-            Err(Error::Unpublished(name)) if name == DEPTH.files[0].name
+            store.fetch(&held, progress),
+            Err(Error::Unpublished(name)) if name == FILES[0].name
         ));
         assert!(matches!(
-            store.fetch_core_ml(&DEPTH, progress),
-            Err(Error::Unpublished(_))
+            store.fetch_extra(&held, &fp16, progress),
+            Err(Error::Unpublished(name)) if name == fp16.name
         ));
-        let own = store.path(&DEPTH, &DEPTH.files[0]);
-        assert!(!own.exists() && !part_path(&store.dir(&DEPTH), &DEPTH.files[0]).exists());
+        let own = store.path(&held, &FILES[0]);
+        assert!(!own.exists() && !part_path(&store.dir(&held), &FILES[0]).exists());
+        let extra = store.path(&held, &fp16);
+        assert!(!extra.exists() && !part_path(&store.dir(&held), &fp16).exists());
         std::fs::File::create(&own)
             .unwrap()
-            .set_len(DEPTH.files[0].bytes)
+            .set_len(FILES[0].bytes)
             .unwrap();
-        assert!(store.have(&DEPTH));
-        assert_eq!(store.core_ml_path(&DEPTH), None);
-        let fp16 = store.path(&DEPTH, core_ml_file(&DEPTH).unwrap());
-        std::fs::File::create(&fp16)
-            .unwrap()
-            .set_len(core_ml_file(&DEPTH).unwrap().bytes)
-            .unwrap();
-        assert_eq!(store.core_ml_path(&DEPTH), Some(fp16));
+        assert!(store.have(&held));
         greycard_core::testing::remove_dir_retry(&root);
     }
 

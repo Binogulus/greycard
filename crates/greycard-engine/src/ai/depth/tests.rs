@@ -200,18 +200,17 @@ fn a_map_comes_back_from_disk() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// While the model is unlisted: the store cannot fetch it, a map is
-/// not made without it and says so, and the shape is not offered.
+/// Without the model in the store a map is not made and says so, and
+/// the engine fetches nothing for it (the window offers the fetch):
+/// the store is left as it was, its folder not even made. The shape
+/// is offered, its model listed.
 #[test]
 fn without_the_model_the_map_is_said_missing_and_never_fetched() {
     let (dir, file, size) = frame("depth-missing");
-    let store = Store::at(dir.join("models"));
-    assert!(matches!(
-        store.fetch(&greycard_ai::DEPTH, |_| {}),
-        Err(greycard_ai::store::Error::Unpublished(_))
-    ));
-    assert!(!depth_offered(Some(&store)) && !depth_offered(None));
-    let mut ai = Ai::for_test_on_disk(store);
+    let models = dir.join("models");
+    let store = Store::at(&models);
+    assert!(depth_offered(Some(&store)) && depth_offered(None));
+    let mut ai = Ai::for_test_on_disk(store.clone());
     let edit = Edit::default();
     assert_eq!(
         ai.depth_ready(&file, &edit, 0, Some(size)),
@@ -224,25 +223,71 @@ fn without_the_model_the_map_is_said_missing_and_never_fetched() {
         why.contains("not downloaded") || greycard_ai::runtime::status().is_err(),
         "{why}"
     );
+    assert!(!store.have(&greycard_ai::DEPTH));
+    assert!(store.core_ml_path(&greycard_ai::DEPTH).is_none());
+    assert!(!models.exists(), "nothing written to the store");
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// A store holding the model's file by hand offers the shape while it
-/// is unlisted.
-#[test]
-fn a_store_holding_the_model_offers_the_shape() {
-    let dir = crate::testing::scratch_dir("depth-offered");
-    let store = Store::at(dir.join("models"));
-    let file = &greycard_ai::DEPTH.files[0];
-    let path = store.path(&greycard_ai::DEPTH, file);
+/// `file` of `model` in `store` at its published length, which is all
+/// `have` and `core_ml_path` go by.
+fn place(store: &Store, model: &greycard_ai::Model, file: &greycard_ai::registry::File) {
+    let path = store.path(model, file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    // `have` goes by the file's length, not its contents.
     std::fs::File::create(&path)
         .unwrap()
         .set_len(file.bytes)
         .unwrap();
+}
+
+/// A store holding the model's file has the map to make: ready to
+/// make, not waiting on a model.
+#[test]
+fn a_store_holding_the_model_has_the_map_to_make() {
+    let (dir, file, size) = frame("depth-to-make");
+    let store = Store::at(dir.join("models"));
+    place(&store, &greycard_ai::DEPTH, &greycard_ai::DEPTH.files[0]);
     assert!(store.have(&greycard_ai::DEPTH));
-    assert!(depth_offered(Some(&store)));
+    let mut ai = Ai::for_test_on_disk(store);
+    assert_eq!(
+        ai.depth_ready(&file, &Edit::default(), 0, Some(size)),
+        Ready::ToMake
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A session loaded for Core ML before its fp16 file came (on a Mac
+/// the file follows the model on a thread of its own) is held while
+/// the file is awaited, and let go once it is here, so the next run
+/// loads it on that file; once, as a denoiser tier is. On the CPU the
+/// load never awaits the file, so the wait is set as a Core ML load
+/// would set it.
+#[test]
+fn a_session_awaiting_its_fp16_file_loads_again_once_it_is_here() {
+    let (dir, _, size) = frame("depth-fp16");
+    let mut ai = ai_on(&dir);
+    let store = ai.store.clone().unwrap();
+    let made = |ai: &mut Ai, i: usize| {
+        let file = dir.join(format!("frame-{i}.dng"));
+        crate::testing::linear_dng(&file, 192, 128, "Greycard", "Depth Test");
+        ai.depth_map(&file, size, &Edit::default(), 0, None)
+            .unwrap();
+    };
+    ai.keep_depth(true);
+    made(&mut ai, 0);
+    assert_eq!(ai.depth_loads(), 1);
+    assert!(!ai.depth_awaiting_fp16, "the CPU awaits nothing");
+    ai.depth_awaiting_fp16 = true;
+    made(&mut ai, 1);
+    assert_eq!(ai.depth_loads(), 1, "still awaited: held");
+    let fp16 = greycard_ai::registry::core_ml_file(&greycard_ai::DEPTH).unwrap();
+    place(&store, &greycard_ai::DEPTH, fp16);
+    assert!(store.core_ml_path(&greycard_ai::DEPTH).is_some());
+    made(&mut ai, 2);
+    assert_eq!(ai.depth_loads(), 2, "loaded again on it");
+    assert!(!ai.depth_awaiting_fp16);
+    made(&mut ai, 3);
+    assert_eq!(ai.depth_loads(), 2, "once");
     crate::testing::remove_dir_retry(&dir);
 }
 

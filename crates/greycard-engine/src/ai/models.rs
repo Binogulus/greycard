@@ -225,6 +225,10 @@ pub fn model_with(
         Shape::Landscape { .. } if !shape.is_unknown() => Some(&SKY),
         Shape::Object { .. } => Some(&SAM),
         Shape::Part { .. } => Some(&SAM3),
+        // The frame's depth map: made by the worker's own path, not a
+        // learned raster's, but its model is waited on, offered, and
+        // its runtime offered first, as theirs are.
+        Shape::Depth { .. } => Some(&greycard_ai::DEPTH),
         _ => None,
     }
 }
@@ -394,12 +398,14 @@ fn sky_model(have: impl Fn(&Model) -> bool, unavailable: &[&str]) -> &'static Mo
 /// the store lacks. A Mac that had a denoiser tier before its fp16 file
 /// was published gets it with no sheet, the tier's license having been
 /// shown when the tier came, from the same place under the same
-/// license; [`Ai::denoiser`] loads the tier again once it is here.
+/// license; [`Ai::denoiser`] loads the tier again once it is here. The
+/// depth model's comes the same way, its session loaded again once the
+/// file is here (`Ai::depth_fp16_arrived`).
 /// Asked at every develop while the tier waits for it, so it starts at
 /// most one fetch a tier at a time, leaves a file another thread is
 /// fetching to that one, and gives up on a tier for the process only
 /// once a fetch of its own has failed.
-fn fetch_core_ml_quietly(store: &Store, model: &'static Model) {
+pub(super) fn fetch_core_ml_quietly(store: &Store, model: &'static Model) {
     // The tiers being fetched here, and those whose fetch failed.
     static STATE: std::sync::Mutex<(Vec<&'static str>, Vec<&'static str>)> =
         std::sync::Mutex::new((Vec::new(), Vec::new()));

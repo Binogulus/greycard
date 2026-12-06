@@ -215,10 +215,27 @@ pub(crate) fn runtime_title() -> String {
 /// another sheet or a download in hand; false where there is no such
 /// runtime to fetch, and the caller goes on as without the runtime.
 pub(crate) fn runtime_first(st: &mut State, app: &App, next: AfterRuntime) -> bool {
+    #[cfg(test)]
+    if let Some(why) = RUNTIME_BY_TEST.with(std::cell::Cell::get) {
+        return runtime_first_for(st, app, why, next);
+    }
     match greycard_ai::runtime::status() {
         Err(why) => runtime_first_for(st, app, why, next),
         Ok(_) => false,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RUNTIME_BY_TEST: std::cell::Cell<Option<&'static greycard_ai::runtime::Unavailable>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// [`runtime_first`] on this thread as though ONNX Runtime were off
+/// for `why`; `None` asks the real status again. For a test.
+#[cfg(test)]
+pub(crate) fn set_runtime_by_test(why: Option<&'static greycard_ai::runtime::Unavailable>) {
+    RUNTIME_BY_TEST.with(|r| r.set(why));
 }
 
 /// [`runtime_first`] with why the AI features are off given.

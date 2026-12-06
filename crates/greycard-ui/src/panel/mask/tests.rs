@@ -4808,20 +4808,26 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
         ),
         (0.2, 0.7, 0.1, 0.05)
     );
-    // Without the model: a failure, said once, no ask sent, no sheet
-    // to fetch it, and not asked again on the next develop.
+    // The worker's answer that the model is not in the store (taken
+    // from it since the ask): a failure, as any learned mask's.
     {
         let mut st = state.borrow_mut();
-        let st = &mut *st;
         st.develop.depth = None;
         st.develop.asked.clear();
+        st.develop.asked.insert((id, 0), Shape::DEPTH);
+    }
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::MaskFailed {
+            key: (id, 0),
+            message: "the Depth model is not downloaded".into(),
+        },
+    );
+    assert!(app.get_status().contains("not downloaded"));
+    {
+        let mut st = state.borrow_mut();
         st.develop.store = None;
-        ask_for(st, &app, vec![((id, 0), Shape::DEPTH)]);
         assert!(st.develop.masks_failed.contains_key(&(id, 0)));
-        assert!(st.sheets.fetch.is_none() && !st.sheets.fetching);
-        assert!(app.get_status().contains("not downloaded"));
-        failed_ask_again(st);
-        assert!(st.develop.asked.contains_key(&(id, 0)), "not again");
     }
     // The model placed in the store by hand since: the shape that
     // failed for want of it asked again as the Masks tab is shown, though
@@ -4846,4 +4852,299 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
         assert!(!st.develop.mask_tries.contains_key(&(id, 0)));
     }
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// A window holding `store` and the open edit's masks of `shapes`,
+/// one shape a mask, at keys `(7, 0)`, `(8, 0)` and on, asked for
+/// once: the window, its state, the keys, and the worker kept alive.
+fn masks_asked(
+    store: Option<greycard_ai::Store>,
+    shapes: &[Shape],
+) -> (
+    App,
+    Rc<Shared>,
+    Vec<crate::ai::Key>,
+    Rc<crate::worker::Worker>,
+) {
+    let app = window(1);
+    let (state, worker) = crate::testing::state_for(&app, Vec::new());
+    let keys: Vec<crate::ai::Key> = (0..shapes.len()).map(|i| (7 + i as u64, 0)).collect();
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        st.develop.store = store;
+        for (key, shape) in keys.iter().zip(shapes) {
+            st.develop.edit.adjustments.push(greycard_edit::Adjustment {
+                id: key.0,
+                mask: greycard_edit::Mask {
+                    components: vec![greycard_edit::mask::Component {
+                        shape: shape.clone(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        }
+        let wants = keys.iter().copied().zip(shapes.iter().cloned()).collect();
+        ask_for(st, &app, wants);
+    }
+    (app, state, keys, worker)
+}
+
+/// An empty store under `dir`.
+fn empty_store(dir: &std::path::Path) -> Option<greycard_ai::Store> {
+    Some(greycard_ai::Store::at(dir.join("models")))
+}
+
+/// `model`'s files in `store`, at their lengths (`have` goes by those).
+fn place(store: &greycard_ai::Store, model: &greycard_ai::Model) {
+    for f in model.files {
+        let path = store.path(model, f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(f.bytes)
+            .unwrap();
+    }
+}
+
+/// A Depth shape whose model is not in the store offers its fetch, as
+/// every learned mask's does: the sheet opens on the Depth model, the
+/// shape is neither failed nor asked of the worker, and a draw while
+/// the sheet is up offers nothing more. Fetched, the map is asked for.
+#[test]
+fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
+    let dir = crate::testing::scratch_dir("depth-fetch-offer");
+    let (app, state, keys, _worker) = masks_asked(empty_store(&dir), &[Shape::DEPTH]);
+    let key = keys[0];
+    if let Err(why) = greycard_ai::runtime::status() {
+        // Without ONNX Runtime the model is not offered: taken as
+        // declined, the line says why, as for every learned mask.
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return;
+    }
+    {
+        let st = state.borrow();
+        assert!(app.get_fetch_open());
+        assert_eq!(
+            st.sheets.fetch,
+            Some(crate::Fetch::Model(&greycard_ai::DEPTH))
+        );
+        assert!(!st.develop.masks_failed.contains_key(&key), "not failed");
+        assert!(!st.develop.mask_tries.contains_key(&key));
+        assert!(!st.develop.asked.contains_key(&key), "not asked yet");
+        assert!(!app.get_status().contains("not downloaded"));
+    }
+    // Drawn again with the sheet up: waits, nothing failed or asked.
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        ask_for(st, &app, vec![(key, Shape::DEPTH)]);
+        assert_eq!(
+            st.sheets.fetch,
+            Some(crate::Fetch::Model(&greycard_ai::DEPTH))
+        );
+        assert!(!st.develop.masks_failed.contains_key(&key));
+        assert!(!st.develop.asked.contains_key(&key));
+    }
+    // Yes: the fetch is sent. Landed (the file in the store), the next
+    // draw asks the worker for the map.
+    app.invoke_fetch_answered(true);
+    assert_eq!(
+        state.borrow().sheets.models.sent,
+        vec![greycard_ai::DEPTH.id]
+    );
+    place(
+        state.borrow().develop.store.as_ref().unwrap(),
+        &greycard_ai::DEPTH,
+    );
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::Fetched {
+            model: &greycard_ai::DEPTH,
+        },
+    );
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        ask_for(st, &app, vec![(key, Shape::DEPTH)]);
+        assert_eq!(st.develop.asked.get(&key), Some(&Shape::DEPTH), "asked");
+        assert!(!st.develop.masks_failed.contains_key(&key));
+        assert!(st.sheets.fetch.is_none());
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The Depth model's fetch declined: as a Sky's model declined, it
+/// is not offered again this session, the status line keeps the
+/// decline's word, and the shape waits, neither failed nor asked of
+/// the worker.
+#[test]
+fn a_declined_depth_fetch_waits_as_a_declined_sky_does() {
+    let dir = crate::testing::scratch_dir("depth-fetch-declined");
+    let sky = Shape::of_kind("Sky");
+    let (app, state, keys, _worker) = masks_asked(empty_store(&dir), &[Shape::DEPTH, sky.clone()]);
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return;
+    }
+    // The Depth model offered first, declined; then each model the
+    // Sky is offered, declined, until nothing more is offered.
+    assert_eq!(
+        state.borrow().sheets.fetch,
+        Some(crate::Fetch::Model(&greycard_ai::DEPTH))
+    );
+    for _ in 0..4 {
+        if !app.get_fetch_open() {
+            break;
+        }
+        app.invoke_fetch_answered(false);
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        ask_for(
+            st,
+            &app,
+            vec![(keys[0], Shape::DEPTH), (keys[1], sky.clone())],
+        );
+    }
+    assert!(!app.get_fetch_open(), "offered for good");
+    let said = app.get_status();
+    assert_eq!(said.as_str(), "without the model the shape masks nothing");
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        assert!(st.sheets.declined.contains(&greycard_ai::DEPTH.id));
+        // Drawn again: neither offered, nothing fetched, nothing said.
+        ask_for(
+            st,
+            &app,
+            vec![(keys[0], Shape::DEPTH), (keys[1], sky.clone())],
+        );
+        assert!(st.sheets.fetch.is_none());
+        assert!(st.sheets.models.sent.is_empty(), "nothing fetched");
+        assert_eq!(app.get_status(), said, "the decline's word stands");
+        for (key, shape) in [(keys[0], Shape::DEPTH), (keys[1], sky.clone())] {
+            let name = shape.name();
+            assert_eq!(step_now(st, &shape), Some(Step::Wait), "{name}");
+            assert!(!st.develop.masks_failed.contains_key(&key), "{name}");
+            assert!(!st.develop.asked.contains_key(&key), "{name}");
+        }
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// With no store to keep models in, a Depth shape is offered its
+/// model as any learned mask is, the sheet saying so; nothing failed.
+#[test]
+fn a_depth_shape_with_no_store_is_offered_its_model() {
+    let (app, state, keys, _worker) = masks_asked(None, &[Shape::DEPTH]);
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        return;
+    }
+    let st = state.borrow();
+    assert_eq!(
+        st.sheets.fetch,
+        Some(crate::Fetch::Model(&greycard_ai::DEPTH))
+    );
+    assert!(app.get_fetch_text().contains("no cache directory"));
+    assert!(!st.develop.masks_failed.contains_key(&keys[0]));
+    assert!(!st.develop.asked.contains_key(&keys[0]));
+    assert!(!app.get_status().contains("not downloaded"));
+}
+
+/// The Depth model in the store and ONNX Runtime off where Microsoft's
+/// CPU-only one can be fetched: that is offered first, as for any
+/// learned mask, and the map is not asked for meanwhile.
+#[test]
+fn a_depth_shape_offers_the_cpu_runtime_first() {
+    use greycard_ai::runtime::Unavailable;
+    let dir = crate::testing::scratch_dir("depth-runtime-first");
+    let store = empty_store(&dir);
+    place(store.as_ref().unwrap(), &greycard_ai::DEPTH);
+    let why: &'static Unavailable = Box::leak(Box::new(Unavailable::Fetchable {
+        missing: vec!["AVX2"],
+        name: None,
+        runtime: &greycard_ai::registry::ONNXRUNTIME_CPU_LINUX_X64,
+    }));
+    crate::panel::assets::set_runtime_by_test(Some(why));
+    let (app, state, keys, _worker) = masks_asked(store, &[Shape::DEPTH]);
+    crate::panel::assets::set_runtime_by_test(None);
+    {
+        let st = state.borrow();
+        assert!(app.get_fetch_open());
+        assert!(
+            matches!(
+                st.sheets.fetch,
+                Some(crate::Fetch::Runtime(
+                    _,
+                    crate::panel::assets::AfterRuntime::Nothing
+                ))
+            ),
+            "{:?}",
+            st.sheets.fetch
+        );
+        assert!(!st.develop.asked.contains_key(&keys[0]), "not asked yet");
+        assert!(!st.develop.masks_failed.contains_key(&keys[0]));
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A Depth map the worker failed is not asked for again at the next
+/// draw, only after a develop lands, and then each time only while its
+/// tries last: once they are spent it is not asked again this open,
+/// and its rows say so.
+#[test]
+fn a_failed_depth_ask_is_sent_again_only_while_its_tries_last() {
+    let dir = crate::testing::scratch_dir("depth-tries");
+    let store = empty_store(&dir);
+    place(store.as_ref().unwrap(), &greycard_ai::DEPTH);
+    let (app, state, keys, _worker) = masks_asked(store, &[Shape::DEPTH]);
+    let key = keys[0];
+    if let Err(why) = greycard_ai::runtime::status() {
+        // Without ONNX Runtime the CPU runtime may be offered first,
+        // or the map asked and failed alike; either way not this test.
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return;
+    }
+    let fail = || {
+        crate::panel::deliver::deliver(
+            &app,
+            Outcome::MaskFailed {
+                key,
+                message: "the frame's picture for its depth: unreadable".into(),
+            },
+        );
+    };
+    let wants = || vec![(key, Shape::DEPTH)];
+    assert_eq!(state.borrow().develop.asked.get(&key), Some(&Shape::DEPTH));
+    for tried in 1..=MASK_TRIES {
+        fail();
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        assert!(st.develop.masks_failed.contains_key(&key), "try {tried}");
+        // The next draw, no develop landed: not sent again.
+        ask_for(st, &app, wants());
+        assert!(st.develop.masks_failed.contains_key(&key), "try {tried}");
+        // A develop landed: asked again, and sent at the next draw.
+        failed_ask_again(st);
+        assert!(!st.develop.asked.contains_key(&key), "try {tried}");
+        ask_for(st, &app, wants());
+        assert_eq!(st.develop.asked.get(&key), Some(&Shape::DEPTH));
+    }
+    // The last try failed too: spent, not asked again, flagged.
+    fail();
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        failed_ask_again(st);
+        assert!(st.develop.masks_failed.contains_key(&key), "not again");
+        assert_eq!(st.develop.asked.get(&key), Some(&Shape::DEPTH));
+        assert!(failed_for_good(st, key, &Shape::DEPTH));
+    }
+    crate::testing::remove_scratch(state, &dir);
 }

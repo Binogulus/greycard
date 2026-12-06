@@ -3,6 +3,14 @@
 What's new in each version, newest first. Each item links to the
 design note behind it.
 
+## 0.14.1
+
+### Masks
+
+- A **Depth** mask selects by distance, from a depth map a model estimates on your machine; the
+  model is a 1.3 GB download, offered when first used (issue 217,
+  [§770](https://github.com/jessolmstead/greycard/blob/master/docs/notes/770-a-depth-model.md)).
+
 ## 0.14.0, 2026-12-06
 
 The develop moves further onto the graphics card: the profiled denoise,
