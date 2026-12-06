@@ -4,6 +4,7 @@ use super::handle::{Holds, holds};
 use super::prefetch::{self, Due, Fetched};
 use super::shelf::{FileKey, Shelf};
 use super::supersede::Superseded;
+use super::unified;
 use super::*;
 
 /// What came of a set's frame on the worker: what to say of it, or its
@@ -235,6 +236,21 @@ pub(super) fn run(
     // sets again.
     #[cfg(test)]
     let mut free_by_test_at: Option<u64> = None;
+    // A test's machine (its memory, its GPU, and its maker), and what its
+    // system says it could give.
+    #[cfg(test)]
+    let mut here_by_test: Option<unified::Here> = None;
+    #[cfg(not(test))]
+    let here_by_test: Option<unified::Here> = None;
+    #[cfg(test)]
+    let mut available_by_test: Option<u64> = None;
+    #[cfg(not(test))]
+    let available_by_test: Option<u64> = None;
+    // The editor's leaving was looked at for the remove's sessions
+    // since a frame was last shown.
+    let mut left_looked = false;
+    // The shelf, lent to the open frame's models for a round of fills.
+    let mut lent_shelf: Option<Arc<Mutex<Option<Shelf>>>> = None;
     // Where a set's frames are written, the frame after it developed
     // meanwhile; dropped first as the worker goes, its last frame
     // written and said.
@@ -331,6 +347,19 @@ pub(super) fn run(
                 #[cfg(test)]
                 if let Some(unet) = q.unet_by_test.take() {
                     ai.unet_by_test = Some(unet);
+                }
+                #[cfg(test)]
+                if let Some(available) = q.available_by_test.take() {
+                    available_by_test = Some(available);
+                }
+                #[cfg(test)]
+                if let Some(here) = q.here_by_test.take() {
+                    here_by_test = Some(here);
+                    // Offered WebGPU, as the remove wants.
+                    ai.set_providers_by_test(vec![
+                        greycard_ai::Provider::WebGpu,
+                        greycard_ai::Provider::Cpu,
+                    ]);
                 }
                 if let Some(check) = q.remote_check.take() {
                     peeks.set_remote(check);
@@ -447,6 +476,40 @@ pub(super) fn run(
                     q = lock.lock().expect("worker queue");
                     continue;
                 }
+                // The editor left for the grid or the cull, once a
+                // leaving: on unified memory the remove's sessions let go
+                // where what they hold leaves the frame's work short;
+                // never while an export is under way.
+                if edited.any_open() {
+                    left_looked = false;
+                } else if !left_looked
+                    && ai.removes_ran()
+                    && set_ai.is_none()
+                    && q.exports.is_empty()
+                {
+                    left_looked = true;
+                    let beside = unified::unified_beside(
+                        unified::Here::of(here_by_test),
+                        opened_path.as_deref(),
+                        unified::kept_frame(base.as_ref()),
+                        shelf.as_ref(),
+                        gpu.as_ref(),
+                    );
+                    if beside.is_some() {
+                        drop(q);
+                        let gave = unified::give_back_after_fills(
+                            &mut ai,
+                            [&mut people_ai, &mut set_ai, &mut masks_ai],
+                            beside,
+                            crate::ai::Moment::Left(unified::available_now(available_by_test)),
+                            lock,
+                        );
+                        q = lock.lock().expect("worker queue");
+                        if gave {
+                            continue;
+                        }
+                    }
+                }
                 // A new base's masks once the develops have settled.
                 settle_due(&mut q, Instant::now());
                 if let Some(job) = next_mask(&mut q, opened_path.as_deref()) {
@@ -496,6 +559,13 @@ pub(super) fn run(
                         crate::memory::pixels(&b.facts),
                         super::shelf::Gpu::of(gpu.as_ref()),
                         super::shelf::Uses::of(edit),
+                    );
+                }
+                // What the remove holds between fills on unified memory,
+                // which no base is made into.
+                if let Some(shelf) = shelf.as_mut() {
+                    shelf.set_beside(
+                        ai.held_beside(unified::Here::of(here_by_test).fitted_ram().is_some()),
                     );
                 }
                 let now = prefetch::Idle {
@@ -1603,6 +1673,9 @@ pub(super) fn run(
                             gpu.as_ref(),
                             lenses.as_deref(),
                         );
+                        // Another frame: the remove's sessions are looked
+                        // at before its develop begins.
+                        let switched = opened_path.as_ref() != Some(&path);
                         ai.forget(Some(path.clone()));
                         // The file is the worker's before the develop, so
                         // a panic in the develop leaves the worker and the
@@ -1612,6 +1685,32 @@ pub(super) fn run(
                         opened_version = version;
                         opened_file = coming;
                         let opened = input.as_ref().expect("just set");
+                        // On unified memory the remove's sessions let go
+                        // on real pressure, or where what they hold
+                        // leaves this frame's work short even with the
+                        // shelf let go, before the frame's develop
+                        // starts: after it the system has swapped
+                        // already. Never while an export is under way.
+                        if switched
+                            && set_ai.is_none()
+                            && lock.lock().expect("worker queue").exports.is_empty()
+                        {
+                            let facts = opened.walked().facts(0);
+                            let beside = unified::unified_beside(
+                                unified::Here::of(here_by_test),
+                                opened_path.as_deref(),
+                                Some((&facts, &edit)),
+                                shelf.as_ref(),
+                                gpu.as_ref(),
+                            );
+                            unified::give_back_after_fills(
+                                &mut ai,
+                                [&mut people_ai, &mut set_ai, &mut masks_ai],
+                                beside,
+                                crate::ai::Moment::Left(unified::available_now(available_by_test)),
+                                lock,
+                            );
+                        }
                         let mut round = Round::first().superseded();
                         ai.clear_shorts();
                         asked_again = false;
@@ -2017,6 +2116,21 @@ pub(super) fn run(
                     );
                     // The remove keeps its UNet for the fill after this.
                     ai.fills_queued(due.left > 1);
+                    // Its way fitted to what is free beside the editor,
+                    // and the shelf's oldest bases let go for a removal
+                    // still short, on unified memory: the remove reads
+                    // the machine once it is loaded, so the first fill's
+                    // is fitted too.
+                    ai.set_fill_room(unified::beside_of(
+                        unified::Here::of(here_by_test).fill_ram(),
+                        opened_path.as_deref(),
+                        unified::kept_frame(base.as_ref()),
+                        shelf.as_ref(),
+                        gpu.as_ref(),
+                    ));
+                    let lent = Arc::new(Mutex::new(shelf.take()));
+                    ai.set_shelf_let_go(Some(unified::shelf_let_go(&lent, opened_path.clone())));
+                    lent_shelf = Some(lent);
                     let mut round = Round::next(due.round.ahead);
                     ai.clear_shorts();
                     // Asked again after the card was given back across
@@ -2047,11 +2161,17 @@ pub(super) fn run(
                     );
                     ai.set_card_release(None);
                     ai.set_fill_fallback(false);
+                    ai.set_fill_room(None);
+                    ai.set_shelf_let_go(None);
+                    if let Some(lent) = lent_shelf.take() {
+                        shelf = unified::take_lent(&lent);
+                    }
                     #[cfg(test)]
-                    lock.lock()
-                        .expect("worker queue")
-                        .ran_at_by_test
-                        .append(&mut ai.ran_at_by_test);
+                    {
+                        let mut q = lock.lock().expect("worker queue");
+                        q.ran_at_by_test.append(&mut ai.ran_at_by_test);
+                        q.rooms_by_test.append(&mut ai.rooms_by_test);
+                    }
                     // Given way to a newer develop in the making of its
                     // highlight fill: nothing kept, nothing delivered,
                     // and the newer develop's rounds take over.
@@ -2112,6 +2232,27 @@ pub(super) fn run(
                             highlight: false,
                         },
                     );
+                    // On unified memory, once the round is over and no
+                    // fill asked again, the remove's sessions let go on
+                    // the system's real pressure alone; never while an
+                    // export is under way.
+                    let beside = unified::unified_beside(
+                        unified::Here::of(here_by_test),
+                        opened_path.as_deref(),
+                        unified::kept_frame(base.as_ref()),
+                        shelf.as_ref(),
+                        gpu.as_ref(),
+                    )
+                    .filter(|_| fills_due.is_none() && set_ai.is_none());
+                    if beside.is_some() && lock.lock().expect("worker queue").exports.is_empty() {
+                        unified::give_back_after_fills(
+                            &mut ai,
+                            [&mut people_ai, &mut set_ai, &mut masks_ai],
+                            beside,
+                            crate::ai::Moment::RoundOver(unified::available_now(available_by_test)),
+                            lock,
+                        );
+                    }
                     if !gave && ended {
                         give_back(
                             &mut ai,
@@ -2363,6 +2504,12 @@ pub(super) fn run(
         }));
         if held.is_ok() {
             fill_redo = None;
+        }
+        // A round that panicked with the shelf lent has it back.
+        if let Some(lent) = lent_shelf.take() {
+            ai.set_shelf_let_go(None);
+            ai.set_fill_room(None);
+            shelf = unified::take_lent(&lent);
         }
         if let Err(payload) = held {
             fills_due = None;

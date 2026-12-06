@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::test_support::GIB;
+use crate::ai::test_support::{GIB, remove_patch};
 
 /// A fill whose model is to run is asked first whether to run now:
 /// told not, it is left for later with nothing made or kept, and
@@ -391,17 +391,6 @@ fn retouch_of(patch: &Patch) -> Retouch {
     Retouch {
         enabled: true,
         patches: vec![patch.clone()],
-    }
-}
-
-fn remove_patch(id: u64) -> Patch {
-    Patch {
-        id,
-        method: greycard_edit::retouch::Method::Fill,
-        points: vec![[0.5, 0.5]],
-        radius: 0.05,
-        remove: true,
-        ..Default::default()
     }
 }
 

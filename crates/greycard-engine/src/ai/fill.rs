@@ -908,8 +908,12 @@ impl Ai {
         // waited on as an export's [`Patience`] says ([`Ai::room`]). What
         // the window lent for it stays lent across the removals after it
         // until the worker ends the loan ([`Ai::end_window_loan`]).
-        let side = if self.held_to_card(patch, window, engine) {
-            self.room_for_remove(patch, window)?
+        let removal = self.held_to_card(patch, window, engine);
+        let side = if removal {
+            let side = self.room_for_remove(patch, window)?;
+            #[cfg(any(test, feature = "testing"))]
+            self.rooms_by_test.push(self.fill_room.map(|b| b.room));
+            side
         } else {
             greycard_ai::remove::MAX
         };
@@ -926,6 +930,15 @@ impl Ai {
         self.fills_ran = true;
         #[cfg(any(test, feature = "testing"))]
         self.ran_at_by_test.push((patch.name(), side));
+        // A removal about to run, its remove loaded and fitted to the
+        // room here; never for LaMa's fill, nor one kept, which were
+        // served above. What it leaves is counted held only once it
+        // loaded: a load that failed holds nothing.
+        if removal {
+            self.load_remove(patch)?;
+            self.removes_ran = true;
+            self.fit_removal(&patch.name(), side);
+        }
         #[cfg(any(test, feature = "testing"))]
         if let Some(v) = self.fill_by_test {
             if v < 0.0 {
@@ -948,24 +961,7 @@ impl Ai {
                     return Err(NoFill::Failed(e.to_string()));
                 }
             },
-            // Loaded again for a Fast fill when its files came after.
-            Engine::Remove
-                if self
-                    .remove
-                    .as_ref()
-                    .is_none_or(|r| patch.fast && !r.has_fast()) =>
-            {
-                // The card's memory, or the machine's on unified
-                // memory: the remove keeps more open on unified memory with more.
-                let machine = greycard_ai::remove::Machine::here();
-                match Remove::load_on(&store, &self.providers, Some(machine)) {
-                    Ok(r) => self.remove = Some(r),
-                    Err(e) => {
-                        tracing::debug!("remove model: {e}");
-                        return Err(NoFill::Failed(e.to_string()));
-                    }
-                }
-            }
+            // The remove was loaded and fitted above.
             _ => {}
         }
         let Window {

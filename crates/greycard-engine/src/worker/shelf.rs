@@ -277,6 +277,10 @@ pub(super) struct Shelf {
     /// What the open frame holds at the last sizing, as the machine's
     /// memory counts it.
     open: u64,
+    /// What a model holds beside the open frame between its runs, on
+    /// unified memory: the remove's sessions after a fill
+    /// ([`Shelf::set_beside`]). A prefetch makes no base into it.
+    beside: u64,
     held: VecDeque<Shelved>,
 }
 
@@ -287,6 +291,7 @@ impl Shelf {
             cap: budget,
             machine: None,
             open: 0,
+            beside: 0,
             held: VecDeque::new(),
         }
     }
@@ -368,7 +373,7 @@ impl Shelf {
             return Ok(0);
         };
         let need = bytes.saturating_add(making);
-        let open = self.open;
+        let open = self.open.saturating_add(self.beside);
         let room = |on: u64| machine.allowance.saturating_sub(open.saturating_add(on));
         let mut on = self.bytes();
         let short = Short {
@@ -393,6 +398,31 @@ impl Shelf {
         Ok(going)
     }
 
+    /// The least recently left bases let go until `bytes` have gone or
+    /// none is left to go, never a base of the file at `keep` (the open
+    /// frame's): how many went and their bytes. The budget stays, so a
+    /// prefetch at rest may make them again.
+    pub(super) fn let_go_oldest(
+        &mut self,
+        bytes: u64,
+        keep: Option<&std::path::Path>,
+    ) -> (usize, u64) {
+        let (mut went, mut freed) = (0, 0);
+        while freed < bytes {
+            let Some(at) = self
+                .held
+                .iter()
+                .rposition(|s| keep.is_none_or(|k| s.file.path != k))
+            else {
+                break;
+            };
+            let gone = self.held.remove(at).expect("found above");
+            freed += gone.bytes;
+            went += 1;
+        }
+        (went, freed)
+    }
+
     /// The bases on the shelf.
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
@@ -402,6 +432,23 @@ impl Shelf {
     /// The bytes of pictures the shelf holds.
     pub(super) fn bytes(&self) -> u64 {
         self.held.iter().map(|s| s.bytes).sum()
+    }
+
+    /// The bytes of the bases [`Shelf::let_go_oldest`] may let go: all
+    /// but those of the file at `keep`.
+    pub(super) fn bytes_but(&self, keep: Option<&std::path::Path>) -> u64 {
+        self.held
+            .iter()
+            .filter(|s| keep.is_none_or(|k| s.file.path != k))
+            .map(|s| s.bytes)
+            .sum()
+    }
+
+    /// What a model holds beside the open frame between its runs, which
+    /// a prefetch's room counts ([`Shelf::room_to_make`]): the remove's
+    /// sessions on unified memory, none once let go and off it.
+    pub(super) fn set_beside(&mut self, bytes: u64) {
+        self.beside = bytes;
     }
 
     /// Whether `base` is worth a place: a raw's (a picture's base is
@@ -979,6 +1026,47 @@ mod tests {
         );
     }
 
+    /// For a removal short of room the oldest bases go, as many as cover
+    /// the shortfall and no more, never one of the open frame's file;
+    /// nothing is asked, nothing goes.
+    #[test]
+    fn the_oldest_bases_go_for_a_shortfall() {
+        let edit = Edit::default();
+        let one = base(&edit, 0, 32, 24).bytes();
+        let full = || {
+            let mut shelf = Shelf::new(Budget::Bytes(8 * one));
+            for name in ["a", "b", "c", "d"] {
+                shelf.put(file(name), base(&edit, 0, 32, 24), false);
+            }
+            assert_eq!(shelf.fit(), 0);
+            shelf
+        };
+        let mut shelf = full();
+        assert_eq!(shelf.let_go_oldest(0, None), (0, 0));
+        assert_eq!(shelf.let_go_oldest(one + 1, None), (2, 2 * one));
+        assert_eq!(shelf.len(), 2);
+        assert!(
+            shelf
+                .take(&file("a"), &edit, 0, (true, false), None)
+                .is_none()
+        );
+        assert!(
+            shelf
+                .take(&file("c"), &edit, 0, (true, false), None)
+                .is_some()
+        );
+        // The open frame's own base stays, however short.
+        let mut shelf = full();
+        let open = file("a").path;
+        assert_eq!(shelf.let_go_oldest(64 * one, Some(&open)), (3, 3 * one));
+        assert_eq!(shelf.len(), 1);
+        assert!(
+            shelf
+                .take(&file("a"), &edit, 0, (true, false), None)
+                .is_some()
+        );
+    }
+
     /// What a put would push out is said before it is made: a base
     /// four times the open frame's size on a shelf for three of them
     /// pushes out the two before it, and names the first of them it is
@@ -1501,6 +1589,141 @@ mod tests {
         (shelf.room_for(base), today)
     }
 
+    /// The way a removal runs on a unified machine of each size beside a
+    /// frame of each size, the shelf full beside it under the default
+    /// edit, against the machine's own way, which the remove took before
+    /// the room was asked: a code a way (`R` all three kept, `W` the
+    /// UNet kept and the decoder whole, `T` the UNet kept and the decoder
+    /// in tiles, `O` one at a time and in tiles), with how many of the
+    /// shelf's bases are let go for what it is still short of. Best and
+    /// Fast choose alike: the room is all the choice reads, and the
+    /// 4-step UNet is the same graph's size. No cell is refused, none
+    /// lets go of the UNet where the machine's way keeps it, no cell
+    /// whose way fits the room changes, and none is ever more than the
+    /// machine's way. A discrete card's way is the machine's whatever
+    /// the room. A run at 512 lets no more go than one at 1024, cell by
+    /// cell.
+    #[test]
+    fn the_fill_s_way_per_machine_and_frame() {
+        use greycard_ai::remove::{MAX, Machine as Ram, Memory, Vae, Way, fitted, policy};
+        let code = |w: Way| match (w.memory, w.vae) {
+            (Memory::Resident, _) => 'R',
+            (Memory::UnetResident, Vae::Whole) => 'W',
+            (Memory::UnetResident, Vae::Tiled) => 'T',
+            (Memory::OneAtATime, _) => 'O',
+        };
+        let frames: [u64; 5] = [
+            4256 * 2832,
+            6000 * 4000,
+            8192 * 5464,
+            9504 * 6336,
+            8736 * 11648,
+        ];
+        let machine_way = |ram: u64, unified: bool| {
+            let p = policy(
+                Some(Ram {
+                    memory: Some(ram),
+                    unified: Some(unified),
+                    source: None,
+                }),
+                None,
+                None,
+            );
+            Way {
+                memory: p.memory,
+                vae: p.vae,
+            }
+        };
+        let of_size = |size: usize| {
+            let mut table = Vec::new();
+            let mut went_at = Vec::new();
+            for gib in [8, 16, 24, 32, 48, 64] {
+                let ram = gib * G;
+                let master = machine_way(ram, true);
+                let mut row = format!("{gib:>2} GB {}:", code(master));
+                for pixels in frames {
+                    let mut shelf = Shelf::on(Budget::of(ram), Machine::of(ram));
+                    shelf.size_for(pixels, Gpu::Unified, Uses::NONE);
+                    let full = shelf.room_for(pixels * 12) * pixels * 12;
+                    let beside = crate::memory::Beside::of(
+                        ram,
+                        pixels,
+                        Gpu::Unified,
+                        Uses::NONE,
+                        full,
+                        full,
+                    );
+                    let room = (beside.room + beside.shelf).saturating_sub(beside.during);
+                    let now = fitted(master, true, false, Some(room), size);
+                    assert!(Way::LADDER.contains(&now));
+                    let at = |w| Way::LADDER.iter().position(|&l| l == w).unwrap();
+                    assert!(at(now) >= at(master));
+                    assert!(
+                        !master.memory.keeps_unet() || now.memory.keeps_unet(),
+                        "{gib} GB, {pixels} px"
+                    );
+                    // The way is the machine's wherever the shelf covers it,
+                    // and where the machine's is the floor.
+                    let floor = if master.memory.keeps_unet() {
+                        Way::LADDER[2]
+                    } else {
+                        master
+                    };
+                    assert_eq!(
+                        now == master,
+                        master.peak(size) <= room || master == floor,
+                        "{gib} GB, {pixels} px"
+                    );
+                    // The shelf's oldest bases let go for what is still short.
+                    let short = (now.peak(size) + beside.during).saturating_sub(beside.room);
+                    let base = pixels * 12;
+                    let went = short.div_ceil(base).min(full / base);
+                    went_at.push(went);
+                    row.push_str(&format!(" {}{went}", code(now)));
+                    // A discrete card's way stays its own.
+                    let card = machine_way(ram, false);
+                    assert_eq!(fitted(card, false, false, Some(beside.room), size), card);
+                }
+                table.push(row);
+            }
+            (table, went_at)
+        };
+        let (table, at_1024) = of_size(MAX);
+        let (at_512, went_512) = of_size(512);
+        for (small, large) in went_512.iter().zip(&at_1024) {
+            assert!(small <= large, "{at_512:?}");
+        }
+        // Columns: 12, 24, 45, 61, and 102 MP. The open frame at 53 a
+        // pixel since its upload is three planes (57 when the branch was
+        // written) lets one base fewer go at 12 and 24 MP on 24 GB and
+        // at 102 MP on 32 GB; no way changes.
+        assert_eq!(
+            table,
+            [
+                " 8 GB O: O7 O3 O0 O0 O0",
+                "16 GB T: T22 T11 T5 T4 T0",
+                "24 GB W: W3 W4 W5 W5 T3",
+                "32 GB R: R0 R0 R0 R0 R2",
+                "48 GB R: R0 R0 R0 R0 R0",
+                "64 GB R: R0 R0 R0 R0 R0",
+            ]
+        );
+        // At 512, each way's peak there ([`Way::peak`]): 24 GB keeps its
+        // shelf but at 61 and 102 MP; 16 GB lets fewer go at 12 and 24
+        // MP; 8 GB the same, its 5.8 GiB past the whole allowance.
+        assert_eq!(
+            at_512,
+            [
+                " 8 GB O: O7 O3 O0 O0 O0",
+                "16 GB T: T14 T10 T5 T4 T0",
+                "24 GB W: W0 W0 W0 W1 W3",
+                "32 GB R: R0 R0 R0 R0 R0",
+                "48 GB R: R0 R0 R0 R0 R0",
+                "64 GB R: R0 R0 R0 R0 R0",
+            ]
+        );
+    }
+
     /// A frame that leaves the machine room keeps as many bases as the
     /// session's budget alone kept, on every kind of GPU: 24 MP on
     /// 16 GB, 45 MP on 32 GB, 102 MP on 64 GB beside a 16 GB card, and
@@ -1685,5 +1908,42 @@ mod tests {
         assert_eq!(shelf.len(), 1);
         let mut roomy = Shelf::new(Budget::Bytes(G));
         assert_eq!(roomy.room_to_make(&file("n"), (G, G), &[]), Ok(0));
+    }
+
+    /// While the remove's sessions are held beside the open frame on
+    /// unified memory, a prefetch with no room left beside them makes
+    /// nothing; once they are let go it makes again. Off unified memory
+    /// what the remove holds is never counted.
+    #[test]
+    fn a_prefetch_makes_nothing_into_the_remove_s_held_memory() {
+        let edit = Edit::default();
+        let one = base(&edit, 0, 32, 24).bytes();
+        let open = 100_000;
+        let (held, _) = COST.charged(open, Gpu::Unified, Uses::NONE);
+        let mut shelf = Shelf::on(
+            Budget::Bytes(G),
+            Machine {
+                allowance: held + 4 * one,
+            },
+        );
+        shelf.size_for(open, Gpu::Unified, Uses::NONE);
+        let mut ai = crate::ai::Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+        let mac = greycard_ai::remove::Machine {
+            memory: Some(24 * G),
+            unified: Some(true),
+            source: None,
+        };
+        ai.set_remove_by_test(greycard_ai::Remove::for_test(Some(mac), true));
+        assert_eq!(ai.held_beside(true), 0);
+        ai.set_removes_ran_by_test(true);
+        let remove = ai.held_beside(true);
+        assert!(remove > 4 * one);
+        // Off unified memory nothing is counted.
+        assert_eq!(ai.held_beside(false), 0);
+        shelf.set_beside(remove);
+        assert!(shelf.room_to_make(&file("n"), (one, 2 * one), &[]).is_err());
+        ai.set_removes_ran_by_test(false);
+        shelf.set_beside(ai.held_beside(true));
+        assert_eq!(shelf.room_to_make(&file("n"), (one, 2 * one), &[]), Ok(0));
     }
 }

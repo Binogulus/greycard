@@ -234,6 +234,9 @@ of them from contributors.
 
 ### Fixes
 
+- On a Mac, a generative remove fits itself to the memory that is free and gives it back
+  when the next frame needs it, so a large frame no longer swaps (issue 181,
+  [§826](https://github.com/jessolmstead/greycard/blob/master/docs/notes/826-the-generative-remove-on-a-macs-unified-memory.md)).
 - The LENS panel's **Download** pressed while another download or its question is up is no
   longer lost: the offer opens as soon as that one is done.
 - On Windows, the learned denoise's cache keeps the answers used most recently, not those

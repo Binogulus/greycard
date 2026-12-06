@@ -252,6 +252,11 @@ impl<T> Slot<T> {
         self.lock().as_ref().is_some_and(|e| e.path == path)
     }
 
+    /// Whether one is there at any path, open, lent, or being opened.
+    pub(crate) fn holds_any(&self) -> bool {
+        self.lock().is_some()
+    }
+
     /// Whether one is open at `path`, held or lent: not one still being
     /// opened, whose weights are only partly on the card.
     #[cfg(test)]

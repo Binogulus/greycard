@@ -48,6 +48,7 @@ mod parts;
 mod rasters;
 #[cfg(test)]
 mod test_support;
+mod unified;
 
 pub use card::*;
 pub use depth::*;
@@ -58,6 +59,7 @@ pub use memory::*;
 pub use models::*;
 pub use parts::*;
 pub use rasters::*;
+pub use unified::*;
 
 pub use crate::mask_base::{Base, Print};
 
@@ -94,6 +96,19 @@ pub struct Ai {
     /// More fills of the open picture are queued behind the next one:
     /// the remove keeps its UNet open across them ([`Ai::fills_queued`]).
     fills_queued: bool,
+    /// What is free of the machine's memory beside the editor for the
+    /// window's fills now, as the worker reckons it
+    /// ([`Ai::set_fill_room`]): on unified memory the remove's way is
+    /// fitted to it, and the shelf's bases let go for it. None outside a
+    /// round of the window's fills.
+    fill_room: Option<crate::memory::Beside>,
+    /// Lets the oldest bases of the shelf of frames left go, for so many
+    /// bytes at least: how many went and their bytes. The worker's, for
+    /// a round of the window's fills.
+    shelf_let_go: Option<ShelfLetGo>,
+    /// A removal ran since the remove's sessions were last let go
+    /// ([`give_back_unified`]): LaMa's fills and fills kept do not count.
+    removes_ran: bool,
     /// The learned denoiser loaded, by its model's id: one at a time,
     /// since each holds the GPU's memory.
     denoiser: Option<(&'static str, Denoiser)>,
@@ -288,6 +303,18 @@ pub struct Ai {
     /// ([`Ai::room_for_remove`]), a test's fill being made with no model.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) ran_at_by_test: Vec<(String, usize)>,
+    /// The room each removal begun was fitted to ([`Ai::set_fill_room`]),
+    /// for a test.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) rooms_by_test: Vec<Option<u64>>,
+    /// The way each removal begun was fitted to, where a remove was
+    /// loaded, for a test.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) ways_by_test: Vec<greycard_ai::remove::Way>,
+    /// A session outside ONNX Runtime's WebGPU context (Core ML's, the
+    /// CPU's), as a test has it: held until every session is dropped.
+    #[cfg(any(test, feature = "testing"))]
+    pub core_ml_by_test: bool,
     /// A UNet held open for a queue, as a test has it: the side it runs
     /// at and the bytes it holds of the card, given back when it is let
     /// go ([`Ai::let_go_unet_by_test`]).
@@ -418,6 +445,9 @@ impl Ai {
             fill: None,
             remove: None,
             fills_queued: false,
+            fill_room: None,
+            shelf_let_go: None,
+            removes_ran: false,
             denoiser: None,
             fills: HashMap::new(),
             failed: HashMap::new(),
@@ -488,6 +518,12 @@ impl Ai {
             held_by_test: None,
             #[cfg(any(test, feature = "testing"))]
             ran_at_by_test: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            rooms_by_test: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            ways_by_test: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            core_ml_by_test: false,
             #[cfg(any(test, feature = "testing"))]
             unet_by_test: None,
             short: None,

@@ -77,12 +77,10 @@ the reasoning lives in `docs/notes.md`.
       A Mac's display-link frames pass the guard by
 - [ ] On Windows the models' memory guard reads Vulkan's budget while
       the models run on D3D12 (§431); read DXGI's (issue 195)
-- [ ] A fill on unified memory at 102 MP on 24 GB swaps: the fill's
-      mode is chosen from installed RAM alone, nothing is given back
-      after it, and ONNX Runtime's WebGPU provider keeps a released
-      session's buffers while another session lives, so sessions must
-      go together. Choose the mode from the free figure (issue 181),
-      one session at a time with a tiled decoder when short
+- [ ] The remove on unified memory (§826), what is left: a 102 MP
+      frame on the 24 GB Mac run again on the landed build, the
+      sessions seen let go; and an integrated GPU on Linux or Windows,
+      which shares memory too and is left as it was
 - [ ] After a fill about 2.5 GB more stays on the card and 0.5 GB in
       RAM at 102 MP, likely the retouched picture as a second
       full-size copy with its upload; hold one where possible
@@ -378,8 +376,6 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] The fill's memory on a Mac: the give-back before the next
-      develop (branch `fill-memory-mac-fix`), run on a Mac
 - [ ] The changelog's opening paragraph and its headings tidied
 - [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together

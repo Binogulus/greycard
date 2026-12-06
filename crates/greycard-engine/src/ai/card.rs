@@ -78,7 +78,7 @@ impl Drop for MergeRunning {
 }
 
 /// The give-back's hold, kept across the drop: none while a merge runs.
-fn give_back_lock() -> Option<Box<dyn std::any::Any>> {
+pub(super) fn give_back_lock() -> Option<Box<dyn std::any::Any>> {
     #[cfg(not(test))]
     {
         give_back_hold(&GIVE_BACK).map(|w| Box::new(w) as Box<dyn std::any::Any>)
@@ -1505,7 +1505,7 @@ impl Ai {
     /// A test's UNet held for a queue ([`Ai::unet_by_test`]) let go, its
     /// bytes given back to the test's card. True when one went.
     #[cfg(any(test, feature = "testing"))]
-    fn let_go_unet_by_test(&mut self) -> bool {
+    pub(super) fn let_go_unet_by_test(&mut self) -> bool {
         let Some((_, bytes)) = self.unet_by_test.take() else {
             return false;
         };
@@ -1651,6 +1651,9 @@ impl Ai {
             fill,
             remove,
             fills_queued: _,
+            fill_room: _,
+            shelf_let_go: _,
+            removes_ran,
             denoiser,
             denoiser_tiling: _,
             awaiting_fp16: _,
@@ -1706,6 +1709,12 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
                 ran_at_by_test: _,
             #[cfg(any(test, feature = "testing"))]
+                rooms_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                ways_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+            core_ml_by_test,
+            #[cfg(any(test, feature = "testing"))]
                 unet_by_test: _,
             short: _,
             fills_ran: _,
@@ -1734,14 +1743,21 @@ impl Ai {
         *denoiser = None;
         *sam3 = None;
         *depth_session = None;
+        // With every session gone, nothing of the remove's is held.
+        *removes_ran = false;
         #[cfg(any(test, feature = "testing"))]
         {
             *depth_test_loaded = false;
+            *core_ml_by_test = false;
         }
-        // A test's card has what its sessions held back.
+        // A test's card has what its sessions held back; on unified
+        // memory, with no card's figure, they are gone all the same.
         #[cfg(any(test, feature = "testing"))]
-        if let Some(free) = free_memory_by_test.as_mut() {
-            *free += std::mem::take(freed_by_test);
+        {
+            let freed = std::mem::take(freed_by_test);
+            if let Some(free) = free_memory_by_test.as_mut() {
+                *free += freed;
+            }
         }
     }
 
@@ -1774,6 +1790,9 @@ impl Ai {
             fill,
             remove,
             fills_queued: _,
+            fill_room: _,
+            shelf_let_go: _,
+            removes_ran: _,
             denoiser,
             denoiser_tiling: _,
             awaiting_fp16: _,
@@ -1829,6 +1848,12 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
                 ran_at_by_test: _,
             #[cfg(any(test, feature = "testing"))]
+                rooms_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                ways_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+            core_ml_by_test,
+            #[cfg(any(test, feature = "testing"))]
                 unet_by_test: _,
             short: _,
             fills_ran: _,
@@ -1858,7 +1883,7 @@ impl Ai {
             || depth_session.is_some();
         // A test's sessions are what it says they hold back.
         #[cfg(any(test, feature = "testing"))]
-        let held = held || *freed_by_test > 0;
+        let held = held || *freed_by_test > 0 || *core_ml_by_test;
         held
     }
 
