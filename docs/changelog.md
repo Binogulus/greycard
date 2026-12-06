@@ -16,14 +16,12 @@ slow disks and network shares, a dozen of them from contributors.
 
 ### Develop
 
-- An iPhone ProRAW or other phone DNG opens with the file's own tone rendering, close to the
-  phone's picture and no longer three stops dark; existing edits are unchanged (issue 284,
+- An iPhone ProRAW or other phone DNG opens with its own tone rendering, not three stops dark;
+  existing edits are unchanged (issue 284,
   [§808](https://github.com/jessolmstead/greycard/blob/master/docs/notes/808-a-phones-dng-opens-with-its-own-render.md)).
 - **PERSPECTIVE** has a **Stretch** and a **Shear**, to give a building its own proportions back
   after a strong correction. Thanks to @TobiasGrothmann (PR 336, discussion 149,
   [§803](https://github.com/jessolmstead/greycard/blob/master/docs/notes/803-a-stretch-and-a-shear-beside-the-tilts.md))!
-- After **Edit in** hands a raw to a tool such as DxO PureRAW, the DNG or TIFF the tool writes
-  comes back beside the raw. Thanks to @jcl4e (PR 323)!
 - The Color Grading wheels' and the Tint ring's markers are drawn smooth and sharp at every size.
   Thanks to @fmontagut (PR 342,
   [§804](https://github.com/jessolmstead/greycard/blob/master/docs/notes/804-wheel-markers-drawn-as-vectors.md))!
@@ -53,9 +51,6 @@ slow disks and network shares, a dozen of them from contributors.
   clusters more or less even (issue 169).
 - With a brush in hand, a click then a Shift+click draws a straight
   stroke between them (issue 177).
-- **Fit this camera's look…** takes Hasselblad X2D 100C raws: the
-  body has one rendering, so its look is named for the body alone,
-  "Hasselblad X2D 100C" (issue 222).
 - Sony ILX-LR1 raws open, on the a7R V's color matrix until the camera
   has measurements of its own (issue 230).
 - Samsung SRW raws open, with the camera's preview for thumbnails and
@@ -65,9 +60,8 @@ slow disks and network shares, a dozen of them from contributors.
   X100VI and GFX100 II, and some 30 Pentax among them: the decoder's
   newer matrices, with one for tungsten light
   ([§777](https://github.com/jessolmstead/greycard/blob/master/docs/notes/777-rawler-at-upstreams-head.md)).
-- A merge of Fujifilm X-Trans frames takes the learned denoiser, each
-  tier's X-Trans network
-  ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
+
+### Library
 
 - A Lightroom import carries the whole Transform panel, an Upright or the
   sliders, and the crop lands where Lightroom had it. Thanks to
@@ -76,13 +70,16 @@ slow disks and network shares, a dozen of them from contributors.
   [§822](https://github.com/jessolmstead/greycard/blob/master/docs/notes/822-lightrooms-transform-read-off-whole.md))!
 - The looks folder is read with its subfolders, shown as a tree in
   the LOOK section. Thanks to @jcl4e (PR 332, issues 224 and 262,
-  [§790](https://github.com/jessolmstead/greycard/blob/master/docs/notes/790-looks-in-subfolders.md))!
+  [§790](https://github.com/jessolmstead/greycard/blob/master/docs/notes/790-looks-in-subfolders.md),
+  [§791](https://github.com/jessolmstead/greycard/blob/master/docs/notes/791-a-look-in-a-folder-holds-a-level.md))!
 
 ### Camera match
 
-- **Fit this camera's look** keeps the looks it fits in a `fitted`
-  folder, apart from your own LUTs; ones fitted before stay where
-  they are and are refit in place. Thanks to @jcl4e (PR 333, issue 262,
+- **Fit this camera's look…** takes Hasselblad X2D 100C raws: the
+  body has one rendering, so its look is named for the body alone,
+  "Hasselblad X2D 100C" (issue 222).
+- **Fit this camera's look** keeps its looks in a `fitted` folder apart from your own LUTs;
+  earlier ones stay where they are and are refit in place. Thanks to @jcl4e (PR 333, issue 262,
   [§793](https://github.com/jessolmstead/greycard/blob/master/docs/notes/793-the-fitted-looks-in-a-folder-of-their-own.md))!
 - **Fit this camera's look** no longer fails on JPEGs with in-camera grain or a strong film simulation: such pairs were scored as mismatches
   (discussion 247,
@@ -90,6 +87,10 @@ slow disks and network shares, a dozen of them from contributors.
 - A Leica M11's five film styles are read, so **Fit this camera's
   look** fits one for each from an M11's own DNGs
   ([§774](https://github.com/jessolmstead/greycard/blob/master/docs/notes/774-a-leica-m11s-film-style.md)).
+- **Fit this camera's look** draws up to 80 frames when too few line up with their JPEGs,
+  where it gave up at 40 and wrote no look (discussion 247).
+- A camera match groups a body's frames whatever the case of its name in the file. Thanks to
+  @julianajuliano (PR 402)!
 
 ### Export
 
@@ -116,6 +117,8 @@ slow disks and network shares, a dozen of them from contributors.
 - A `/` in an export's **Name** makes a folder under the destination,
   so `{date:%Y}/{camera}/{name}` sorts an export into a tree. Thanks to @Binogulus (PR 337, issue 293,
   [§792](https://github.com/jessolmstead/greycard/blob/master/docs/notes/792-folders-in-an-exports-name.md))!
+- After **Edit in** hands a raw to a tool such as DxO PureRAW, the DNG or TIFF the tool writes
+  comes back beside the raw. Thanks to @jcl4e (PR 323)!
 - **Edit in** can hand the raw itself to a raw-first tool such as DxO
   PureRAW: choose **Raw** for the app in Settings. Thanks to @jcl4e
   (PR 322, issue 208)!
@@ -123,6 +126,12 @@ slow disks and network shares, a dozen of them from contributors.
   arguments, `{file}` standing for the files (PR 322).
 - Settings written by this version lose raw apps and apps with a name
   or arguments if 0.13.1 opens and saves them (PR 322).
+
+### Merge
+
+- A merge of Fujifilm X-Trans frames takes the learned denoiser, each
+  tier's X-Trans network
+  ([§756](https://github.com/jessolmstead/greycard/blob/master/docs/notes/756-the-learned-denoiser-in-a-merge-of-x-trans-frames.md)).
 
 ### Install
 
@@ -154,9 +163,8 @@ slow disks and network shares, a dozen of them from contributors.
   [§760](https://github.com/jessolmstead/greycard/blob/master/docs/notes/760-clear-history.md)).
 - A running export shows on one card, with a bar and its count, in
   every view (issue 242).
-- A grid or strip tile shows an hourglass while its picture is behind
-  the edit and a warning where making it failed, and says which
-  picture it shows (issues 239 and 240).
+- A grid or strip tile shows an hourglass while its picture trails the edit, a warning if making
+  it failed, and which picture it shows (issues 239 and 240).
 - A learned mask that could not be made shows a sign on its row, and
   a click there tries again.
 - A fill that did not run keeps a sign at its row in the Retouch
@@ -168,9 +176,8 @@ slow disks and network shares, a dozen of them from contributors.
 - **Go to folder** in a frame's menu opens the frame's own folder from
   a collection, a search, or All roots, with the frame selected
   (discussion 259).
-- A star rating given in the camera shows on the frame and is kept in
-  its first sidecar; an XMP's rating stands over it, and yours over
-  both (issue 276,
+- A star rating from the camera shows on the frame and is kept in its first sidecar; an XMP's
+  rating overrides it, and yours both (issue 276,
   [§776](https://github.com/jessolmstead/greycard/blob/master/docs/notes/776-the-cameras-stars.md)).
 
 ### Speed
@@ -203,16 +210,14 @@ slow disks and network shares, a dozen of them from contributors.
 - An export batch is 6 to 15% quicker: each frame's file is written
   while the next frame develops
   ([§762](https://github.com/jessolmstead/greycard/blob/master/docs/notes/762-an-exports-file-written-beside-the-next-develop.md)).
-- A Lightroom catalog import reads a small part of each raw where it
-  read the whole file, which took seconds a photo on a share or a USB
-  disk.
+- A Lightroom catalog import reads a small part of each raw, not the whole file, which took
+  seconds a photo on a share or a USB disk.
 - A first pass over a network share with Lightroom XMPs beside its raws
   is several times quicker: each file is read once, not seven times
   (issue 231,
   [§769](https://github.com/jessolmstead/greycard/blob/master/docs/notes/769-one-read-a-frame-on-a-share-s-first-pass.md)).
-- An import no longer reads each whole raw off the card to learn it is
-  already imported: a frame already here now costs milliseconds, not
-  most of a second (issue 317).
+- An import no longer reads each whole raw to see it is already imported: milliseconds a frame,
+  not most of a second (issue 317).
 
 ### Fixes
 
@@ -231,38 +236,39 @@ slow disks and network shares, a dozen of them from contributors.
   in the grid. Thanks to @jcl4e (PR 411)!
 - A preview read from a share that fails partway settles its frame, and a share that dropped
   is told from a slow one. Thanks to @jcl4e (PR 412)!
-- A camera match groups a body's frames whatever the case of its name in the file. Thanks to
-  @julianajuliano (PR 402)!
 - Guards for cases no picture reaches yet: a very thin or very wide picture, many CA passes,
   an acm vignetting entry, a NaN in a fit or a mask. Thanks to @jcl4e (PRs 404, 405, 409, 414, 416)!
 - Building from source, the tests no longer run out of open files where the limit is low.
   Thanks to @iblazhko (issue 426, PR 427)!
 - **Delete rejects folder** on a rejects folder emptied outside greycard takes it and its
   count out of the folder tree (issue 430).
-- A folder added to the library while an import is still copying into it has all its
-  subfolders indexed, as does an import onto a share (issue 398).
 - A folder added to the library is walked at once, ahead of the launch's walks, so its
-  subfolders no longer wait minutes on a slow disk (issue 398).
+  subfolders no longer wait minutes on a slow disk; it has all its subfolders indexed while an
+  import is still copying into it, as does an import onto a share (issue 398).
 - Switching frames no longer makes the last frame's AI masks on the new one, drops the new
-  frame's cached masks, or blanks the masks of the picture still shown.
-- With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in
+  frame's cached masks, blanks the masks of the picture still shown, or shows "subject found" on a
+  frame with no masks; a mask made as a frame opens no longer takes the status line.
+- With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, not in
   blotches; edits with weights set render a little differently
   ([§802](https://github.com/jessolmstead/greycard/blob/master/docs/notes/802-a-black-and-white-weight-read-from-a-wide-mean.md), issue 369).
-- A Lightroom catalog import carries the crop of a frame that was only cropped, and a catalog
-  with no folders says so (issues 268 and 368).
-- After Lightroom has quit, importing its catalog in place no longer reads as refused: the
-  note says the import can go ahead (issue 368).
-- The library's background reads are capped in memory, and a share that drops for a moment no
-  longer leaves frames marked unreadable
-  ([§800](https://github.com/jessolmstead/greycard/blob/master/docs/notes/800-a-buffer-the-length-of-its-file.md), issue 251).
-- A long brush stroke for heal, clone, or fill develops in a fraction of a second, not minutes, and a
+- A Lightroom catalog import carries the crop of a frame that was only cropped, a catalog
+  with no folders says so, and one imported in place after Lightroom has quit no longer reads as
+  refused: the note says it can go ahead (issues 268 and 368).
+- The library's background reads are capped in memory; a slow drive's indexing set aside for
+  another's no longer piles up unread progress, which could hold hundreds of megabytes; a share
+  that drops for a moment no longer leaves frames marked unreadable; and a slow external drive is
+  no longer dropped from indexing after three seconds, nor its folder tree rebuilt every two
+  seconds while it indexes (issue 251,
+  [§800](https://github.com/jessolmstead/greycard/blob/master/docs/notes/800-a-buffer-the-length-of-its-file.md),
+  [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
+- A long heal, clone, or fill stroke develops in a fraction of a second, not minutes, and a
   fill too large for the card is refused at once
   ([§799](https://github.com/jessolmstead/greycard/blob/master/docs/notes/799-a-strokes-region-in-the-strokes-own-time.md), issue 310).
-- A Panasonic or Olympus raw naming its lens only in the maker note now gets its correction
-  and its export's lens; existing edits of such frames gain the correction
+- A Panasonic or Olympus raw that names its lens only in the maker note gets its correction and
+  export lens, existing edits included
   ([§798](https://github.com/jessolmstead/greycard/blob/master/docs/notes/798-a-lens-named-only-in-the-maker-note.md), issue 343).
-- A dropper left on (Curves, White balance, the mixer) no longer takes the click meant for a
-  brush, a mask shape, or a repair tool; taking up any tool puts the last one down (issue 363).
+- A dropper left on in Curves, White balance, or the mixer no longer takes a brush, mask, or
+  repair tool's click; taking up any tool puts it down (issue 363).
 - **Defringe**'s Radius and a fixed capture sharpen radius reach as far on an OM System or
   Olympus High Res Shot as on a single frame (issue 355,
   [§796](https://github.com/jessolmstead/greycard/blob/master/docs/notes/796-a-radius-in-the-sensors-pixels.md)).
@@ -284,8 +290,8 @@ slow disks and network shares, a dozen of them from contributors.
 - A library folder on a busy drive is no longer left marked "isn't reachable"
   while its scan goes on behind (issue 329,
   [§788](https://github.com/jessolmstead/greycard/blob/master/docs/notes/788-a-slow-root-is-not-an-unreachable-one.md)).
-- A generative removal just short of memory on an 8 GB card now
-  borrows the window's own pictures off the card to run, and says so when greycard itself holds the rest (issue 310,
+- A generative removal just short of memory on an 8 GB card borrows the window's pictures off
+  the card, and says so when greycard holds the rest (issue 310,
   [§786](https://github.com/jessolmstead/greycard/blob/master/docs/notes/786-the-window-lends-its-pictures-to-a-removal.md)).
 - **Lens corrections on new edits** now reaches the photos already
   listed that you have not edited, not only folders opened later
@@ -293,8 +299,8 @@ slow disks and network shares, a dozen of them from contributors.
 - A graphics driver that refuses greycard's window no longer leaves it unable to start: it starts again on DX12 or in software
   (issue 288,
   [§781](https://github.com/jessolmstead/greycard/blob/master/docs/notes/781-a-window-whose-device-is-refused.md)).
-- The CPU-only ONNX Runtime, for processors without AVX2 and Windows on ARM, downloads again: it comes from
-  Microsoft's NuGet package, the same files, since its GitHub releases went away.
+- The CPU-only ONNX Runtime, for processors without AVX2 and Windows on ARM, downloads again
+  from Microsoft's NuGet package, the same files, since its GitHub releases went away.
 - Report a bug opens the log's folder first and the form last, so the form is not left behind it (issue 301).
 - Learned denoise no longer draws colored blobs on the bright stars of
   a night sky (issue 299,
@@ -304,22 +310,9 @@ slow disks and network shares, a dozen of them from contributors.
   [§778](https://github.com/jessolmstead/greycard/blob/master/docs/notes/778-a-download-that-finishes.md)).
 - A linear mask's lines sit where the mask acts on a picture with a
   perspective correction, and Shift's 15° steps with them (issue 291).
-- A mask asked for on one frame is no longer made on the next one
-  opened, which showed "subject found" on a frame with no masks; a
-  mask made as a frame opens no longer takes the status line.
 - The Noise section says so for as long as the learned denoiser an
   edit asks for does not run; before, only the first develop's
   status line did.
-- A slow drive's indexing set aside for another's no longer piles up
-  its progress unread, which could hold hundreds of megabytes on a
-  big archive (issue 251).
-- A library on a slow external drive is no longer dropped from
-  indexing after three seconds, and the folder tree is no longer
-  rebuilt every two seconds while it indexes (issue 251,
-  [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
-- **Fit this camera's look** draws more frames from a group when too
-  few of its sample line up with their JPEGs, up to 80, where it gave
-  up at 40 and wrote no look (discussion 247).
 - Small text no longer loses strokes or sits at uneven heights, as it
   did on Windows since 0.13.0 (issue 271,
   [§773](https://github.com/jessolmstead/greycard/blob/master/docs/notes/773-text-on-the-pixel-grid.md)).
@@ -338,13 +331,11 @@ slow disks and network shares, a dozen of them from contributors.
   the desktop through it (issue 267).
 - A paste onto copies of one picture remakes each copy's thumbnail;
   all but one had kept the camera's picture until opened (issue 239).
-- A share unmounted under a root no longer has its frames marked
-  missing by a folder pass or a save: its empty mount point is told
-  from an emptied share (issue 231,
+- A share unmounted under a root no longer has its frames marked missing by a pass or a save;
+  its empty mount point is told from an emptied share (issue 231,
   [§771](https://github.com/jessolmstead/greycard/blob/master/docs/notes/771-a-share-s-bare-mount-point.md)).
-- A root on a NAS that stops answering mid-pass is taken up where it
-  stopped when the share answers; it had landed as done with folders
-  unread, on Windows for good (issue 231,
+- A root on a NAS that stops answering mid-pass resumes where it stopped when the share
+  answers; it had landed as done with folders unread, on Windows for good (issue 231,
   [§767](https://github.com/jessolmstead/greycard/blob/master/docs/notes/767-a-share-that-stops-answering-mid-pass.md)).
 - A sidecar holding a very long history no longer takes seconds and
   hundreds of megabytes to read; history is held to its 50 steps at
@@ -356,9 +347,8 @@ slow disks and network shares, a dozen of them from contributors.
 - A command-line export of a frame open in the window no longer sets
   the window's next save aside as a conflict
   ([§764](https://github.com/jessolmstead/greycard/blob/master/docs/notes/764-the-checked-save-after-a-review.md)).
-- A float TIFF holding a NaN or an infinite sample no longer shows
-  black in the window, spreading to the pixels beside it, where the
-  export showed color
+- A float TIFF with a NaN or infinite sample no longer shows black in the window, spreading to
+  nearby pixels, where the export showed color
   ([§759](https://github.com/jessolmstead/greycard/blob/master/docs/notes/759-a-pictures-samples-let-in-finite.md)).
 - Edits joined from two computers come out the same whichever joins
   first, and an untouched picture's version is no longer joined onto
