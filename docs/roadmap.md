@@ -1837,10 +1837,6 @@ Keeping the project's pace one we can hold, after 0.14.0.
 - [ ] The crop's numbers shown so one can be typed (discussion 59,
       2026-11-12; issue 221). And what §782 left: a frame whose crop
       was not laid named in the status line, which waits on its words
-- [ ] A Lightroom Classic 16 catalog read: its schema is not one of
-      the two we take, so the import's button stays off (issue 268);
-      wants the schema number from a log and a small catalog made by
-      16 to compare against 15.5's
 - [ ] The window told from another app's by GNOME: one tester's
       shows Remmina's icon and is grouped with it (issue 294, Ubuntu
       20.04 on Wayland); how it was installed and started not yet
