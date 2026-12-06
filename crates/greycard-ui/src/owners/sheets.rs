@@ -73,6 +73,13 @@ pub(crate) struct Sheets {
     /// has been made this launch.
     pub(crate) lenses_declined: bool,
     pub(crate) lenses_asked: bool,
+    /// The LENS panel's Download was pressed while another offer or
+    /// download held the sheet: the lens offer opens once it is free
+    /// (`panel::models::pump`). One flag, not a queue of presses.
+    pub(crate) lenses_wanted: bool,
+    /// Looks again for the sheet to be free while another sheet, one
+    /// no download answers for, holds the lens offer back.
+    pub(crate) lenses_retry: slint::Timer,
     /// The fetch of every model at once: what waits, what is coming,
     /// what failed, and the offer made once (`panel::models`).
     pub(crate) models: panel::models::FetchAll,

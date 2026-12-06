@@ -445,6 +445,37 @@ pub(crate) fn fetch_all(st: &mut State, app: &App) {
 /// fetches a model twice. Asked again as each fetch of any kind lands
 /// and as the sheet is answered.
 pub(crate) fn pump(st: &mut State, app: &App) {
+    // A press of the LENS panel's Download that found the sheet busy:
+    // its offer comes first, before the next of the queue, and the
+    // queue goes on once it is answered.
+    if st.sheets.lenses_wanted
+        && !st.window.batch
+        && st.sheets.fetch.is_none()
+        && !st.sheets.fetching
+    {
+        if app.invoke_sheet_open() {
+            // Not over another sheet. Nothing here is told when it
+            // shuts, so we look again shortly, until it has. The queue
+            // holds meanwhile, or it would run on and keep the offer
+            // waiting through every download left.
+            let weak = slint::ComponentHandle::as_weak(app);
+            st.sheets.lenses_retry.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_secs(1),
+                move || {
+                    let state = crate::STATE.with(|s| s.borrow().clone());
+                    if let (Some(app), Some(state)) = (weak.upgrade(), state) {
+                        pump(&mut state.borrow_mut(), &app);
+                    }
+                },
+            );
+            show(st, app);
+            return;
+        } else {
+            st.sheets.lenses_wanted = false;
+            crate::panel::assets::offer_lenses(st, app, false);
+        }
+    }
     let all = &st.sheets.models;
     let free = all.coming.is_none()
         && all.runtime_coming.is_none()
@@ -1301,5 +1332,164 @@ mod tests {
             "No cache directory, so nothing can be downloaded."
         );
         assert!(!app.get_models_fetch_enabled());
+    }
+
+    fn lens_offer_is_up(state: &crate::Shared, app: &App) -> bool {
+        app.get_fetch_open() && state.borrow().sheets.fetch == Some(Fetch::Lenses)
+    }
+
+    /// The LENS panel's Download with the sheet free opens the offer
+    /// at once, as it always did, and leaves nothing waiting.
+    #[test]
+    fn the_lens_button_with_the_sheet_free_opens_the_offer() {
+        let store = store("lens-free", &[]);
+        let (app, state) = window(cpu(), &store);
+        app.invoke_fetch_lenses();
+        assert!(lens_offer_is_up(&state, &app));
+        assert!(!state.borrow().sheets.lenses_wanted);
+        crate::testing::remove_scratch(state, store.root());
+    }
+
+    /// Pressed while a model download is in hand, the button opens
+    /// nothing then; the offer opens when that download lands, or
+    /// fails, before the queue's next fetch, which goes on after it.
+    #[test]
+    fn the_lens_button_during_a_download_opens_its_offer_when_it_ends() {
+        let store = store("lens-busy", &[]);
+        for fails in [false, true] {
+            let (app, state) = window(cpu(), &store);
+            app.invoke_models_fetch_all();
+            let first = state.borrow().sheets.models.coming.unwrap().0;
+            assert_eq!(sent(&state).len(), 1);
+            app.invoke_fetch_lenses();
+            assert!(!app.get_fetch_open(), "nothing opens meanwhile");
+            assert!(state.borrow().sheets.fetch.is_none());
+            if fails {
+                deliver(
+                    &app,
+                    Outcome::FetchFailed {
+                        id: first.id,
+                        name: first.name,
+                        message: "offline".into(),
+                    },
+                );
+            } else {
+                put(&store, first);
+                deliver(&app, Outcome::Fetched { model: first });
+            }
+            assert!(lens_offer_is_up(&state, &app), "fails: {fails}");
+            assert_eq!(sent(&state).len(), 1, "the queue waits for the answer");
+            // Not now: the queue goes on, and the offer stays gone.
+            app.invoke_fetch_answered(false);
+            assert_eq!(sent(&state).len(), 2);
+            assert!(!app.get_fetch_open());
+            assert!(!state.borrow().sheets.lenses_wanted);
+        }
+        crate::testing::remove_dir_retry(store.root());
+    }
+
+    /// Pressed while another offer's question is up, the offer opens
+    /// once that question is answered or dismissed, or, answered
+    /// Download, when that download lands.
+    #[test]
+    fn the_lens_button_under_a_question_opens_its_offer_after_it() {
+        let store = store("lens-question", &[]);
+        let ask = |app: &App, state: &crate::Shared| {
+            state.borrow_mut().sheets.fetch = Some(Fetch::Model(&SKY));
+            app.set_fetch_open(true);
+            app.invoke_fetch_lenses();
+            assert_eq!(state.borrow().sheets.fetch, Some(Fetch::Model(&SKY)));
+            assert!(state.borrow().sheets.lenses_wanted);
+        };
+        // Answered Not now.
+        let (app, state) = window(cpu(), &store);
+        ask(&app, &state);
+        app.invoke_fetch_answered(false);
+        assert!(lens_offer_is_up(&state, &app));
+        // Dismissed with Escape.
+        let (app, state) = window(cpu(), &store);
+        ask(&app, &state);
+        crate::testing::press(&app, slint::platform::Key::Escape);
+        assert!(lens_offer_is_up(&state, &app));
+        // Answered Download: the offer waits for that download to land.
+        let (app, state) = window(cpu(), &store);
+        ask(&app, &state);
+        app.invoke_fetch_answered(true);
+        assert!(state.borrow().sheets.fetching);
+        assert!(!lens_offer_is_up(&state, &app));
+        put(&store, &SKY);
+        deliver(&app, Outcome::Fetched { model: &SKY });
+        assert!(lens_offer_is_up(&state, &app));
+        crate::testing::remove_dir_retry(store.root());
+    }
+
+    /// Two presses while busy make one offer, and once it is declined
+    /// it does not come back by itself; nor does a press made while
+    /// the offer is up, or one in a batch run, ever open one.
+    #[test]
+    fn two_presses_make_one_offer_and_a_declined_one_stays_gone() {
+        let store = store("lens-twice", &[]);
+        let (app, state) = window(cpu(), &store);
+        state.borrow_mut().sheets.fetching = true;
+        app.invoke_fetch_lenses();
+        app.invoke_fetch_lenses();
+        deliver(&app, Outcome::LensesFetched);
+        assert!(lens_offer_is_up(&state, &app));
+        // Pressed with its own offer up: no second one is kept.
+        app.invoke_fetch_lenses();
+        assert!(!state.borrow().sheets.lenses_wanted);
+        app.invoke_fetch_answered(false);
+        assert!(!app.get_fetch_open());
+        assert!(state.borrow().sheets.fetch.is_none());
+        // Whatever lands next leaves it declined.
+        state.borrow_mut().sheets.fetching = true;
+        deliver(
+            &app,
+            Outcome::LensesFetchFailed {
+                message: "offline".into(),
+            },
+        );
+        assert!(state.borrow().sheets.fetch.is_none());
+        assert!(!app.get_fetch_open());
+
+        // A batch run never opens it.
+        state.borrow_mut().window.batch = true;
+        state.borrow_mut().sheets.fetching = true;
+        app.invoke_fetch_lenses();
+        deliver(&app, Outcome::LensesFetched);
+        assert!(state.borrow().sheets.fetch.is_none());
+        assert!(!app.get_fetch_open());
+        crate::testing::remove_scratch(state, store.root());
+    }
+
+    /// Pressed while a download is in hand, with Settings opened
+    /// meanwhile: the offer does not open over Settings when the
+    /// download lands; it opens once Settings is shut.
+    #[test]
+    fn the_queued_lens_offer_does_not_open_over_another_sheet() {
+        let store = store("lens-over", &[]);
+        let (app, state) = window(cpu(), &store);
+        crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+        app.invoke_models_fetch_all();
+        let first = state.borrow().sheets.models.coming.unwrap().0;
+        app.invoke_fetch_lenses();
+        app.set_settings_open(true);
+        put(&store, first);
+        deliver(&app, Outcome::Fetched { model: first });
+        assert!(!app.get_fetch_open(), "not over Settings");
+        assert!(state.borrow().sheets.fetch.is_none());
+        assert!(state.borrow().sheets.lenses_wanted, "still wanted");
+        assert_eq!(sent(&state).len(), 1, "the queue holds meanwhile");
+        // Settings shut: the offer comes by itself, the queue held.
+        app.set_settings_open(false);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(2));
+        slint::platform::update_timers_and_animations();
+        assert!(lens_offer_is_up(&state, &app), "after Settings");
+        assert!(!state.borrow().sheets.lenses_wanted);
+        assert_eq!(sent(&state).len(), 1, "the queue waits for the answer");
+        app.invoke_fetch_answered(false);
+        assert_eq!(sent(&state).len(), 2, "then goes on");
+        crate::STATE.with(|s| *s.borrow_mut() = None);
+        crate::testing::remove_dir_retry(store.root());
     }
 }

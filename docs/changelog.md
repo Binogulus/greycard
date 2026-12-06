@@ -221,6 +221,8 @@ slow disks and network shares, a dozen of them from contributors.
 
 ### Fixes
 
+- The LENS panel's **Download** pressed while another download or its question is up is no
+  longer lost: the offer opens as soon as that one is done.
 - On Windows, the learned denoise's cache keeps the answers used most recently, not those
   written last. Thanks to @jcl4e (PR 407)!
 - On a Mac with a wide-gamut display, the picture in the window matches its export, and the

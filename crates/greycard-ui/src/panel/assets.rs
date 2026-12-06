@@ -1988,8 +1988,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
-            if st.sheets.fetch.is_none() && !st.sheets.fetching {
+            if st.sheets.fetch.is_none() && !st.sheets.fetching && !app.invoke_sheet_open() {
                 offer_lenses(&mut st, &app, false);
+            } else if st.sheets.fetch != Some(Fetch::Lenses) {
+                // Not lost: the offer opens when the sheet is free
+                // (`models::pump`, asked as each download lands and
+                // each question is answered, and by a timer while
+                // another sheet is up).
+                tracing::info!("lens profiles asked for while the sheet is busy: waiting");
+                st.sheets.lenses_wanted = true;
+                crate::panel::models::pump(&mut st, &app);
             }
         });
     }
@@ -2047,6 +2055,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(fetch) = st.sheets.fetch.take() else {
                 return;
             };
+            // Answered either way, the lens offer has had its say.
+            if fetch == Fetch::Lenses {
+                st.sheets.lenses_wanted = false;
+            }
             match (fetch, yes) {
                 (Fetch::Model(model) | Fetch::Edge(model), true) => {
                     crate::panel::models::sheet_fetch(&mut st, model);

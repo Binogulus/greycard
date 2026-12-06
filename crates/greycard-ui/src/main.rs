@@ -850,6 +850,8 @@ impl State {
                 fetch_failed: Vec::new(),
                 lenses_declined: false,
                 lenses_asked: false,
+                lenses_wanted: false,
+                lenses_retry: slint::Timer::default(),
                 models: Default::default(),
                 preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),

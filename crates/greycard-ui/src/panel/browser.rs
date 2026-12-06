@@ -2550,6 +2550,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 fetch_failed: _,
                 lenses_declined: _,
                 lenses_asked: _,
+                lenses_wanted: _,
+                lenses_retry: _,
                 sync_asked: _,
                 paste_asked: _,
                 frame_sync_waiting: _,
