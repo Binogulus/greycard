@@ -1960,12 +1960,38 @@ fn wide_lab_in(center: vec2<i32>, local: vec2<f32>, lo: vec2<i32>, hi: vec2<i32>
 // are one number. A half float that is normal is stored as it is
 // whatever a driver does with the rest.
 fn half_of(v: vec3<f32>) -> vec3<f32> {
-    let q = quantizeToF16(v);
-    return select(q, vec3<f32>(0.0), abs(q) < vec3<f32>(HALF_MIN));
+    return vec3<f32>(half_of_one(v.x), half_of_one(v.y), half_of_one(v.z));
 }
 
-// The least normal half float.
-const HALF_MIN: f32 = 6.1035156e-5;
+// Round one channel to IEEE-754 f16 (ties to even), flushing subnormals to
+// +0.0 to match `finish.rs::half_of`. Done with integer bit operations rather
+// than `quantizeToF16` because Metal and DX12 fast math can elide an
+// f32 -> f16 -> f32 round trip as a no-op.
+fn half_of_one(v: f32) -> f32 {
+    let bits = bitcast<u32>(v);
+    let sign = bits & 0x80000000u;
+    let a = bits & 0x7fffffffu;
+    if (a > 0x7f800000u) {
+        return v;
+    }
+    if (a >= 0x477ff000u) {
+        return bitcast<f32>(sign | 0x7f800000u);
+    }
+    // Below the midpoint between the largest f16 subnormal and the smallest
+    // normal f16 (`2^-14`): rounds to a subnormal or zero, so flush to +0.0.
+    if (a < HALF_MIN_REACH) {
+        return 0.0;
+    }
+    // Drop the low 13 mantissa bits with round-to-nearest-even. Values in
+    // `[HALF_MIN_REACH, HALF_MIN_BITS)` round up to `HALF_MIN_BITS`.
+    let r = (a + 0xfffu + ((a >> 13u) & 1u)) & 0xffffe000u;
+    return bitcast<f32>(sign | max(r, HALF_MIN_BITS));
+}
+
+// Smallest normal f16 (`2^-14`) as f32 bits, and the smallest f32 that rounds
+// up to it under ties-to-even.
+const HALF_MIN_BITS: u32 = 0x38800000u;
+const HALF_MIN_REACH: u32 = 0x387fe000u;
 
 // The wide mean drawn once into `wide_mean`, a texel of it a texel of
 // the source, at the preview's white: `wide_lab_in` about each, its
