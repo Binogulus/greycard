@@ -21,8 +21,15 @@ name: CI
 on:
   # Branches only: a tag's push runs this through release.yml instead,
   # which publishes nothing until it is green.
+  # A push that changes only the docs runs nothing: no job here reads
+  # them but the layering test, which reads docs/architecture.md.
   push:
     branches: ['**']
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'docs/architecture.md'
+      - '!README.md'
   pull_request:
   workflow_call:
   # Weekly, so an advisory filed against a lock file that has not
@@ -33,12 +40,13 @@ on:
 permissions:
   contents: read
 
-# One run a branch or pull request: a newer push to a pull request
-# stops the run of the older one. A branch's own runs, the weekly
-# audit, and a release's call are never stopped, only kept apart.
+# One run a branch or pull request: a newer push to a pull request or
+# to a branch stops the run of the older one, an hour of three runners
+# nobody will read. The weekly audit and a release's call (a tag's
+# push) are never stopped, only kept apart.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
 
 env:
   CARGO_TERM_COLOR: always
