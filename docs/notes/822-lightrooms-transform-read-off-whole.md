@@ -1,11 +1,11 @@
-# Lightroom's Transform read off whole (2026-12-02)
+# §822. Lightroom's Transform read off whole (2026-12-02)
 
 The import of Lightroom's Upright and Transform sliders fitted a turn
 and two tilts to a homography, six numbers to its eight, and carried
 the fit when it missed by under a hundredth
 ([carrying Lightroom's Transform](789-carrying-lightrooms-transform.md)).
 The geometry now has the two numbers it lacked, a stretch and a shear
-([a stretch and a shear beside the tilts](a-stretch-and-a-shear-beside-the-tilts.md)),
+([a stretch and a shear beside the tilts](803-a-stretch-and-a-shear-beside-the-tilts.md)),
 so the import reads all eight off and the bound goes.
 
 ## Read off, not fitted

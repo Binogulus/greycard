@@ -368,3 +368,7 @@ same as the level one.
 - Lightroom's matrix is over its lens-corrected picture and ours is
   laid over our own; the two differ by §337's scale and whatever the
   profiles disagree on.
+
+The fit and its bound went in
+[§822](822-lightrooms-transform-read-off-whole.md): with a stretch and
+a shear in the geometry, all eight numbers are read off.
