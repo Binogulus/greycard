@@ -7572,6 +7572,55 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A schema 25 library's RAF rows have their lift and style read
+    /// again on the next pass, for the Fujifilm D-Range Priority the
+    /// reader learned since, and every other row is left read.
+    #[test]
+    fn a_schema_25_librarys_raf_rows_are_read_again() {
+        let dir = scratch("migrate-25");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let (r5, r6, a7) = shoot(&shoot_dir);
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            for (path, name) in [(&r5, "a.RAF"), (&r6, "b.raf"), (&a7, "c.DNG")] {
+                lib.conn
+                    .execute(
+                        "UPDATE files SET name = ?, lift = 2.0, style_read = 1 WHERE path = ?",
+                        params![name, path_bytes(path)],
+                    )
+                    .unwrap();
+            }
+            lib.conn.execute_batch("PRAGMA user_version = 25;").unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let rows: Vec<(String, Option<f64>, i64)> = lib
+            .conn
+            .prepare("SELECT name, lift, style_read FROM files ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("a.RAF".to_string(), None, 0),
+                ("b.raf".to_string(), None, 0),
+                ("c.DNG".to_string(), Some(2.0), 1),
+            ]
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A Leica DNG indexed before the style reader read an M11's film
     /// style has its tags read and no maker; a schema 20 library marks
     /// it unread, so the next pass over its folder reads its tags, and
