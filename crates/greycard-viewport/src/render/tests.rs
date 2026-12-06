@@ -5719,6 +5719,37 @@ fn the_sample_grid_reads_the_pixels_on_its_points() {
     assert_eq!(grid, want);
 }
 
+/// A picture no taller than half the grid's step has no row on the
+/// grid: its middle row stands in, rather than a buffer of zero size.
+#[test]
+fn the_sample_grid_of_a_very_wide_picture_reads_its_middle_row() {
+    let Some((device, queue)) = device("the wide sample grid's check") else {
+        return;
+    };
+    let (w, h) = (4096usize, 2usize);
+    let data: Vec<f32> = (0..w * h * 3)
+        .map(|i| ((i / 3) % w) as f32 / w as f32 + (i / 3 / w) as f32)
+        .collect();
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let (grid, width) = renderer.sample_grid(64).unwrap().unwrap();
+    let step = w / 64;
+    assert_eq!(width, (step / 2..w).step_by(step).count());
+    let want: Vec<[f32; 3]> = (step / 2..w)
+        .step_by(step)
+        .map(|x| {
+            let v = half::f16::from_f32(image.data[(h / 2 * w + x) * 3]).to_f32();
+            [v; 3]
+        })
+        .collect();
+    assert_eq!(grid, want);
+}
+
 /// A picture already rendered for a display takes a clip where a
 /// raw takes the curve, on the GPU as `finish_pixel` has it, so the
 /// source's mapping to the shader's mode is checked both ways.

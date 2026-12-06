@@ -146,6 +146,11 @@ impl Renderer {
         let (w, h) = (source.width(), source.height());
         let step = (w / across.max(1)).max(1);
         let rows: Vec<u32> = (step / 2..h).step_by(step as usize).collect();
+        // A picture no taller than half the step has no row on the
+        // grid: its middle row stands in, so the buffer is never of
+        // zero size (wgpu rejects one) and the auto white balance
+        // still has its samples.
+        let rows = if rows.is_empty() { vec![h / 2] } else { rows };
         let row = (w * 8).div_ceil(256) * 256;
         let buffer = self.device.create_buffer(&gpu::BufferDescriptor {
             label: Some("sample grid"),
