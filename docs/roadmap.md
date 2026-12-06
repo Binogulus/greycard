@@ -1141,9 +1141,16 @@ Keeping the project's pace one we can hold, after 0.14.0.
       the house rules written as a maintainer's guide
 - [ ] Funding looked at again: GitHub Sponsors beside Ko-fi, toward
       CI minutes
+- [ ] The site's and the README's pictures of the window taken in
+      Lambda, and a poll of which theme people use
+- [ ] The Discord linked from the README and the site once it has
+      its first posts
 
 #### Editor
 
+- [ ] A theme chosen at the first launch, each shown as a small
+      preview, Charcoal the one already picked; Lambda's place as
+      the default looked at again at 1.0
 - [ ] The panels on the other side, or all on one side, for a
       left-handed desk (discussion 192)
 - [ ] A screen reader's press while a menu is up: the mask row
