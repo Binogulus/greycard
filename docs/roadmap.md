@@ -17,6 +17,10 @@ working, and what testers report against 0.14.0 is fixed.
       seconds after the start, an AMD card resets during a generative
       fill (issue 434, pixls 61420)
 - [ ] The crop dragged under a Rotate angle (issue 439)
+- [ ] A card out of memory that loses no device steps down quietly:
+      today a develop fails with "the worker panicked: wgpu error:
+      Out of Memory" on the status line when a full-size texture has
+      no room (issue 195; Reddit, 2026-12-06, on 0.14.0)
 - [ ] `develop --dng` with `--ai-denoise` writes the learned
       denoiser's samples: today the DNG is the plain demosaic and only
       its embedded preview, `--preview`, and `-o` are denoised, with
@@ -638,8 +642,6 @@ What we mean to build, in no order within a theme.
       full-size copy with its upload; hold one where possible
 - [ ] The learned denoiser's buffers stay on the card for the session
       after one denoise; give them back when idle or hidden
-- [ ] A WebGPU out of memory that loses no device is not handled: step
-      the tile down and remember it for the card (issue 195)
 - [ ] The window at rest holds a third of a laptop's GPU on Windows,
       in the Library after a frame was opened (an RTX 5060 Laptop at
       2.3x, discussion 51, 2026-10-29); the same path here draws
