@@ -682,7 +682,10 @@ impl Context {
 
         let base = self.ca_params(work, pattern);
         let iterations = options.iterations.max(1);
-        let uniforms = Uniforms::new(&self.device, "ca params", 16 + 2 * iterations as u64);
+        // Three slots a pass at most: the measure, the correct, the
+        // follower's. Four more after the passes: the factors, the
+        // blur's two axes, the apply.
+        let uniforms = Uniforms::new(&self.device, "ca params", 4 + 3 * iterations as u64);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         // The guard's bindings: the upload, the corrected plane it
         // multiplies in place, and the two color-shift factor planes.
