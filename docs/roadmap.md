@@ -2168,7 +2168,8 @@ Keeping the project's pace one we can hold, after 0.14.0.
 - [ ] `develop --dng` with `--ai-denoise` writes the learned
       denoiser's samples: today the DNG is the plain demosaic and only
       its embedded preview, `--preview`, and `-o` are denoised, with
-      no word that the flag was passed over (issue 433)
+      no word that the flag was passed over (issue 433; PR 413 builds
+      it, with the DNG's highlights left unclipped)
 - [ ] Every cache cleared from Settings, as the thumbnails' is: the
       denoiser's kept results (linear DNGs, up to 8 GB), saved masks,
       and fills, each with what it holds and a Clear; a tester asked
