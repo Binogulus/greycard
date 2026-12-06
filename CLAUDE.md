@@ -34,9 +34,12 @@
   behind a technical decision, never the reasoning behind an identity or
   account one — that belongs in `CLAUDE.local.md`.
 - `docs/roadmap.md` is the plan: a release is one sentence a tester can
-  verify and the short list under it; the pool and the tracks hold the
-  rest. One line an item, checkboxes, and for a blocked item what it
-  waits on. When something lands, take its line off the roadmap and
+  verify and the short list under it; below it, what is planned and
+  what waits, by theme. `docs/backlog.md` holds what was asked for and
+  not decided, and the leftovers of landings, by the same themes: a
+  yes moves an item to the roadmap, and a theme's leftovers are read
+  before working in it. One line an item, checkboxes, and for a
+  blocked item what it waits on. When something lands, take its line off the roadmap and
   write one or two lines for a tester in `docs/changelog.md`, under
   the right heading of the version it will ship in, linking its notes
   section by full GitHub URL (the release copies the text, so a
