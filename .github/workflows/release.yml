@@ -399,6 +399,29 @@ jobs:
             fi
           done
 
+      # Installed before any signing secret is unlocked, so a build
+      # script of its dependencies never runs beside the keychain.
+      # package.sh writes THIRD-PARTY-NOTICES with cargo-about, through
+      # scripts/notices.sh, which wants this version. It is built from
+      # source, pinned and locked, on every runner alike, and the binary
+      # kept in the cache under its version and the runner's platform.
+      # A tag's run reads only its own caches and master's, never a pull
+      # request's, and on master only CI's notices job fills one, on
+      # Linux: so the Linux leg normally finds it, and the other legs
+      # build it unless a package workflow has run on master for theirs.
+      - name: cargo-about from the cache
+        id: cargo-about
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about
+            ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-about
+        if: steps.cargo-about.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
+
       # The Developer ID and the notary's API key, in a keychain of the
       # run's own that goes away with the runner. package.sh signs with
       # the first and notarizes with the second when the next step
@@ -490,27 +513,6 @@ jobs:
             exit 0
           fi
           echo "policy=release-signing" >> "$GITHUB_OUTPUT"
-
-      # package.sh writes THIRD-PARTY-NOTICES with cargo-about, through
-      # scripts/notices.sh, which wants this version. It is built from
-      # source, pinned and locked, on every runner alike, and the binary
-      # kept in the cache under its version and the runner's platform.
-      # A tag's run reads only its own caches and master's, never a pull
-      # request's, and on master only CI's notices job fills one, on
-      # Linux: so the Linux leg normally finds it, and the other legs
-      # build it unless a package workflow has run on master for theirs.
-      - name: cargo-about from the cache
-        id: cargo-about
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-about
-            ~/.cargo/bin/cargo-about.exe
-          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install cargo-about
-        if: steps.cargo-about.outputs.cache-hit != 'true'
-        run: cargo install cargo-about --locked --version 0.9.3 --features cli
 
       - name: Package
         env:
