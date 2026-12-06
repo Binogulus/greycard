@@ -475,3 +475,49 @@ fn an_export_preset_with_a_border_writes_a_file_larger_by_the_band() {
     let lit = picture.get_pixel(12 + 110, 52).0;
     assert!(lit.iter().any(|c| *c > 60), "{lit:?}");
 }
+
+#[test]
+fn an_export_preset_sorts_the_file_by_date_parts() {
+    let home = Scratch(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "greycard-headless-date-parts-{}",
+        std::process::id()
+    )));
+    greycard_render::testing::remove_dir_retry(&home.0);
+    std::fs::create_dir_all(home.0.join("config").join("greycard")).unwrap();
+    let source = home.0.join("frame.dng");
+    dng(&source, 48, 32);
+    let when = std::time::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    std::fs::write(
+        home.0.join("config").join("greycard").join("settings.json"),
+        r#"{"export_presets": [{"name": "By date", "export_name": "{yyyy}/{mm}/{dd}-{name}"}]}"#,
+    )
+    .unwrap();
+    let out = home.0.join("out");
+    std::fs::create_dir(&out).unwrap();
+    let ran = editor(
+        &home.0,
+        &[
+            source.as_os_str(),
+            "--no-sidecars".as_ref(),
+            "--export-preset".as_ref(),
+            "By date".as_ref(),
+            "--export".as_ref(),
+            out.as_os_str(),
+        ],
+    );
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let local: chrono::DateTime<chrono::Local> = when.into();
+    let file = out.join(local.format("%Y/%m/%d-frame.jpg").to_string());
+    assert!(file.is_file(), "missing {}", file.display());
+    assert!(image::open(file).is_ok());
+}

@@ -97,6 +97,9 @@ slow disks and network shares, a dozen of them from contributors.
 
 ### Export
 
+- The export's **Name** takes `{yyyy}`, `{mm}`, and `{dd}`, for a year and month tree of
+  folders. Thanks to @edbaak (issue 297, PR 432,
+  [§824](https://github.com/jessolmstead/greycard/blob/master/docs/notes/824-export-date-parts.md))!
 - **If it exists** gains **Overwrite if changed**: an export passes over files already current
   and rewrites its own stale ones. Thanks to @Binogulus (issue 293, PR 338,
   [§817](https://github.com/jessolmstead/greycard/blob/master/docs/notes/817-overwrite-if-changed.md))!

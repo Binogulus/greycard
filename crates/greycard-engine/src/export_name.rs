@@ -1,8 +1,8 @@
 //! The export sheet's Name: each frame's file name, without its
 //! extension, from the pattern, the tokens filled from the frame.
 //!
-//! `{name}` and `{seq}` need nothing but the frame's place; `{date}`
-//! and `{camera}` need the frame's [`Shot`], which the window takes
+//! `{name}` and `{seq}` need nothing but the frame's place; the date
+//! tokens and `{camera}` need the frame's [`Shot`], which the window takes
 //! from the library's index and reads from the file only for a frame
 //! the index has no row for ([`read_shot`]). The pattern `{name}`
 //! names each file exactly as its source is named, as exports always
@@ -12,7 +12,7 @@ use crate::naming::{self, Day, EXPORT_TOKENS, Fields, PatternError};
 use crate::sheet::NAME;
 use std::path::{Path, PathBuf};
 
-/// What `{date}` and `{camera}` fill from: the camera's own capture
+/// What the date tokens and `{camera}` fill from: the camera's own capture
 /// time, in EXIF's or the index's form, and the camera as the panel
 /// names it (make and model, the make not said twice).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -34,6 +34,9 @@ pub fn wants_shot(pattern: &str) -> bool {
 /// Whether the pattern needs a frame's capture day, and so its shift.
 pub fn wants_date(pattern: &str) -> bool {
     pattern.contains("{date")
+        || ["{yyyy}", "{mm}", "{dd}"]
+            .iter()
+            .any(|token| pattern.contains(token))
 }
 
 /// A frame's [`Shot`] from the file itself, for one the index has no
@@ -250,6 +253,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn date_parts_name_each_frames_shifted_capture_day() {
+        let pattern = "{yyyy}/{mm}/{yyyy}-{mm}-{dd}-{name}";
+        for token in ["{yyyy}", "{mm}", "{dd}"] {
+            assert!(wants_date(token), "{token} needs the capture day");
+            assert!(wants_shot(token), "{token} needs the shot");
+            assert!(!refused(token), "{token} is a valid export name");
+        }
+        let frames = vec![
+            (
+                PathBuf::from("/nowhere/A.CR3"),
+                Some(Shot {
+                    taken: Some("2026:12:31 23:30:00".into()),
+                    camera: String::new(),
+                }),
+                3600, // Deliberately do a 3600 second shift to test date rollover
+            ),
+            (
+                PathBuf::from("/nowhere/B.CR3"),
+                Some(Shot {
+                    taken: Some("2026-09-04 12:00:00".into()),
+                    camera: String::new(),
+                }),
+                0,
+            ),
+        ];
+        let (names, problem) = stems(pattern, &frames);
+        assert_eq!(names, ["2027/01/2027-01-01-A", "2026/09/2026-09-04-B"]);
+        assert_eq!(problem, None);
+    }
+
     /// The time of day is the shifted capture time's, and a shift
     /// across midnight moves the day with it, either way.
     #[test]
@@ -313,6 +347,10 @@ mod tests {
             camera: String::new(),
         };
         assert_eq!(stem(pattern, &file, Some(&junk), 0, 1, 1).unwrap(), want);
+        assert_eq!(
+            stem("{yyyy}/{mm}/{dd}", &file, Some(&junk), 0, 1, 1).unwrap(),
+            local.format("%Y/%m/%d").to_string()
+        );
         crate::testing::remove_dir_retry(&dir);
         let epoch = Day {
             year: 1970,
@@ -345,7 +383,8 @@ mod tests {
         let (stems_got, problem) = stems("{seq}_{name}", &frames);
         assert_eq!(stems_got, ["1_A", "2_B"]);
         assert_eq!(problem, None);
-        assert!(refused("{yyyy}") && refused("{name") && refused(" . "));
+        // `{yyyy}` is a token now; `{folder}` is still the import's alone.
+        assert!(refused("{folder}") && refused("{name") && refused(" . "));
         assert!(!refused("") && !refused("{date:%Y%m%d}-{seq:7}"));
     }
 }

@@ -835,3 +835,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§821. The X-Trans CA correction on the GPU](notes/821-the-x-trans-ca-correction-on-the-gpu.md) (2026-12-05)
 - [§822. Lightroom's Transform read off whole](notes/822-lightrooms-transform-read-off-whole.md) (2026-12-02)
 - [§823. Fujifilm D-Range Priority lift and camera-match grouping](notes/823-fujifilm-d-range-priority.md) (2026-12-06)
+- [§824. Date parts in an export's Name](notes/824-export-date-parts.md) (2026-12-06)

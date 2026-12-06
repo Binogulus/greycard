@@ -1897,9 +1897,6 @@ Keeping the project's pace one we can hold, after 0.14.0.
       manual lens, written as the export's LensModel (issue 343)
 - [ ] The grid's Exported mark telling a stale export from a current
       one, or a filter for it, now that a record knows (§817)
-- [ ] With the Name's folders (§792) the Name
-      wants the date's parts as tokens, `{yyyy}`, `{mm}`, and `{dd}`
-      as the import has them, for a year and month tree (issue 297)
 - [ ] A new frame read off the card once at import: its probe maps
       and reads the whole ORF or NEF, then the copy reads it again; a
       TIFF-directory head for the probe, or the probe taken from the

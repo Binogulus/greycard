@@ -93,7 +93,9 @@ pub const TOKENS: [&str; 8] = [
 ];
 
 /// The tokens an export's Name may hold.
-pub const EXPORT_TOKENS: [&str; 4] = ["{name}", "{seq}", "{date}", "{camera}"];
+pub const EXPORT_TOKENS: [&str; 7] = [
+    "{name}", "{seq}", "{date}", "{yyyy}", "{mm}", "{dd}", "{camera}",
+];
 
 /// What an empty `{folder}` takes with it from beside it: the
 /// characters a pattern puts between its parts.
@@ -469,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn an_export_name_fills_its_four_tokens_among_literal_text() {
+    fn an_export_name_fills_its_tokens_among_literal_text() {
         let f = fields();
         let stem = |p: &str, count: usize| export_stem(p, &f, count);
         assert_eq!(stem("{name}", 1).unwrap(), "IMG_0042");
@@ -527,7 +529,6 @@ mod tests {
     fn an_export_name_refuses_what_it_does_not_know_and_nothing() {
         let f = fields();
         for bad in [
-            "{yyyy}",
             "{folder}",
             "{lens}",
             "{name:x}",
