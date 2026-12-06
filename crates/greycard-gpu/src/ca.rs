@@ -224,9 +224,12 @@ impl Pipelines {
                 (6, plane),
             ],
         );
+        // Bound `ReadWrite` even though `blur_lines` only writes it: `apply_factors`
+        // binds these planes as `ReadWrite` next, and wgpu's DX12 backend omits
+        // the UAV barrier after a `WriteOnly` storage texture (gfx-rs/wgpu#10632).
         let blur_out = storage_texture(
             wgpu::TextureFormat::R32Float,
-            wgpu::StorageTextureAccess::WriteOnly,
+            wgpu::StorageTextureAccess::ReadWrite,
         );
         let blur_layout = layout_at(
             device,

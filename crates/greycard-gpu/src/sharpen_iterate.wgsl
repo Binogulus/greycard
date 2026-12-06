@@ -44,9 +44,12 @@ struct Params {
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var lum: texture_2d<f32>;
 // Ping-pong estimate planes: `estimate` is read and `next` is written, then
-// their bindings swap on the next iteration.
+// their bindings swap on the next iteration. `next` is `read_write` even
+// though this pass only writes it so wgpu's DX12 backend emits a UAV barrier
+// before `check_marked` / `commit_rest` read it via `read_write`
+// (gfx-rs/wgpu#10632).
 @group(0) @binding(2) var estimate: texture_2d<f32>;
-@group(0) @binding(3) var next: texture_storage_2d<r32float, write>;
+@group(0) @binding(3) var next: texture_storage_2d<r32float, read_write>;
 // First half: per-block settled flags (non-zero once a block has stopped).
 // Second half: per-block candidate marks written here when any pixel in the
 // read estimate may be below its early-stop floor, consumed by `check_marked`.

@@ -518,7 +518,11 @@ impl Pipelines {
                 uniform(true),
                 SAMPLED,
                 SAMPLED,
-                storage_texture(R32Float, WriteOnly),
+                // Bound `ReadWrite` even though `iterate` only writes `next`:
+                // `check_marked` and `commit_rest` bind the same texture as
+                // `ReadWrite` in the same pass, and wgpu's DX12 backend omits
+                // the UAV barrier after `WriteOnly` (gfx-rs/wgpu#10632).
+                storage_texture(R32Float, ReadWrite),
                 STORAGE_BUFFER,
                 STORAGE_BUFFER,
             ],

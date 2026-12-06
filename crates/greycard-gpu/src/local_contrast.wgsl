@@ -82,11 +82,14 @@ fn midtone_weight(stops: f32) -> f32 {
 // The bindings, numbered once for the module; each kernel's layout
 // is the subset it uses.
 //
-// A pass's one sampled source and its storage destinations.
+// Sampled source and storage destinations. `dst`, `dst2`, and `dst3` are bound
+// `read_write` even though passes only write them: wgpu's DX12 backend only
+// emits a UAV barrier after `STORAGE_READ_WRITE` (gfx-rs/wgpu#10632), so
+// `write` allows a following `read_write` pass to race with the writes.
 @group(0) @binding(1) var src: texture_2d<f32>;
-@group(0) @binding(2) var dst: texture_storage_2d<r32float, write>;
-@group(0) @binding(3) var dst2: texture_storage_2d<r32float, write>;
-@group(0) @binding(4) var dst3: texture_storage_2d<r32float, write>;
+@group(0) @binding(2) var dst: texture_storage_2d<r32float, read_write>;
+@group(0) @binding(3) var dst2: texture_storage_2d<r32float, read_write>;
+@group(0) @binding(4) var dst3: texture_storage_2d<r32float, read_write>;
 // The coefficient passes' two planes in place, and the grid's
 // weights beside them.
 @group(0) @binding(5) var mean: texture_storage_2d<r32float, read_write>;

@@ -440,7 +440,7 @@ fn factors(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Direct source/destination plane bindings for `blur_lines` (avoids per-tap
 // uniform branching between `factor_r`, `factor_b`, and `tmp`).
 @group(0) @binding(10) var blur_in: texture_2d<f32>;
-@group(0) @binding(11) var blur_out: texture_storage_2d<r32float, write>;
+@group(0) @binding(11) var blur_out: texture_storage_2d<r32float, read_write>;
 
 // Box-blur pass over every row or column of a color-shift factor plane.
 // Unrolls the interior 8 pixels per loop iteration (no edge clamping needed in
