@@ -376,10 +376,9 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] The changelog's opening paragraph and its headings tidied
+- [ ] Ed's date tokens for the export's Name (PR 432): CI, then merged
 - [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together
-
 
 ### Speed
 
