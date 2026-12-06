@@ -377,7 +377,6 @@ the reasoning lives in `docs/notes.md`.
 window shows a picture's colors as its export does. Before the cut:
 
 - [ ] The gates green on the last landing
-- [ ] The fuzz lockfile and the version bumped together
 
 ### Speed
 

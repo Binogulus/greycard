@@ -3,7 +3,7 @@
 What's new in each version, newest first. Each item links to the
 design note behind it.
 
-## 0.14.0
+## 0.14.0, 2026-12-06
 
 The develop moves further onto the graphics card: the profiled denoise,
 defringe, and X-Trans chromatic aberration run there, and the AMaZE
