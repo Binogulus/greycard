@@ -1770,7 +1770,10 @@ Keeping the project's pace one we can hold, after 0.14.0.
       crop, and XMP, no opcode list, and differs only in its dates,
       digests, and pixels (discussion 311). So the rule is by who
       wrote it: a linear DNG whose Software is PureRAW starts with
-      Lens off
+      Lens off. The first edit is built from the index row, which
+      keeps neither the Software nor that the DNG is linear, so this
+      takes a column and a library schema step; whether a cached
+      thumbnail then goes stale is not settled
 - [ ] A plugin protocol, after 1.0 and only on demand: an executable
       given a rendered file or a mask over JSON on stdin and stdout, a
       process boundary rather than in-process code, so a plugin's
