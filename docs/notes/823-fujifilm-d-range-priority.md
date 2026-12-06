@@ -1,4 +1,4 @@
-# Fujifilm D-Range Priority lift and camera-match grouping
+# §823. Fujifilm D-Range Priority lift and camera-match grouping (2026-12-06)
 
 When Fujifilm's D-Range Priority is on, the camera omits
 `DynamicRangeSetting` (`0x1402`), `DevelopmentDynamicRange` (`0x1403`),
@@ -24,8 +24,8 @@ Measured on seven same-scene X-H2 `.RAF` frames at F9, 0 EV:
 - Known Priority frames get their own camera-match group
   (`<Simulation> D-Range Priority Weak` or `Strong`) since D-Range
   Priority applies its own tone curve on top of the simulation.
-- Any unrecognized mode or level value is treated as unknown (no lift,
-  ungrouped).
-- Library schema bumps from 24 to 25, clearing `lift` and `style_read`
+- Any unrecognized mode or level value falls back to the plain
+  Dynamic Range tags, as before, and is logged.
+- Library schema bumps from 25 to 26, clearing `lift` and `style_read`
   on `.raf` rows so already-indexed Fujifilm frames pick up the new
   lift and group on the next pass without rehashing.

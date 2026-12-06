@@ -75,6 +75,9 @@ slow disks and network shares, a dozen of them from contributors.
 
 ### Camera match
 
+- A Fujifilm frame shot with D-Range Priority opens at the camera's brightness, no longer up
+  to two stops dark, and matches in a group of its own. Thanks to @fmontagut (PR 383,
+  [§823](https://github.com/jessolmstead/greycard/blob/master/docs/notes/823-fujifilm-d-range-priority.md))!
 - **Fit this camera's look…** takes Hasselblad X2D 100C raws: the
   body has one rendering, so its look is named for the body alone,
   "Hasselblad X2D 100C" (issue 222).

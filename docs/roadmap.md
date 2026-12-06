@@ -383,7 +383,6 @@ window shows a picture's colors as its export does. Before the cut:
       (branch `heic-all`): run on a Mac, then landed
 - [ ] The fill's memory on a Mac: the give-back before the next
       develop (branch `fill-memory-mac-fix`), run on a Mac
-- [ ] Fujifilm's D-Range Priority (PR 383): CI, then merged
 - [ ] A hand run on Windows: DX12 has not drawn §806's shader
       variants, and libheif has not run there
 - [ ] The changelog's opening paragraph and its headings tidied
