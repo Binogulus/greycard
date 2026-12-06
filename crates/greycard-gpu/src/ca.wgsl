@@ -171,12 +171,14 @@ fn interpolate_green(@builtin(global_invocation_id) gid: vec3<u32>) {
                 + abs(cfa(y, x - 1) - cfa(y, x + 1))
                 + abs(cfa(y, x) - cfa(y, x + 2))
                 + abs(cfa(y, x + 1) - cfa(y, x + 3)));
-        // The weighted mean as the upper green and the weighted
-        // differences from it, as the reference takes it.
+        // Weighted mean as `up` plus weighted differences from it, matching the
+        // CPU reference. Pin the quotient so Metal and DX12 fast math do not
+        // fuse the division and addition (e.g., via reciprocal multiply-add),
+        // which shifts green by 1 ULP on clipped plateaus and trips the
+        // resample overshoot guard.
         let up = cfa(y - 1, x);
-        v = up
-            + (wtd * (cfa(y + 1, x) - up) + wtl * (cfa(y, x - 1) - up) + wtr * (cfa(y, x + 1) - up))
-                / (wtu + wtd + wtl + wtr);
+        let weighted = wtd * (cfa(y + 1, x) - up) + wtl * (cfa(y, x - 1) - up) + wtr * (cfa(y, x + 1) - up);
+        v = up + pinned(weighted / (wtu + wtd + wtl + wtr));
     }
     textureStore(green, vec2<i32>(gid.xy), vec4<f32>(v, 0.0, 0.0, 0.0));
 }
