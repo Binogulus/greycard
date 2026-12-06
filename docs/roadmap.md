@@ -1766,9 +1766,12 @@ Keeping the project's pace one we can hold, after 0.14.0.
       (0.5% at the corners of six M11 frames) and says so nowhere in
       the file, only who wrote it (Software) and that it is linear.
       Start such a frame with the Lens section off, the choice still
-      the user's; waits on a frame converted with the tool's optical
-      corrections off beside one with them on, to see whether anything
-      tells the two apart
+      the user's. Nothing tells a corrected file from an uncorrected
+      one: a Q2 frame converted both ways has the same tags, sizes,
+      crop, and XMP, no opcode list, and differs only in its dates,
+      digests, and pixels (discussion 311). So the rule is by who
+      wrote it: a linear DNG whose Software is PureRAW starts with
+      Lens off
 - [ ] A plugin protocol, after 1.0 and only on demand: an executable
       given a rendered file or a mask over JSON on stdin and stdout, a
       process boundary rather than in-process code, so a plugin's
