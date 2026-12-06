@@ -168,7 +168,8 @@ What we mean to build, in no order within a theme.
 - [ ] The profiled denoise on a picture (a JPEG, a TIFF): it works on
       RGB where the learned tier wants a mosaic, so a picture could
       have it, luma and chroma both; the section says "raw only"
-      today (§602, 2026-11-07; wanted 2026-11-14). A picture carries
+      today (§602, 2026-11-07; wanted 2026-11-14; issue 446). A
+      picture carries
       no noise model, so one is measured from its own flat areas,
       after the camera's tone curve and its own smoothing
 - [ ] Learned highlight reconstruction, for 0.13.0 (§719): a small
