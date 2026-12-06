@@ -12,7 +12,8 @@
 //! sees wgpu; that boundary is this crate's reason to exist.
 //!
 //! The ops so far: the capture sharpening ([`Context::sharpen`]), the
-//! lateral chromatic aberration correction ([`Context::correct_ca`]),
+//! lateral chromatic aberration correction on Bayer and X-Trans
+//! ([`Context::correct_ca`]),
 //! the lens correction ([`Context::correct_lens`]), the defringe
 //! ([`Context::defringe`]), the profiled denoise
 //! ([`Context::denoise_profiled`]), the local contrast
@@ -43,6 +44,7 @@ macro_rules! with_halves {
 
 mod amaze;
 mod ca;
+mod ca_xtrans;
 mod defringe;
 mod dehaze;
 mod demosaic;
@@ -331,6 +333,10 @@ pub struct Context {
     /// worker's thread and not at the context's making: an edit
     /// without the defringe never pays for them.
     defringe: OnceLock<std::result::Result<defringe::Pipelines, String>>,
+    /// The X-Trans CA's pipelines, built on their first use as the
+    /// defringe's are: a Bayer camera never pays for them, and a
+    /// device that cannot build them still runs every other op.
+    ca_xtrans: OnceLock<std::result::Result<ca_xtrans::Pipelines, String>>,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
@@ -451,6 +457,7 @@ impl Context {
             ca,
             lens,
             defringe: OnceLock::new(),
+            ca_xtrans: OnceLock::new(),
             local_contrast,
             dehaze,
             demosaic: OnceLock::new(),
@@ -494,6 +501,24 @@ impl Context {
     #[doc(hidden)]
     pub fn defringe_built(&self) -> bool {
         self.defringe.get().is_some()
+    }
+
+    /// The X-Trans CA's pipelines, built the first time they are asked
+    /// for ([`build_once`]); they take the Bayer guard's layout.
+    fn ca_xtrans_pipelines(&self) -> Result<&ca_xtrans::Pipelines> {
+        build_once(
+            &self.ca_xtrans,
+            &self.device,
+            "building the X-Trans CA's pipelines",
+            || ca_xtrans::Pipelines::new(&self.device, &self.ca.guard_layout),
+        )
+    }
+
+    /// Whether the X-Trans CA's pipelines have been built, or tried:
+    /// for the tests, which check that a context is made without them.
+    #[doc(hidden)]
+    pub fn ca_xtrans_built(&self) -> bool {
+        self.ca_xtrans.get().is_some()
     }
 
     /// AMaZE's pipelines, as [`Context::demosaic_pipelines`] are built.
