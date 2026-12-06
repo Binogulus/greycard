@@ -5,6 +5,15 @@ design note behind it.
 
 ## 0.14.0
 
+The develop moves further onto the graphics card: the profiled denoise,
+defringe, and X-Trans chromatic aberration run there, and the AMaZE
+demosaic is a third faster again. On a Mac with a wide-gamut display
+the window now matches the export. Exports gain Overwrite if changed,
+ProPhoto RGB, your own ICC profile, and 8-bit TIFF, and the Metadata
+panel takes captions and places. A Lightroom import carries the whole
+Transform panel, with Stretch and Shear to hold it. Plus many fixes for
+slow disks and network shares, a dozen of them from contributors.
+
 ### Develop
 
 - An iPhone ProRAW or other phone DNG opens with the file's own tone rendering, close to the
