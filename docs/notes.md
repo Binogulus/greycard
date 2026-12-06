@@ -831,3 +831,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§817. Overwrite if changed](notes/817-overwrite-if-changed.md) (2026-12-05)
 - [§818. The GPU AMaZE in fewer passes](notes/818-the-gpu-amaze-in-fewer-passes.md) (2026-12-05)
 - [§819. The defringe on the GPU](notes/819-the-defringe-on-the-gpu.md) (2026-12-05)
+- [§820. The profiled denoise on the GPU](notes/820-the-profiled-denoise-on-the-gpu.md) (2026-12-05)
+- [§821. The X-Trans CA correction on the GPU](notes/821-the-x-trans-ca-correction-on-the-gpu.md) (2026-12-05)

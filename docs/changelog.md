@@ -171,6 +171,12 @@ design note behind it.
   to §815)!
 - The AMaZE demosaic on the graphics card is about a third faster again. Thanks to @alanqchen (PR 396,
   [§818](https://github.com/jessolmstead/greycard/blob/master/docs/notes/818-the-gpu-amaze-in-fewer-passes.md))!
+- The profiled denoise runs on the graphics card: a 24 to 60 MP frame's takes about a second
+  where it took 30 to 70. Thanks to @jeffreycjohnson (PR 397,
+  [§820](https://github.com/jessolmstead/greycard/blob/master/docs/notes/820-the-profiled-denoise-on-the-gpu.md))!
+- Chromatic aberration on a Fujifilm X-Trans raw is corrected on the graphics card; edited
+  frames' cached pictures are remade once. Thanks to @jeffreycjohnson (PR 400,
+  [§821](https://github.com/jessolmstead/greycard/blob/master/docs/notes/821-the-x-trans-ca-correction-on-the-gpu.md))!
 - Defringe runs on the graphics card: a 45 MP frame's takes about 0.2 s, so an edit with it on
   develops faster. Thanks to @jeffreycjohnson (PR 399,
   [§819](https://github.com/jessolmstead/greycard/blob/master/docs/notes/819-the-defringe-on-the-gpu.md))!
@@ -205,6 +211,22 @@ design note behind it.
 - On a Mac with a wide-gamut display, the picture in the window matches its export, and the
   interface keeps its colors (issue 376,
   [§816](https://github.com/jessolmstead/greycard/blob/master/docs/notes/816-a-macs-window-tagged-with-the-monitors-space.md)).
+- The lens database's download no longer hangs on a server that stalls, and an update that
+  fails keeps the database it had. Thanks to @jcl4e (PR 408)!
+- A watermark's character that the first fallback font lacks is drawn in the next font that
+  has it. Thanks to @jcl4e (PR 403)!
+- The clipping and gamut warnings under focus peaking are read on the sharpened picture, the
+  one shown. Thanks to @jcl4e (PR 406)!
+- In culling, the camera and exposure lines stay the frame's own when a version sits before it
+  in the grid. Thanks to @jcl4e (PR 411)!
+- A preview read from a share that fails partway settles its frame, and a share that dropped
+  is told from a slow one. Thanks to @jcl4e (PR 412)!
+- A camera match groups a body's frames whatever the case of its name in the file. Thanks to
+  @julianajuliano (PR 402)!
+- Guards for cases no picture reaches yet: a very thin or very wide picture, many CA passes,
+  an acm vignetting entry, a NaN in a fit or a mask. Thanks to @jcl4e (PRs 404, 405, 409, 414, 416)!
+- Building from source, the tests no longer run out of open files where the limit is low.
+  Thanks to @iblazhko (issue 426, PR 427)!
 - **Delete rejects folder** on a rejects folder emptied outside greycard takes it and its
   count out of the folder tree (issue 430).
 - A folder added to the library while an import is still copying into it has all its

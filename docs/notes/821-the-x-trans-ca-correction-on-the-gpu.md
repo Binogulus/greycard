@@ -1,4 +1,4 @@
-# The X-Trans CA correction on the GPU
+# §821. The X-Trans CA correction on the GPU (2026-12-05)
 
 §331 left the X-Trans CA correction on the CPU: the GPU's took Bayer
 only, declined an X-Trans frame, and the worker ran the reference.

@@ -378,23 +378,20 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] HEIC on a Mac: a cut file refused (branch `heic-mac-fix`), run
-      on a Mac
+- [ ] HEIC on a Mac, a cut file refused, and a camera's `.HIF` taken
+      by its own transfer, with libheif's read on Linux and Windows
+      (branch `heic-all`): run on a Mac, then landed
 - [ ] The fill's memory on a Mac: the give-back before the next
       develop (branch `fill-memory-mac-fix`), run on a Mac
-- [ ] The profiled denoise on the GPU (PR 397): its give-way, then
-      the real card
-- [ ] The outside fixes waiting on review (PRs 402 to 416, 427)
+- [ ] Lightroom's Transform read whole (PR 362) and Fujifilm's
+      D-Range Priority (PR 383): CI, then merged
 - [ ] A hand run on Windows: DX12 has not drawn §806's shader
-      variants
+      variants, and libheif has not run there
 - [ ] One string still owed a sign-off: the learned denoise off
       this graphics card
+- [ ] The changelog's opening paragraph and its headings tidied
 - [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together
-
-In if ready by the cut, else 0.15.0: HEIC by libheif on Linux and
-Windows (branch `heif-libheif`; wants a Fuji file), and X-Trans CA
-on the GPU (PR 400, with process 7).
 
 
 ### Speed

@@ -1,4 +1,4 @@
-# The profiled denoise on the GPU (2026-12-04)
+# §820. The profiled denoise on the GPU (2026-12-05)
 
 The profiled denoise was most of a develop that asked for it: on a 40
 MP X-T50 frame, 7.7 to 8.5 s. Of that the non-local means took 4.9 s,
