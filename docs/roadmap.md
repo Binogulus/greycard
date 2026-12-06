@@ -1138,7 +1138,7 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 - [ ] "Finding people" ran forever and the masks broke after, on
       Windows (issue 44): waits on the reporter's log
 - [ ] The fill's grain estimate capped by the develop's mosaic noise
-      model, built on the branch fill-grain-cap and parked (§398): it
+      model, built once and parked, its branch since gone (§398): it
       bound on no frame tried, and its flat tile reads silent on a
       clean bright frame. Waits on a fallback to no cap on a silent
       tile, the DCP map modeled, the learned denoiser's leftover
@@ -1446,9 +1446,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       monitors of different scale; built from the sources, not run
 - [ ] A missing camera profile said where the user looks: the
       status line, and a preset or a sync that would spread the
-      missing name; the export's report says it. A profile that is
-      there but will not read is still only in the log, and exits 0:
-      it waits on its sentence (§373)
+      missing name; the export's report says it, as it does a
+      profile that is there but will not read (§373)
 - [ ] A touchpad's pinch zooming the picture, and its sideways scroll
       panning it, on GNOME Wayland: one tester's pinch does nothing
       and the scroll pans up and down only (issue 296, Ubuntu 20.04);
