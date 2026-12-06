@@ -24,8 +24,8 @@
 // fetches those this machine runs. Keys: each rebindable action of
 // the key table (`keys.rs`), a click on its chord to press a new one,
 // Backspace or Delete for none, Escape to keep the old. About: the
-// version, the check for a newer release, and where greycard keeps
-// its files.
+// version and the tip jar, the check for a newer release, and where
+// greycard keeps its files.
 import { Theme } from "../theme.slint";
 import { BindRow, CacheLine, ModelLine } from "../structs.slint";
 import { Toggle, PanelButton, Segmented, ScrollPane, Meter } from "../controls.slint";
@@ -349,6 +349,8 @@ export component SettingsSheet inherits Rectangle {
     /// A folder clicked, by its row (0 settings, 1 library, 2 caches,
     /// 3 log): the host opens it in the file manager.
     callback dir-clicked(int);
+    /// A web page asked for: the host opens it in the browser.
+    callback link-clicked(string);
     property <[string]> categories: ["Interface", "Library", "Editing", "Export", "Models", "Keys", "About"];
     /// The categories in words, by index: the names above are what is
     /// kept and compared.
@@ -1553,8 +1555,16 @@ export component SettingsSheet inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     // About: the version row
-                                    Text { text: @tr("Version"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
-                                    version-text := Text { text: root.version; font-size: Theme.font-sm; color: Theme.text-secondary; horizontal-stretch: 1; }
+                                    Text { text: @tr("Version"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    version-text := Text { text: root.version; font-size: Theme.font-sm; color: Theme.text-secondary; vertical-alignment: center; horizontal-stretch: 1; }
+                                    // The tip jar: Lucide's heart, filled, in the
+                                    // muted grey.
+                                    support-button := PanelButton {
+                                        text: @tr("Support greycard");
+                                        icon: @image-url("../icons/heart.svg");
+                                        icon-color: Theme.text-muted;
+                                        clicked => { root.link-clicked("https://ko-fi.com/jessolmstead"); }
+                                    }
                                 }
                                 VerticalLayout {
                                     spacing: Theme.space-1;

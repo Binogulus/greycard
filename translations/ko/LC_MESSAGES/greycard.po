@@ -1012,8 +1012,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
-"· Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+"compare · Enter develops"
 msgstr ""
 "1-5 별 · P 채택 · X 제외 · U 플래그 해제 · 6-9 레이블 · Space 1:1 · V 비교 · "
 "Enter 현상"
@@ -3298,6 +3298,10 @@ msgstr "업데이트"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
 msgstr "버전"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Support greycard"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
@@ -6109,7 +6113,6 @@ msgstr "현상 중... 채우기 모델이 {name} 처리 중"
 msgid "developing... the highlight fill is at work"
 msgstr "현상 중... 하이라이트 보완 처리 중"
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "learned: not on this graphics card"
 msgstr "AI: 이 그래픽 카드에서 사용 불가"

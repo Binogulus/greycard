@@ -5,6 +5,10 @@ design note behind it.
 
 ## 0.14.1
 
+### Interface
+
+- **Support greycard** in Settings, About opens the project's Ko-fi page.
+
 ### Masks
 
 - A **Depth** mask selects by distance, from a depth map a model estimates on your machine; the

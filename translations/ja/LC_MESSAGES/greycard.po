@@ -1011,8 +1011,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
-"· Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+"compare · Enter develops"
 msgstr ""
 "1-5 星 · P 採用 · X 除外 · U フラグ解除 · 6-9 ラベル · Space 1:1 · V 比較 · "
 "Enter 現像"
@@ -3301,6 +3301,10 @@ msgstr "アップデート"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
 msgstr "バージョン"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Support greycard"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
@@ -6114,7 +6118,6 @@ msgstr "現像中... 塗りつぶしモデルが{name}を処理中"
 msgid "developing... the highlight fill is at work"
 msgstr "現像中... ハイライト補完を処理中"
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "learned: not on this graphics card"
 msgstr "学習型：このグラフィックカードでは使用不可"

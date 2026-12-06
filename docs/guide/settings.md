@@ -337,8 +337,9 @@ action's key, then press the new one. See
 
 ## About
 
-Under **UPDATES** the version you are running and the check for a
-newer one, then the folders greycard keeps its files in (see
+Under **UPDATES** the version you are running, **Support greycard**,
+and the check for a newer one, then the folders greycard keeps its
+files in (see
 [Where greycard keeps its files](#where-greycard-keeps-its-files)).
 
 ### Updates
@@ -352,6 +353,11 @@ downloaded or installed.
 
 Turn the switch off to stop the check. **Check now** checks at once,
 whether the switch is on or off.
+
+#### Support greycard
+
+Beside the version, **Support greycard** opens greycard's Ko-fi page
+in your browser, where you can leave a tip.
 
 ## Not on this sheet
 

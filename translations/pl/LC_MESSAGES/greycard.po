@@ -1014,16 +1014,16 @@ msgid ""
 "1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · Enter "
 "develops"
 msgstr ""
-"1-5 gwiazdek · P wybierz · X odrzuć · U bez flagi · 6-9 etykieta · Space 1:1 "
-"· Enter wywołuje"
+"1-5 gwiazdek · P wybierz · X odrzuć · U bez flagi · 6-9 etykieta · Space "
+"1:1 · Enter wywołuje"
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
-"· Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+"compare · Enter develops"
 msgstr ""
-"1-5 gwiazdek · P wybierz · X odrzuć · U bez flagi · 6-9 etykieta · Space 1:1 "
-"· V porównaj · Enter wywołuje"
+"1-5 gwiazdek · P wybierz · X odrzuć · U bez flagi · 6-9 etykieta · Space "
+"1:1 · V porównaj · Enter wywołuje"
 
 #. Culling section: the row with the Left and Right buttons
 #: crates/greycard-slint/ui/panel/cull.slint
@@ -3361,6 +3361,10 @@ msgstr "AKTUALIZACJE"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
 msgstr "Wersja"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Support greycard"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
@@ -6429,7 +6433,6 @@ msgstr "wywoływanie... model wypełnienia pracuje nad {name}"
 msgid "developing... the highlight fill is at work"
 msgstr "wywoływanie... trwa wypełnianie świateł"
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "learned: not on this graphics card"
 msgstr "wyuczone: nie na tej karcie graficznej"

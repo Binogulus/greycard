@@ -3055,6 +3055,8 @@ export component App inherits Window {
     /// A folder of the About rows clicked, by its row: 0 the
     /// settings', 1 the library's, 2 the caches', 3 the log's.
     callback about-dir-clicked(int);
+    /// A web page of the About rows asked for, by its address.
+    callback about-link-clicked(string);
     // However the sheet is closed — Done, Escape, a click outside — a
     // cap typed and not yet entered is taken; Rust ignores one that
     // did not change.
@@ -7358,6 +7360,7 @@ export component App inherits Window {
         caches-dir: root.about-caches-dir;
         log-dir: root.about-log-dir;
         dir-clicked(i) => { root.about-dir-clicked(i); }
+        link-clicked(url) => { root.about-link-clicked(url); }
         sidecar-placement <=> root.sidecar-placement;
         xmp-sidecars <=> root.xmp-sidecars;
         jpegs-apart <=> root.jpegs-apart;

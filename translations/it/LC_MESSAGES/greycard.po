@@ -1017,8 +1017,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
-"· Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+"compare · Enter develops"
 msgstr ""
 "1-5 stelle · P scelta · X scarto · U togli contrassegno · 6-9 etichetta · "
 "Spazio 1:1 · V confronta · Invio sviluppa"
@@ -3333,6 +3333,10 @@ msgstr "AGGIORNAMENTI"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
 msgstr "Versione"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Support greycard"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Check for a new version at launch"
@@ -6291,7 +6295,6 @@ msgstr "sviluppo... il modello di riempimento è al lavoro su {name}"
 msgid "developing... the highlight fill is at work"
 msgstr "sviluppo... il riempimento luci è al lavoro"
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "learned: not on this graphics card"
 msgstr "appreso: non su questa scheda grafica"

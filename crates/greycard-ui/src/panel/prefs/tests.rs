@@ -1109,6 +1109,35 @@ fn the_about_category_says_the_version_and_the_folders() {
     }
 }
 
+/// About's tip jar: a click, or Tab from the column and Return, asks
+/// for the Ko-fi page, and the host's own handler opens nothing in a
+/// test.
+#[test]
+fn the_about_category_links_to_the_tip_jar() {
+    use crate::testing::{click_id, count_id, press, settle};
+    use slint::platform::Key;
+    let app = crate::testing::window(0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.invoke_about_link_clicked("https://ko-fi.com/jessolmstead".into());
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let seen = asked.clone();
+    app.on_about_link_clicked(move |url| seen.borrow_mut().push(url.into()));
+    app.set_settings_category("About".into());
+    app.invoke_settings_asked();
+    settle(&app);
+    assert_eq!(count_id(&app, "SettingsSheet::support-button"), 1);
+    click_id(&app, "SettingsSheet::support-button");
+    assert_eq!(*asked.borrow(), ["https://ko-fi.com/jessolmstead"]);
+    // From the keys: the column has them, Tab goes on to the button.
+    app.set_settings_open(false);
+    settle(&app);
+    app.invoke_settings_asked();
+    settle(&app);
+    press(&app, Key::Tab);
+    press(&app, Key::Return);
+    assert_eq!(*asked.borrow(), ["https://ko-fi.com/jessolmstead"; 2]);
+}
+
 #[test]
 fn the_rows_words_name_the_places() {
     for p in [Placement::Beside, Placement::Folder] {

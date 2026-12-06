@@ -2297,6 +2297,8 @@ export component PanelButton inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;
     in property <bool> primary: false;
+    /// The picture's color: the text's unless a button asks for its own.
+    in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary ? Theme.on-accent : Theme.text;
     /// For a button with a picture and no text: its name, a word or
     /// two, at the pointer after a rest.
     in property <string> words;
@@ -2341,7 +2343,7 @@ export component PanelButton inherits Rectangle {
         padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : Theme.space-3;
         if root.icon.width > 0: Image {
             source: root.icon;
-            colorize: !root.enabled ? Theme.text-muted : root.primary ? Theme.on-accent : Theme.text;
+            colorize: root.icon-color;
             width: Theme.icon;
             height: Theme.icon;
             y: (parent.height - self.height) / 2;

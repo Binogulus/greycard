@@ -838,6 +838,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             tracing::warn!("settings: {} would not open: {e}", dir.display());
         }
     });
+    // An About link opens in the browser, as the release page does:
+    // off the event loop, and never from a test.
+    app.on_about_link_clicked(|url| {
+        let url = url.to_string();
+        tracing::info!("settings: opening {url}");
+        if cfg!(test) {
+            return;
+        }
+        std::thread::spawn(move || {
+            if let Err(e) = crate::web::open_url(&url) {
+                tracing::warn!("settings: no browser would open {url}: {e}");
+            }
+        });
+    });
     // The category the sheet shows, kept for its next opening.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
