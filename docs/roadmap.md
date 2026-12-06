@@ -2178,6 +2178,10 @@ Keeping the project's pace one we can hold, after 0.14.0.
       the fresh answer through the same rounding, or floats in the
       cache. Changes one path's pixels: the owner's call (§761's
       timing, 2026-11-28)
+- [ ] `develop --dng` with `--ai-denoise` writes the learned
+      denoiser's samples: today the DNG is the plain demosaic and only
+      its embedded preview, `--preview`, and `-o` are denoised, with
+      no word that the flag was passed over (issue 433)
 - [ ] Every cache cleared from Settings, as the thumbnails' is: the
       denoiser's kept results (linear DNGs, up to 8 GB), saved masks,
       and fills, each with what it holds and a Clear; a tester asked
