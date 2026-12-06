@@ -260,23 +260,18 @@ of them from contributors.
   Thanks to @iblazhko (issue 426, PR 427)!
 - **Delete rejects folder** on a rejects folder emptied outside greycard takes it and its
   count out of the folder tree (issue 430).
-- A folder added to the library is walked at once, ahead of the launch's walks, so its
-  subfolders no longer wait minutes on a slow disk; it has all its subfolders indexed while an
-  import is still copying into it, as does an import onto a share (issue 398).
-- Switching frames no longer makes the last frame's AI masks on the new one, drops the new
-  frame's cached masks, blanks the masks of the picture still shown, or shows "subject found" on a
-  frame with no masks; a mask made as a frame opens no longer takes the status line.
+- A folder added to the library is indexed at once, subfolders and all, even on a slow disk
+  or while an import is still copying into it (issue 398).
+- Switching frames while AI masks are being made no longer puts them on the wrong frame,
+  drops the new frame's masks, or blanks the ones still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, not in
   blotches; edits with weights set render a little differently
   ([§802](https://github.com/jessolmstead/greycard/blob/master/docs/notes/802-a-black-and-white-weight-read-from-a-wide-mean.md), issue 369).
-- A Lightroom catalog import carries the crop of a frame that was only cropped, a catalog
-  with no folders says so, and one imported in place after Lightroom has quit no longer reads as
-  refused: the note says it can go ahead (issues 268 and 368).
-- The library's background reads are capped in memory; a slow drive's indexing set aside for
-  another's no longer piles up unread progress, which could hold hundreds of megabytes; a share
-  that drops for a moment no longer leaves frames marked unreadable; and a slow external drive is
-  no longer dropped from indexing after three seconds, nor its folder tree rebuilt every two
-  seconds while it indexes (issue 251,
+- A Lightroom catalog import carries the crop of a frame that was only cropped, and a
+  catalog imported in place after Lightroom has quit is no longer said refused (issues 268 and
+  368).
+- Indexing a slow external drive or a share no longer piles up memory, drops the drive after
+  three seconds, or leaves frames marked unreadable when the share drops for a moment (issue 251,
   [§800](https://github.com/jessolmstead/greycard/blob/master/docs/notes/800-a-buffer-the-length-of-its-file.md),
   [§772](https://github.com/jessolmstead/greycard/blob/master/docs/notes/772-a-pass-that-says-what-it-placed.md)).
 - A long heal, clone, or fill stroke develops in a fraction of a second, not minutes, and a
