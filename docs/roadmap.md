@@ -17,6 +17,8 @@ working, and what testers report against 0.14.0 is fixed.
       seconds after the start, an AMD card resets during a generative
       fill (issue 434, pixls 61420)
 - [ ] The crop dragged under a Rotate angle (issue 439)
+- [ ] The Depth mask shown: its model is published, and a frame
+      without it offers the download as the other learned masks do
 - [ ] `develop --dng` with `--ai-denoise` writes the learned
       denoiser's samples: today the DNG is the plain demosaic and only
       its embedded preview, `--preview`, and `-o` are denoised, with
@@ -1144,14 +1146,9 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 - [ ] Refine edge steps between 0 and 1%: off, then the edge fit over
       its smallest reach, which smooths a speckled range mask at once
       (discussion 59, 2026-11-12); waits on a measurement
-- [ ] A Depth mask: built over a depth map a model estimates
-      (Near, Far, and their fades), and hidden until its model is
-      hosted: the registry's two URLs want their commit and DEPTH
-      moves from UNLISTED to MODELS. Run by hand and found good
-      (2026-12-06); the branch `depth-mask` is a week behind and is
-      merged with master and landed after 0.14.0. Waits on where the
-      weights live. Still to build: a phone's embedded depth where the file
-      carries one (issue 217). The map is what a depth blur needs too
+- [ ] A phone's embedded depth read in place of the model's
+      estimate, where the file carries one (issue 217)
+- [ ] A depth blur over the Depth mask's map
 - [ ] The GPU Subject model on Windows adapters: its remaining
       Splits need nine storage buffers; an adapter allowing fewer
       falls back to the CPU. Runs on WebGPU on an M5 Mac
