@@ -17,6 +17,10 @@ working, and what testers report against 0.14.0 is fixed.
       seconds after the start, an AMD card resets during a generative
       fill (issue 434, pixls 61420)
 - [ ] The crop dragged under a Rotate angle (issue 439)
+- [ ] A folder of HEIF files opens without a hang: the window's
+      thread opens every one each time the grid is rebuilt
+      (pixls 61420, 2026-12-06, on 0.14.0)
+- [ ] The Kind chips enabled again (issue 449)
 - [ ] A card out of memory that loses no device steps down quietly:
       today a develop fails with "the worker panicked: wgpu error:
       Out of Memory" on the status line when a full-size texture has
