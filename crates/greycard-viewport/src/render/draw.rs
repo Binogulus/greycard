@@ -685,8 +685,11 @@ impl Renderer {
             self.osharp.release();
         }
         // The overlays alone keep what they paint and discard every
-        // other pixel: no sharpened picture is wanted of them.
-        let taps = taps.filter(|_| layer != Layer::Overlays);
+        // other pixel, but the warnings they paint read the picture's
+        // levels: with the output sharpen on, they are read on the
+        // sharpened picture, as the picture beside them is.
+        let taps = taps
+            .filter(|_| layer != Layer::Overlays || v.warn != Warn::default() || self.gamut_marks);
         // The tables as the shader has them: the tone table, then the
         // color shifts padded to vec4s.
         let mut tables = [[0.0f32; 4]; 2 * LUT_SIZE];
