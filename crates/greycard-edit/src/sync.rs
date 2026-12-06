@@ -830,6 +830,10 @@ pub fn join(local: &Sidecar, other: &Sidecar) -> Sidecar {
         revisions.drain(..revisions.len() - REVISIONS);
     }
     joined.revisions = revisions;
+    // The join's own latest after them: it is one of the two but for a
+    // copy whose revisions were out of their times' order (a clock set
+    // back between saves), which the sort above has reordered, and
+    // then the join with itself would absorb it a pass late.
     let mut absorbed = newer.absorbed.clone();
     for hash in older
         .absorbed
@@ -840,6 +844,11 @@ pub fn join(local: &Sidecar, other: &Sidecar) -> Sidecar {
         if !absorbed.contains(hash) {
             absorbed.push(hash.clone());
         }
+    }
+    // And last of all, so the cap below never takes it.
+    if let Some(latest) = joined.revisions.last() {
+        absorbed.retain(|h| *h != latest.hash);
+        absorbed.push(latest.hash.clone());
     }
     if absorbed.len() > ABSORBED {
         absorbed.drain(..absorbed.len() - ABSORBED);

@@ -618,6 +618,40 @@ mod tests {
         }
     }
 
+    /// A copy whose latest revision is not the latest by its time, as
+    /// a clock set back between two saves writes: the join orders the
+    /// revisions by time, and joined with itself again is the same.
+    #[test]
+    fn revisions_out_of_their_times_order_join_the_same_twice() {
+        let late = r#"{"meta":{"rating":5},"revisions":[
+            "11111111111111111111111111111111 100",
+            "22222222222222222222222222222222 200",
+            "33333333333333333333333333333333 50"]}"#;
+        let plain = r#"{"meta":{"rating":1},"revisions":[
+            "11111111111111111111111111111111 100",
+            "22222222222222222222222222222222 200"]}"#;
+        check(&read(late), &read(plain));
+        check(&read(late), &read(late));
+    }
+
+    /// The same with the absorbed list full and the latest by time at
+    /// its front, where the cap would take it as the copy's last save
+    /// goes in.
+    #[test]
+    fn a_full_absorbed_list_keeps_the_joins_latest_revision() {
+        let mut absorbed = vec!["22222222222222222222222222222222".to_owned()];
+        absorbed.extend((1..crate::sync::ABSORBED).map(|i| format!("{i:032x}")));
+        let late = format!(
+            r#"{{"meta":{{"rating":5}},"revisions":[
+            "22222222222222222222222222222222 200",
+            "33333333333333333333333333333333 50"],"absorbed":{}}}"#,
+            serde_json::to_string(&absorbed).unwrap()
+        );
+        let late = read(&late);
+        assert_eq!(late.absorbed.len(), crate::sync::ABSORBED);
+        check(&late, &late);
+    }
+
     /// A copy that set the location, the city changed once, beside one
     /// an older build wrote over after it (the location and its times
     /// dropped, the stars changed, the caption cleared): the join holds
