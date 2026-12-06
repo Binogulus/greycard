@@ -475,7 +475,8 @@ pub struct Written {
     pub crops_drawn_in: usize,
     pub crops_not_carried: BTreeMap<String, usize>,
     /// Lightroom's Transforms (an Upright, the sliders, or both)
-    /// carried as a turn and tilts, and those not carried by why.
+    /// carried as a turn, tilts, a stretch and a shear, and those not
+    /// carried by why.
     pub transforms: usize,
     pub transforms_not_carried: BTreeMap<String, usize>,
     /// Frames turned in Lightroom whose turn was carried; those Flipped
@@ -556,8 +557,8 @@ pub struct Report {
     pub crops: usize,
     pub crops_found: usize,
     /// The developed images whose Transform (an Upright, the sliders,
-    /// or both) a turn and tilts come near, and those whose file was
-    /// found.
+    /// or both) the perspective's sliders reach, and those whose file
+    /// was found.
     pub transforms: usize,
     pub transforms_found: usize,
     /// The images with Lightroom's orientation; those whose orientation
@@ -3802,8 +3803,8 @@ impl Report {
             out.line(
                 "transforms",
                 &format!(
-                    "{}, {} of them found: each {would} carried as the turn and the tilts \
-                     nearest it where its file says its size, its crop placed through it",
+                    "{}, {} of them found: each {would} carried as a turn, tilts, a stretch, \
+                     and a shear where its file says its size, its crop placed through it",
                     self.transforms, self.transforms_found
                 ),
             );
@@ -4001,7 +4002,10 @@ impl Report {
                 if w.crops + w.crops_not_carried.values().sum::<usize>() > 0 {
                     out.line("crops", &crops);
                 }
-                let mut transforms = format!("{} carried as a turn and tilts", w.transforms);
+                let mut transforms = format!(
+                    "{} carried as a turn, tilts, a stretch, and a shear",
+                    w.transforms
+                );
                 if !w.transforms_not_carried.is_empty() {
                     transforms.push_str(&format!("; not: {}", counted(&w.transforms_not_carried)));
                 }
@@ -5666,13 +5670,15 @@ pub(crate) mod tests {
     fn a_write_carries_an_upright_and_the_crop_drawn_over_it() {
         let s = cropped_shoot("upright");
         // The master under the Upright and its crop; the copy the same
-        // with the Aspect slider stretching it besides, further than a
-        // turn and tilts of ours come near.
+        // with the picture drawn out across to 2.6 times, further
+        // than the Stretch slider reaches.
         let upright = GUIDED_AND_CROPPED;
+        let past = upright.replace("\"0.982027449,", "\"2.600000000,");
+        assert_ne!(past, upright);
         let db = Connection::open(&s.catalog).unwrap();
         let set = "UPDATE Adobe_imageDevelopSettings SET text = ?2 WHERE image = ?1";
         let master = format!("s = {{ Exposure2012 = 0.5, PerspectiveScale = 100, {upright} }}");
-        let copy = format!("s = {{ Exposure2012 = -0.5, PerspectiveAspect = 100, {upright} }}");
+        let copy = format!("s = {{ Exposure2012 = -0.5, PerspectiveScale = 100, {past} }}");
         db.execute(set, rusqlite::params![100, master]).unwrap();
         db.execute(set, rusqlite::params![101, copy]).unwrap();
         drop(db);
@@ -5680,13 +5686,12 @@ pub(crate) mod tests {
         let dry = import(&s.catalog, &s.options).unwrap();
         assert_eq!((dry.transforms, dry.transforms_found), (1, 1), "{dry}");
         assert_eq!((dry.crops, dry.crops_found), (2, 2), "{dry}");
-        // The copy's Upright and its slider are named; the master's is
-        // not, being carried.
+        // The copy's Upright is named; the master's is not, being
+        // carried.
         assert_eq!(dry.not_carried.get("PerspectiveUpright"), Some(&1), "{dry}");
-        assert_eq!(dry.not_carried.get("PerspectiveAspect"), Some(&1), "{dry}");
         assert!(
             dry.to_string()
-                .contains("would be carried as the turn and the tilts nearest it"),
+                .contains("would be carried as a turn, tilts, a stretch, and a shear"),
             "{dry}"
         );
 
@@ -5696,34 +5701,43 @@ pub(crate) mod tests {
         assert_eq!(w.transforms, 1, "{report}");
         assert_eq!(
             w.transforms_not_carried,
-            BTreeMap::from([("its Transform is no turn and tilts of ours".to_string(), 1)]),
+            BTreeMap::from([(
+                "its Transform is past what the sliders reach".to_string(),
+                1
+            )]),
             "{report}"
         );
         assert!(
-            report.to_string().contains("1 carried as a turn and tilts"),
+            report
+                .to_string()
+                .contains("1 carried as a turn, tilts, a stretch, and a shear"),
             "{report}"
         );
 
         // The master's: turned and tilted a little, as the transform
-        // does, its crop a rectangle of that plane, on the picture.
+        // does, its crop a rectangle of that plane, on the picture. The
+        // stretch and the shear it also asks (-0.0016 percent and
+        // -0.026 degrees) move no corner of this frame, four pixels
+        // wide, by half a pixel, and are none.
         let frame = s.here.join("frame.tif");
         let side = Sidecar::load_as_file(&frame).unwrap().unwrap();
         let g = &side.current().geometry;
         let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
-        assert!(g.keystoned(), "{g:?}");
+        assert!(g.keystoned() && !g.skewed(), "{g:?}");
         assert!(
-            near(g.vertical, -0.438, 0.01) && near(g.horizontal, 0.622, 0.01),
+            near(g.vertical, -0.438, 0.001) && near(g.horizontal, 0.622, 0.001),
             "{g:?}"
         );
-        assert!(near(g.angle, 0.083, 0.01), "{g:?}");
+        assert!(near(g.angle, 0.080, 0.001), "{g:?}");
         let c = g.crop.unwrap();
         assert!(g.fits(&c, 4.0, 3.0), "{g:?}");
         assert!(near(c.x, 0.194, 0.002) && near(c.w, 0.611, 0.002), "{c:?}");
         assert!(near(c.y, 0.050, 0.002) && near(c.h, 0.916, 0.002), "{c:?}");
         assert_eq!(side.current().light.exposure, 0.5);
-        // The copy's: the crop laid as with no Upright, no tilt.
+        // The copy's: the crop laid as with no Upright, no tilt and no
+        // stretch.
         let g = &side.versions[0].line.current().geometry;
-        assert!(!g.keystoned() && g.angle == 0.0, "{g:?}");
+        assert!(!g.keystoned() && !g.skewed() && g.angle == 0.0, "{g:?}");
         let c = g.crop.unwrap();
         assert!(
             near(c.x, 0.185894, 1e-4) && near(c.w, 0.617564, 1e-4),
@@ -5779,12 +5793,34 @@ pub(crate) mod tests {
         let read = imported_edit(&frame, &carried, Some(&shape)).unwrap();
         assert!(read.edit.geometry.keystoned());
         assert!(!read.unmapped.iter().any(|n| n == "PerspectiveUpright"));
-        // Under an Aspect no turn and tilts come near: both named.
+        // An Aspect over it is a stretch, carried with it: neither
+        // named. The frame here is four pixels wide, where 20 percent
+        // moves no corner by half a pixel and is none, so the number
+        // is read off one of a size it shows on.
         let stretched = format!("s = {{ PerspectiveAspect = 100, {upright} }}");
         let read = imported_edit(&frame, &stretched, Some(&shape)).unwrap();
-        assert!(!read.edit.geometry.keystoned());
+        assert!(read.edit.geometry.keystoned());
+        assert!(!read.unmapped.iter().any(|n| n.starts_with("Perspective")));
+        let big = Shape {
+            size: Some((4000.0, 3000.0)),
+            ..shape.clone()
+        };
+        let stance = greycard_core::decode::Stance {
+            orientation: greycard_core::raw::Orientation::Normal,
+            size: Some((4000, 3000)),
+            mosaic: None,
+        };
+        let mut edit = Edit::default();
+        crop_and_transform_onto(&mut edit, Some(&stance), &stretched, &big, 0);
+        let g = &edit.geometry;
+        assert!(g.keystoned() && near(g.stretch, -20.0, 0.1), "{g:?}");
+        // One past the Stretch slider's end is not carried, and named.
+        let past = upright.replace("\"0.982027449,", "\"2.600000000,");
+        let past = format!("s = {{ PerspectiveScale = 100, {past} }}");
+        let read = imported_edit(&frame, &past, Some(&shape)).unwrap();
+        let g = &read.edit.geometry;
+        assert!(!g.keystoned() && !g.skewed(), "{g:?}");
         assert!(read.unmapped.iter().any(|n| n == "PerspectiveUpright"));
-        assert!(read.unmapped.iter().any(|n| n == "PerspectiveAspect"));
         // A tilt is by the focal length Lightroom has for the file, and
         // with none to go by it is not carried on a guess.
         let tilted = format!("s = {{ PerspectiveVertical = 10, {upright} }}");
@@ -5799,15 +5835,17 @@ pub(crate) mod tests {
         assert!(read.edit.geometry.keystoned());
         assert!(!read.unmapped.iter().any(|n| n.starts_with("Perspective")));
         // A Scale over the Upright is carried with it, neither named:
-        // the same turn and tilts, the crop the smaller by the scale.
+        // the same turn and perspective, the crop the smaller by the
+        // scale.
         let scaled = format!("s = {{ PerspectiveScale = 114, {upright} }}");
         let read = imported_edit(&frame, &scaled, Some(&shape)).unwrap();
         let g = &read.edit.geometry;
         assert!(
-            near(g.vertical, -0.438, 0.02) && near(g.angle, 0.083, 0.02),
+            near(g.vertical, -0.438, 0.001) && near(g.angle, 0.080, 0.001),
             "{g:?}"
         );
-        assert!(near(g.crop.unwrap().w, 0.611 / 1.14, 0.002), "{g:?}");
+        assert!(!g.skewed(), "{g:?}");
+        assert!(near(g.crop.unwrap().w, 0.6109 / 1.14, 0.0005), "{g:?}");
         assert!(!read.unmapped.iter().any(|n| n.starts_with("Perspective")));
         greycard_core::testing::remove_dir_retry(&s.dir);
     }

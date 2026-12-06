@@ -11,25 +11,24 @@
 //! the same shares) come out level and plumb to the last digit the
 //! catalog writes. The crop's shares are of that corrected picture.
 //!
-//! Ours is a turn and two tilts about the plane's center
-//! ([`greycard_edit::geometry`]), with the crop for where and how
-//! large: six numbers to a homography's eight, a stretch of one axis
-//! and a shear being the two it has no slider for. So the matrix is not
-//! kept but fitted: the turn, the tilts, and the rectangle of our plane
-//! whose points land nearest where Lightroom's rectangle's do, by least
-//! squares over the rectangle. A transform of our own kind comes back
-//! exactly; Lightroom's, which stretches a little, to a few thousandths
-//! of the crop's side.
+//! Ours is a turn, two tilts, a stretch and a shear about the plane's
+//! center ([`greycard_edit::geometry`]), with the crop for where and
+//! how large: eight numbers, as many as a homography has. So the matrix
+//! is not kept but read off: where a rectangle of Lightroom's corrected
+//! picture lies on the file is a homography of that rectangle, and one
+//! turn, one pair of tilts, one stretch, one shear and one rectangle of
+//! our plane make the same ([`fit`]). A transform that mirrors the
+//! picture is none of ours, and one past where a slider of ours stops
+//! is not carried.
 //!
 //! The Transform sliders (`PerspectiveVertical` and the rest) are
 //! applied over the Upright, and Lightroom keeps no matrix for them.
 //! Theirs is made here ([`Sliders::matrix`]) by the law measured from
 //! Lightroom's own exports of a chart whose every pixel says where it
-//! came from, and the one transform of the two is fitted as an Upright
-//! alone is. The sliders stretch the picture as they tilt it, which
-//! ours do not: a turn, a scale and an offset come back exactly, a
-//! light tilt or Aspect nearly, and a strong one is past [`MAX_MISS`]
-//! and not carried.
+//! came from, and the one transform of the two is read off as an
+//! Upright alone is. The sliders stretch the picture as they tilt it,
+//! which is our stretch: a strong tilt wants more of it than the slider
+//! has, and is not carried.
 
 use std::collections::BTreeMap;
 
@@ -53,16 +52,12 @@ pub fn is_transform_key(name: &str) -> bool {
     name == "PerspectiveUpright" || SLIDERS.iter().any(|(key, _)| *key == name)
 }
 
-/// The farthest a fitted point may land from Lightroom's, in Lightroom's
-/// corrected picture and as a share of the rectangle's longer side
-/// there, for the fit to be carried. Most of a
-/// miss is Lightroom's stretch of one axis, which moves points and
-/// bends no line, so a Guided Upright our tilts straighten to a tenth
-/// of a degree can be refused for it. We keep a hundredth all the
-/// same: at three, a frame could sit a tenth longer one way than
-/// Lightroom's, and an Aspect under an offset was fitted as a tilt
-/// Lightroom never made; real frames miss by well under half of one.
-pub const MAX_MISS: f64 = 0.01;
+/// The farthest a point of ours may land from Lightroom's, as a share
+/// of the rectangle's longer side, for the transform to be carried. The
+/// eight numbers are read off, not fitted, so this is the arithmetic's
+/// slack and no measure of likeness: the transforms of the catalogs we
+/// hold come back to the floats' last digits.
+pub const MAX_MISS: f64 = 1e-6;
 
 /// The Transform a frame's settings hold: its Upright, its sliders, or
 /// the one over the other.
@@ -81,7 +76,7 @@ pub enum Transform {
 pub enum Transformed {
     /// The settings hold none.
     None,
-    /// Carried: the turn and the tilts set.
+    /// Carried: the turn, the tilts, the stretch and the shear set.
     Carried,
     /// Not carried, and why.
     Not(String),
@@ -451,22 +446,28 @@ impl Sliders {
     }
 }
 
-/// A turn, two tilts, and a rectangle of our plane fitted to a
-/// transform.
+/// A turn, two tilts, a stretch, a shear, and a rectangle of our plane
+/// read off a transform.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fit {
     /// The fine turn, degrees, as [`greycard_edit::geometry::Geometry`]
     /// takes it.
     pub angle: f64,
-    /// The perspective's row, per plane pixel
-    /// ([`greycard_edit::geometry::Geometry::perspective`]).
+    /// The tilts' row, per plane pixel: the perspective's
+    /// ([`greycard_edit::geometry::Geometry::perspective`]) with the
+    /// stretch and the shear taken back off it.
     pub row: [f64; 2],
+    /// The stretch, percent, as the geometry takes it: positive the
+    /// picture wider, negative taller.
+    pub stretch: f64,
+    /// The shear, degrees, as the geometry takes it.
+    pub shear: f64,
     /// The rectangle's center from the plane's, plane pixels.
     pub center: (f64, f64),
     /// The rectangle's size over the size asked for.
     pub scale: f64,
     /// The farthest a point of the rectangle lands from where it was
-    /// asked to, source pixels.
+    /// asked to, source pixels: the arithmetic's slack.
     pub miss: f64,
 }
 
@@ -498,69 +499,70 @@ fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; 
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-/// Points a side of the fitted grid.
+/// Points a side of the grid the read is checked over.
 const GRID: usize = 9;
 
-/// A point of the source about its center, and its derivative by each
-/// of the fit's six numbers.
-type Landed = ((f64, f64), [[f64; 6]; 2]);
+/// Our plane's map for a rectangle of the plane, the quarter turns
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Map {
+    /// The fine turn, radians.
+    turn: f64,
+    /// The stretch and the shear, the plane's symmetric matrix: one of
+    /// its diagonal at one and the other under it.
+    skew: [[f64; 2]; 2],
+    /// The perspective's row
+    /// ([`greycard_edit::geometry::Geometry::perspective`]), which is
+    /// `skew` times the tilts' own.
+    row: [f64; 2],
+    /// The rectangle's center from the plane's.
+    center: (f64, f64),
+    /// The rectangle's size over the size asked for.
+    scale: f64,
+}
 
 /// Our plane's map, as [`greycard_edit::geometry::Geometry::to_source`]
-/// has it, for a rectangle of the plane: `p` is the turn in radians,
-/// the perspective's row, the rectangle's center from the plane's and
-/// its scale; `q` a point of the rectangle about its center at a scale
-/// of one. The source point about the source's center, with the
-/// derivative by each of `p`, none beyond the horizon.
-fn model(p: &[f64; 6], quarter: &[[f64; 2]; 2], q: (f64, f64)) -> Option<Landed> {
-    let [a, k0, k1, t0, t1, s] = *p;
-    let d = [t0 + s * q.0, t1 + s * q.1];
-    let den = 1.0 + k0 * d[0] + k1 * d[1];
+/// has it, for a rectangle of the plane: `q` is a point of the
+/// rectangle about its center at a scale of one, and what comes back
+/// the source point about the source's center, none beyond the horizon.
+fn model(map: &Map, quarter: &[[f64; 2]; 2], q: (f64, f64)) -> Option<(f64, f64)> {
+    let d = [
+        map.center.0 + map.scale * q.0,
+        map.center.1 + map.scale * q.1,
+    ];
+    let den = 1.0 + map.row[0] * d[0] + map.row[1] * d[1];
     if den.is_nan() || den <= 1e-6 {
         return None;
     }
-    let e = [d[0] / den, d[1] / den];
-    let (sin, cos) = a.sin_cos();
-    // The fine turn, then the quarter turns, and the turn's derivative.
-    let turn = [[cos, -sin], [sin, cos]];
-    let turn_da = [[-sin, -cos], [cos, -sin]];
-    let by = |r: &[[f64; 2]; 2], v: [f64; 2]| {
-        let u = [
-            r[0][0] * v[0] + r[0][1] * v[1],
-            r[1][0] * v[0] + r[1][1] * v[1],
-        ];
-        [
-            quarter[0][0] * u[0] + quarter[0][1] * u[1],
-            quarter[1][0] * u[0] + quarter[1][1] * u[1],
-        ]
-    };
-    let x = by(&turn, e);
-    let da = by(&turn_da, e);
-    // By a point of the plane: M (I - e kᵀ) / den.
-    let dd0 = by(&turn, [(1.0 - e[0] * k0) / den, -e[1] * k0 / den]);
-    let dd1 = by(&turn, [-e[0] * k1 / den, (1.0 - e[1] * k1) / den]);
-    let mut j = [[0.0; 6]; 2];
-    for i in 0..2 {
-        j[i] = [
-            da[i],
-            -x[i] * e[0],
-            -x[i] * e[1],
-            dd0[i],
-            dd1[i],
-            dd0[i] * q.0 + dd1[i] * q.1,
-        ];
-    }
-    Some(((x[0], x[1]), j))
+    let a = &map.skew;
+    let e = [
+        (a[0][0] * d[0] + a[0][1] * d[1]) / den,
+        (a[1][0] * d[0] + a[1][1] * d[1]) / den,
+    ];
+    // The fine turn, then the quarter turns.
+    let (sin, cos) = map.turn.sin_cos();
+    let u = [cos * e[0] - sin * e[1], sin * e[0] + cos * e[1]];
+    Some((
+        quarter[0][0] * u[0] + quarter[0][1] * u[1],
+        quarter[1][0] * u[0] + quarter[1][1] * u[1],
+    ))
 }
 
-/// Where the fit starts: our map through the rectangle's four corners
-/// exactly, were the transform one of ours. The homography through the
-/// corners is `λ [sM, Mt; s kᵀ, 1 + k·t]` for the turn `M`, the row
-/// `k`, the center `t` and the scale `s`, and each is read off it.
-fn start(
+/// Our map through the rectangle's four corners: a homography has
+/// eight numbers and so has ours, so there is one, and it is read off.
+/// The homography through the corners is
+/// `λ [s Q R A, Q R A t; s (A k)ᵀ, 1 + (A k)·t]` for the quarter turns
+/// `Q`, the fine turn `R`, the stretch and the shear `A`, the tilts'
+/// row `k`, the center `t` and the scale `s`. Its upper block with `Q`
+/// and `λ` taken off is `s R A`, a turn times a symmetric matrix, which
+/// a matrix that mirrors nothing is in one way only. None for a
+/// transform that mirrors the picture or flattens it, and where the
+/// rectangle's center lies past the horizon.
+fn read(
     half: (f64, f64),
     quarter: &[[f64; 2]; 2],
     target: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
-) -> Option<[f64; 6]> {
+) -> Option<Map> {
     let mut a = [[0.0; 8]; 8];
     let mut b = [0.0; 8];
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
@@ -572,62 +574,73 @@ fn start(
         (b[2 * i], b[2 * i + 1]) = (x.0, x.1);
     }
     let g = solve(a, b)?;
-    // The quarter turns taken off the upper block leave `λ s` times the
-    // fine turn; a turn past a quarter is a negative `λ s`.
-    let block = [
-        [
-            quarter[0][0] * g[0] + quarter[1][0] * g[3],
-            quarter[0][0] * g[1] + quarter[1][0] * g[4],
-        ],
-        [
-            quarter[0][1] * g[0] + quarter[1][1] * g[3],
-            quarter[0][1] * g[1] + quarter[1][1] * g[4],
-        ],
-    ];
-    let (re, im) = (block[0][0] + block[1][1], block[1][0] - block[0][1]);
-    let mut angle = im.atan2(re);
-    let mut ls = re.hypot(im) / 2.0;
-    if angle.abs() > std::f64::consts::FRAC_PI_2 {
-        angle -= std::f64::consts::PI.copysign(angle);
-        ls = -ls;
-    }
-    if ls.is_nan() || ls.abs() <= 1e-12 {
+    // The upper block undoes the column beside it to `t / s`, and the
+    // row under it times that is `1 - λ`.
+    let at = solve([[g[0], g[1]], [g[3], g[4]]], [g[2], g[5]])?;
+    let lambda = 1.0 - (g[6] * at[0] + g[7] * at[1]);
+    if lambda.is_nan() || lambda <= 1e-12 {
         return None;
     }
-    // Mᵀ b = λ t, with M the fine turn under the quarter turns.
-    let (sin, cos) = angle.sin_cos();
-    let u = [
-        quarter[0][0] * g[2] + quarter[1][0] * g[5],
-        quarter[0][1] * g[2] + quarter[1][1] * g[5],
+    // The quarter turns and `λ` taken off the upper block: `s R A`.
+    let block = [
+        [
+            (quarter[0][0] * g[0] + quarter[1][0] * g[3]) / lambda,
+            (quarter[0][0] * g[1] + quarter[1][0] * g[4]) / lambda,
+        ],
+        [
+            (quarter[0][1] * g[0] + quarter[1][1] * g[3]) / lambda,
+            (quarter[0][1] * g[1] + quarter[1][1] * g[4]) / lambda,
+        ],
     ];
-    let lt = [cos * u[0] + sin * u[1], -sin * u[0] + cos * u[1]];
-    let lambda = 1.0 - (g[6] * lt[0] + g[7] * lt[1]) / ls;
-    let p = [
-        angle,
-        g[6] / ls,
-        g[7] / ls,
-        lt[0] / lambda,
-        lt[1] / lambda,
-        ls / lambda,
+    let det = block[0][0] * block[1][1] - block[0][1] * block[1][0];
+    if det.is_nan() || det <= 0.0 {
+        return None;
+    }
+    // The turn is the one that leaves the rest symmetric.
+    let turn = (block[1][0] - block[0][1]).atan2(block[0][0] + block[1][1]);
+    let (sin, cos) = turn.sin_cos();
+    let across = cos * block[0][0] + sin * block[1][0];
+    let both = cos * block[0][1] + sin * block[1][1];
+    let down = cos * block[1][1] - sin * block[0][1];
+    // The scale is the longer of the two, the stretch only ever
+    // drawing one axis out.
+    let scale = across.max(down);
+    if scale.is_nan() || scale <= 1e-12 {
+        return None;
+    }
+    let map = Map {
+        turn,
+        skew: [[across / scale, both / scale], [both / scale, down / scale]],
+        row: [g[6] / (lambda * scale), g[7] / (lambda * scale)],
+        center: (scale * at[0], scale * at[1]),
+        scale,
+    };
+    let numbers = [
+        map.turn,
+        map.skew[0][0],
+        map.skew[0][1],
+        map.skew[1][1],
+        map.row[0],
+        map.row[1],
+        map.center.0,
+        map.center.1,
     ];
-    (p.iter().all(|v| v.is_finite()) && p[5] > 0.0).then_some(p)
+    numbers.iter().all(|v| v.is_finite()).then_some(map)
 }
 
-/// The turn, the tilts and the rectangle of our plane nearest a
-/// transform: `size` is the rectangle's in plane pixels at a scale of
-/// one, `quarter` the plane's quarter turns as
-/// [`greycard_edit::geometry::Geometry::matrix`] has them with no fine
-/// turn, and `target` where a point of the rectangle about its center
-/// should land, about the source's center (none beyond the transform's
-/// horizon). With `level` the tilts are held at none, for a transform
-/// that tilts nothing: off center a tilt changes the picture's aspect
-/// locally, and would be fitted to a stretch Lightroom made without
-/// one. None when a point of the rectangle has nowhere to land or no
-/// map of ours comes near.
+/// The turn, the tilts, the stretch, the shear and the rectangle of our
+/// plane a transform is: `size` is the rectangle's in plane pixels at a
+/// scale of one, `quarter` the plane's quarter turns as
+/// [`greycard_edit::geometry::Geometry::matrix`] has them with nothing
+/// else set, and `target` where a point of the rectangle about its
+/// center should land, about the source's center (none beyond the
+/// transform's horizon). None when a point of the rectangle has nowhere
+/// to land, or the transform mirrors the picture or flattens it. What
+/// comes back says how far it misses ([`Fit::miss`]), which for a
+/// homography is the arithmetic's slack.
 pub(crate) fn fit(
     size: (f64, f64),
     quarter: &[[f64; 2]; 2],
-    level: bool,
     target: impl Fn((f64, f64)) -> Option<(f64, f64)>,
 ) -> Option<Fit> {
     if !(size.0 > 0.0 && size.1 > 0.0 && size.0.is_finite() && size.1.is_finite()) {
@@ -642,94 +655,42 @@ pub(crate) fn fit(
             .map(|x| (x.0 / unit, x.1 / unit))
             .filter(|x| x.0.is_finite() && x.1.is_finite())
     };
-    let mut pairs = Vec::with_capacity(GRID * GRID);
+    let map = read(half, quarter, &target)?;
+    // The farthest a point of the rectangle lands from its own.
+    let mut far = 0.0f64;
     for i in 0..GRID {
         for j in 0..GRID {
             let at = |n: usize, h: f64| (2.0 * n as f64 / (GRID - 1) as f64 - 1.0) * h;
             let q = (at(j, half.0), at(i, half.1));
-            pairs.push((q, target(q)?));
+            let (x, y) = (target(q)?, model(&map, quarter, q)?);
+            far = far.max((y.0 - x.0).hypot(y.1 - x.1));
         }
     }
-    // The squared misses summed, the farthest, and the normal
-    // equations' two sides; none where a point passes the horizon.
-    let weigh = |p: &[f64; 6]| {
-        let (mut cost, mut far) = (0.0, 0.0f64);
-        let (mut jtj, mut jtr) = ([[0.0; 6]; 6], [0.0; 6]);
-        for (q, x) in &pairs {
-            let (y, mut j) = model(p, quarter, *q)?;
-            if level {
-                for row in &mut j {
-                    (row[1], row[2]) = (0.0, 0.0);
-                }
-            }
-            let r = [y.0 - x.0, y.1 - x.1];
-            cost += r[0] * r[0] + r[1] * r[1];
-            far = far.max(r[0].hypot(r[1]));
-            for (row, r) in j.iter().zip(r) {
-                for a in 0..6 {
-                    jtr[a] += row[a] * r;
-                    for b in 0..6 {
-                        jtj[a][b] += row[a] * row[b];
-                    }
-                }
-            }
-        }
-        if level {
-            // The held tilts' rows: no step along them.
-            (jtj[1][1], jtj[2][2]) = (1.0, 1.0);
-        }
-        cost.is_finite().then_some((cost, far, jtj, jtr))
+    // The stretch as the geometry takes it: the axis under one is the
+    // one drawn out, across for a wider picture and down for a taller.
+    let [[across, both], [_, down]] = map.skew;
+    let stretch = if across < down {
+        100.0 * (1.0 / across - 1.0)
+    } else {
+        -100.0 * (1.0 / down - 1.0)
     };
-    let mut p = start(half, quarter, &target)?;
-    if level {
-        (p[1], p[2]) = (0.0, 0.0);
-    }
-    let (mut cost, mut far, mut jtj, mut jtr) = weigh(&p)?;
-    // Levenberg and Marquardt's steps: the damping let go while the
-    // misses fall, pulled in when a step would raise them.
-    let mut damping = 1e-3;
-    for _ in 0..100 {
-        let mut a = jtj;
-        for (i, row) in a.iter_mut().enumerate() {
-            row[i] *= 1.0 + damping;
-        }
-        let Some(step) = solve(a, jtr.map(|v| -v)) else {
-            damping *= 10.0;
-            continue;
-        };
-        let mut next = p;
-        for (v, s) in next.iter_mut().zip(step) {
-            *v += s;
-        }
-        match weigh(&next) {
-            Some(w) if w.0 <= cost && next[5] > 0.0 => {
-                let settled = cost - w.0 <= 1e-15 * cost.max(1e-30);
-                p = next;
-                (cost, far, jtj, jtr) = w;
-                damping = (damping / 4.0).max(1e-12);
-                if settled {
-                    break;
-                }
-            }
-            _ => {
-                damping *= 10.0;
-                if damping > 1e12 {
-                    break;
-                }
-            }
-        }
-    }
+    // The tilts' own row: the stretch and the shear taken back off.
+    let row = solve(map.skew, map.row)?;
     let fit = Fit {
-        angle: p[0].to_degrees(),
-        row: [p[1] / unit, p[2] / unit],
-        center: (p[3] * unit, p[4] * unit),
-        scale: p[5],
+        angle: map.turn.to_degrees(),
+        row: [row[0] / unit, row[1] / unit],
+        stretch,
+        shear: both.atan().to_degrees(),
+        center: (map.center.0 * unit, map.center.1 * unit),
+        scale: map.scale,
         miss: far * unit,
     };
     [
         fit.angle,
         fit.row[0],
         fit.row[1],
+        fit.stretch,
+        fit.shear,
         fit.center.0,
         fit.center.1,
         fit.scale,
@@ -738,27 +699,6 @@ pub(crate) fn fit(
     .iter()
     .all(|v| v.is_finite())
     .then_some(fit)
-}
-
-/// Where `fit` takes the point `q` of the rectangle at a scale of one,
-/// about its center: the source point about the source's center.
-pub(crate) fn landed(fit: &Fit, quarter: &[[f64; 2]; 2], q: (f64, f64)) -> Option<(f64, f64)> {
-    let p = [
-        fit.angle.to_radians(),
-        fit.row[0],
-        fit.row[1],
-        fit.center.0,
-        fit.center.1,
-        fit.scale,
-    ];
-    model(&p, quarter, q).map(|m| m.0)
-}
-
-/// The fitted grid's points over a rectangle `size` across and down,
-/// about its center.
-pub(crate) fn grid(size: (f64, f64)) -> impl Iterator<Item = (f64, f64)> {
-    let at = |n: usize, side: f64| (n as f64 / (GRID - 1) as f64 - 0.5) * side;
-    (0..GRID).flat_map(move |i| (0..GRID).map(move |j| (at(j, size.0), at(i, size.1))))
 }
 
 #[cfg(test)]
@@ -1452,30 +1392,52 @@ pub(crate) mod tests {
         );
     }
 
-    /// The quarter turns as the geometry has them, and the fit's
-    /// numbers for a geometry and a rectangle of its plane (center from
-    /// the plane's and scale).
+    /// The stretch and the shear as the geometry has them
+    /// (`Geometry::matrix` over the turns), in f64.
+    fn skew_of(g: &Geometry) -> [[f64; 2]; 2] {
+        let s = f64::from(g.stretch) / 100.0;
+        let c = f64::from(g.shear).to_radians().tan();
+        let (across, down) = if s >= 0.0 {
+            (1.0 / (1.0 + s), 1.0)
+        } else {
+            (1.0, 1.0 / (1.0 - s))
+        };
+        [[across, c], [c, down]]
+    }
+
+    /// The quarter turns as the geometry has them, the map's numbers
+    /// for a geometry and a rectangle of its plane (center from the
+    /// plane's and scale), and the tilts' own row.
     fn of_geometry(
         g: &Geometry,
         (w, h): (f32, f32),
         center: (f64, f64),
         scale: f64,
-    ) -> ([[f64; 2]; 2], [f64; 6]) {
+    ) -> ([[f64; 2]; 2], Map, [f64; 2]) {
         let quarters = Geometry {
             turns: g.turns,
             ..Geometry::default()
         };
-        let k = g.perspective(w, h);
+        let tilted = Geometry {
+            stretch: 0.0,
+            shear: 0.0,
+            ..g.clone()
+        };
+        let k = tilted.perspective(w, h).map(f64::from);
+        let skew = skew_of(g);
         (
             quarters.matrix().map(|r| r.map(f64::from)),
-            [
-                f64::from(g.angle).to_radians(),
-                f64::from(k[0]),
-                f64::from(k[1]),
-                center.0,
-                center.1,
+            Map {
+                turn: f64::from(g.angle).to_radians(),
+                skew,
+                row: [
+                    skew[0][0] * k[0] + skew[0][1] * k[1],
+                    skew[1][0] * k[0] + skew[1][1] * k[1],
+                ],
+                center,
                 scale,
-            ],
+            },
+            k,
         )
     }
 
@@ -1492,13 +1454,24 @@ pub(crate) mod tests {
                     (-30.0, 22.0),
                     (38.0, -38.0),
                 ] {
-                    out.push(Geometry {
-                        turns,
-                        angle,
-                        vertical,
-                        horizontal,
-                        ..Geometry::default()
-                    });
+                    for (stretch, shear) in [
+                        (0.0f32, 0.0f32),
+                        (12.0, 0.0),
+                        (-30.0, 0.0),
+                        (0.0, 7.0),
+                        (48.0, -19.0),
+                        (-8.0, 15.0),
+                    ] {
+                        out.push(Geometry {
+                            turns,
+                            angle,
+                            vertical,
+                            horizontal,
+                            stretch,
+                            shear,
+                            ..Geometry::default()
+                        });
+                    }
                 }
             }
         }
@@ -1510,56 +1483,23 @@ pub(crate) mod tests {
         let (w, h) = (6000.0f32, 4000.0f32);
         for g in geometries() {
             let (pw, ph) = g.plane_size(w, h);
-            let (quarter, p) = of_geometry(&g, (w, h), (140.0, -90.0), 0.8);
+            let (quarter, map, _) = of_geometry(&g, (w, h), (140.0, -90.0), 0.8);
             for q in [
                 (-900.0, -600.0),
                 (0.0, 0.0),
                 (700.0, -350.0),
                 (850.0, 610.0),
             ] {
-                let ((x, y), _) = model(&p, &quarter, q).unwrap();
                 let plane = (
                     pw / 2.0 + 140.0 + 0.8 * q.0 as f32,
                     ph / 2.0 - 90.0 + 0.8 * q.1 as f32,
                 );
+                let Some((x, y)) = model(&map, &quarter, q) else {
+                    panic!("{g:?} {q:?}: past the horizon");
+                };
                 let s = g.to_source(plane, w, h);
                 let (dx, dy) = (x - f64::from(s.0 - w / 2.0), y - f64::from(s.1 - h / 2.0));
                 assert!(dx.hypot(dy) < 0.05, "{g:?} {q:?}: {dx} {dy}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_models_derivatives_are_its_slopes() {
-        let (quarter, p) = of_geometry(
-            &Geometry {
-                turns: 1,
-                angle: 6.0,
-                vertical: 14.0,
-                horizontal: -8.0,
-                ..Geometry::default()
-            },
-            (6000.0, 4000.0),
-            (0.2, -0.1),
-            0.7,
-        );
-        // In the fit's own units, a rectangle of half diagonal one.
-        let p = [p[0], p[1] * 3000.0, p[2] * 3000.0, p[3], p[4], p[5]];
-        let q = (0.6, -0.4);
-        let (_, j) = model(&p, &quarter, q).unwrap();
-        for n in 0..6 {
-            let step = 1e-6;
-            let (mut up, mut down) = (p, p);
-            up[n] += step;
-            down[n] -= step;
-            let (a, _) = model(&up, &quarter, q).unwrap();
-            let (b, _) = model(&down, &quarter, q).unwrap();
-            let slope = [(a.0 - b.0) / (2.0 * step), (a.1 - b.1) / (2.0 * step)];
-            for i in 0..2 {
-                assert!(
-                    (slope[i] - j[i][n]).abs() < 1e-7,
-                    "{n} {i}: {slope:?} {j:?}"
-                );
             }
         }
     }
@@ -1574,27 +1514,26 @@ pub(crate) mod tests {
                 ((310.0, -220.0), 0.62),
                 ((-150.0, 90.0), 1.3),
             ] {
-                let (quarter, p) = of_geometry(&g, (w, h), center, scale);
-                let Some(fit) = fit(size, &quarter, false, |q| {
-                    model(&p, &quarter, q).map(|m| m.0)
-                }) else {
+                let (quarter, map, k) = of_geometry(&g, (w, h), center, scale);
+                let Some(fit) = fit(size, &quarter, |q| model(&map, &quarter, q)) else {
                     // A corner of the rectangle past the horizon: no
                     // picture there for either.
                     let corner = (size.0 / 2.0, size.1 / 2.0);
                     assert!(
                         [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)]
                             .iter()
-                            .any(
-                                |s| model(&p, &quarter, (s.0 * corner.0, s.1 * corner.1)).is_none()
-                            ),
+                            .any(|s| model(&map, &quarter, (s.0 * corner.0, s.1 * corner.1))
+                                .is_none()),
                         "{g:?} {center:?} {scale}"
                     );
                     continue;
                 };
                 let said = format!("{g:?} {center:?} {scale}: {fit:?}");
                 assert!((fit.angle - f64::from(g.angle)).abs() < 1e-6, "{said}");
-                assert!((fit.row[0] - p[1]).abs() < 1e-12, "{said}");
-                assert!((fit.row[1] - p[2]).abs() < 1e-12, "{said}");
+                assert!((fit.row[0] - k[0]).abs() < 1e-11, "{said}");
+                assert!((fit.row[1] - k[1]).abs() < 1e-11, "{said}");
+                assert!((fit.stretch - f64::from(g.stretch)).abs() < 1e-6, "{said}");
+                assert!((fit.shear - f64::from(g.shear)).abs() < 1e-6, "{said}");
                 assert!((fit.center.0 - center.0).abs() < 1e-5, "{said}");
                 assert!((fit.center.1 - center.1).abs() < 1e-5, "{said}");
                 assert!((fit.scale - scale).abs() < 1e-9, "{said}");
@@ -1604,53 +1543,62 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_stretch_is_fitted_as_nearly_as_a_turn_and_tilts_can() {
-        // One axis stretched by two percent, which no slider of ours
-        // does: the fit splits the difference, and says by how much it
-        // misses.
+    fn a_stretch_and_a_shear_come_back_as_themselves() {
         let quarter = [[1.0, 0.0], [0.0, 1.0]];
-        let fit = fit((3000.0, 2000.0), &quarter, false, |q| {
-            Some((q.0 * 1.02, q.1))
-        })
-        .unwrap();
-        assert!(fit.angle.abs() < 1e-6, "{fit:?}");
+        let level = |fit: &Fit| {
+            fit.angle.abs() < 1e-9
+                && fit.row[0].abs() < 1e-12
+                && fit.row[1].abs() < 1e-12
+                && fit.center.0.abs() < 1e-9
+                && fit.center.1.abs() < 1e-9
+                && fit.miss < 1e-9
+        };
+        // The source's points two percent farther apart across than the
+        // plane's: the plane shows the picture that much narrower, and
+        // the frame is the one drawn out to take it, a stretch of two
+        // percent the tall way at a scale of 1.02.
+        let fit = fit((3000.0, 2000.0), &quarter, |q| Some((q.0 * 1.02, q.1))).unwrap();
+        assert!(level(&fit), "{fit:?}");
+        assert!((fit.stretch + 2.0).abs() < 1e-9, "{fit:?}");
+        assert!(fit.shear.abs() < 1e-9, "{fit:?}");
+        assert!((fit.scale - 1.02).abs() < 1e-12, "{fit:?}");
+        // The other way about it is the wide way, at a scale of one.
+        let fit = super::fit((3000.0, 2000.0), &quarter, |q| Some((q.0 / 1.02, q.1))).unwrap();
+        assert!(level(&fit), "{fit:?}");
+        assert!((fit.stretch - 2.0).abs() < 1e-9, "{fit:?}");
+        assert!((fit.scale - 1.0).abs() < 1e-12, "{fit:?}");
+        // Each axis leaning toward the other by a tenth is a shear of
+        // that slope, and no turn.
+        let lean = |q: (f64, f64)| Some((q.0 + 0.1 * q.1, 0.1 * q.0 + q.1));
+        let fit = super::fit((3000.0, 2000.0), &quarter, lean).unwrap();
+        assert!(level(&fit), "{fit:?}");
+        assert!(fit.stretch.abs() < 1e-9, "{fit:?}");
         assert!(
-            fit.row[0].abs() < 1e-9 && fit.row[1].abs() < 1e-9,
+            (fit.shear - 0.1f64.atan().to_degrees()).abs() < 1e-9,
             "{fit:?}"
         );
-        assert!(
-            fit.center.0.abs() < 1e-6 && fit.center.1.abs() < 1e-6,
-            "{fit:?}"
-        );
-        // The least squares' own scale: (1.02 x² + y²) / (x² + y²)
-        // summed over the rectangle.
-        assert!(
-            (fit.scale - (1.02 * 9.0 + 4.0) / 13.0).abs() < 1e-9,
-            "{fit:?}"
-        );
-        // A corner is left 0.0062 of the half width off one way and
-        // 0.0138 of the half height the other.
-        let corner = (0.02 * 4.0 / 13.0 * 1500.0f64).hypot(0.02 * 9.0 / 13.0 * 1000.0);
-        assert!((fit.miss - corner).abs() < 1e-6, "{fit:?} {corner}");
+        // One axis alone leaning is a turn and a shear and a stretch
+        // together, and still the same map.
+        let slant = |q: (f64, f64)| Some((q.0 + 0.1 * q.1, q.1));
+        let fit = super::fit((3000.0, 2000.0), &quarter, slant).unwrap();
+        assert!(fit.angle.abs() > 1.0 && fit.shear.abs() > 1.0, "{fit:?}");
+        assert!(fit.miss < 1e-9, "{fit:?}");
     }
 
     #[test]
     fn a_fit_with_nowhere_to_land_is_none() {
         let quarter = [[1.0, 0.0], [0.0, 1.0]];
-        assert_eq!(fit((0.0, 100.0), &quarter, false, Some), None);
-        assert_eq!(fit((f64::NAN, 100.0), &quarter, false, Some), None);
-        assert_eq!(fit((100.0, 100.0), &quarter, false, |_| None), None);
+        assert_eq!(fit((0.0, 100.0), &quarter, Some), None);
+        assert_eq!(fit((f64::NAN, 100.0), &quarter, Some), None);
+        assert_eq!(fit((100.0, 100.0), &quarter, |_| None), None);
         assert_eq!(
-            fit((100.0, 100.0), &quarter, false, |_| Some((f64::NAN, 0.0))),
+            fit((100.0, 100.0), &quarter, |_| Some((f64::NAN, 0.0))),
             None
         );
         // Every point to one place: no rectangle of ours is a point.
-        assert_eq!(
-            fit((100.0, 100.0), &quarter, false, |_| Some((3.0, 4.0))),
-            None
-        );
+        assert_eq!(fit((100.0, 100.0), &quarter, |_| Some((3.0, 4.0))), None);
         // The picture mirrored, which no turn undoes.
-        let mirrored = fit((100.0, 100.0), &quarter, false, |q| Some((-q.0, q.1)));
-        assert!(mirrored.is_none_or(|f| f.miss > 50.0), "{mirrored:?}");
+        assert_eq!(fit((100.0, 100.0), &quarter, |q| Some((-q.0, q.1))), None);
+        assert_eq!(fit((100.0, 100.0), &quarter, |q| Some((q.1, q.0))), None);
     }
 }

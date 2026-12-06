@@ -251,31 +251,24 @@ and says so when a catalog is from another version.
   turned here too. A flipped frame keeps neither its flip nor its
   crop.
 - A perspective corrected with Lightroom's Upright (Auto, Level,
-  Vertical, Full, or Guided), as the angle and the
-  [Vertical and Horizontal](crop-and-retouch.md#perspective) nearest
-  what Lightroom worked out, with the crop you drew over it. It is
-  close rather than exact: Lightroom also stretches the picture a
-  little, which greycard does not.
-- Lightroom's Transform sliders, in the same way. Rotate and Scale
-  come across exactly, and so do the X and Y offsets under a crop, or
-  under a Scale that leaves no blank beside the picture. An offset
-  that leaves blank in Lightroom with no crop moves nothing here:
-  greycard frames the largest picture it can. Vertical and Horizontal come across closely
-  when they are moderate, how far depending on the lens as 35 mm film
-  would have it: up to about 30 on Lightroom's slider at 35 mm or when
-  the file records no focal length, about 45 at 28 mm, about 60 at
-  24 mm, and about 20 from 50 mm up. Near 18 mm it is not steady: a
-  strong tilt there can come across where a middling one does not. The picture can sit a little
-  differently than in Lightroom, since Lightroom also stretches it and
-  greycard does not.
-- Some Transforms do not come across, because Lightroom stretches the
-  picture further than greycard's sliders can follow: a larger
-  Vertical or Horizontal, and a strong Aspect. Such a frame gets none
-  of its Transform.
-  The report lists the sliders left out, and the frame's crop sits on
-  the uncorrected picture, so it frames a little differently than in
-  Lightroom. A light Aspect, to about 18 either way, is let through,
-  but greycard has no such stretch: the picture keeps its own shape.
+  Vertical, Full, or Guided), as the Angle and the
+  [Vertical, Horizontal, Stretch, and Shear](crop-and-retouch.md#perspective)
+  that make the same correction, with the crop you drew over it.
+- Lightroom's Transform sliders, in the same way: Vertical,
+  Horizontal, Rotate, Aspect, Scale, and the X and Y offsets. An
+  offset that leaves blank in Lightroom with no crop moves nothing
+  here: greycard frames the largest picture it can.
+- Almost every Upright leaves a very small Stretch and Shear. One that
+  would move no corner of the frame by half a pixel is left at zero,
+  so such a frame stays one an older greycard can edit.
+- A Transform does not come across when it mirrors the picture or
+  flattens it, since no slider of greycard's does that, or when it
+  needs more than one of greycard's sliders has. The second takes an
+  extreme one: Lightroom stretches the picture as it tilts it, and
+  with Vertical and Horizontal both far out that is more than Stretch
+  reaches. Such a frame gets none of its Transform. The report lists the sliders left
+  out, and the frame's crop sits on the uncorrected picture, so it
+  frames a little differently than in Lightroom.
 - Vertical and Horizontal are also left out on a raw that records its
   lens's focal length but nothing to work out the 35 mm equivalent
   from. Lightroom's tilt depends on that equivalent and it looks the
