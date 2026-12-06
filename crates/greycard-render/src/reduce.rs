@@ -6,7 +6,9 @@ use greycard_core::image::WorkingImage;
 use rayon::prelude::*;
 
 /// `image` box-averaged by `factor` each way, in linear light; the
-/// pixels past the last whole block are left out.
+/// pixels past the last whole block are left out. A block the
+/// picture's edge cuts short is averaged over the pixels it has,
+/// not over `factor` squared, so a thin panorama is not darkened.
 pub fn reduce(image: &WorkingImage, factor: usize) -> WorkingImage {
     let factor = factor.max(1);
     let (w, h) = (
@@ -14,18 +16,22 @@ pub fn reduce(image: &WorkingImage, factor: usize) -> WorkingImage {
         (image.height / factor).max(1),
     );
     let mut data = vec![0.0f32; w * h * 3];
-    let n = (factor * factor) as f32;
     data.par_chunks_mut(w * 3).enumerate().for_each(|(y, out)| {
+        // The rows this output row's blocks reach: fewer than
+        // `factor` at the picture's last row, where a block is short.
+        let rows = ((y + 1) * factor).min(image.height) - y * factor;
         for (x, px) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let cols = ((x + 1) * factor).min(image.width) - x * factor;
             let mut sum = [0.0f32; 3];
-            for sy in y * factor..((y + 1) * factor).min(image.height) {
+            for sy in y * factor..y * factor + rows {
                 let row = &image.data[sy * image.width * 3..][..image.width * 3];
-                for sx in x * factor..((x + 1) * factor).min(image.width) {
+                for sx in x * factor..x * factor + cols {
                     for (s, v) in sum.iter_mut().zip(&row[sx * 3..sx * 3 + 3]) {
                         *s += v;
                     }
                 }
             }
+            let n = (rows * cols) as f32;
             *px = sum.map(|s| s / n);
         }
     });
@@ -41,21 +47,26 @@ pub fn reduce(image: &WorkingImage, factor: usize) -> WorkingImage {
 /// of `factor`s of them, box-averaged by `factor` into `out`, its alpha
 /// dropped.
 pub fn reduce_halves(rows: &[u8], width: usize, factor: usize, out: &mut Vec<f32>) {
+    let factor = factor.max(1);
     let line = width * 8;
-    let bands = rows.len() / line / factor;
-    let w = width / factor;
-    let n = (factor * factor) as f32;
+    let lines = rows.len() / line;
+    let bands = lines / factor;
+    let w = (width / factor).max(1);
     let start = out.len();
     out.resize(start + bands * w * 3, 0.0);
     out[start..]
         .par_chunks_mut(w * 3)
         .enumerate()
         .for_each(|(band, o)| {
+            // The rows this band reaches: fewer than `factor` in the
+            // last band, where the rows run out.
+            let band_rows = ((band + 1) * factor).min(lines) - band * factor;
             for (x, px) in o.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let cols = ((x + 1) * factor).min(width) - x * factor;
                 let mut sum = [0.0f32; 3];
-                for r in 0..factor {
+                for r in 0..band_rows {
                     let row = &rows[(band * factor + r) * line..][..line];
-                    for sx in x * factor..(x + 1) * factor {
+                    for sx in x * factor..x * factor + cols {
                         let texel = &row[sx * 8..sx * 8 + 6];
                         for (c, s) in sum.iter_mut().enumerate() {
                             let bits = u16::from_le_bytes([texel[c * 2], texel[c * 2 + 1]]);
@@ -63,6 +74,7 @@ pub fn reduce_halves(rows: &[u8], width: usize, factor: usize, out: &mut Vec<f32
                         }
                     }
                 }
+                let n = (band_rows * cols) as f32;
                 *px = sum.map(|s| s / n);
             }
         });
@@ -103,5 +115,42 @@ mod tests {
             assert!((a - b).abs() < 1e-3, "{a} against {b}");
         }
         assert_eq!(reduce(&image, 1).data, image.data);
+    }
+
+    #[test]
+    fn a_thin_picture_is_averaged_over_the_pixels_it_has() {
+        // We reduce a 3x2 picture of one grey by 4: no whole block fits,
+        // so the one output pixel is that grey, not a darker one.
+        let image = WorkingImage {
+            width: 3,
+            height: 2,
+            data: vec![0.5; 3 * 2 * 3],
+        };
+        let r = reduce(&image, 4);
+        assert_eq!((r.width, r.height), (1, 1));
+        assert!(
+            r.data.iter().all(|v| (v - 0.5).abs() < 1e-6),
+            "{:?}",
+            r.data
+        );
+        // The same picture as halves: a factor of zero does not divide
+        // by zero, and a width under the factor still gives one column.
+        let mut halves = Vec::new();
+        for _ in 0..3 * 2 {
+            for c in 0..4 {
+                let v = if c == 3 { 1.0 } else { 0.5 };
+                halves.extend_from_slice(&half::f16::from_f32(v).to_bits().to_le_bytes());
+            }
+        }
+        let mut out = Vec::new();
+        reduce_halves(&halves, 3, 0, &mut out);
+        assert_eq!(out.len(), 3 * 2 * 3);
+        let mut out = Vec::new();
+        reduce_halves(&halves, 3, 4, &mut out);
+        assert!(out.is_empty());
+        let mut out = Vec::new();
+        reduce_halves(&halves, 3, 2, &mut out);
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|v| (v - 0.5).abs() < 1e-3), "{out:?}");
     }
 }
