@@ -623,3 +623,70 @@ fn a_folder_s_sidecar_that_will_not_read_is_held_and_never_written_over() {
     drop(state);
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A folder of a camera's `.HIF` files, each its own frame, opened and
+/// landed, its cells built twice: no HEIF's head is read on the window's
+/// thread, and the passes off it (the index's, the open's listing)
+/// read each at most once. Before, every name asked whether it was a
+/// picture opened its file, a hundred times a cell.
+#[test]
+fn a_folder_of_heifs_reads_no_head_on_the_window_s_thread() {
+    use greycard_core::picture::{heif_heads_read_under, read_heif_under};
+    const K: usize = 12;
+    let dir = scratch("heif-open");
+    read_heif_under(&dir);
+    let sdr = greycard_core::testing::heif::head(Some((1, 13, 5)));
+    let files: Vec<PathBuf> = (0..K)
+        .map(|i| {
+            let p = dir.join(format!("DSCF{i:04}.HIF"));
+            std::fs::write(&p, &sdr).unwrap();
+            p
+        })
+        .collect();
+    let heads = || heif_heads_read_under(&dir);
+    // The index's pass, on its own thread.
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_folder(&dir, &mut |_| {}).unwrap();
+    let indexed = heads();
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    state.borrow_mut().views.index_path = Some(db.clone());
+    open_listing(
+        &state,
+        &app,
+        &worker,
+        Listing::Folder(dir.clone()),
+        Select::Last(None),
+    );
+    let opened = heads() - indexed;
+    // The read, as its thread runs it, then landed on the window's.
+    let looks: Vec<Look> = SENT.with(|s| s.borrow_mut().drain(..).collect());
+    assert_eq!(looks.len(), 1);
+    let mut listed = 0;
+    for look in looks {
+        let before = heads();
+        let found = look.run();
+        listed += heads() - before;
+        let before = heads();
+        land(&state, &app, &worker, found);
+        assert_eq!(heads() - before, 0, "the landing reads no head");
+    }
+    let before = heads();
+    for _ in 0..2 {
+        let mut st = state.borrow_mut();
+        crate::panel::browser::rebuild_browser(&mut st, &app);
+        for c in (0..st.files.len()).flat_map(|f| st.cells_of_file(f)) {
+            crate::panel::browser::show_picture_marks(&st, &app, c);
+        }
+    }
+    let rebuilt = heads() - before;
+    let shown = state.borrow().files.clone();
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+    assert_eq!(shown, files, "every .HIF a frame");
+    assert_eq!((opened, rebuilt), (0, 0), "nothing on the window's thread");
+    assert!(indexed <= K, "the index's pass: {indexed}");
+    assert!(listed <= K, "the open's listing: {listed}");
+}

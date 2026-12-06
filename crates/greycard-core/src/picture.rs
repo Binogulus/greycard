@@ -107,10 +107,11 @@ pub fn white_temp_tint(white: Chromaticity) -> rawcolor::TempTint {
 /// extension does not say what the file holds: a Canon or Sony `.HIF`
 /// carries PQ or HLG, which would want a tone map the picture path has
 /// not got, and a Fujifilm one may be plain sRGB. So the file's own
-/// transfer decides, read from its head before any decode
-/// ([`heif_colr`]): a HEIF whose primary image declares PQ or HLG is
-/// refused everywhere one is opened or listed, and any other, or one
-/// that declares nothing the head shows, opens.
+/// transfer decides, read from its head ([`heif_colr`]): a HEIF whose
+/// primary image declares PQ or HLG is left out where a folder is
+/// listed ([`is_hdr_heif_file`]) and refused where one is decoded
+/// ([`heif_gate`]), and any other, or one that declares nothing the
+/// head shows, opens.
 pub const EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "hif"];
 
 /// The extensions of [`EXTENSIONS`] that are a HEIF's, the last there.
@@ -141,19 +142,85 @@ pub fn heif_readable() -> bool {
 /// Whether a path's extension is one of a picture's, a HEIF's only
 /// where one is read ([`heif_readable`]).
 ///
-/// A HEIF on disk whose head declares PQ or HLG is not one
-/// ([`heif_gate`]); a path with no file there is taken by its name.
+/// By the name alone: it never touches the disk, since it is asked of
+/// every cell, by the window's thread and by SQL over bare names. A
+/// HEIF in PQ or HLG is one by its name; the folder's listings leave
+/// it out ([`is_hdr_heif_file`]) and its decode refuses it
+/// ([`heif_gate`]).
 pub fn is_picture_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        && (!is_heif_path(path) || (heif_readable() && !heif_path_is_hdr(path)))
+        && (!is_heif_path(path) || heif_read_at(path))
 }
 
-/// Whether the file at `path` is a HEIF that declares PQ or HLG in its
-/// head. A file that cannot be read is not.
-fn heif_path_is_hdr(path: &Path) -> bool {
+/// [`heif_readable`], or, for a test, a HEIF under a folder it said
+/// is read ([`read_heif_under`]): so a test of a listing or a window
+/// on such files runs where no libheif loads, and changes nothing for
+/// any other test.
+fn heif_read_at(path: &Path) -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    if HEIF_READ_UNDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|d| path.starts_with(d))
+    {
+        return true;
+    }
+    let _ = path;
+    heif_readable()
+}
+
+/// The folders a test said hold HEIFs read here ([`read_heif_under`]).
+#[cfg(any(test, feature = "testing"))]
+static HEIF_READ_UNDER: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Take a HEIF under `dir` for one read here, whatever the system has:
+/// a test's own folder, for the rest of the run.
+#[cfg(any(test, feature = "testing"))]
+pub fn read_heif_under(dir: &Path) {
+    HEIF_READ_UNDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(dir.to_path_buf());
+}
+
+/// The HEIF heads opened for their transfer alone, on any thread, for
+/// the tests that say a path reads none ([`heif_heads_read_under`]).
+#[cfg(any(test, feature = "testing"))]
+pub static HEIF_HEAD_READS: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// How many HEIF heads under `dir` have been opened for their transfer
+/// alone: a test's own folder, whatever other tests read meanwhile.
+#[cfg(any(test, feature = "testing"))]
+pub fn heif_heads_read_under(dir: &Path) -> usize {
+    HEIF_HEAD_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|p| p.starts_with(dir))
+        .count()
+}
+
+/// Whether the file at `path` is a HEIF read here whose head declares
+/// PQ or HLG: a picture by its name ([`is_picture_path`]) that no
+/// decode here takes ([`heif_gate`]). It opens the file and reads its
+/// head, so it is asked by a pass that lists a folder off the window's
+/// thread, of each file once, never of a name in hand. Any other file,
+/// and one that cannot be read, is not.
+pub fn is_hdr_heif_file(path: &Path) -> bool {
     use std::io::Read;
+    if !is_heif_path(path) || !heif_read_at(path) {
+        return false;
+    }
+    #[cfg(any(test, feature = "testing"))]
+    HEIF_HEAD_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.to_path_buf());
     let mut head = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(PROBE_HEAD as u64).read_to_end(&mut head))
@@ -2432,8 +2499,31 @@ mod tests {
         assert!(is_heif_path(Path::new("a.HIF")));
     }
 
+    /// Whether a path is a picture's is told by its name alone: the
+    /// same for a HEIF on disk that declares PQ (and that no decode
+    /// takes) as for one not there, and no head is read for either.
+    #[test]
+    fn a_picture_path_is_told_by_its_name_alone() {
+        let hdr = scratch("DSCF0001.HIF");
+        let dir = hdr.parent().unwrap().to_path_buf();
+        read_heif_under(&dir);
+        let pq = heif_colr::tests::head(Some((9, heif_colr::PQ, 9)));
+        std::fs::write(&hdr, pq).unwrap();
+        let none = dir.join("DSCF0002.HIF");
+        let answers = (is_picture_path(&hdr), is_picture_path(&none));
+        let frames = (
+            crate::decode::is_frame_path(&hdr),
+            crate::decode::is_frame_path(&none),
+        );
+        let read = heif_heads_read_under(&dir);
+        crate::testing::remove_dir_retry(&dir);
+        assert_eq!(answers, (true, true));
+        assert_eq!(frames, (true, true));
+        assert_eq!(read, 0, "no head read");
+    }
+
     /// A HEIF head that declares PQ or HLG is refused before any
-    /// decode, as a file, and is not listed; one that declares sRGB or
+    /// decode, as a file, and is left out of a listing; one that declares sRGB or
     /// nothing, or whose `colr` is cut, is not refused.
     #[test]
     fn a_hdr_heif_is_refused_from_its_head() {
@@ -2445,8 +2535,9 @@ mod tests {
             for name in ["hdr.hif", "hdr.heic"] {
                 let path = scratch(name);
                 std::fs::write(&path, &bytes).unwrap();
-                assert!(!is_picture_path(&path), "{name}");
-                assert!(!crate::decode::is_frame_path(&path), "{name}");
+                // A picture by its name; its listing reads the head.
+                assert_eq!(is_picture_path(&path), heif_readable(), "{name}");
+                assert_eq!(is_hdr_heif_file(&path), heif_readable(), "{name}");
                 if heif_readable() {
                     let said = |e: Error| e.to_string();
                     let wants = "PQ or HLG";
@@ -2469,8 +2560,9 @@ mod tests {
         let at = cut.windows(4).rposition(|w| w == b"colr").unwrap() - 4;
         cut[at..at + 4].copy_from_slice(&1000u32.to_be_bytes());
         assert!(heif_gate(&cut).is_ok());
-        // A path with no file is listed by its name.
+        // A path with no file is a picture by its name, and not HDR.
         assert_eq!(is_picture_path(Path::new("none/x.hif")), heif_readable());
+        assert!(!is_hdr_heif_file(Path::new("none/x.hif")));
     }
 
     /// A file with a HEIF's head and nothing a decoder can read is

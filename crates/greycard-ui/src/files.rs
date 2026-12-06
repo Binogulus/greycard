@@ -5,7 +5,7 @@
 
 pub use greycard_edit_io::on_disk::line_never_developed;
 pub use greycard_edit_io::on_disk::never_developed;
-pub use greycard_library::files::{list, list_files, list_paths};
+pub use greycard_library::files::{frames_by_name, list, list_files, list_paths};
 pub use greycard_library::tilde;
 
 use std::path::{Path, PathBuf};

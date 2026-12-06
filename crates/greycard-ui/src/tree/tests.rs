@@ -172,6 +172,27 @@ fn scratch(what: &str) -> PathBuf {
     dunce::canonicalize(&dir).unwrap()
 }
 
+/// A tile's count is by name: no HEIF's head is read to count a
+/// folder's frames, and one in PQ, which the folder's listing leaves
+/// out, is counted.
+#[test]
+fn a_tiles_count_reads_no_heif_head() {
+    use greycard_core::picture::{heif_heads_read_under, read_heif_under};
+    use greycard_core::testing::heif::{PQ, head};
+    let dir = scratch("tiles-heif");
+    read_heif_under(&dir);
+    let shoot = dir.join("shoot");
+    std::fs::create_dir_all(&shoot).unwrap();
+    std::fs::write(shoot.join("a.HIF"), head(Some((1, 13, 5)))).unwrap();
+    std::fs::write(shoot.join("b.HIF"), head(Some((9, PQ, 9)))).unwrap();
+    let nodes = loose_nodes(&dir, false).unwrap();
+    let read = heif_heads_read_under(&dir);
+    crate::testing::remove_dir_retry(&dir);
+    let counts: Vec<usize> = nodes.iter().map(|n| n.direct).collect();
+    assert_eq!(read, 0, "no head read for a count");
+    assert_eq!(counts, [2], "the one in PQ counted");
+}
+
 fn frames(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     names

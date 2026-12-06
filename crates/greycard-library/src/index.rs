@@ -1079,6 +1079,27 @@ impl Library {
             }
         }
         let existing = rows_in_folder(self.conn_mut(), &folder)?;
+        // A HEIF in PQ or HLG is no frame (no decode here takes it), told
+        // by its head: not asked of a HEIF whose live row has its size
+        // and time, since a row is a file found readable when it came,
+        // so a folder's heads are read once and not every pass. A file
+        // come under a missing row's name, or changed in place, is asked.
+        let hdr = |p: &Path| {
+            if !greycard_core::picture::is_heif_path(p) {
+                return false;
+            }
+            let known = existing.get(&path_bytes(p)).is_some_and(|row| {
+                !row.missing
+                    && read_far(far, p, |p| {
+                        std::fs::metadata(p).map(|m| (m.len(), crate::mtime_of(&m)))
+                    })
+                    .is_ok_and(|stat| stat == (row.size, row.mtime))
+            });
+            !known
+                && read_far(far, p, |p| Ok(greycard_core::picture::is_hdr_heif_file(p)))
+                    .unwrap_or(false)
+        };
+        let files: Vec<PathBuf> = files.into_iter().filter(|p| !hdr(p)).collect();
         let live_before: HashSet<Vec<u8>> = existing
             .iter()
             .filter(|(_, r)| !r.missing)

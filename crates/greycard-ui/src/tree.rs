@@ -328,7 +328,10 @@ fn loose_nodes(dir: &Path, apart: bool) -> std::io::Result<Vec<Node>> {
             continue;
         }
         let path = entry.path();
-        let direct = crate::files::list_files(&path, apart).map_or(0, |f| f.len());
+        // By name: a HEIF in PQ or HLG, which the folder's own listing
+        // leaves out, is counted, so a tile may say one more than opens;
+        // a count is not worth every HEIF's head in every folder.
+        let direct = crate::files::frames_by_name(&path, apart).map_or(0, |f| f.len());
         if direct == 0 {
             continue;
         }

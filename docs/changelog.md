@@ -22,6 +22,8 @@ design note behind it.
 
 ### Library
 
+- A folder of HEIF files, a Fujifilm camera's `.HIF` among them, no longer hangs the window on a
+  slow drive: 0.14.0 opened every one at each redraw.
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
   been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such

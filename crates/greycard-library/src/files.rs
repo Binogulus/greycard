@@ -56,6 +56,26 @@ pub fn list_files(path: &Path, apart: bool) -> Result<Vec<PathBuf>> {
     Ok(list(path, apart)?.frames)
 }
 
+/// A folder's frames as [`list_files`] lists them, by their names
+/// alone: a HEIF in PQ or HLG is among them, since no head is read.
+/// For a count that may be one off, never for what opens.
+pub fn frames_by_name(dir: &Path, apart: bool) -> Result<Vec<PathBuf>> {
+    Ok(folder(dir, apart, false)?.frames)
+}
+
+/// The frames of the folder `dir`, each raw with the camera's JPEGs
+/// beside it; a HEIF in PQ or HLG left out where `heads` says to read
+/// the heads.
+fn folder(dir: &Path, apart: bool, heads: bool) -> Result<crate::pairs::Paired> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| crate::is_indexed_path(p) && p.is_file())
+        .filter(|p| !heads || !greycard_core::picture::is_hdr_heif_file(p))
+        .collect();
+    files.sort();
+    Ok(crate::pairs::pair(files, apart))
+}
+
 /// What `path` names, as the editor opens it: a folder's frames, or
 /// the one file asked for, each raw with the camera's JPEGs beside it
 /// (`pairs`). Unless `apart`, a JPEG beside its raw
@@ -76,18 +96,17 @@ pub fn list(path: &Path, apart: bool) -> Result<crate::pairs::Paired> {
         // Only regular files, or links to them: a folder, a named
         // pipe or a socket with a raw's name would hold a thumbnail
         // thread, and the indexer, on a read that never returns.
-        let mut files: Vec<PathBuf> = std::fs::read_dir(path)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| crate::is_indexed_path(p) && p.is_file())
-            .collect();
-        files.sort();
-        Ok(pairs::pair(files, apart))
+        // Nor a HEIF in PQ or HLG, which no decode here takes: its head
+        // read here, once a listing, as the index's pass reads it.
+        folder(path, apart, true)
     } else {
         // For a single file, map .gcd sidecars to their raw files, but
         // ensure the raw actually exists.
         let mapped = sidecar_to_raw(path.to_path_buf());
+        // A HEIF in PQ or HLG named on its own is refused, as a
+        // folder's listing leaves it out: the one file's head read.
         anyhow::ensure!(
-            opens(&mapped),
+            opens(&mapped) && !greycard_core::picture::is_hdr_heif_file(&mapped),
             "{} is not a RAW, JPEG, PNG or TIFF file (or a .gcd sidecar for one)",
             path.display()
         );
@@ -165,6 +184,74 @@ mod tests {
         }
         assert_eq!(list_files(&dir, false).unwrap(), vec![dir.join("a.CR3")]);
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A HEIF in PQ or HLG is no frame of its folder, as since HEIFs
+    /// were read: the folder's listing and the index's pass leave it
+    /// out, and list the one beside it in sRGB. Its name says picture;
+    /// its head, read by those passes alone, says no decode takes it.
+    #[test]
+    fn a_folder_leaves_out_a_heif_in_pq_or_hlg() {
+        use greycard_core::testing::heif::{HLG, PQ, head};
+        let dir = scratch_dir("heif-hdr");
+        greycard_core::picture::read_heif_under(&dir);
+        std::fs::write(dir.join("a.HIF"), head(Some((1, 13, 5)))).unwrap();
+        std::fs::write(dir.join("b.HIF"), head(Some((9, PQ, 9)))).unwrap();
+        std::fs::write(dir.join("c.heic"), head(Some((9, HLG, 9)))).unwrap();
+        let listed = list_files(&dir, false).unwrap();
+        assert!(
+            list_files(&dir.join("b.HIF"), false).is_err(),
+            "named alone"
+        );
+        let mut lib = crate::Library::open_in_memory().unwrap();
+        let report = lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let held = lib.count_in_canonical(&dir).unwrap();
+        // Once indexed, a second pass reads no head of a row it holds.
+        let before = greycard_core::picture::heif_heads_read_under(&dir);
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let again = greycard_core::picture::heif_heads_read_under(&dir) - before;
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+        assert_eq!(listed, vec![dir.join("a.HIF")]);
+        assert_eq!((report.added, held), (1, 1));
+        assert_eq!(again, 2, "only the two it left out, asked again");
+    }
+
+    /// A HEIF in PQ that takes an indexed name is asked of its head all
+    /// the same: one written over an sRGB one in place, and one come
+    /// under the name of a row marked missing. Neither is shown.
+    #[test]
+    fn a_heif_in_pq_under_a_known_name_is_left_out() {
+        use greycard_core::testing::heif::{PQ, head};
+        let dir = scratch_dir("heif-hdr-known");
+        greycard_core::picture::read_heif_under(&dir);
+        let (a, b) = (dir.join("a.HIF"), dir.join("b.HIF"));
+        for p in [&a, &b] {
+            std::fs::write(p, head(Some((1, 13, 5)))).unwrap();
+        }
+        let mut lib = crate::Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let first = lib.count_in_canonical(&dir).unwrap();
+        // `b` gone, and its row marked missing.
+        std::fs::remove_file(&b).unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let after_gone = lib.count_in_canonical(&dir).unwrap();
+        // `a` written over in place, at a time of its own; `b` back in PQ.
+        let pq = head(Some((9, PQ, 9)));
+        for p in [&a, &b] {
+            let f = std::fs::File::create(p).unwrap();
+            std::io::Write::write_all(&mut &f, &pq).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+                .unwrap();
+        }
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let after = lib.count_in_canonical(&dir).unwrap();
+        let listed = list_files(&dir, false).unwrap();
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+        assert_eq!((first, after_gone), (2, 1));
+        assert_eq!(after, 0, "neither in PQ is a frame");
+        assert!(listed.is_empty(), "{listed:?}");
     }
 
     #[test]
