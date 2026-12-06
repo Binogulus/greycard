@@ -808,6 +808,9 @@ comes across with its ratings and collections.
 - [ ] An edit made on another computer arrives when its frame or
       folder is opened: today the archive's copy is compared only
       before our own write to it, or at Back up and Bring back (§244)
+- [ ] A sidecar or an XMP changed on disk by another program noticed
+      while its folder is open, the grid's rating and label following:
+      today at the next read of the folder (issue 428)
 - [ ] `.ori` offered to greycard by the system: the Linux desktop
       entry and the Mac's Info.plist do not name it (shared-mime-info
       has no type, Apple's `com.olympus.raw-image` is `.orf`), so it
@@ -1042,7 +1045,8 @@ brackets and the panorama to shoot for testing are in
       line; the measurement on a real tripod bracket
 - [ ] Phase 2's leftovers (§530): a merge in strips so the 100 MP cap
       can go (a 20-frame handheld set is refused only after its walk;
-      two shifted 61 MP frames are refused, issue 417);
+      two shifted 61 MP frames are refused, issue 417; first a
+      150 MP merge measured and the cap raised if it holds);
       a sphere; the uncropped canvas; the learned denoise on by default
       once the store offers the tier; the lock check against a merge
       started in the same microseconds
