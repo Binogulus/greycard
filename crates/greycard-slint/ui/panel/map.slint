@@ -1,7 +1,7 @@
-// Interactive Map View & Geotagging sheet (ported from RapidRAW).
+// Interactive Map View & Geotagging sheet.
 //
-// Map photo thumbnail cards are 116×116 px (~20% larger per side than
-// RapidRAW's 96×96 px) with a 12 px pointer triangle (total 116×128 px).
+// Map photo thumbnail cards are 116×116 px with a 12 px pointer triangle
+// (total 116×128 px).
 
 import { Theme } from "../theme.slint";
 import { DragEdge, HeldKeys, PanelButton, TipArea } from "../controls.slint";
@@ -193,7 +193,7 @@ export component MapSheet inherits Rectangle {
         && root.dock-drag-x >= 0px && root.dock-drag-x < map-area.width
         && root.dock-drag-y >= 0px && root.dock-drag-y < map-area.height;
 
-    // Thumbnail card dimensions: ~20% larger per side than RapidRAW (96 -> 116px)
+    // Thumbnail card dimensions (116x116 px + 12 px pointer triangle)
     property <length> card-size: 116px;
     property <length> card-tip-h: 12px;
     property <length> card-total-h: 128px;

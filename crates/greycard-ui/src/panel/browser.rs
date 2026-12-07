@@ -1007,7 +1007,7 @@ pub(crate) fn show_thumb(st: &mut State, app: &App, i: usize, turns: u8, flip: b
         t.failed = false;
         model.set_row_data(row, t);
     }
-    crate::panel::map::notify_view_changed(st, app);
+    crate::panel::map::notify_thumb_ready(app, i);
 }
 
 /// Put the pictures in hand on the rows the strip or the grid has come

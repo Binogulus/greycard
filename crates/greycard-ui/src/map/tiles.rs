@@ -1,6 +1,6 @@
 //! Slippy Map tile fetcher, disk/memory cache, and GPU-cached tile list builder.
 //!
-//! Supports three tile styles matching RapidRAW:
+//! Supports three tile styles:
 //! - Dark OSM (standard OSM tiles with CSS-equivalent `invert(100%) hue-rotate(180deg) brightness(85%)`)
 //! - Standard OSM (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`)
 //! - Satellite (`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`)
@@ -422,8 +422,8 @@ fn load_or_fetch_tile(
     Some(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, 256, 256))
 }
 
-/// Applies the exact CSS `invert(100%) hue-rotate(180deg) brightness(85%)` filter
-/// used by RapidRAW's `.dark-map-tiles .leaflet-tile`.
+/// Applies the CSS `invert(100%) hue-rotate(180deg) brightness(85%)` filter
+/// for the dark map style.
 fn apply_dark_osm_filter(rgba: &mut [u8]) {
     // W3C Filter Effects 1.0 hue-rotate(180deg) matrix (cos=-1, sin=0):
     // [ -0.574,  1.430,  0.144 ]

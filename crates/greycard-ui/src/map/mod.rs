@@ -1,4 +1,4 @@
-//! Native interactive Map View & Geotagging engine (ported from RapidRAW).
+//! Native interactive Map View & Geotagging engine.
 //!
 //! Provides Web Mercator math, Slippy Map tile rendering (`tiles`),
 //! screen-space photo clustering (30 px radius, disabled at zoom >= 16),
@@ -24,7 +24,7 @@ pub const MAX_CLUSTER_RADIUS: f64 = 30.0;
 pub const COINCIDENT_CLUSTER_RADIUS: f64 = 10.0;
 pub const DISABLE_CLUSTERING_AT_ZOOM: f64 = 16.0;
 
-/// Available map tile styles, matching RapidRAW's three layers.
+/// Available map tile styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum MapStyle {
     #[default]
@@ -247,23 +247,49 @@ pub fn cluster_markers(
         }
     }
 
+    let cell_size = radius.max(1.0);
+    let cell_of = |x: f64, y: f64| -> (i32, i32) {
+        ((x / cell_size).floor() as i32, (y / cell_size).floor() as i32)
+    };
+    let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     let mut clusters: Vec<(f64, f64, Vec<usize>)> = Vec::new();
     for (idx, sx, sy) in projected {
-        let mut joined = false;
-        for c in &mut clusters {
-            let dx = sx - c.0;
-            let dy = sy - c.1;
-            if dx * dx + dy * dy <= radius_sq {
-                let n = c.2.len() as f64;
-                c.0 = (c.0 * n + sx) / (n + 1.0);
-                c.1 = (c.1 * n + sy) / (n + 1.0);
-                c.2.push(idx);
-                joined = true;
-                break;
+        let (gx, gy) = cell_of(sx, sy);
+        let mut target: Option<usize> = None;
+        'search: for ny in (gy - 1)..=(gy + 1) {
+            for nx in (gx - 1)..=(gx + 1) {
+                if let Some(bucket) = grid.get(&(nx, ny)) {
+                    for &ci in bucket {
+                        let c = &clusters[ci];
+                        let dx = sx - c.0;
+                        let dy = sy - c.1;
+                        if dx * dx + dy * dy <= radius_sq {
+                            target = Some(ci);
+                            break 'search;
+                        }
+                    }
+                }
             }
         }
-        if !joined {
+        if let Some(ci) = target {
+            let old_cell = cell_of(clusters[ci].0, clusters[ci].1);
+            let n = clusters[ci].2.len() as f64;
+            clusters[ci].0 = (clusters[ci].0 * n + sx) / (n + 1.0);
+            clusters[ci].1 = (clusters[ci].1 * n + sy) / (n + 1.0);
+            clusters[ci].2.push(idx);
+            let new_cell = cell_of(clusters[ci].0, clusters[ci].1);
+            if new_cell != old_cell {
+                if let Some(bucket) = grid.get_mut(&old_cell)
+                    && let Some(pos) = bucket.iter().position(|&id| id == ci)
+                {
+                    bucket.swap_remove(pos);
+                }
+                grid.entry(new_cell).or_default().push(ci);
+            }
+        } else {
+            let ci = clusters.len();
             clusters.push((sx, sy, vec![idx]));
+            grid.entry((gx, gy)).or_default().push(ci);
         }
     }
 
@@ -456,23 +482,40 @@ impl NativeGpsCache {
             .spawn(move || {
                 use rayon::prelude::*;
 
-                let to_probe: Vec<PathBuf> = {
+                // Snapshot cached (size, mtime) under a brief lock, then run all
+                // filesystem stat() checks outside the lock (in parallel) so the UI
+                // thread's `get()` calls never block on slow or network drives.
+                let cached_meta: HashMap<PathBuf, (u64, u64)> = {
                     let entries_map = entries.lock().unwrap();
-                    let mut probing_set = probing.lock().unwrap();
                     paths
-                        .into_iter()
-                        .filter(|p| {
-                            if let Some(cached) = entries_map.get(p) {
-                                match Self::stat_key(p) {
-                                    Some((sz, mt)) if cached.size == sz && cached.mtime == mt => {
-                                        return false;
-                                    }
-                                    None => return false,
-                                    _ => {}
-                                }
-                            }
-                            probing_set.insert(p.clone())
+                        .iter()
+                        .filter_map(|p| {
+                            entries_map
+                                .get(p)
+                                .map(|c| (p.clone(), (c.size, c.mtime)))
                         })
+                        .collect()
+                };
+
+                let stale_or_missing: Vec<PathBuf> = paths
+                    .into_par_iter()
+                    .filter(|p| {
+                        if let Some(&(csz, cmt)) = cached_meta.get(p) {
+                            match Self::stat_key(p) {
+                                Some((sz, mt)) if csz == sz && cmt == mt => return false,
+                                None => return false,
+                                _ => {}
+                            }
+                        }
+                        true
+                    })
+                    .collect();
+
+                let to_probe: Vec<PathBuf> = {
+                    let mut probing_set = probing.lock().unwrap();
+                    stale_or_missing
+                        .into_iter()
+                        .filter(|p| probing_set.insert(p.clone()))
                         .collect()
                 };
 
@@ -485,9 +528,12 @@ impl NativeGpsCache {
                         .par_iter()
                         .map(|path| {
                             let (size, mtime) = Self::stat_key(path).unwrap_or((0, 0));
-                            let gps = greycard_core::decode::probe_path(path)
-                                .ok()
-                                .and_then(|p| p.gps);
+                            let probe = if greycard_core::decode::is_raw_path(path) {
+                                greycard_core::decode::probe_ends_path(path)
+                            } else {
+                                greycard_core::picture::probe_path(path)
+                            };
+                            let gps = probe.ok().and_then(|p| p.gps);
                             let entry = CachedGpsEntry {
                                 size,
                                 mtime,

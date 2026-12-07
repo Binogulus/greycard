@@ -59,8 +59,14 @@ struct MapRuntime {
     exif_cache: HashMap<usize, String>,
     /// Last rendered map viewport key `(style, lat, lon, zoom, w, h, tile_ver)`.
     last_map_key: Option<(MapStyle, u64, u64, u64, u32, u32, u64)>,
-    /// Coalesces rapid thumbnail/view change notifications into a single debounced refresh.
+    /// Coalesces rapid view/filter change notifications into a single debounced refresh.
     view_refresh_pending: bool,
+    /// Coalesces background GPS probe batch callbacks into a single debounced refresh.
+    probe_refresh_pending: bool,
+    /// Cells whose thumbnails arrived and need an incremental row/pin update.
+    pending_thumb_cells: HashSet<usize>,
+    /// Coalesces arriving thumbnail updates into a single incremental pass.
+    thumb_flush_pending: bool,
     /// Coalesces rapid pan/zoom/tile-arrival/resize events into <= 60fps map renders.
     render_pending: bool,
     /// Debounces disk writes to settings.json during wheel zooming.
@@ -86,12 +92,128 @@ struct MapRuntime {
     toast_gen: u64,
 }
 
+static PROBE_REFRESH_QUEUED: AtomicBool = AtomicBool::new(false);
+
 thread_local! {
     static MAP_RT: RefCell<Option<Rc<RefCell<MapRuntime>>>> = const { RefCell::new(None) };
 }
 
-/// Called from `browser::show_thumb` / `rebuild_browser` whenever thumbnails or
-/// the file list change, so an open Map View stays in sync.
+/// Called from `browser::show_thumb` when a single cell's thumbnail arrives,
+/// updating only the matching pin / unlocated strip rows without rebuilding
+/// the whole model or re-clustering.
+pub(crate) fn notify_thumb_ready(app: &App, cell: usize) {
+    if !app.get_map_open() {
+        return;
+    }
+    MAP_RT.with(|rt_cell| {
+        if let Some(rt) = rt_cell.borrow().as_ref().cloned() {
+            let need_timer = {
+                let mut rt_ref = rt.borrow_mut();
+                rt_ref.pending_thumb_cells.insert(cell);
+                if rt_ref.thumb_flush_pending {
+                    false
+                } else {
+                    rt_ref.thumb_flush_pending = true;
+                    true
+                }
+            };
+            if need_timer {
+                let app_w = app.as_weak();
+                let rt_w = Rc::downgrade(&rt);
+                Timer::single_shot(Duration::from_millis(100), move || {
+                    let Some(rt_rc) = rt_w.upgrade() else {
+                        return;
+                    };
+                    let cells = {
+                        let mut rt_ref = rt_rc.borrow_mut();
+                        rt_ref.thumb_flush_pending = false;
+                        std::mem::take(&mut rt_ref.pending_thumb_cells)
+                    };
+                    if cells.is_empty() {
+                        return;
+                    }
+                    let Some(app) = app_w.upgrade() else {
+                        return;
+                    };
+                    if !app.get_map_open() {
+                        return;
+                    }
+                    if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                        let st = state.borrow();
+                        let mut rt_ref = rt_rc.borrow_mut();
+                        flush_pending_thumbs(&st, &mut rt_ref, &cells);
+                    }
+                });
+            }
+        }
+    });
+}
+
+fn flush_pending_thumbs(st: &State, rt: &mut MapRuntime, cells: &HashSet<usize>) {
+    // 1. Incrementally update only affected rows in the Unlocated strip model.
+    for (i, &row_idx) in rt.unlocated_rows.iter().enumerate() {
+        let Some(&cell_idx) = st.views.shown.get(row_idx) else {
+            continue;
+        };
+        if !cells.contains(&cell_idx) {
+            continue;
+        }
+        if let Some(mut item) = rt.unlocated_model.row_data(i) {
+            let (thumb, has_thumb) = thumb_image_for_cell(st, &mut rt.thumb_images, cell_idx);
+            if has_thumb {
+                item.thumb = thumb;
+                item.has_thumb = true;
+                rt.unlocated_model.set_row_data(i, item);
+            }
+        }
+    }
+
+    // 2. Incrementally update only affected pins in the Map pins model.
+    let pin_count = rt.pins_model.row_count();
+    for i in 0..pin_count {
+        let Some(mut pin) = rt.pins_model.row_data(i) else {
+            continue;
+        };
+        let Ok(row_idx) = usize::try_from(pin.row) else {
+            continue;
+        };
+        let Some(&cell_idx) = st.views.shown.get(row_idx) else {
+            continue;
+        };
+        if cells.contains(&cell_idx) {
+            let (thumb, has_thumb) = thumb_image_for_cell(st, &mut rt.thumb_images, cell_idx);
+            if has_thumb {
+                pin.thumb = thumb;
+                pin.has_thumb = true;
+                rt.pins_model.set_row_data(i, pin);
+            }
+            continue;
+        }
+        // If a cluster pin still has no thumbnail, check if any other cluster member arrived.
+        if !pin.has_thumb
+            && pin.count > 1
+            && let Some(cluster) = rt.clusters.iter().find(|c| c.id == pin.id)
+        {
+            for &m in &cluster.members {
+                let Some(&mc) = st.views.shown.get(rt.geotagged[m].row_idx) else {
+                    continue;
+                };
+                if cells.contains(&mc) {
+                    let (thumb, has_thumb) = thumb_image_for_cell(st, &mut rt.thumb_images, mc);
+                    if has_thumb {
+                        pin.thumb = thumb;
+                        pin.has_thumb = true;
+                        rt.pins_model.set_row_data(i, pin);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Called from `rebuild_browser` whenever the file list or filter changes,
+/// so an open Map View stays in sync.
 pub(crate) fn notify_view_changed(st: &mut State, app: &App) {
     if !app.get_map_open() {
         return;
@@ -202,21 +324,47 @@ fn schedule_persist_settings(rt: &Rc<RefCell<MapRuntime>>) {
 }
 
 fn schedule_refresh(app_weak: Weak<App>) {
+    if PROBE_REFRESH_QUEUED.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let _ = slint::invoke_from_event_loop(move || {
+        PROBE_REFRESH_QUEUED.store(false, Ordering::Release);
         let Some(app) = app_weak.upgrade() else {
             return;
         };
         if !app.get_map_open() {
             return;
         }
-        let state = STATE.with(|s| s.borrow().clone());
-        let rt = MAP_RT.with(|c| c.borrow().clone());
-        if let (Some(state), Some(rt)) = (state, rt) {
-            let mut st = state.borrow_mut();
-            let mut rt = rt.borrow_mut();
-            let allow_fit = !rt.has_initial_fit || rt.pending_focus_path.is_some();
-            refresh_all(&mut st, &app, &mut rt, allow_fit);
+        let Some(rt) = MAP_RT.with(|c| c.borrow().clone()) else {
+            return;
+        };
+        {
+            let mut rt_ref = rt.borrow_mut();
+            if rt_ref.probe_refresh_pending {
+                return;
+            }
+            rt_ref.probe_refresh_pending = true;
         }
+        let app_w = app.as_weak();
+        let rt_w = Rc::downgrade(&rt);
+        Timer::single_shot(Duration::from_millis(120), move || {
+            let Some(rt_rc) = rt_w.upgrade() else {
+                return;
+            };
+            rt_rc.borrow_mut().probe_refresh_pending = false;
+            let Some(app) = app_w.upgrade() else {
+                return;
+            };
+            if !app.get_map_open() {
+                return;
+            }
+            if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                let mut st = state.borrow_mut();
+                let mut rt_ref = rt_rc.borrow_mut();
+                let allow_fit = !rt_ref.has_initial_fit || rt_ref.pending_focus_path.is_some();
+                refresh_all(&mut st, &app, &mut rt_ref, allow_fit);
+            }
+        });
     });
 }
 
@@ -651,6 +799,43 @@ fn render_map_and_pins(st: &State, _app: &App, rt: &mut MapRuntime) {
     }
 }
 
+/// Load every file in `file_indices` from disk before mutating its sidecar,
+/// using `rows::load_frames` so multi-photo geotagging reads sidecars in
+/// parallel on the rayon pool instead of sequentially on the UI thread.
+fn load_files_parallel(st: &mut State, app: &App, file_indices: &[usize]) -> Vec<usize> {
+    if file_indices.len() <= 1 {
+        return file_indices
+            .iter()
+            .copied()
+            .filter(|&fi| crate::rows::load_file(st, app, fi))
+            .collect();
+    }
+    let mut file_to_cell: HashMap<usize, usize> = HashMap::with_capacity(file_indices.len());
+    for (ci, cell) in st.cells.iter().enumerate() {
+        file_to_cell.entry(cell.file).or_insert(ci);
+    }
+    let mut cells = Vec::with_capacity(file_indices.len());
+    let mut fallback = Vec::new();
+    for &fi in file_indices {
+        if let Some(&ci) = file_to_cell.get(&fi) {
+            cells.push(ci);
+        } else {
+            fallback.push(fi);
+        }
+    }
+    let loaded_cells = crate::rows::load_frames(st, app, &cells);
+    let mut loaded_files: Vec<usize> = loaded_cells
+        .into_iter()
+        .filter_map(|ci| st.cells.get(ci).map(|c| c.file))
+        .collect();
+    for fi in fallback {
+        if crate::rows::load_file(st, app, fi) {
+            loaded_files.push(fi);
+        }
+    }
+    loaded_files
+}
+
 fn apply_gps_to_files(
     st: &mut State,
     app: &App,
@@ -665,15 +850,9 @@ fn apply_gps_to_files(
     }
 
     // Ensure each target file's sidecar is loaded from disk (or marked read when
-    // no .gcd exists yet) before mutating meta.gps, so new photos create a .gcd
-    // cleanly and unloaded existing .gcd files are never overwritten or lost to
-    // Checked::Took.
-    let mut loaded_indices = Vec::with_capacity(file_indices.len());
-    for &fi in file_indices {
-        if crate::rows::load_file(st, app, fi) {
-            loaded_indices.push(fi);
-        }
-    }
+    // no .gcd exists yet) before mutating meta.gps, reading multiple files in
+    // parallel on the rayon pool so multi-photo geotagging never stalls the UI.
+    let loaded_indices = load_files_parallel(st, app, file_indices);
     if loaded_indices.is_empty() {
         return;
     }
@@ -878,6 +1057,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         exif_cache: HashMap::new(),
         last_map_key: None,
         view_refresh_pending: false,
+        probe_refresh_pending: false,
+        pending_thumb_cells: HashSet::new(),
+        thumb_flush_pending: false,
         render_pending: false,
         persist_pending: false,
         last_placed_path: None,
@@ -1149,15 +1331,25 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let Some(action) = rt.undo_stack.pop() else {
                 return;
             };
+            let targets: Vec<(usize, PathBuf, GpsEdit)> = action
+                .items
+                .into_iter()
+                .filter_map(|item| {
+                    let fi = st.files.iter().position(|p| p == &item.path)?;
+                    Some((fi, item.path, item.previous_edit))
+                })
+                .collect();
+            let target_indices: Vec<usize> = targets.iter().map(|(fi, _, _)| *fi).collect();
+            let loaded: HashSet<usize> = load_files_parallel(&mut st, &app, &target_indices)
+                .into_iter()
+                .collect();
             let mut changed_files = Vec::new();
-            for item in action.items {
-                if let Some(fi) = st.files.iter().position(|p| p == &item.path)
-                    && crate::rows::load_file(&mut st, &app, fi)
+            for (fi, path, previous_edit) in targets {
+                if loaded.contains(&fi)
                     && let Some(sc) = st.sidecars.get_mut(fi)
                 {
-                    sc.meta.gps = item.previous_edit;
-                    rt.gps_cache
-                        .set_sidecar_gps(item.path.clone(), item.previous_edit);
+                    sc.meta.gps = previous_edit;
+                    rt.gps_cache.set_sidecar_gps(path, previous_edit);
                     changed_files.push(fi);
                 }
             }
