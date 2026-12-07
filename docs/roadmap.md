@@ -16,6 +16,11 @@ working, and what testers report against 0.14.0 is fixed.
 - [ ] GPU work that runs past a driver's timeout: an Intel UHD hangs
       seconds after the start, an AMD card resets during a generative
       fill (issue 434, pixls 61420)
+- [ ] A GTX 1060 on NVIDIA's 535 driver freezes the whole machine,
+      twice, each time at the first frame after the viewport's
+      `[OKLAB GAMUT]` shader variant was built (§806, new in 0.14.0;
+      issues 343 and 472). Not reproduced here: a switch to draw by
+      the full shader, the tester's word on it, then the default
 - [ ] The crop dragged under a Rotate angle (issue 439)
 - [ ] A card out of memory that loses no device steps down quietly:
       today a develop fails with "the worker panicked: wgpu error:
