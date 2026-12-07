@@ -1503,18 +1503,23 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
         }
         style.adaptive.push(Adaptive::known(DRP, false));
     } else {
-        // DynamicRangeSetting: 0 Auto, 1 Manual (DevelopmentDynamicRange
-        // then says 100, 200 or 400), 256 Standard (100%), 512 Wide mode 1
-        // (230%), 513 Wide mode 2 (400%), 32768 Film simulation mode.
-        // Anything above 100 lifts the shadows; Auto picks by the scene.
+        // DynamicRangeSetting: 0 Auto (AutoDynamicRange then says what
+        // the camera chose: 100, 200 or 400), 1 Manual
+        // (DevelopmentDynamicRange says 100, 200 or 400), 256 Standard
+        // (100%), 512 Wide mode 1 (230%), 513 Wide mode 2 (400%), 32768
+        // Film simulation mode. Anything above 100 lifts the shadows;
+        // Auto that picked 100% applied no DR expansion and renders like
+        // Manual DR100.
         let setting = get(FUJI_DYNAMIC_RANGE_SETTING);
         let development = get(FUJI_DEVELOPMENT_DYNAMIC_RANGE);
-        style.adaptive.push(match (setting, development) {
-            (Some(0), _) => Adaptive::known(DR, true),
-            (Some(1) | None, Some(100)) => Adaptive::known(DR, false),
-            (Some(1) | None, Some(200 | 400)) => Adaptive::known(DR, true),
-            (Some(256), _) => Adaptive::known(DR, false),
-            (Some(512 | 513), _) => Adaptive::known(DR, true),
+        let auto = get(FUJI_AUTO_DYNAMIC_RANGE);
+        style.adaptive.push(match (setting, development, auto) {
+            (Some(0), _, Some(100)) => Adaptive::known(DR, false),
+            (Some(0), _, _) => Adaptive::known(DR, true),
+            (Some(1) | None, Some(100), _) => Adaptive::known(DR, false),
+            (Some(1) | None, Some(200 | 400), _) => Adaptive::known(DR, true),
+            (Some(256), _, _) => Adaptive::known(DR, false),
+            (Some(512 | 513), _, _) => Adaptive::known(DR, true),
             _ => Adaptive::unknown(DR),
         });
 
@@ -3251,6 +3256,45 @@ pub(crate) mod tests {
             short(FUJI_DYNAMIC_RANGE_SETTING, 0),
         ]);
         assert!(auto.adaptive[0].on);
+        assert!(!auto.is_fixed());
+        assert_eq!(auto.group_key().as_deref(), Some("Fujifilm Provia"));
+
+        for chosen in [200, 400, 300] {
+            let auto_lifted = fuji(&[
+                short(FUJI_FILM_MODE, 0),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+                short(FUJI_AUTO_DYNAMIC_RANGE, chosen),
+            ]);
+            assert_eq!(
+                auto_lifted.adaptive[0],
+                Adaptive::known("Dynamic Range", true),
+                "chosen={chosen}"
+            );
+            assert!(!auto_lifted.is_fixed(), "chosen={chosen}");
+            assert_eq!(
+                auto_lifted.group_key().as_deref(),
+                Some("Fujifilm Provia"),
+                "chosen={chosen}"
+            );
+        }
+    }
+
+    #[test]
+    fn fujifilm_dr_auto_at_100_is_fixed() {
+        let s = fuji(&[
+            short(FUJI_FILM_MODE, 0xb00),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+            short(FUJI_AUTO_DYNAMIC_RANGE, 100),
+        ]);
+        assert_eq!(
+            s.adaptive,
+            vec![
+                Adaptive::known("Dynamic Range", false),
+                Adaptive::known("D-Range Priority", false),
+            ]
+        );
+        assert!(s.is_fixed());
+        assert_eq!(s.group_key().as_deref(), Some("Fujifilm Reala Ace"));
     }
 
     #[test]

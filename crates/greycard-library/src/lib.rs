@@ -117,7 +117,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 26;
+pub const SCHEMA_VERSION: i32 = 27;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -248,7 +248,10 @@ macro_rules! taken_at {
 /// for it, once. Schema 26 adds nothing: the reader learned Fujifilm's
 /// D-Range Priority lift and camera-match group, so every `.raf` row
 /// has its `lift` cleared and `style_read` zeroed, and the next pass
-/// over its folder re-reads the file's head.
+/// over its folder re-reads the file's head. Schema 27 adds nothing:
+/// the reader learned that Fujifilm's DR Auto at 100% is fixed, so
+/// every `.raf` row with `style_fixed = 0` has `style_read` zeroed and
+/// the next pass over its folder re-reads its maker note.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -376,6 +379,12 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (
         25,
         "UPDATE files SET lift = NULL, style_read = 0 WHERE lower(name) LIKE '%.raf';",
+    ),
+    // Fujifilm DR Auto frames where the camera chose 100% are now fixed;
+    // re-read the maker note on unfixed RAF rows without touching lift.
+    (
+        26,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
     ),
 ];
 

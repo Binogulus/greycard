@@ -67,7 +67,7 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% or on auto, D-Range Priority, Highlight Tone or Shadow Tone not at 0 |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0 |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
