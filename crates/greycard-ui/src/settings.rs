@@ -1439,6 +1439,7 @@ mod tests {
                 last_file: "/home/x/Pictures/IMG_0001.CR3".into(),
                 author: "Zoë Ångström".into(),
                 copyright: "© 2026 Zoë Ångström".into(),
+                models_folder: "/mnt/big drive/greycard models".into(),
             },
             scope: "Vector".into(),
             curve_mode: "Parametric".into(),

@@ -1028,6 +1028,32 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             crate::panel::models::fetch_all(&mut state.borrow_mut(), &app);
         });
     }
+    // The models' folder, in the Models category: Choose..., Use
+    // default, and the move's offer answered.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_models_folder_choose(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::models::folder_choose(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_models_folder_default(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::models::folder_default(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_models_move(move |yes| {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::models::move_answered(&mut state.borrow_mut(), &app, yes);
+            }
+        });
+    }
     // Ctrl+, or the gear: the count first, then the sheet.
     {
         let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());

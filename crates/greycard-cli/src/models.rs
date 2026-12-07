@@ -102,7 +102,11 @@ pub(crate) fn models(fetch: Option<&str>) -> Result<()> {
     let runtime = greycard_ai::cpu_runtime().filter(|r| {
         greycard_ai::runtime::fetchable().is_some() || store.runtime_library(r).is_file()
     });
-    println!("store         {}", store.root().display());
+    println!(
+        "store         {}{}",
+        store.root().display(),
+        if store.found() { "" } else { " (not found)" }
+    );
     let Some(what) = fetch else {
         let width = greycard_ai::MODELS
             .iter()

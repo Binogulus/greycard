@@ -25,6 +25,8 @@ design note behind it.
 
 - The Windows installer asks where to install greycard, so it can go on another drive
   ([issue 451](https://github.com/jessolmstead/greycard/issues/451)).
+- Choose where the AI models are kept in Settings, Models, and move the downloaded ones there
+  ([§833](https://github.com/jessolmstead/greycard/blob/master/docs/notes/833-choosing-where-the-models-are-kept.md)).
 
 ### Interface
 

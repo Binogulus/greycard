@@ -844,3 +844,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§830. Pin the quotient in CA green interpolation](notes/830-gpu-ca-green-interpolation-pin.md) (2026-12-06)
 - [§831. The copies to and from the GPU in bands](notes/831-the-copies-to-and-from-the-gpu-in-bands.md) (2026-12-06)
 - [§832. Fujifilm DR Auto at 100% is fixed](notes/832-fujifilm-dr-auto-at-100-is-fixed.md) (2026-12-06)
+- [§833. Choosing where the models are kept](notes/833-choosing-where-the-models-are-kept.md) (2026-12-06)

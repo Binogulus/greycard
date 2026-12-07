@@ -64,10 +64,11 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// The user's cache: `denoise` beside the model store, so
-    /// `~/.cache/greycard/denoise` on Linux.
+    /// The user's cache: `denoise` beside the cache's model store, so
+    /// `~/.cache/greycard/denoise` on Linux, wherever the models are
+    /// kept.
     pub fn user() -> Result<Self> {
-        let store = Store::user()?;
+        let store = Store::default_user()?;
         let base = store
             .root()
             .parent()

@@ -228,7 +228,7 @@ impl Ai {
         if !self.disk {
             return None;
         }
-        let root = self.store.as_ref()?.root().parent()?.join("masks");
+        let root = self.masks_root.clone()?;
         let file = crate::mask_base::canonical(file);
         let slot = depth_slot(&file, turn, size, under, DEPTH_VERSION);
         Some(root.join(format!("{slot:016x}-{:016x}.png", key.hash)))

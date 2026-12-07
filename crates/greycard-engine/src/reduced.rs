@@ -908,11 +908,12 @@ impl Reducer {
         self.develops.load(Ordering::SeqCst)
     }
 
-    /// The reader of the mask cache, for a test that puts a raster in
-    /// it as the worker would.
-    #[cfg(test)]
+    /// The reader of the mask cache and the store, on the folder the
+    /// user chose for the models as it stands.
     fn ai(&self) -> std::sync::MutexGuard<'_, Ai> {
-        self.ai.lock().expect("reduced ai")
+        let mut ai = self.ai.lock().expect("reduced ai");
+        ai.follow_user_store();
+        ai
     }
 
     /// `frame`'s masks under `key` are to be asked of the worker; whether
@@ -1158,7 +1159,7 @@ impl Reducer {
         // What would keep the picture from being kept, asked before the
         // decode: the look, and the learned masks' rasters or models.
         look_ready(edit)?;
-        masks_ready(&mut self.ai.lock().expect("reduced ai"), path, edit, turn)?;
+        masks_ready(&mut self.ai(), path, edit, turn)?;
         let Some(marked) = edited.mark(&hash, key, crate::edited_pictures::REDUCED_RECIPE) else {
             // Being made by another of these threads (another link to
             // the same content, a copy): its pictures are this frame's
@@ -1176,7 +1177,7 @@ impl Reducer {
             return Ok(true);
         };
         let lenses = self.lenses();
-        let fills = self.ai.lock().expect("reduced ai").fill_reader(path);
+        let fills = self.ai().fill_reader(path);
         let started = Instant::now();
         self.develops.fetch_add(1, Ordering::SeqCst);
         let aside = StandAside::new(edited);
@@ -1186,13 +1187,7 @@ impl Reducer {
         let developed = self.pool().install(|| {
             develop_reading(path, edit, turn, lenses.as_deref(), fills.as_ref(), &aside)
         })?;
-        let rasters = rasters(
-            &mut self.ai.lock().expect("reduced ai"),
-            path,
-            edit,
-            turn,
-            developed.full,
-        )?;
+        let rasters = rasters(&mut self.ai(), path, edit, turn, developed.full)?;
         // The edit may have moved while the develop ran. A frame opened
         // meanwhile keeps this picture all the same, its key read from
         // its sidecar: the open frame's develop makes its own in its

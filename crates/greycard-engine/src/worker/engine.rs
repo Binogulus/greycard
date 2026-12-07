@@ -398,6 +398,11 @@ pub(super) fn run(
                     q.forget_subject = false;
                     ai.forget_subject();
                 }
+                if q.drop_sessions {
+                    q.drop_sessions = false;
+                    ai.drop_sessions();
+                    greycard_ai::remove::let_go_unet();
+                }
                 for (id, of) in std::mem::take(&mut q.fills_again) {
                     fill_again(&mut ai, id, of.as_deref(), opened_path.as_deref());
                 }
@@ -769,6 +774,15 @@ pub(super) fn run(
             q.doing = Some((job.kind(), Instant::now()));
             job
         };
+        // A folder for the models chosen meanwhile (Settings, Models):
+        // each set of models reads its store again.
+        ai.follow_user_store();
+        for other in [&mut masks_ai, &mut people_ai, &mut set_ai]
+            .into_iter()
+            .flatten()
+        {
+            other.follow_user_store();
+        }
         // Anything but the open frame's next fill has the window's
         // pictures back first, off the lock, so nothing it does reads the
         // card with them lent or runs beside their going up.

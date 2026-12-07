@@ -126,7 +126,7 @@ pub fn write(store_root: &Path, entries: &[Entry]) {
     };
     let out = path(store_root);
     let Some(parent) = out.parent() else { return };
-    if std::fs::create_dir_all(parent).is_err() {
+    if !crate::store::may_make(parent) || std::fs::create_dir_all(parent).is_err() {
         return;
     }
     let Ok(text) = serde_json::to_string_pretty(&contents) else {
@@ -142,6 +142,23 @@ pub fn write(store_root: &Path, entries: &[Entry]) {
     if std::fs::rename(&tmp, &out).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+/// The record under `from` merged into the one under `to`, each of
+/// `from`'s entries over the one in its slot: for a move of the store,
+/// whose old record was written while the copies were made. Whether
+/// `to`'s now holds every entry of `from`'s, read back.
+pub(crate) fn merge(from: &Path, to: &Path) -> bool {
+    let theirs = read(from);
+    let mut ours = read(to);
+    if theirs.iter().any(|e| !ours.contains(e)) {
+        for e in &theirs {
+            upsert(&mut ours, e.clone());
+        }
+        write(to, &ours);
+    }
+    let landed = read(to);
+    theirs.iter().all(|e| landed.contains(e))
 }
 
 /// The remembered entry for this exact file (by its hash) and

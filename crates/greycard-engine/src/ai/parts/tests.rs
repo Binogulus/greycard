@@ -314,7 +314,7 @@ fn a_turned_base_is_not_served_the_unturned_raster() {
     ));
     crate::testing::remove_dir_retry(&dir);
     let mut ai = Ai::new();
-    ai.store = Some(Store::at(dir.join("models")));
+    ai.set_store_by_test(Store::at(dir.join("models")));
     ai.file = Some(PathBuf::from("square.CR3"));
     ai.print = Print::test(1);
     let shape = Shape::Subject {};
@@ -355,7 +355,7 @@ fn a_parts_cache_slot_is_its_persons() {
         std::thread::current().id()
     ));
     let mut ai = Ai::new();
-    ai.store = Some(Store::at(dir.join("models")));
+    ai.set_store_by_test(Store::at(dir.join("models")));
     ai.file = Some(PathBuf::from("DSCF0835.RAF"));
     ai.print = Print::test(1);
     let person = |x: f32| {

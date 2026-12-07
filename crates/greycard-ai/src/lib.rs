@@ -18,6 +18,7 @@ pub mod highlight;
 pub mod image;
 pub mod landscape;
 pub mod matte;
+pub mod moving;
 pub mod ram;
 pub mod refine;
 pub mod registry;

@@ -152,7 +152,7 @@ impl Ai {
         };
         let prompt = serde_json::to_string(shape).ok()?;
         let store = self.store.as_ref()?;
-        let root = store.root().parent()?.join("masks");
+        let root = self.masks_root.clone()?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         file.hash(&mut h);
         model.id.hash(&mut h);

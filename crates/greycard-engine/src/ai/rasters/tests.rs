@@ -479,7 +479,7 @@ fn a_subject_raster_is_cached_under_the_model_step_chose_not_a_fresh_guess() {
     ));
     crate::testing::remove_dir_retry(&dir);
     let mut ai = Ai::new();
-    ai.store = Some(Store::at(dir.join("models")));
+    ai.set_store_by_test(Store::at(dir.join("models")));
     ai.file = Some(PathBuf::from("open.CR3"));
     ai.print = Print::test(1);
     ai.providers = vec![Provider::WebGpu, Provider::Cpu];
@@ -538,7 +538,7 @@ fn an_empty_sky_says_no_sky_was_found_and_the_cache_follows_sam() {
     crate::testing::remove_dir_retry(&dir);
     let mut ai = Ai::new();
     let store = Store::at(dir.join("models"));
-    ai.store = Some(store.clone());
+    ai.set_store_by_test(store.clone());
     ai.file = Some(PathBuf::from("DSCF0153.RAF"));
     ai.print = Print::test(1);
     let shape = Shape::Sky { picks: Vec::new() };
@@ -621,7 +621,7 @@ fn one_base_one_raster_and_another_base_none_of_it() {
     let full = print(Some(&file), &edit, 0, Size::Full);
     let fresh = || {
         let mut ai = Ai::new();
-        ai.store = Some(store.clone());
+        ai.set_store_by_test(store.clone());
         ai.forget(Some(file.clone()));
         ai
     };
@@ -812,7 +812,7 @@ fn a_wide_frames_sky_is_kept_in_a_slot_of_its_own() {
     ));
     crate::testing::remove_dir_retry(&dir);
     let mut ai = Ai::new();
-    ai.store = Some(Store::at(dir.join("models")));
+    ai.set_store_by_test(Store::at(dir.join("models")));
     let file = PathBuf::from("frame.RAF");
     ai.file = Some(file.clone());
     ai.print = Print::test(1);
@@ -941,7 +941,7 @@ fn a_binned_pictures_raster_has_the_frames_rows() {
         ));
         crate::testing::remove_dir_retry(&dir);
         let mut ai = Ai::new();
-        ai.store = Some(Store::at(dir.join("models")));
+        ai.set_store_by_test(Store::at(dir.join("models")));
         let file = PathBuf::from("frame.RAF");
         ai.file = Some(file.clone());
         ai.print = Print::test(1);

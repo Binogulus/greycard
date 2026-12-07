@@ -880,6 +880,16 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// The models' folder is about to move: every model session the
+    /// worker holds is dropped, and the UNet held between removals let
+    /// go, as soon as it is between jobs; each loads again, from where
+    /// the store is then, at its next use.
+    pub fn drop_model_sessions(&self) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").drop_sessions = true;
+        cv.notify_one();
+    }
+
     /// The Fill patch `id` that failed is asked for again: its failure,
     /// or its refusal for the card's memory, is let go, and the next
     /// develop makes it as it makes any fill still to come.

@@ -161,7 +161,7 @@ fn a_landscape_raster_is_cached_by_its_group() {
         std::thread::current().id()
     ));
     let mut ai = Ai::new();
-    ai.store = Some(Store::at(dir.join("models")));
+    ai.set_store_by_test(Store::at(dir.join("models")));
     ai.file = Some(PathBuf::from("coast.CR3"));
     ai.print = Print::test(1);
     let mut slots: Vec<PathBuf> = ["Water", "Foliage", "Mountain", "Building", "Sky"]

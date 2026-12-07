@@ -2049,3 +2049,20 @@ fn a_removal_too_large_for_the_card_is_refused_from_its_window() {
     unread.offer_by_test = Some(offer);
     assert_eq!(unread.too_large_for_card(&big, window), None);
 }
+
+/// The store followed to another folder drops the models' sessions, so
+/// none holds the old folder's files; the same folder keeps them.
+#[test]
+fn sessions_go_when_the_store_followed_moves() {
+    let _choice = greycard_ai::store::choose_user_folder_for_test(None);
+    let mut ai = Ai::new();
+    ai.depth_test_loaded = true;
+    ai.follow_user_store();
+    assert!(ai.depth_test_loaded, "nothing chosen since");
+    greycard_ai::store::choose_user_folder(None);
+    ai.follow_user_store();
+    assert!(ai.depth_test_loaded, "the same folder");
+    greycard_ai::store::choose_user_folder(Some(std::path::PathBuf::from("/nowhere/models")));
+    ai.follow_user_store();
+    assert!(!ai.depth_test_loaded);
+}

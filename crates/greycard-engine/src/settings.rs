@@ -79,6 +79,15 @@ pub struct Shared {
         deserialize_with = "text_leniently"
     )]
     pub copyright: String,
+    /// The folder the models are kept in, chosen in the editor's
+    /// Settings, Models; empty for the cache's, and then left out of
+    /// the file. The command line keeps them there too
+    /// ([`Shared::follow_models_folder`]).
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "text_leniently"
+    )]
+    pub models_folder: String,
 }
 
 impl Default for Shared {
@@ -94,6 +103,7 @@ impl Default for Shared {
             last_file: String::new(),
             author: String::new(),
             copyright: String::new(),
+            models_folder: String::new(),
         }
     }
 }
@@ -117,9 +127,7 @@ where
                 serde_json::Value::Array(_) => "a list",
                 _ => "an object",
             };
-            SAID.call_once(|| {
-                tracing::warn!("settings: the author or copyright is {kind}, not text; none")
-            });
+            SAID.call_once(|| tracing::warn!("settings: a text setting is {kind}, not text; none"));
             Ok(String::new())
         }
     }
@@ -188,6 +196,18 @@ impl Shared {
             s.on_exists = policy.name().into();
         }
         Ok((s, preset))
+    }
+
+    /// The folder chosen for the models, None for the cache's.
+    pub fn models_folder(&self) -> Option<PathBuf> {
+        (!self.models_folder.is_empty()).then(|| PathBuf::from(&self.models_folder))
+    }
+
+    /// The model store made the folder these settings choose
+    /// (`greycard_ai::Store::user`), or the cache's: for the editor and
+    /// the command line to call as they start, before any store is read.
+    pub fn follow_models_folder(&self) {
+        greycard_ai::store::choose_user_folder(self.models_folder());
     }
 
     /// What the user's settings file says, or the defaults.
@@ -310,6 +330,57 @@ mod tests {
             assert!(read.jpegs_apart, "{text}");
             assert!(read.rights().is_empty(), "{text}");
         }
+    }
+
+    /// The models folder: absent from a file that never had one, which
+    /// is the cache's; read where set, and written back as read; a value
+    /// of the wrong kind is none, costing the rest nothing.
+    #[test]
+    fn the_models_folder_is_read_and_left_out_when_unset() {
+        let before = serde_json::to_string_pretty(&Shared::default()).unwrap();
+        assert!(!before.contains("models_folder"));
+        let read: Shared = serde_json::from_str("{}").unwrap();
+        assert_eq!(read.models_folder(), None);
+        let read: Shared =
+            serde_json::from_str(r#"{"models_folder": "/mnt/big/models", "jpegs_apart": true}"#)
+                .unwrap();
+        assert_eq!(read.models_folder(), Some(PathBuf::from("/mnt/big/models")));
+        let again: Shared = serde_json::from_str(&serde_json::to_string(&read).unwrap()).unwrap();
+        assert_eq!(again, read, "round trip");
+        let read: Shared =
+            serde_json::from_str(r#"{"models_folder": 3, "jpegs_apart": true}"#).unwrap();
+        assert!(read.jpegs_apart && read.models_folder().is_none());
+    }
+
+    /// The settings' folder is the engine's store from the next job on,
+    /// and the cache's again once unset, without a new engine; a
+    /// test's store stays its own.
+    #[test]
+    fn the_engine_follows_the_models_folder_chosen() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/tmp/settings-models-folder-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Held through the test, and the cache's chosen again as it
+        // ends, however it ends.
+        let _choice = greycard_ai::store::choose_user_folder_for_test(None);
+        let mut ai = crate::ai::Ai::new();
+        let mut own = crate::ai::Ai::for_test(greycard_ai::Store::at(dir.join("own")), Vec::new());
+        let default = greycard_ai::Store::default_user().unwrap();
+        let read: Shared =
+            serde_json::from_str(&format!(r#"{{"models_folder": {:?}}}"#, dir.join("models")))
+                .unwrap();
+        read.follow_models_folder();
+        ai.follow_user_store();
+        own.follow_user_store();
+        assert_eq!(ai.store().unwrap().root(), dir.join("models"));
+        assert_eq!(own.store().unwrap().root(), dir.join("own"));
+        assert!(!dir.join("models").exists(), "not made");
+        Shared::default().follow_models_folder();
+        ai.follow_user_store();
+        assert_eq!(ai.store().unwrap().root(), default.root());
+        remove_dir_retry(&dir);
     }
 
     #[test]

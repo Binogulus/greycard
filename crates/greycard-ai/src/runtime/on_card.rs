@@ -29,7 +29,9 @@ use super::{Provider, Remembered, record};
 /// A session on the card, named as the off-card record names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnCard {
-    store_root: PathBuf,
+    /// Where the record is written: the user's store as it is at the
+    /// write, where it was the user's when the session was opened.
+    store_root: crate::store::HeldRoot,
     entry: Off,
 }
 
@@ -77,11 +79,28 @@ fn read_off(store_root: &Path) -> Vec<Off> {
     }
 }
 
+/// The off-card record under `from` merged into the one under `to`:
+/// for a move of the store, whose old record was written while the
+/// copies were made. Whether `to`'s now holds every entry of `from`'s,
+/// read back.
+pub(crate) fn merge(from: &Path, to: &Path) -> bool {
+    let theirs = read_off(from);
+    let mut ours = read_off(to);
+    let missing: Vec<Off> = theirs.into_iter().filter(|e| !ours.contains(e)).collect();
+    if missing.is_empty() {
+        return true;
+    }
+    ours.extend(missing.iter().cloned());
+    write_off(to, &ours);
+    let landed = read_off(to);
+    missing.iter().all(|e| landed.contains(e))
+}
+
 /// Written beside and renamed, as the provider record is; best effort,
 /// its landing checked by reading it back ([`OnCard::put_off`]).
 fn write_off(store_root: &Path, entries: &[Off]) {
     let out = off_card_path(store_root);
-    if std::fs::create_dir_all(store_root).is_err() {
+    if !crate::store::may_make(store_root) || std::fs::create_dir_all(store_root).is_err() {
         return;
     }
     let Ok(text) = serde_json::to_string_pretty(&OffFile {
@@ -248,7 +267,7 @@ impl OnCard {
         let r = remember.filter(|r| provider == Provider::WebGpu && is_denoiser(r.model))?;
         let (adapter, build) = here(providers)?;
         Some(Self {
-            store_root: r.store_root.to_path_buf(),
+            store_root: crate::store::HeldRoot::new(r.store_root),
             entry: Off {
                 model: r.model.to_string(),
                 hash: r.hash.to_string(),
@@ -262,7 +281,7 @@ impl OnCard {
     /// which asks no hardware.
     pub fn new(store_root: &Path, model: &str, hash: &str, adapter: &str, build: &str) -> Self {
         Self {
-            store_root: store_root.to_path_buf(),
+            store_root: crate::store::HeldRoot::new(store_root),
             entry: Off {
                 model: model.to_string(),
                 hash: hash.to_string(),
@@ -282,13 +301,14 @@ impl OnCard {
     /// a full disk, a rename refused) says false. Entries for other
     /// cards, drivers, and builds are kept.
     fn put_off(&self) -> bool {
-        let mut entries = read_off(&self.store_root);
+        let root = self.store_root.now();
+        let mut entries = read_off(&root);
         if !entries.contains(&self.entry) {
             entries.push(self.entry.clone());
-            write_off(&self.store_root, &entries);
+            write_off(&root, &entries);
         }
-        let landed = read_off(&self.store_root).contains(&self.entry);
-        let path = off_card_path(&self.store_root);
+        let landed = read_off(&root).contains(&self.entry);
+        let path = off_card_path(&root);
         if landed {
             log::warn!(
                 "{}: the card was lost while it ran; the learned denoiser is not run on this card, driver, and build again (remove {} to try)",
@@ -1055,5 +1075,31 @@ mod tests {
         assert!(DENOISERS_OFF.load(Ordering::SeqCst));
         let_denoisers_back_on();
         greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A session opened on the user's store writes its off-card entry
+    /// where the store is at the write: the folder chosen since, not the
+    /// one it was opened on. A test's own store stays its own.
+    #[test]
+    fn an_entry_follows_the_folder_chosen_since() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/tmp/on-card-follows-{}",
+            std::process::id()
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+        let (old, new, own) = (dir.join("old"), dir.join("new"), dir.join("own"));
+        for root in [&old, &new] {
+            std::fs::create_dir_all(root).unwrap();
+            crate::Store::at(root).mark().unwrap();
+        }
+        let _choice = crate::store::choose_user_folder_for_test(Some(old.clone()));
+        let session = on(&old, "sky", ADAPTER, BUILD);
+        let test_own = on(&own, "sky", ADAPTER, BUILD);
+        crate::store::choose_user_folder(Some(new.clone()));
+        Held::new().put_off(&[session, test_own]);
+        assert!(!off_card_path(&old).exists(), "not the old folder");
+        assert_eq!(read_off(&new).len(), 1);
+        assert_eq!(read_off(&own).len(), 1);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

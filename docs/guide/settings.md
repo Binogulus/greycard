@@ -314,6 +314,32 @@ line](export.md#from-the-command-line).
 
 ## Models
 
+**Folder** shows where the models are kept: the cache folder by
+default (see
+[Where greycard keeps its files](#where-greycard-keeps-its-files)),
+which is on the system drive. The models take several GB, so on a
+small system drive pick another with **Choose...**; **Use default**
+goes back to the cache folder. If the old folder holds models,
+greycard asks **Move the models there?** **Move** copies each model's
+files, checks them, and only once all of them are there deletes the
+old copies. A model file the new folder already has at the same size
+is kept, one of another size is replaced, and the two small records
+greycard keeps beside the models are merged. Nothing else in either folder is touched. If any file fails to
+copy, nothing is deleted and the models stay where they were. On
+Windows an old copy still in use cannot be deleted: it stays in the
+old folder, to delete by hand once greycard is closed.
+**Leave them** uses the new folder and leaves the old one as it is.
+The change takes effect at once, and the command line uses the same
+folder. Neither button works while a download or a move runs. A
+folder that is the current one under another path, or inside it, or
+holding it, is not taken.
+
+greycard leaves a small `.greycard-models` file in a folder you
+choose. If the chosen folder cannot be found, say on a drive that is
+unplugged, the line says **Cannot find** it and every model shows as
+not downloaded until it is back. greycard never makes the folder
+itself, and never falls back to the cache folder.
+
 Every model greycard knows, under what it is for (**MASKS**,
 **REMOVE**, **DENOISE**), with its license, its size, and where it
 stands: in the store, downloading, or skipped, with why. **Download all**
@@ -390,7 +416,7 @@ greycard makes it again, and downloads models again when needed.
 | Looks (fitted ones in `fitted`) | `~/.local/share/greycard/looks` | `~/Library/Application Support/greycard/looks` | `%APPDATA%\greycard\looks` |
 | Camera profiles (`.dcp`) | `~/.local/share/greycard/profiles` | `~/Library/Application Support/greycard/profiles` | `%APPDATA%\greycard\profiles` |
 | Thumbnails and local previews (cache) | `~/.cache/greycard/thumbs` | `~/Library/Caches/greycard/thumbs` | `%LOCALAPPDATA%\greycard\thumbs` |
-| Downloaded models (cache) | `~/.cache/greycard/models` | `~/Library/Caches/greycard/models` | `%LOCALAPPDATA%\greycard\models` |
+| Downloaded models (cache, or the folder chosen under [Models](#models)) | `~/.cache/greycard/models` | `~/Library/Caches/greycard/models` | `%LOCALAPPDATA%\greycard\models` |
 | Saved masks and denoiser results (cache) | `~/.cache/greycard/masks`, `~/.cache/greycard/denoise` | `~/Library/Caches/greycard/masks`, `.../denoise` | `%LOCALAPPDATA%\greycard\masks`, `...\denoise` |
 | Lens database (cache) | `~/.cache/greycard/lensfun` | `~/Library/Caches/greycard/lensfun` | `%LOCALAPPDATA%\greycard\lensfun` |
 | Logs | `~/.local/state/greycard` | `~/Library/Logs/greycard` | `%LOCALAPPDATA%\greycard\logs` |

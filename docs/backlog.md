@@ -846,6 +846,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Masks, fill, and models
 
+- [ ] The models folder's move, what is left (§833): a kept file
+      judged by more than its size; the old copies swept after a
+      crash between the settings write and the deletes; a Cancel on
+      the offer; a word when the settings would not save; the other
+      workers' sessions dropped so Windows can delete every old copy
 - [ ] A fill on a denoised frame still gets a little more grain than
       its surround (1.2x at two blocks on an overcast sky after §574,
       where the window's bins mix sea and rock with the sky): the

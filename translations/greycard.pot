@@ -3269,6 +3269,18 @@ msgid "DOWNLOADS"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Use default"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Move the models there?"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Leave them"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset to defaults"
 msgstr ""
 
@@ -6128,7 +6140,7 @@ msgstr ""
 msgid "{name} found on {provider} in {seconds} s"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/mask.rs
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "mask: {message}"
 msgstr ""
 
@@ -7292,6 +7304,22 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/models.rs
 msgid "Download all ({})"
+msgstr ""
+
+#. Settings, Models: the folder's line while a move runs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "Moving the models..."
+msgstr ""
+
+#. Settings, Models: the folder's line when a chosen folder is
+#. not there (a drive unplugged)
+#: crates/greycard-ui/src/panel/models.rs
+msgid "Cannot find {}"
+msgstr ""
+
+#. Status line: a move of the models' folder left some behind
+#: crates/greycard-ui/src/panel/models.rs
+msgid "some models could not be moved"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/models.rs

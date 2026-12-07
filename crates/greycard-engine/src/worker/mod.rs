@@ -909,6 +909,10 @@ struct Queue {
     /// so the next Subject mask picks up the new file rather than the
     /// one already running.
     forget_subject: bool,
+    /// The models' folder is about to move: every model session the
+    /// worker holds is dropped, so fewer of the old folder's files are
+    /// held open while their copies replace them.
+    drop_sessions: bool,
     /// Fill patches, by id, whose failure is let go, so the next develop
     /// asks their model again: the window's try again from a row, with
     /// the file it was pressed on, so one of a frame since left is let

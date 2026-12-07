@@ -73,6 +73,14 @@ const PREVIEW: u32 = 2048;
 
 pub struct Ai {
     store: Option<Store>,
+    /// Whether `store` is the user's, looked at again when the user
+    /// chooses another folder ([`Ai::follow_user_store`]); a test's is
+    /// its own. The choice it was read at.
+    follows_user: bool,
+    store_seen: u64,
+    /// Where the made rasters and fills are kept on disk: the cache's,
+    /// wherever the models are.
+    masks_root: Option<PathBuf>,
     /// The open file, for the disk cache's key.
     file: Option<PathBuf>,
     providers: Vec<Provider>,
@@ -436,8 +444,14 @@ impl Ai {
     // not go to disk for.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
+        let store_seen = greycard_ai::store::user_folder_generation();
         Self {
             store: Store::user().ok(),
+            follows_user: true,
+            store_seen,
+            masks_root: Store::default_user()
+                .ok()
+                .and_then(|s| Some(s.root().parent()?.join("masks"))),
             file: None,
             providers: Vec::new(),
             subject: None,
@@ -563,7 +577,9 @@ impl Ai {
     #[cfg(any(test, feature = "testing"))]
     pub fn for_test(store: Store, providers: Vec<Provider>) -> Self {
         Self {
+            masks_root: store.root().parent().map(|p| p.join("masks")),
             store: Some(store),
+            follows_user: false,
             providers,
             disk: false,
             quiet_fetch: false,
@@ -590,6 +606,46 @@ impl Ai {
             self.encodings.clear();
             self.people = None;
         }
+    }
+
+    /// The user's store again, where the user chose another folder
+    /// for it since it was read: asked before each job, so a change
+    /// in Settings takes without a restart. The models' sessions are
+    /// dropped when the folder is another, so none holds the old
+    /// folder's files open (a move removes them), and each loads again
+    /// from the new one at its next use. A test's store is its own.
+    pub fn follow_user_store(&mut self) {
+        let now = greycard_ai::store::user_folder_generation();
+        if !self.follows_user || now == self.store_seen {
+            return;
+        }
+        self.store_seen = now;
+        let before = self.store.as_ref().map(|s| s.root().to_path_buf());
+        self.store = Store::user().ok();
+        if self.store.as_ref().map(|s| s.root()) != before.as_deref() {
+            self.drop_sessions();
+        }
+        tracing::info!(
+            "model store now {}",
+            self.store
+                .as_ref()
+                .map_or("none".to_string(), |s| s.root().display().to_string())
+        );
+    }
+
+    /// A test's store, with the disk cache of the rasters beside it as
+    /// before the user could choose the store's folder; it never
+    /// follows the user's.
+    #[cfg(test)]
+    pub(crate) fn set_store_by_test(&mut self, store: Store) {
+        self.masks_root = store.root().parent().map(|p| p.join("masks"));
+        self.store = Some(store);
+        self.follows_user = false;
+    }
+
+    /// The store the models are read from.
+    pub fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
     }
 
     /// The open file, which the frame's depth picture is read from.
@@ -654,7 +710,9 @@ impl Ai {
     #[cfg(any(test, feature = "testing"))]
     pub fn for_test_on_disk(store: Store) -> Self {
         Self {
+            masks_root: store.root().parent().map(|p| p.join("masks")),
             store: Some(store),
+            follows_user: false,
             quiet_fetch: false,
             ..Self::new()
         }

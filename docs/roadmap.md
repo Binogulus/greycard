@@ -21,8 +21,10 @@ working, and what testers report against 0.14.0 is fixed.
       today a develop fails with "the worker panicked: wgpu error:
       Out of Memory" on the status line when a full-size texture has
       no room (issue 195; Reddit, 2026-12-06, on 0.14.0)
-- [ ] The folder the models are kept in, chosen in Settings, Models,
-      with what is already downloaded moved along (issue 451)
+- [ ] The models folder's wording signed off before the cut: "Use
+      default", "Move the models there?", "Leave them", "Cannot find
+      {}", "Moving the models...", "some models could not be moved"
+      (§833)
 - [ ] The filter bar's color labels kept in view in a narrow window:
       at 1280 by 800 with the left pane open, some sit under the
       search field (pixls, 2026-12-06)

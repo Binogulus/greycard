@@ -49,7 +49,7 @@ impl Ai {
         if !self.disk {
             return None;
         }
-        Some(self.store.as_ref()?.root().parent()?.join("masks"))
+        self.masks_root.clone()
     }
 
     /// What reads the fills kept on disk for `file` without this `Ai`:

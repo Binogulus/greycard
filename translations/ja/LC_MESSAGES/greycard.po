@@ -3290,6 +3290,20 @@ msgid "DOWNLOADS"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Use default"
+msgstr "初期設定に戻す"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Move the models there?"
+msgstr "除外した写真を移動しますか？"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Leave them"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset to defaults"
 msgstr "初期設定に戻す"
 
@@ -6171,7 +6185,7 @@ msgstr "失敗：{message}"
 msgid "{name} found on {provider} in {seconds} s"
 msgstr "{provider}で{name}を検出（{seconds}秒）"
 
-#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/mask.rs
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "mask: {message}"
 msgstr "マスク：{message}"
 
@@ -7352,6 +7366,25 @@ msgstr "キャッシュディレクトリがないため、何もダウンロー
 #: crates/greycard-ui/src/panel/models.rs
 msgid "Download all ({})"
 msgstr "すべてダウンロード（{}）"
+
+#. Settings, Models: the folder's line while a move runs
+#: crates/greycard-ui/src/panel/models.rs
+#, fuzzy
+msgid "Moving the models..."
+msgstr "サイドカーを移動中..."
+
+#. Settings, Models: the folder's line when a chosen folder is
+#. not there (a drive unplugged)
+#: crates/greycard-ui/src/panel/models.rs
+#, fuzzy
+msgid "Cannot find {}"
+msgstr "{name}にはありません"
+
+#. Status line: a move of the models' folder left some behind
+#: crates/greycard-ui/src/panel/models.rs
+#, fuzzy
+msgid "some models could not be moved"
+msgstr "除外写真を移動できませんでした：{why}"
 
 #: crates/greycard-ui/src/panel/models.rs
 msgid "downloading {}"

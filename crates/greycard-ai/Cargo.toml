@@ -64,6 +64,7 @@ sha2.workspace = true
 # hand (`unpack`) with flate2's deflate, already in the tree.
 flate2.workspace = true
 thiserror.workspace = true
+same-file.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

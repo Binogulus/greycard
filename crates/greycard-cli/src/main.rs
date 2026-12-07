@@ -236,6 +236,9 @@ fn main() -> std::process::ExitCode {
 fn run() -> Result<u8> {
     let cli = Cli::parse();
     log::start(cli.verbose);
+    // The models where the editor's Settings keep them, before any
+    // store is read.
+    greycard_engine::settings::Shared::load().follow_models_folder();
     greycard_ai::Store::sweep_user_in_background();
     // A panic inside rawler is caught and comes back as the file's
     // decode error, which is printed: its own print would say the

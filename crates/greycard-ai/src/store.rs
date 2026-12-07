@@ -38,6 +38,11 @@ pub enum Error {
     /// ([`crate::registry::published`]); nothing was asked of it.
     #[error("{0} is not published yet")]
     Unpublished(String),
+    /// The folder chosen for the store is not there (a drive
+    /// unplugged): nothing is fetched into it, and nothing is made in
+    /// its place.
+    #[error("models folder {}: not found", .0.display())]
+    NotFound(PathBuf),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -55,16 +60,243 @@ pub struct Progress {
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    /// The folder is the user's choice ([`choose_user_folder`]): it
+    /// must be there to be fetched into, never made.
+    chosen: bool,
+}
+
+/// The folder the user chose for the store, over the cache's: none
+/// for the cache's. Set by the editor and the command line from their
+/// settings as they start, and by the editor again as it changes.
+static CHOSEN: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// Counts the choices made, so a holder of the user's store knows to
+/// look again ([`user_folder_generation`]).
+static CHOSEN_TIMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Make `folder` the user's store ([`Store::user`]), or the cache's
+/// again with None. Nothing on disk is touched. On a thread that holds
+/// a test's choice ([`choose_user_folder_for_test`]), that thread's
+/// alone: a test never makes the choice every other thread reads.
+pub fn choose_user_folder(folder: Option<PathBuf>) {
+    #[cfg(any(test, feature = "testing"))]
+    if TEST_CHOICE.with(|c| {
+        let mut c = c.borrow_mut();
+        let held = c.is_some();
+        if held && *c != Some(folder.clone()) {
+            *c = Some(folder.clone());
+            CHOSEN_TIMES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        held
+    }) {
+        return;
+    }
+    let mut chosen = CHOSEN.write().unwrap_or_else(|e| e.into_inner());
+    if *chosen != folder {
+        match &folder {
+            Some(f) => log::info!("model store: the chosen folder {}", f.display()),
+            None => log::info!("model store: the cache's folder"),
+        }
+        *chosen = folder;
+        CHOSEN_TIMES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The folder the user chose, none for the cache's: on a thread that
+/// holds a test's choice, that one.
+pub fn chosen_user_folder() -> Option<PathBuf> {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(chosen) = TEST_CHOICE.with(|c| c.borrow().clone()) {
+        return chosen;
+    }
+    CHOSEN.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    /// This thread's test's choice of folder, while it holds one
+    /// ([`choose_user_folder_for_test`]).
+    static TEST_CHOICE: std::cell::RefCell<Option<Option<PathBuf>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A store's root held past its first use (an off-card entry, a load
+/// recording its outcome): the user's store as it is when the user's
+/// folder was chosen again since, where the root was the user's store
+/// when taken; any other root, a test's, stays its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldRoot {
+    root: PathBuf,
+    /// The choice it was the user's store under, if it was.
+    user_at: Option<u64>,
+}
+
+impl HeldRoot {
+    pub(crate) fn new(root: &Path) -> Self {
+        let at = user_folder_generation();
+        let user = Store::user().is_ok_and(|s| s.root == root);
+        Self {
+            root: root.to_path_buf(),
+            user_at: user.then_some(at),
+        }
+    }
+
+    /// The root to write to now.
+    pub(crate) fn now(&self) -> PathBuf {
+        match self.user_at {
+            Some(at) if at != user_folder_generation() => {
+                Store::user().map_or_else(|_| self.root.clone(), |s| s.root)
+            }
+            _ => self.root.clone(),
+        }
+    }
+}
+
+/// Changes at each choice of another folder: a holder of the user's
+/// store asks again when it moves.
+pub fn user_folder_generation() -> u64 {
+    CHOSEN_TIMES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether a record may make `root` to be written in: not when it is
+/// the folder the user chose and that folder is not found, which would
+/// make it on whatever drive is there in its place.
+pub(crate) fn may_make(root: &Path) -> bool {
+    chosen_user_folder()
+        .is_none_or(|c| c != root || Store::user_in(Some(c)).is_ok_and(|s| s.found()))
+}
+
+/// The file that marks a folder chosen for the models
+/// ([`Store::mark`]): a mount point left empty by its drive has none.
+pub const MARK: &str = ".greycard-models";
+
+/// A test's choice of the user's folder ([`choose_user_folder`]),
+/// seen on its own thread only ([`chosen_user_folder`]); the tests that
+/// make one wait for each other, and the choice goes when it drops, a
+/// panic included.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub struct ChoiceForTest(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+#[cfg(any(test, feature = "testing"))]
+impl Drop for ChoiceForTest {
+    fn drop(&mut self) {
+        TEST_CHOICE.with(|c| *c.borrow_mut() = None);
+        CHOSEN_TIMES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Choose `folder` for a test, on this thread, until the guard drops.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub fn choose_user_folder_for_test(folder: Option<PathBuf>) -> ChoiceForTest {
+    static TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let held = TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    TEST_CHOICE.with(|c| *c.borrow_mut() = Some(folder));
+    CHOSEN_TIMES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    ChoiceForTest(held)
 }
 
 impl Store {
-    /// The user's cache: `$XDG_CACHE_HOME/greycard/models` when that
+    /// The user's store: the folder chosen ([`choose_user_folder`]),
+    /// else the cache's ([`Store::default_user`]). A chosen folder that
+    /// is not there is still the store, with nothing in it
+    /// ([`Store::found`]): never the cache's in its place.
+    pub fn user() -> Result<Self> {
+        Self::user_in(chosen_user_folder())
+    }
+
+    /// The store in `folder`, chosen by the user, or the cache's for
+    /// None.
+    pub fn user_in(folder: Option<PathBuf>) -> Result<Self> {
+        match folder {
+            Some(root) => Ok(Self { root, chosen: true }),
+            None => Self::default_user(),
+        }
+    }
+
+    /// The cache's store: `$XDG_CACHE_HOME/greycard/models` when that
     /// is set, else `greycard/models` under the platform's cache
     /// directory: `~/.cache` on Linux, `~/Library/Caches` on macOS,
     /// `%LOCALAPPDATA%` on Windows.
-    pub fn user() -> Result<Self> {
+    pub fn default_user() -> Result<Self> {
         let base = cache_home().ok_or(Error::NoCacheDir)?;
         Ok(Self::at(base.join("greycard").join("models")))
+    }
+
+    /// Whether the folder is the user's choice.
+    pub fn chosen(&self) -> bool {
+        self.chosen
+    }
+
+    /// Whether the store can be fetched into: a chosen folder must be
+    /// there (an absolute path to a directory) and be the one chosen,
+    /// carrying its mark ([`Store::mark`]) or something of the models',
+    /// so an empty mount point whose drive is gone is not taken for it;
+    /// the cache's is made as it is wanted.
+    pub fn found(&self) -> bool {
+        !self.chosen
+            || (self.root.is_absolute()
+                && self.root.is_dir()
+                && (self.root.join(MARK).is_file() || self.holds_any()))
+    }
+
+    /// Mark the folder as the one chosen for the models, for
+    /// [`Store::found`] to know it again: written when it is chosen and
+    /// when a move into it lands.
+    pub fn mark(&self) -> std::io::Result<()> {
+        std::fs::write(
+            self.root.join(MARK),
+            "greycard keeps its models in this folder.\n",
+        )
+    }
+
+    /// Every fetch lock of the store's registry files held, waiting on
+    /// none: for a move, so no fetch in this process or another writes
+    /// here meanwhile. The name of one being fetched is the error. Where
+    /// files cannot be locked, it goes on without, as a fetch does.
+    pub fn hold_every_fetch(&self) -> std::result::Result<Vec<std::fs::File>, String> {
+        let mut parts: Vec<PathBuf> = Vec::new();
+        for m in crate::registry::MODELS {
+            let dir = self.dir(m);
+            for f in m.files.iter().chain(crate::registry::core_ml_file(m)) {
+                parts.push(part_path(&dir, f));
+            }
+        }
+        if let Some(r) = crate::registry::cpu_runtime() {
+            parts.push(part_path(&self.runtime_dir(r), &r.archive));
+        }
+        parts.sort();
+        parts.dedup();
+        let mut held = Vec::new();
+        for part in parts {
+            let lock = match self.lock_file(&part) {
+                Ok(lock) => lock,
+                Err(e) => {
+                    log::warn!("model store: moving without a lock: {e}");
+                    continue;
+                }
+            };
+            match lock.try_lock() {
+                Ok(()) => held.push(lock),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    return Err(format!("{} is being downloaded", part.display()));
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    log::warn!("model store: moving without a lock: {e}");
+                }
+            }
+        }
+        Ok(held)
+    }
+
+    /// [`Store::found`], as the error a fetch fails with.
+    fn ready(&self) -> Result<()> {
+        if self.found() {
+            Ok(())
+        } else {
+            Err(Error::NotFound(self.root.clone()))
+        }
     }
 
     /// The [`RETIRED`] files removed from the user's store on a thread
@@ -163,9 +395,12 @@ impl Store {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().is_none_or(|e| e != "part")
-                    || !entry.file_type().is_ok_and(|t| t.is_file())
-                {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let part = name.ends_with(".part");
+                // A move's copy or aside a crash left behind.
+                let moving = name.ends_with(".moving") || name.contains(".moving-old");
+                if !(part || moving) || !entry.file_type().is_ok_and(|t| t.is_file()) {
                     continue;
                 }
                 let old = || {
@@ -178,7 +413,11 @@ impl Store {
                 if !old() {
                     continue;
                 }
-                let lock = self.lock_file(&path);
+                let lock = if part {
+                    self.lock_file(&path)
+                } else {
+                    Err(std::io::ErrorKind::Unsupported.into())
+                };
                 if lock
                     .as_ref()
                     .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
@@ -201,7 +440,10 @@ impl Store {
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            chosen: false,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -219,6 +461,16 @@ impl Store {
         self.dir(model).join(file.name)
     }
 
+    /// Whether anything of a model's or the CPU-only runtime's is
+    /// here, whole or begun: what a move of the store would carry.
+    pub fn holds_any(&self) -> bool {
+        crate::registry::MODELS
+            .iter()
+            .map(|m| self.dir(m))
+            .chain(crate::registry::cpu_runtime().map(|r| self.runtime_dir(r)))
+            .any(|d| std::fs::read_dir(d).is_ok_and(|mut e| e.next().is_some()))
+    }
+
     /// Whether every file of the model is here at its published size.
     /// (The hash was checked when it arrived.)
     pub fn have(&self, model: &Model) -> bool {
@@ -232,6 +484,7 @@ impl Store {
     /// every chunk. A download that fails partway is resumed from where
     /// it stopped, in this fetch or the next ([`fetch_to`]).
     pub fn fetch(&self, model: &Model, mut progress: impl FnMut(Progress)) -> Result<()> {
+        self.ready()?;
         let dir = self.dir(model);
         std::fs::create_dir_all(&dir)?;
         for file in model.files {
@@ -314,6 +567,7 @@ impl Store {
             list.push(path.clone());
         }
         let _done = Done(&path);
+        self.ready()?;
         std::fs::create_dir_all(self.dir(model))?;
         let part = part_path(&self.dir(model), file);
         let hold = self.hold(&part, file, &mut progress);
@@ -377,6 +631,7 @@ impl Store {
         runtime: &Runtime,
         mut progress: impl FnMut(Progress),
     ) -> Result<PathBuf> {
+        self.ready()?;
         let dir = self.runtime_dir(runtime);
         std::fs::create_dir_all(&dir)?;
         let fetched = (|| {
@@ -504,7 +759,7 @@ fn remove_stale_parts(file: &File, part: &Path) {
 }
 
 /// The directory under the store's root that holds the fetch locks.
-const LOCKS: &str = ".locks";
+pub(crate) const LOCKS: &str = ".locks";
 
 /// An exclusive hold on fetching one file, across the threads of this
 /// process and across processes: an OS lock on a file under
@@ -1329,8 +1584,133 @@ mod tests {
     #[test]
     fn the_user_store_follows_xdg() {
         // Only the shape: the variable may or may not be set here.
-        let s = Store::user().expect("a cache directory in the test environment");
+        let s = Store::default_user().expect("a cache directory in the test environment");
         assert!(s.root().ends_with("greycard/models"));
+        assert!(!s.chosen() && s.found());
+    }
+
+    /// No folder chosen is the cache's store, as before there was a
+    /// choice; a chosen one is the store, and `Store::user` follows
+    /// the choice as it is made and unmade.
+    #[test]
+    fn the_user_store_is_the_chosen_folder_or_the_caches() {
+        let default = Store::default_user().unwrap();
+        let none = Store::user_in(None).unwrap();
+        assert_eq!(none.root(), default.root());
+        assert!(!none.chosen());
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/chosen-store");
+        let chosen = Store::user_in(Some(dir.clone())).unwrap();
+        assert_eq!(chosen.root(), dir);
+        assert!(chosen.chosen());
+
+        let before = user_folder_generation();
+        let choice = choose_user_folder_for_test(Some(dir.clone()));
+        assert_eq!(Store::user().unwrap().root(), dir);
+        assert_eq!(chosen_user_folder(), Some(dir.clone()));
+        assert!(user_folder_generation() > before);
+        drop(choice);
+        assert_eq!(Store::user().unwrap().root(), default.root());
+        assert_eq!(chosen_user_folder(), None);
+    }
+
+    /// A test's choice is seen on its own thread only: another test,
+    /// reading the user's store at the same time, has the cache's, as
+    /// does a root it holds past the choice.
+    #[test]
+    fn a_tests_choice_is_not_seen_by_another() {
+        let default = Store::default_user().unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/chosen-alone");
+        let held = HeldRoot::new(default.root());
+        let choice = choose_user_folder_for_test(Some(dir.clone()));
+        assert_eq!(Store::user().unwrap().root(), dir);
+        let other = std::thread::spawn(|| {
+            (
+                Store::user().unwrap().root().to_path_buf(),
+                chosen_user_folder(),
+            )
+        })
+        .join()
+        .unwrap();
+        assert_eq!(other, (default.root().to_path_buf(), None));
+        // This thread's root held from before follows the choice.
+        assert_eq!(held.now(), dir);
+        assert_eq!(
+            HeldRoot::new(Path::new("a-test-store")).now(),
+            Path::new("a-test-store")
+        );
+        drop(choice);
+        assert_eq!(held.now(), default.root());
+    }
+
+    /// A chosen folder that is not there (a drive unplugged) is not
+    /// found and holds nothing; a fetch into it fails at once, and
+    /// neither it nor its parents are made. Never the cache's store
+    /// in its place.
+    #[test]
+    fn a_chosen_folder_not_there_is_never_made_nor_the_cache_used() {
+        let scratch = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../target/tmp/unplugged-{}", std::process::id()));
+        greycard_core::testing::remove_dir_retry(&scratch);
+        let gone = scratch.join("drive/models");
+        let store = Store::user_in(Some(gone.clone())).unwrap();
+        assert_eq!(store.root(), gone);
+        assert!(!store.found());
+        let model = &MODELS[0];
+        assert!(!store.have(model));
+        let file: &'static [File] = Box::leak(Box::new([File {
+            url: closed_url(),
+            ..model.files[0]
+        }]));
+        let model = Model {
+            files: file,
+            ..*model
+        };
+        let err = store
+            .fetch(&model, |_| panic!("nothing to download"))
+            .unwrap_err();
+        assert!(matches!(err, Error::NotFound(ref p) if *p == gone), "{err}");
+        assert!(matches!(
+            store.fetch_runtime(&crate::registry::ONNXRUNTIME_CPU_LINUX_X64, |_| ()),
+            Err(Error::NotFound(_))
+        ));
+        assert!(!scratch.exists(), "nothing made");
+        // A relative path is not a folder chosen: not found either.
+        assert!(!Store::user_in(Some("models".into())).unwrap().found());
+    }
+
+    /// A chosen folder that is there but empty and unmarked (a mount
+    /// point whose drive is gone) is not found; marked, or holding
+    /// something of the models', it is. No record makes a chosen folder
+    /// that is not found.
+    #[test]
+    fn an_empty_unmarked_folder_is_not_taken_for_the_one_chosen() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/tmp/mount-point-{}",
+            std::process::id()
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+        let mount = dir.join("mnt");
+        std::fs::create_dir_all(&mount).unwrap();
+        let store = Store::user_in(Some(mount.clone())).unwrap();
+        assert!(!store.found());
+        assert!(matches!(
+            store.fetch_runtime(&crate::registry::ONNXRUNTIME_CPU_LINUX_X64, |_| ()),
+            Err(Error::NotFound(_))
+        ));
+        store.mark().unwrap();
+        assert!(store.found());
+        std::fs::remove_file(mount.join(MARK)).unwrap();
+        std::fs::create_dir_all(store.dir(&MODELS[0])).unwrap();
+        std::fs::write(store.dir(&MODELS[0]).join("LICENSE.txt"), "x").unwrap();
+        assert!(store.found());
+
+        let gone = dir.join("drive/models");
+        let _choice = choose_user_folder_for_test(Some(gone.clone()));
+        assert!(!may_make(&gone));
+        assert!(may_make(&dir.join("elsewhere")));
+        crate::runtime::record::write(&gone, &[]);
+        assert!(!dir.join("drive").exists(), "no record made it");
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A runtime laid out in the store as a fetch leaves it is had,
@@ -2329,6 +2709,38 @@ mod tests {
         drop(holding);
         greycard_core::testing::remove_dir_retry(&root);
         greycard_core::testing::remove_dir_retry(&outside);
+    }
+
+    /// A move's copies and asides a crash left are swept as parts are,
+    /// once old; fresh ones and the files they stood for stay.
+    #[test]
+    fn the_part_sweep_takes_a_moves_leftovers() {
+        let root = scratch("movesweep");
+        let dir = root.join("some-model");
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("a.onnx.moving");
+        let aside = dir.join("b.onnx.moving-old");
+        let aside_1 = dir.join("b.onnx.moving-old.1");
+        let fresh = dir.join("c.onnx.moving");
+        let whole = dir.join("a.onnx");
+        for p in [&copy, &aside, &aside_1, &fresh, &whole] {
+            std::fs::write(p, b"bytes").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [&copy, &aside, &aside_1, &whole] {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        let mut removed = Store::at(&root).sweep_parts(std::time::Duration::from_secs(60));
+        removed.sort();
+        assert_eq!(removed, vec![copy, aside, aside_1]);
+        assert!(fresh.exists() && whole.exists());
+        assert!(!root.join(LOCKS).exists(), "no lock taken for them");
+        greycard_core::testing::remove_dir_retry(&root);
     }
 
     /// What a [`serve_script`] server saw and sent.

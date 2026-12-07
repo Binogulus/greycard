@@ -53,6 +53,7 @@ image = { version = "0.25", default-features = false, features = ["tiff", "png",
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
+same-file = "1.0.6"
 # float_roundtrip: every float read back as the one written. Without
 # it serde_json parses some seventeen-digit numbers a unit in the last
 # place off, so an f64 in a sidecar (a white balance's tint) could move

@@ -295,6 +295,17 @@ export component SettingsSheet inherits Rectangle {
     in property <bool> models-fetch-enabled;
     in property <string> models-note;
     callback models-fetch-all();
+    /// Where the models are kept: the folder's line (or that it cannot
+    /// be found), whether it is one chosen, whether it can be changed
+    /// now, and the offer to move the models to the one just picked,
+    /// answered Move or Leave them.
+    in property <string> models-folder;
+    in property <bool> models-folder-chosen;
+    in property <bool> models-folder-free;
+    in property <bool> models-move-offer;
+    callback models-folder-choose();
+    callback models-folder-default();
+    callback models-move(bool);
     // A model line's two columns: the name and what it is for, and the
     // size and where it stands.
     property <length> models-status-w: 152px;
@@ -1390,6 +1401,58 @@ export component SettingsSheet inherits Rectangle {
                             VerticalLayout {
                                 padding-left: root.indent;
                                 spacing: root.row-gap;
+                                // Where they are kept, and the folder changed.
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        models-folder-words := Text { text: @tr("Folder"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        HorizontalLayout {
+                                            alignment: start;
+                                            spacing: Theme.space-2;
+                                            models-folder-button := PanelButton {
+                                                text: @tr("Choose...");
+                                                icon: @image-url("../icons/folder-open.svg");
+                                                enabled: root.models-folder-free && !root.models-move-offer;
+                                                clicked => { root.models-folder-choose(); }
+                                            }
+                                            if root.models-folder-chosen: PanelButton {
+                                                text: @tr("Use default");
+                                                enabled: root.models-folder-free && !root.models-move-offer;
+                                                clicked => { root.models-folder-default(); }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.models-folder;
+                                        width: root.models-text-w + root.models-status-w + Theme.space-2;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                if root.models-move-offer: VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Text {
+                                        text: @tr("Move the models there?");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: Theme.space-2;
+                                        PanelButton {
+                                            text: @tr("Leave them");
+                                            clicked => { root.models-move(false); }
+                                        }
+                                        PanelButton {
+                                            text: @tr("Move");
+                                            primary: true;
+                                            clicked => { root.models-move(true); }
+                                        }
+                                    }
+                                }
                                 // Fetch all and what is left first, in reach without a
                                 // scroll however long the list.
                                 HorizontalLayout {

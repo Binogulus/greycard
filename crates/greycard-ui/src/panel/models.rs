@@ -13,8 +13,16 @@
 //! fetch that fails is said on its line and the rest go on. There is
 //! no stopping a fetch once it has started, here as on the model
 //! sheet: what waits is fetched in turn.
+//!
+//! Where the models are kept is chosen here too: a folder picked, or
+//! the cache's again. Never while anything is coming. When the old
+//! folder holds anything of the models', the move is offered; a move
+//! copies every file, names the new folder in the settings, and only
+//! then removes the old copies (`greycard_ai::moving`). Declined, the
+//! store is the new folder and the old one is left as it is.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 
 use greycard_ai::{Kind, MODELS, Model, Runtime};
 #[cfg(not(test))]
@@ -50,6 +58,11 @@ pub(crate) struct FetchAll {
     /// and whether it has been made this launch.
     pub(crate) asked: bool,
     pub(crate) asked_now: bool,
+    /// The folder just picked for the models, waiting on the answer to
+    /// the move's offer: `Some(None)` for the cache's.
+    pub(crate) move_offer: Option<Option<PathBuf>>,
+    /// A move of the models under way.
+    pub(crate) moving: bool,
     /// What a test's fetches would have sent the worker, in turn.
     #[cfg(test)]
     pub(crate) sent: Vec<&'static str>,
@@ -384,8 +397,378 @@ pub(crate) fn show(st: &mut State, app: &App) {
         .into(),
     );
     let store = st.develop.store.is_some();
-    app.set_models_fetch_enabled(store && left > 0 && !running && !st.sheets.fetching);
+    let found = st.develop.store.as_ref().is_some_and(|s| s.found());
+    app.set_models_fetch_enabled(found && left > 0 && !running && !st.sheets.fetching);
     app.set_models_note(if store { note() } else { no_store() }.into());
+    app.set_models_folder(folder_line(st).into());
+    app.set_models_folder_chosen(st.develop.store.as_ref().is_some_and(|s| s.chosen()));
+    app.set_models_folder_free(folder_free(st));
+    app.set_models_move_offer(st.sheets.models.move_offer.is_some());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test's folder chooser answers for the models' folder:
+    /// `Some(folder)`, or none (and when nothing is set) a cancel.
+    pub(crate) static FOLDER_CHOSEN_IN_TEST: std::cell::RefCell<Option<Option<PathBuf>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The folder's line: where the models are kept, that a chosen folder
+/// cannot be found, or that they are on their way to another.
+pub(crate) fn folder_line(st: &State) -> String {
+    if st.sheets.models.moving {
+        // Settings, Models: the folder's line while a move runs
+        return tr!("Moving the models...");
+    }
+    match &st.develop.store {
+        // Settings, Models: the folder's line when a chosen folder is
+        // not there (a drive unplugged)
+        Some(s) if !s.found() => tr!("Cannot find {}", s.root().display()),
+        Some(s) => s.root().display().to_string(),
+        None => String::new(),
+    }
+}
+
+/// Whether the models' folder can be changed now: nothing coming or
+/// waiting, the model sheet's own download included, and no move.
+pub(crate) fn folder_free(st: &State) -> bool {
+    let all = &st.sheets.models;
+    !st.sheets.fetching
+        && all.coming.is_none()
+        && all.sheet.is_none()
+        && all.runtime.is_none()
+        && all.runtime_coming.is_none()
+        && all.waiting.is_empty()
+        && !all.moving
+}
+
+/// Choose…: the desktop's folder chooser, on the folder the models are
+/// in where it is there; what is picked is taken (`folder_picked`), a
+/// cancel leaves all as it was. Not while a download or a move runs.
+pub(crate) fn folder_choose(st: &mut State, app: &App) {
+    if !folder_free(st) {
+        tracing::info!("models folder: not changed while a download or a move runs");
+        show(st, app);
+        return;
+    }
+    #[cfg(test)]
+    {
+        let answer = FOLDER_CHOSEN_IN_TEST
+            .with(|c| c.borrow_mut().take())
+            .flatten();
+        if let Some(dir) = answer {
+            folder_picked(st, app, Some(dir));
+        }
+    }
+    #[cfg(not(test))]
+    {
+        let start = st
+            .develop
+            .store
+            .as_ref()
+            .filter(|s| s.found())
+            .map(|s| s.root().to_path_buf())
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let weak = app.as_weak();
+        crate::chooser::choose_folder(tr!("Folder"), start, move |chosen| {
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                let Some(state) = crate::STATE.with(|s| s.borrow().clone()) else {
+                    return;
+                };
+                match chosen {
+                    Ok(Some(dir)) => folder_picked(&mut state.borrow_mut(), &app, Some(dir)),
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!("file chooser: {e:#}");
+                        app.set_status(crate::chooser::chooser_failed(&e).into());
+                    }
+                }
+            });
+        });
+    }
+}
+
+/// Use default: the cache's folder again.
+pub(crate) fn folder_default(st: &mut State, app: &App) {
+    folder_picked(st, app, None);
+}
+
+/// A folder picked for the models, `None` for the cache's: the move
+/// offered where the folder they are in now holds anything of theirs,
+/// else taken at once. The folder they are in already, or a change
+/// while a download or a move runs, is nothing. Refused, and said in
+/// the log: a path that is not Unicode (the settings could not name it
+/// whole), and the folder they are in by another path (a link, a bind
+/// mount, a case-blind file system) or one inside the other, either
+/// way round.
+pub(crate) fn folder_picked(st: &mut State, app: &App, to: Option<PathBuf>) {
+    if !folder_free(st) {
+        tracing::info!("models folder: not changed while a download or a move runs");
+        show(st, app);
+        return;
+    }
+    if let Some(dir) = to.as_ref().filter(|d| d.to_str().is_none()) {
+        tracing::warn!(
+            "models folder: {} is not a Unicode path, so the settings cannot keep it; unchanged",
+            dir.display()
+        );
+        return;
+    }
+    let Ok(next) = greycard_ai::Store::user_in(to.clone()) else {
+        tracing::warn!("models folder: no cache directory to go back to");
+        return;
+    };
+    let now = st.develop.store.clone();
+    if let Some(now) = now.as_ref().filter(|s| s.root() == next.root()) {
+        // Only the choice changes: the cache's folder picked by hand;
+        // or the folder chosen, not found for want of its mark (the
+        // settings edited by hand, a sync that dropped the file),
+        // picked again: marked, it is found.
+        if now.chosen() != next.chosen() || (!now.found() && next.root().is_dir()) {
+            switch(st, app, to);
+        }
+        return;
+    }
+    if let Some(now) = &now
+        && now.root().exists()
+        && next.root().exists()
+        && let Some(why) = greycard_ai::moving::overlap(now.root(), next.root())
+    {
+        tracing::warn!(
+            "models folder: {} not taken for {}: {why}; unchanged",
+            next.root().display(),
+            now.root().display()
+        );
+        return;
+    }
+    if now.as_ref().is_some_and(|s| s.found() && s.holds_any()) {
+        tracing::info!(
+            "models folder: {} picked; the move offered",
+            next.root().display()
+        );
+        st.sheets.models.move_offer = Some(to);
+        show(st, app);
+    } else {
+        switch(st, app, to);
+    }
+}
+
+/// The move's offer answered: Move copies every model's file to the
+/// folder picked and, once every one landed and the settings name it,
+/// removes the old copies; Leave them takes the folder and leaves the
+/// old one as it is. A download begun meanwhile holds the offer up
+/// until it is over.
+pub(crate) fn move_answered(st: &mut State, app: &App, yes: bool) {
+    let Some(to) = st.sheets.models.move_offer.clone() else {
+        return;
+    };
+    if !folder_free(st) {
+        tracing::info!("models folder: not changed while a download runs");
+        show(st, app);
+        return;
+    }
+    st.sheets.models.move_offer = None;
+    let (Some(from), Ok(next)) = (
+        st.develop.store.as_ref().map(|s| s.root().to_path_buf()),
+        greycard_ai::Store::user_in(to.clone()),
+    ) else {
+        return;
+    };
+    if !yes {
+        tracing::info!("models folder: the models left in {}", from.display());
+        switch(st, app, to);
+        return;
+    }
+    // The cache's folder is made as it is wanted; a chosen one is there.
+    if !next.chosen()
+        && let Err(e) = std::fs::create_dir_all(next.root())
+    {
+        tracing::warn!("models folder: {}: {e}", next.root().display());
+    }
+    tracing::info!(
+        "models folder: moving the models from {} to {}",
+        from.display(),
+        next.root().display()
+    );
+    // Fewer of the old copies held open as they go.
+    drop_model_sessions();
+    // Downloads wait while it runs, as for another download.
+    st.sheets.models.moving = true;
+    st.sheets.fetching = true;
+    show(st, app);
+    run_move(st, app, from, to, next.root().to_path_buf());
+}
+
+/// The worker's model sessions dropped ([`Worker::drop_model_sessions`]).
+///
+/// [`Worker::drop_model_sessions`]: crate::worker::Worker::drop_model_sessions
+#[cfg(not(test))]
+fn drop_model_sessions() {
+    crate::WORKER.with(|w| {
+        if let Some(w) = &*w.borrow() {
+            w.drop_model_sessions();
+        }
+    });
+}
+
+#[cfg(test)]
+fn drop_model_sessions() {}
+
+/// Calls its closure with what the move did once the move's thread
+/// ends, however it ends: a panic in the move is a move that failed,
+/// switched or not as `switched` last said, so the sheet is never left
+/// moving and the downloads never left waiting.
+struct MoveEnds<F: FnOnce(greycard_ai::moving::Moved)> {
+    then: Option<F>,
+    moved: Option<greycard_ai::moving::Moved>,
+    switched: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<F: FnOnce(greycard_ai::moving::Moved)> MoveEnds<F> {
+    fn new(then: F) -> Self {
+        Self {
+            then: Some(then),
+            moved: None,
+            switched: Default::default(),
+        }
+    }
+}
+
+impl<F: FnOnce(greycard_ai::moving::Moved)> Drop for MoveEnds<F> {
+    fn drop(&mut self) {
+        let moved = self.moved.take().unwrap_or_else(|| {
+            tracing::warn!("models folder: the move stopped short");
+            greycard_ai::moving::Moved {
+                switched: self.switched.load(std::sync::atomic::Ordering::SeqCst),
+                failed: vec![(PathBuf::new(), "the move stopped short".into())],
+                ..Default::default()
+            }
+        });
+        if let Some(then) = self.then.take() {
+            then(moved);
+        }
+    }
+}
+
+/// The move, on a thread of its own: the switch made on the window's
+/// thread and waited for, so the old copies go only once the settings
+/// are read back naming the new folder; nothing goes when the window is
+/// gone first.
+#[cfg(not(test))]
+fn run_move(st: &mut State, app: &App, from: PathBuf, to: Option<PathBuf>, root: PathBuf) {
+    let weak = app.as_weak();
+    let spawned = std::thread::Builder::new()
+        .name("models move".into())
+        .spawn(move || {
+            let switch_weak = weak.clone();
+            let mut ends = MoveEnds::new(move |moved| {
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if let Some(state) = crate::STATE.with(|s| s.borrow().clone()) {
+                        moved_all(&mut state.borrow_mut(), &app, &moved);
+                    }
+                });
+            });
+            let switched = ends.switched.clone();
+            ends.moved = Some(greycard_ai::moving::move_store(&from, &root, move || {
+                let (done, wait) = std::sync::mpsc::channel();
+                let asked = switch_weak.upgrade_in_event_loop(move |app| {
+                    if let Some(state) = crate::STATE.with(|s| s.borrow().clone()) {
+                        let _ = done.send(switch(&mut state.borrow_mut(), &app, to));
+                    }
+                });
+                let yes = asked.is_ok() && wait.recv().unwrap_or(false);
+                switched.store(yes, std::sync::atomic::Ordering::SeqCst);
+                yes
+            }));
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("models folder: no thread to move the models on: {e}");
+        st.sheets.models.moving = false;
+        st.sheets.fetching = false;
+        show(st, app);
+    }
+}
+
+/// A test's move, in hand, in the same order.
+#[cfg(test)]
+fn run_move(st: &mut State, app: &App, from: PathBuf, to: Option<PathBuf>, root: PathBuf) {
+    let moved = greycard_ai::moving::move_store(&from, &root, || switch(st, app, to));
+    moved_all(st, app, &moved);
+}
+
+/// The move over: downloads go on. One that did not switch left the
+/// models where they were, the store with them; that is said in brief
+/// on the status line, and each file with why in the log. One that
+/// switched and left old copies behind (a file held open, on Windows
+/// a library loaded) says so in the log only: the models are in the
+/// new folder.
+fn moved_all(st: &mut State, app: &App, moved: &greycard_ai::moving::Moved) {
+    st.sheets.models.moving = false;
+    st.sheets.fetching = false;
+    if !moved.switched {
+        // Status line: a move of the models' folder left some behind
+        app.set_status(tr!("some models could not be moved").into());
+    } else {
+        for (file, why) in &moved.failed {
+            tracing::warn!(
+                "models folder: {} left in the old folder: {why}",
+                file.display()
+            );
+        }
+    }
+    pump(st, app);
+}
+
+/// The store is the folder `to` from here, the cache's for None: a
+/// chosen folder marked as the one (`Store::mark`), kept in the
+/// settings (the command line reads it there), the engine's store and
+/// the runtime's search too, and the lines shown again from it. Whether
+/// the settings file read back names it: when it does not, the store
+/// stays where it was, for this session and the engine alike, so no
+/// download goes to a folder the settings do not name.
+fn switch(st: &mut State, app: &App, to: Option<PathBuf>) -> bool {
+    let words = to
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // Not from a batch run, which leaves the user's settings alone.
+    let kept = !st.window.batch && {
+        settings::Settings::change(|s| s.shared.models_folder = words.clone());
+        settings::Settings::load().shared.models_folder == words
+    };
+    if !kept {
+        tracing::warn!(
+            "models folder: the settings do not name {words:?}; the models stay where they are"
+        );
+        show(st, app);
+        return false;
+    }
+    if let Some(dir) = &to
+        && let Err(e) = greycard_ai::Store::at(dir).mark()
+    {
+        tracing::warn!("models folder: {} not marked: {e}", dir.display());
+    }
+    // A test's process is shared by others, which read the user's store.
+    if !cfg!(test) {
+        greycard_ai::store::choose_user_folder(to.clone());
+        // A CPU-only runtime looked for where the store is now.
+        let _ = greycard_ai::runtime::status();
+    }
+    // Sessions opened while a move copied hold the old folder's files.
+    drop_model_sessions();
+    st.develop.store = greycard_ai::Store::user_in(to).ok();
+    let store = st.develop.store.as_ref();
+    tracing::info!(
+        "models folder: {}",
+        store.map_or("none".to_string(), |s| s.root().display().to_string())
+    );
+    st.develop.depth_in_store = store.is_some_and(|s| s.have(&greycard_ai::DEPTH));
+    app.set_depth_offered(greycard_engine::ai::depth_offered(store));
+    show(st, app);
+    crate::panel::retouch::show_patches(st, &st.develop.edit, app);
+    kept
 }
 
 /// Fetch every model this machine runs that the store lacks, one at a
@@ -393,7 +776,7 @@ pub(crate) fn show(st: &mut State, app: &App) {
 /// log each skipped with why. A model whose fetch failed is tried
 /// again. Nothing while the machine is probed.
 pub(crate) fn fetch_all(st: &mut State, app: &App) {
-    if st.develop.store.is_none() {
+    if !st.develop.store.as_ref().is_some_and(|s| s.found()) {
         return;
     }
     let (Some(plan), Some(here)) = (plan_of(st), st.sheets.models.here.clone()) else {
@@ -1491,5 +1874,442 @@ mod tests {
         assert_eq!(sent(&state).len(), 2, "then goes on");
         crate::STATE.with(|s| *s.borrow_mut() = None);
         crate::testing::remove_dir_retry(store.root());
+    }
+
+    /// A scratch folder under the build's own `target/tmp`.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("models-folder-{name}-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A small file in `store`'s Sky folder: something of the models'.
+    fn begun(store: &Store, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = store.dir(&SKY).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn kept_folder(file: &std::path::Path) -> String {
+        settings::Settings::load_from(file).shared.models_folder
+    }
+
+    /// No folder chosen: the line names the cache's store, as before
+    /// there was a choice, and Use default is not offered.
+    #[test]
+    fn the_folder_line_names_the_store_and_no_default_until_one_is_chosen() {
+        let dir = scratch("line");
+        let store = Store::user_in(None).unwrap();
+        let (app, state) = window(cpu(), &store);
+        show(&mut state.borrow_mut(), &app);
+        assert_eq!(
+            app.get_models_folder(),
+            store.root().display().to_string().as_str()
+        );
+        assert!(!app.get_models_folder_chosen());
+        assert!(app.get_models_folder_free());
+        assert!(!app.get_models_move_offer());
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A folder picked while the old one holds models: the move is
+    /// offered and nothing changes until it is answered. Move copies
+    /// every file, keeps one already there at its size, removes the
+    /// old copies, and names the folder in the settings; the store is
+    /// the new folder.
+    #[test]
+    fn a_new_folder_takes_the_models_with_it_when_asked() {
+        let dir = scratch("move");
+        let file = dir.join("settings.json");
+        settings::use_file(Some(file.clone()));
+        let old = Store::at(dir.join("old"));
+        let license = begun(&old, "LICENSE.txt", b"license");
+        let weights = begun(&old, "begun.part", b"half a model");
+        let new = Store::at(dir.join("new"));
+        let there = begun(&new, "LICENSE.txt", b"LICENSE");
+        let (app, state) = window(cpu(), &old);
+        FOLDER_CHOSEN_IN_TEST.with(|c| *c.borrow_mut() = Some(Some(new.root().to_path_buf())));
+        app.invoke_models_folder_choose();
+        assert!(app.get_models_move_offer());
+        assert_eq!(
+            state.borrow().develop.store.as_ref().unwrap().root(),
+            old.root()
+        );
+        assert!(license.is_file() && weights.is_file());
+        assert_eq!(kept_folder(&file), "");
+
+        app.invoke_models_move(true);
+        assert!(!app.get_models_move_offer());
+        {
+            let st = state.borrow();
+            let store = st.develop.store.as_ref().unwrap();
+            assert_eq!(store.root(), new.root());
+            assert!(store.chosen());
+            assert!(!st.sheets.models.moving && !st.sheets.fetching);
+        }
+        assert_eq!(std::fs::read(&there).unwrap(), b"LICENSE", "kept");
+        assert_eq!(
+            std::fs::read(new.dir(&SKY).join("begun.part")).unwrap(),
+            b"half a model"
+        );
+        assert!(!license.exists() && !weights.exists());
+        // The model's folder goes; the old store's own folder stays.
+        assert!(!old.dir(&SKY).exists() && old.root().is_dir());
+        assert!(new.root().join(greycard_ai::store::MARK).is_file());
+        assert_eq!(kept_folder(&file), new.root().to_string_lossy());
+        assert_eq!(
+            app.get_models_folder(),
+            new.root().display().to_string().as_str()
+        );
+        assert!(app.get_models_folder_chosen());
+        settings::use_file(None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// Leave them: the store is the folder picked and the models stay
+    /// where they were; here Use default, from a chosen folder back to
+    /// the cache's, which the settings then do not name.
+    #[test]
+    fn declining_the_move_points_at_the_folder_and_moves_nothing() {
+        let dir = scratch("decline");
+        let file = dir.join("settings.json");
+        settings::use_file(Some(file.clone()));
+        let chosen = Store::user_in(Some(dir.join("chosen"))).unwrap();
+        let license = begun(&chosen, "LICENSE.txt", b"license");
+        let (app, state) = window(cpu(), &chosen);
+        show(&mut state.borrow_mut(), &app);
+        assert!(app.get_models_folder_chosen());
+        // The cache's store is whatever this machine has: only that
+        // nothing arrives in it is asked.
+        let default = Store::default_user().unwrap();
+        let had = default.dir(&SKY).join("LICENSE.txt").exists();
+        app.invoke_models_folder_default();
+        assert!(app.get_models_move_offer());
+        app.invoke_models_move(false);
+        {
+            let st = state.borrow();
+            let store = st.develop.store.as_ref().unwrap();
+            assert_eq!(store.root(), default.root());
+            assert!(!store.chosen());
+        }
+        assert!(license.is_file(), "left where it was");
+        assert_eq!(default.dir(&SKY).join("LICENSE.txt").exists(), had);
+        assert_eq!(kept_folder(&file), "");
+        assert!(!app.get_models_folder_chosen());
+
+        // An empty folder picked is taken at once, with nothing asked,
+        // where the cache's store holds nothing; on a machine whose
+        // cache has models the move is offered, and is declined here.
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        folder_picked(&mut state.borrow_mut(), &app, Some(empty.clone()));
+        assert_eq!(app.get_models_move_offer(), default.holds_any());
+        if app.get_models_move_offer() {
+            app.invoke_models_move(false);
+        }
+        assert_eq!(state.borrow().develop.store.as_ref().unwrap().root(), empty);
+        assert_eq!(kept_folder(&file), empty.to_string_lossy());
+        settings::use_file(None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// While a download runs the folder cannot be changed: the buttons
+    /// wait, a pick is refused, and an offer made before it is held
+    /// until the download is over, nothing moved meanwhile.
+    #[test]
+    fn the_folder_is_not_changed_while_a_download_runs() {
+        let dir = scratch("busy");
+        let old = Store::at(dir.join("old"));
+        let license = begun(&old, "LICENSE.txt", b"license");
+        let new = dir.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let (app, state) = window(cpu(), &old);
+        app.invoke_models_fetch_all();
+        assert!(state.borrow().sheets.fetching);
+        assert!(!app.get_models_folder_free());
+        FOLDER_CHOSEN_IN_TEST.with(|c| *c.borrow_mut() = Some(Some(new.clone())));
+        app.invoke_models_folder_choose();
+        assert!(
+            FOLDER_CHOSEN_IN_TEST
+                .with(|c| c.borrow_mut().take())
+                .is_some(),
+            "no chooser asked"
+        );
+        folder_picked(&mut state.borrow_mut(), &app, Some(new.clone()));
+        assert!(!app.get_models_move_offer());
+        assert_eq!(
+            state.borrow().develop.store.as_ref().unwrap().root(),
+            old.root()
+        );
+
+        // An offer up, then a download begun from elsewhere.
+        {
+            let mut st = state.borrow_mut();
+            st.sheets.models = FetchAll {
+                here: Some(cpu()),
+                ..FetchAll::default()
+            };
+            st.sheets.fetching = false;
+        }
+        folder_picked(&mut state.borrow_mut(), &app, Some(new.clone()));
+        assert!(app.get_models_move_offer());
+        state.borrow_mut().sheets.fetching = true;
+        app.invoke_models_move(true);
+        assert!(app.get_models_move_offer(), "held");
+        assert!(license.is_file() && !new.join(SKY.dir()).exists());
+        assert_eq!(
+            state.borrow().develop.store.as_ref().unwrap().root(),
+            old.root()
+        );
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A chosen folder that is not there (a drive unplugged): the line
+    /// says it cannot be found, no model is in the store, nothing can
+    /// be downloaded, and the folder is never made nor the cache's
+    /// used in its place.
+    #[test]
+    fn a_folder_not_found_says_so_and_holds_nothing() {
+        let dir = scratch("unplugged");
+        let gone = dir.join("drive/models");
+        let store = Store::user_in(Some(gone.clone())).unwrap();
+        let (app, state) = window(cpu(), &store);
+        app.set_settings_category("Models".into());
+        app.invoke_settings_asked();
+        assert_eq!(
+            app.get_models_folder(),
+            format!("Cannot find {}", gone.display()).as_str()
+        );
+        assert!(lines(&app).iter().all(|l| l.status != "in the store"));
+        assert_eq!(line(&app, &SKY).status, "not downloaded");
+        assert!(!app.get_models_fetch_enabled());
+        app.invoke_models_fetch_all();
+        assert!(queued(&state).is_empty() && sent(&state).is_empty());
+        assert_eq!(state.borrow().develop.store.as_ref().unwrap().root(), gone);
+        assert!(!dir.join("drive").exists());
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// The folder they are in by another path, here a link, or one
+    /// inside it: refused, nothing offered or moved, the store as it
+    /// was.
+    #[cfg(unix)]
+    #[test]
+    fn the_same_folder_by_another_path_is_not_taken() {
+        let dir = scratch("link");
+        let old = Store::at(dir.join("old"));
+        let license = begun(&old, "LICENSE.txt", b"license");
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(old.root(), &link).unwrap();
+        let inner = old.root().join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        let (app, state) = window(cpu(), &old);
+        for to in [link, inner, dir.clone()] {
+            folder_picked(&mut state.borrow_mut(), &app, Some(to.clone()));
+            assert!(!app.get_models_move_offer(), "{to:?}");
+            assert_eq!(
+                state.borrow().develop.store.as_ref().unwrap().root(),
+                old.root()
+            );
+        }
+        assert!(license.is_file());
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A path that is not Unicode cannot be kept whole in the settings:
+    /// refused, the store as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_whose_path_is_not_unicode_is_refused() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = scratch("unicode");
+        let old = Store::at(dir.join("old"));
+        let (app, state) = window(cpu(), &old);
+        let odd = dir.join(std::ffi::OsStr::from_bytes(b"models-\xff"));
+        std::fs::create_dir_all(&odd).unwrap();
+        folder_picked(&mut state.borrow_mut(), &app, Some(odd));
+        assert_eq!(
+            state.borrow().develop.store.as_ref().unwrap().root(),
+            old.root()
+        );
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A move a file of which will not copy keeps the models and the
+    /// store where they were, the settings untouched, and says so on
+    /// the status line; the new folder holds nothing of the move's.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_fails_keeps_the_old_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("failed");
+        let file = dir.join("settings.json");
+        settings::use_file(Some(file.clone()));
+        let old = Store::at(dir.join("old"));
+        let locked = begun(&old, "a.onnx", b"weights");
+        let license = begun(&old, "LICENSE.txt", b"license");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::File::open(&locked).is_ok();
+        let new = dir.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let (app, state) = window(cpu(), &old);
+        folder_picked(&mut state.borrow_mut(), &app, Some(new.clone()));
+        app.invoke_models_move(true);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        if !readable {
+            assert_eq!(
+                state.borrow().develop.store.as_ref().unwrap().root(),
+                old.root()
+            );
+            assert!(!state.borrow().sheets.fetching);
+            assert_eq!(app.get_status(), "some models could not be moved");
+            assert_eq!(kept_folder(&file), "");
+            assert!(locked.is_file() && license.is_file());
+            assert!(!new.join(SKY.dir()).exists());
+        }
+        settings::use_file(None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// The editor's start reads the folder chosen for the models before
+    /// it looks for ONNX Runtime, which a CPU-only runtime may be kept
+    /// in, and before any store is read.
+    #[test]
+    fn the_folder_is_read_before_the_runtime_is_looked_for() {
+        let source = include_str!("startup.rs");
+        let at = |what: &str| source.find(what).unwrap_or_else(|| panic!("{what}"));
+        let follow = at(".follow_models_folder();");
+        assert!(follow < at("greycard_ai::runtime::status()"));
+        assert!(follow < at("greycard_ai::Store::sweep_user_in_background()"));
+        assert!(follow < at("greycard_ai::Store::user().ok()"));
+    }
+
+    /// A settings file that does not keep the folder (read only, here a
+    /// folder in its place): the store stays where it was, for Move and
+    /// for Leave them alike, and a move takes its copies back out.
+    #[test]
+    fn a_folder_the_settings_do_not_keep_changes_nothing() {
+        let dir = scratch("unkept");
+        let file = dir.join("settings.json");
+        std::fs::create_dir_all(&file).unwrap();
+        settings::use_file(Some(file.clone()));
+        let old = Store::at(dir.join("old"));
+        let license = begun(&old, "LICENSE.txt", b"license");
+        let new = dir.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let (app, state) = window(cpu(), &old);
+        for yes in [true, false] {
+            folder_picked(&mut state.borrow_mut(), &app, Some(new.clone()));
+            assert!(app.get_models_move_offer());
+            app.invoke_models_move(yes);
+            let st = state.borrow();
+            assert_eq!(
+                st.develop.store.as_ref().unwrap().root(),
+                old.root(),
+                "{yes}"
+            );
+            assert!(!st.sheets.models.moving && !st.sheets.fetching);
+        }
+        assert_eq!(app.get_status(), "some models could not be moved");
+        assert!(license.is_file());
+        assert!(!new.join(SKY.dir()).exists(), "the copies taken back out");
+        assert!(!new.join(greycard_ai::store::MARK).exists(), "not marked");
+        assert_eq!(
+            app.get_models_folder(),
+            old.root().display().to_string().as_str()
+        );
+        settings::use_file(None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A move that switched and could not remove an old copy (held open
+    /// on Windows) says nothing on the status line, the log has it; one
+    /// that did not switch says so.
+    #[test]
+    fn old_copies_left_behind_after_the_switch_are_only_logged() {
+        let dir = scratch("left");
+        let old = Store::at(dir.join("old"));
+        let (app, state) = window(cpu(), &old);
+        let left = greycard_ai::moving::Moved {
+            switched: true,
+            failed: vec![(dir.join("held.dll"), "in use".into())],
+            ..Default::default()
+        };
+        state.borrow_mut().sheets.fetching = true;
+        moved_all(&mut state.borrow_mut(), &app, &left);
+        assert!(!state.borrow().sheets.fetching);
+        assert_ne!(app.get_status(), "some models could not be moved");
+        let unswitched = greycard_ai::moving::Moved {
+            switched: false,
+            ..left
+        };
+        moved_all(&mut state.borrow_mut(), &app, &unswitched);
+        assert_eq!(app.get_status(), "some models could not be moved");
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A move whose thread panics still ends: its closure hears of a
+    /// failed move, switched as the switch last said, so the sheet is
+    /// not left moving.
+    #[test]
+    fn a_move_that_panics_still_ends() {
+        for switched in [false, true] {
+            let heard = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let into = heard.clone();
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let ends = MoveEnds::new(move |moved| *into.lock().unwrap() = Some(moved));
+                ends.switched
+                    .store(switched, std::sync::atomic::Ordering::SeqCst);
+                panic!("a move gone wrong");
+            }));
+            assert!(ran.is_err());
+            let moved = heard.lock().unwrap().take().expect("heard");
+            assert_eq!(moved.switched, switched);
+            assert_eq!(moved.failed.len(), 1);
+        }
+        // One that ends as it should hands on what it did.
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let into = heard.clone();
+        let mut ends = MoveEnds::new(move |moved| *into.lock().unwrap() = Some(moved));
+        ends.moved = Some(greycard_ai::moving::Moved {
+            copied: 3,
+            switched: true,
+            ..Default::default()
+        });
+        drop(ends);
+        assert_eq!(heard.lock().unwrap().as_ref().unwrap().copied, 3);
+    }
+
+    /// The folder chosen, there but empty and unmarked (the settings
+    /// edited by hand, a sync that dropped the mark), cannot be found;
+    /// picked again, it is marked and found.
+    #[test]
+    fn the_folder_chosen_picked_again_is_marked_and_found() {
+        let dir = scratch("unmarked");
+        let file = dir.join("settings.json");
+        settings::use_file(Some(file.clone()));
+        let empty = dir.join("models");
+        std::fs::create_dir_all(&empty).unwrap();
+        let store = Store::user_in(Some(empty.clone())).unwrap();
+        let (app, state) = window(cpu(), &store);
+        show(&mut state.borrow_mut(), &app);
+        assert_eq!(
+            app.get_models_folder(),
+            format!("Cannot find {}", empty.display()).as_str()
+        );
+        folder_picked(&mut state.borrow_mut(), &app, Some(empty.clone()));
+        assert!(empty.join(greycard_ai::store::MARK).is_file());
+        assert!(state.borrow().develop.store.as_ref().unwrap().found());
+        assert_eq!(
+            app.get_models_folder(),
+            empty.display().to_string().as_str()
+        );
+        assert_eq!(kept_folder(&file), empty.to_string_lossy());
+        settings::use_file(None);
+        crate::testing::remove_scratch(state, &dir);
     }
 }

@@ -2825,6 +2825,17 @@ export component App inherits Window {
     in property <bool> models-fetch-enabled: false;
     in property <string> models-note: "";
     callback models-fetch-all();
+    // Where the models are kept: the folder's line, whether it is one
+    // chosen (Use default shows), whether it can be changed now (no
+    // download or move under way), and the offer to move the models
+    // there once another is picked.
+    in property <string> models-folder: "";
+    in property <bool> models-folder-chosen: false;
+    in property <bool> models-folder-free: true;
+    in property <bool> models-move-offer: false;
+    callback models-folder-choose();
+    callback models-folder-default();
+    callback models-move(bool);
     // The export sheet.
     in-out property <bool> export-open: false;
     in-out property <string> export-format: "JPEG";
@@ -7467,6 +7478,13 @@ export component App inherits Window {
         models-fetch-enabled: root.models-fetch-enabled;
         models-note: root.models-note;
         models-fetch-all => { root.models-fetch-all(); }
+        models-folder: root.models-folder;
+        models-folder-chosen: root.models-folder-chosen;
+        models-folder-free: root.models-folder-free;
+        models-move-offer: root.models-move-offer;
+        models-folder-choose => { root.models-folder-choose(); }
+        models-folder-default => { root.models-folder-default(); }
+        models-move(yes) => { root.models-move(yes); }
         key-bindings: root.key-bindings;
         key-rebound(id, text, ctrl, shift, alt, meta) => {
             return root.key-rebound(id, text, ctrl, shift, alt, meta);
