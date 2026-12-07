@@ -50,20 +50,20 @@ fn the_command_line_keeps_the_models_where_the_settings_say() {
     );
     let home = &scratch.0;
     greycard_core::testing::remove_dir_retry(home);
-    std::fs::create_dir_all(home.join("config/greycard")).unwrap();
+    std::fs::create_dir_all(home.join("config").join("greycard")).unwrap();
 
     // No setting: the cache's store, as always.
     let out = models(home);
     assert!(out.status.success(), "{out:?}");
-    let cache = home.join("cache/greycard/models");
+    let cache = home.join("cache").join("greycard").join("models");
     assert_eq!(store_line(&out), cache.display().to_string());
 
     // A folder chosen: that one.
-    let chosen = home.join("big drive/models");
+    let chosen = home.join("big drive").join("models");
     std::fs::create_dir_all(&chosen).unwrap();
     // As the editor leaves a folder it was given: marked.
     std::fs::write(chosen.join(".greycard-models"), "").unwrap();
-    let settings = home.join("config/greycard/settings.json");
+    let settings = home.join("config").join("greycard").join("settings.json");
     std::fs::write(&settings, format!(r#"{{"models_folder": {chosen:?}}}"#)).unwrap();
     let out = models(home);
     assert!(out.status.success(), "{out:?}");
@@ -77,7 +77,7 @@ fn the_command_line_keeps_the_models_where_the_settings_say() {
     assert_eq!(store_line(&out), format!("{} (not found)", mount.display()));
 
     // Unplugged: said, not made, and not the cache's.
-    let gone = home.join("unplugged/models");
+    let gone = home.join("unplugged").join("models");
     std::fs::write(&settings, format!(r#"{{"models_folder": {gone:?}}}"#)).unwrap();
     let out = models(home);
     assert!(out.status.success(), "{out:?}");

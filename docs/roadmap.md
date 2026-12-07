@@ -16,6 +16,11 @@ working, and what testers report against 0.14.0 is fixed.
 - [ ] GPU work that runs past a driver's timeout: an Intel UHD hangs
       seconds after the start, an AMD card resets during a generative
       fill (issue 434, pixls 61420)
+- [ ] A GTX 1060 on NVIDIA's 535 driver freezes the whole machine,
+      twice, each time at the first frame after the viewport's
+      `[OKLAB GAMUT]` shader variant was built (§806, new in 0.14.0;
+      issues 343 and 472). Not reproduced here: a switch to draw by
+      the full shader, the tester's word on it, then the default
 - [ ] The crop dragged under a Rotate angle (issue 439)
 - [ ] A card out of memory that loses no device steps down quietly:
       today a develop fails with "the worker panicked: wgpu error:
@@ -112,7 +117,12 @@ What we mean to build, in no order within a theme.
       With it, a DNG's tone curve offered where the file has no gain
       table, and a GainMap in OpcodeList3 applied after the demosaic:
       Adobe-converted drone DNGs open flat and green without the
-      three (issue 422)
+      three (issue 422; PR 438 builds the tone curve and the
+      GainMap). And the other gap: a gain table with no tone curve,
+      as a Galaxy S24+'s linear DNG has, is offered no render, and
+      its BaselineExposure of 3.75 EV is applied by nothing, so it
+      opens three to four stops dark (issue 457; an Oppo's likely
+      the same, issue 222)
 - [ ] The monitor's own profile on Windows: read it from WCS, so
       "System" means the display rather than sRGB, as colord does on
       Linux and ColorSync on a Mac (§428). Today the viewport falls
@@ -640,7 +650,9 @@ What we mean to build, in no order within a theme.
       (§431): time the first tiles and finish on the CPU below a floor
       (issue 181, discussion 168, issue 341). `GREYCARD_MODELS_CPU`
       keeps the learned models on the CPU meanwhile, for a tester's
-      timing
+      timing. One tester's: on a Zen 3's graphics a LaMa fill takes
+      5.0 s on WebGPU after 5.6 s to open the model, against 1.0 to
+      1.5 s and 0.4 s on its eight cores (pixls 61420, 2026-12-07)
 - [ ] On unified memory the models' guards see no free figure and let
       every model run; count a capped share (issue 181)
 - [ ] On Windows the models' memory guard reads Vulkan's budget while

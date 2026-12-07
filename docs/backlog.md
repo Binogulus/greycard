@@ -60,7 +60,16 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Monochrome sensors supported whole: the color tools out of the
       way on a monochrome file, a greyscale export with a grey
       profile, the DNG's vignette opcodes on one plane;
-      a fork's pieces welcome as pull requests (discussion 207)
+      a fork's pieces welcome as pull requests (discussion 207). A
+      body converted to monochrome still says Bayer in its raw and
+      opens magenta, until it is made a DNG outside (discussion 59,
+      2026-12-07)
+- [ ] Lens cast calibration from a reference frame, as Capture One's
+      LCC and Lightroom's flat-field have it: a shot of a diffuser at
+      the same lens, aperture, and shift takes the color cast and
+      the falloff out of the frames paired with it, or the cast
+      alone; for a view camera's movements, which no lens profile
+      knows (issue 462)
 - [ ] Fisheye lenses: today every fisheye in lensfun is left out,
       since the distortion code assumes a rectilinear lens. First
       their vignetting and chromatic aberration from the profile, the
@@ -87,7 +96,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the embedded JPEG by the camera match trial
       (`docs/camera-match.md`). Decide whether the profile, a
       strength, or the maker's own table is the answer; ties to the
-      next line
+      next line. A tester asks for the strength, 0 to 100, in place
+      of the switch (issue 222)
 
 ### Masks, fill, and models
 
@@ -138,6 +148,18 @@ Requests nobody has agreed to yet. A line here is not a promise.
       only once it is chosen in the list; and the source set by a
       second click after the repair is placed, as a tester asked
       (issue 233)
+- [ ] A Heal's or Clone's source drawn with the repair's outline,
+      not as a dot alone, so it can be placed by what it covers
+      (issue 467)
+- [ ] Style brushes, as Capture One has them: a named brush chosen,
+      and the first stroke makes a mask of that name with its
+      sliders and the brush's size, feather, and flow set; some
+      built in, the user's own saved, each on a key if wanted. A
+      preset carries a mask today only with its strokes painted
+      (issue 458)
+- [ ] Show mask left on when the mask's Opacity moves: the overlay
+      shows where the mask is, which Opacity does not change; today
+      Opacity hides it as every look slider does (§659; issue 471)
 - [ ] A large generative fill beside film grain: scaled into the
       1024 window and back, it comes out softer than the scan around
       it (discussion 59, 2026-11-23)
@@ -217,6 +239,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       part of the frame
 - [ ] Borders: a film rebate, a plain mat, or a rough edge around the
       export, the picture scaled inside it or the canvas grown
+      (a mat asked again, issue 222); and the typeface of the
+      export's text chosen (issue 222)
 - [ ] The effects as one section beside Grain (Bloom, Halation,
       Diffusion, Light leaks, Film burn), each in a mask as Grain is
       (§752), and drawn at the picture's scale so an export of any
@@ -279,7 +303,15 @@ Requests nobody has agreed to yet. A line here is not a promise.
       table (issue 419)
 - [ ] A mark on the presets the edit now matches, every section a
       preset carries equal to the frame's, so several may show
-      (issue 424); and a key for Reset to Original (issue 423)
+      (issue 424); and a key for Reset to Original (issues 423 and
+      222)
+- [ ] The white balance picker past the sliders' 2000 to 12000 K, as
+      Capture One's goes, for a strong cast: the engine holds no
+      limit, the panel's sliders do, so a temperature kept outside
+      their range and a rule for what a touch of the slider then
+      does (issue 461)
+- [ ] The preset import's file picker opened where it last was, not
+      in the home folder each time (issue 222)
 - [ ] Detail by scale, as RawTherapee's Wavelet Levels and ART's
       Local Contrast curve have it: contrast per detail size past
       Texture, Clarity, and Structure's three fixed bands
@@ -401,7 +433,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       switched apart from its metadata rows (camera, lens, ISO,
       day); and the setting that hides the bar in the grid leaving
       the CULLING panel's alone, or saying it hides both (issue 123,
-      2026-12-06)
+      2026-12-06; asked again as Basic and Extended, with the marks
+      drawn smaller and a dot under each that has frames, issue 459)
 - [ ] The METADATA section's fields chosen in Settings, shown as one
       plain list whatever IPTC section each belongs to (issue 106,
       2026-12-06)
@@ -427,7 +460,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 - [ ] An export into the frame's own folder named without
       `.greycard` where nothing there would be mistaken for it or
-      written over, or by a setting (issue 343)
+      written over, or by a setting (issues 343 and 468). Such a
+      JPEG beside its raw is then one frame with it under Raw + JPEG's
+      One frame, which pairs by name alone: the pairing has to tell
+      an export from the camera's JPEG first (issue 469)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is (asked by a tester; a small audience)
@@ -689,7 +725,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
       (discussion 59, 2026-11-15)
 - [ ] The filter bar folded or closed from the grid itself, by a
       button and a key: today only Settings turns it off (2026-11-15;
-      two testers on pixls, 2026-12-06)
+      two testers on pixls, 2026-12-06; issue 459)
+- [ ] The keyword suggestions brought into view: at the foot of the
+      Develop tab the list opens under the field, below the panel's
+      edge, and nothing scrolls to it; in the Library it shows
+      (discussion 59, 2026-12-07)
+- [ ] Report a problem on a Mac leaves the log's folder behind the
+      browser, where a new user does not look for it: the two side
+      by side, or a word in the form's place (issue 301)
 - [ ] Full screen from the library grid by a key, F as elsewhere:
       today it takes the lightbox and a double click (pixls,
       2026-12-06)
@@ -973,7 +1016,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A root looked at again (§787), what is left: a read that
       never returns, a root offline at launch, files failing one by
       one, and a disk that drops while nothing reads it. The log
-      from issue 329 showed none of these (§788)
+      from issue 329 showed none of these (§788). Its later logs
+      show a file given up on a share (no answer twice, 20 s each)
+      tried again on every pass, so one folder of large TIFFs slows
+      each pass alike: a given-up file left until it changes
 - [ ] The window's status kept as the root it is for, not as text,
       so two roots of one name do not take each other's words back;
       and the window's own folder pass set aside told as a root's
@@ -1166,6 +1212,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       from the event loop: the title's send, an import's stop, the
       worker's stop, and the index's close moved into the loop's
       exiting hook (§449)
+- [ ] The engine's `headless::` GPU tests hang now and then when run
+      in parallel, on master too; they pass one at a time
+      (`--test-threads=1`), which is how the agents run them
 - [ ] The indexer's serve loop holds seven pieces of state for
       passes put by, walks kept, and looks owed: one record a job
       if a fourth lifecycle comes (issue 231's reviews)

@@ -2130,7 +2130,12 @@ mod tests {
         let old = Store::at(dir.join("old"));
         let (app, state) = window(cpu(), &old);
         let odd = dir.join(std::ffi::OsStr::from_bytes(b"models-\xff"));
-        std::fs::create_dir_all(&odd).unwrap();
+        // A disk that takes no such name (a Mac's) cannot hand one to
+        // the picker either.
+        if std::fs::create_dir_all(&odd).is_err() {
+            crate::testing::remove_scratch(state, &dir);
+            return;
+        }
         folder_picked(&mut state.borrow_mut(), &app, Some(odd));
         assert_eq!(
             state.borrow().develop.store.as_ref().unwrap().root(),
