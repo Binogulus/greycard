@@ -16,6 +16,11 @@ design note behind it.
 - Chromatic aberration correction at the edge of clipped highlights matches the reference on a Mac
   and under DX12 ([§830](https://github.com/jessolmstead/greycard/blob/master/docs/notes/830-gpu-ca-green-interpolation-pin.md)).
 
+### Camera match
+
+- A Fujifilm frame shot with Dynamic Range on Auto, where the camera chose 100%, now counts toward a
+  camera match ([§832](https://github.com/jessolmstead/greycard/blob/master/docs/notes/832-fujifilm-dr-auto-at-100-is-fixed.md)).
+
 ### Interface
 
 - **Support greycard** in Settings, About opens the project's Ko-fi page.

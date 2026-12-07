@@ -1,4 +1,4 @@
-# Fujifilm DR Auto at 100% is fixed
+# §832. Fujifilm DR Auto at 100% is fixed (2026-12-06)
 
 When Fujifilm's Dynamic Range is set to Auto (`DynamicRangeSetting`
 `0x1402 = 0`), the camera omits `DevelopmentDynamicRange` (`0x1403`)

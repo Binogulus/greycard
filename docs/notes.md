@@ -843,3 +843,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§829. Round the viewport wide mean to f16 in integer arithmetic](notes/829-viewport-wide-mean-f16-rounding.md) (2026-12-06)
 - [§830. Pin the quotient in CA green interpolation](notes/830-gpu-ca-green-interpolation-pin.md) (2026-12-06)
 - [§831. The copies to and from the GPU in bands](notes/831-the-copies-to-and-from-the-gpu-in-bands.md) (2026-12-06)
+- [§832. Fujifilm DR Auto at 100% is fixed](notes/832-fujifilm-dr-auto-at-100-is-fixed.md) (2026-12-06)
