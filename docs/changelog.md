@@ -15,6 +15,8 @@ design note behind it.
   ([§829](https://github.com/jessolmstead/greycard/blob/master/docs/notes/829-viewport-wide-mean-f16-rounding.md)).
 - Chromatic aberration correction at the edge of clipped highlights matches the reference on a Mac
   and under DX12 ([§830](https://github.com/jessolmstead/greycard/blob/master/docs/notes/830-gpu-ca-green-interpolation-pin.md)).
+- `GREYCARD_SHADER_VARIANTS=off` draws the picture by one general shader, to tell whether a driver's
+  freeze comes from 0.14.0's per-edit shaders ([issue 472](https://github.com/jessolmstead/greycard/issues/472)).
 
 ### Camera match
 

@@ -19,8 +19,9 @@ working, and what testers report against 0.14.0 is fixed.
 - [ ] A GTX 1060 on NVIDIA's 535 driver freezes the whole machine,
       twice, each time at the first frame after the viewport's
       `[OKLAB GAMUT]` shader variant was built (§806, new in 0.14.0;
-      issues 343 and 472). Not reproduced here: a switch to draw by
-      the full shader, the tester's word on it, then the default
+      issues 343 and 472). Not reproduced here. The switch is in
+      (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
+      the frame): the tester's word on it, then the default
 - [ ] The crop dragged under a Rotate angle (issue 439)
 - [ ] A card out of memory that loses no device steps down quietly:
       today a develop fails with "the worker panicked: wgpu error:

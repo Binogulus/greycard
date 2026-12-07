@@ -1202,10 +1202,12 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // `Renderer::new` of theirs does: the same
                         // picture whatever the timing, which the
                         // viewport's own tests hold every variant to.
+                        // `GREYCARD_SHADER_VARIANTS` overrides the window's
+                        // choice, to tell a driver's fault apart.
                         renderer.set_variant_build(if cfg!(test) {
                             crate::render::VariantBuild::Off
                         } else {
-                            crate::render::VariantBuild::Behind
+                            variant_build_said()
                         });
                         st.develop.renderer = Some(renderer);
                         st.develop.lut_for = None;
@@ -3456,8 +3458,73 @@ pub(crate) fn size_text(width: u32, height: u32) -> String {
     format!("{width} \u{d7} {height} \u{b7} {mp} MP")
 }
 
+/// The variable that says when the viewport builds its shader's
+/// variants: a diagnostic, for a driver that might not take them.
+const SHADER_VARIANTS: &str = "GREYCARD_SHADER_VARIANTS";
+
+/// [`SHADER_VARIANTS`]'s value read: `Ok(None)` unset, `Ok(Some(_))`
+/// the build it names, whatever its case, and `Err(())` a value it
+/// does not know.
+fn shader_variants(value: Option<&str>) -> Result<Option<crate::render::VariantBuild>, ()> {
+    use crate::render::VariantBuild;
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Ok(Some(VariantBuild::Off)),
+        "at-once" => Ok(Some(VariantBuild::AtOnce)),
+        "behind" => Ok(Some(VariantBuild::Behind)),
+        _ => Err(()),
+    }
+}
+
+/// The window's variant build: behind the frames unless
+/// [`SHADER_VARIANTS`] says otherwise, read here once and said in the
+/// log.
+fn variant_build_said() -> crate::render::VariantBuild {
+    use crate::render::VariantBuild;
+    let value = std::env::var_os(SHADER_VARIANTS).map(|v| v.to_string_lossy().into_owned());
+    let (build, chosen) = match shader_variants(value.as_deref()) {
+        Ok(Some(build)) => (build, true),
+        Ok(None) => (VariantBuild::Behind, false),
+        Err(()) => {
+            tracing::warn!(
+                "{SHADER_VARIANTS}={:?} is not off, at-once, or behind; left at behind",
+                value.unwrap_or_default()
+            );
+            (VariantBuild::Behind, false)
+        }
+    };
+    let how = match build {
+        VariantBuild::Off => "off, every draw through the full shader",
+        VariantBuild::AtOnce => "built at once, the frame waiting for them",
+        VariantBuild::Behind => "built behind the frames",
+    };
+    if chosen {
+        tracing::info!("viewport: shader variants {how} ({SHADER_VARIANTS})");
+    } else {
+        tracing::info!("viewport: shader variants {how}");
+    }
+    build
+}
+
 #[cfg(test)]
 mod tests {
+    /// `GREYCARD_SHADER_VARIANTS`: unset and unknown leave the window's
+    /// choice, each value names its build, whatever its case.
+    #[test]
+    fn shader_variants_reads_its_values() {
+        use super::shader_variants as read;
+        use crate::render::VariantBuild;
+        assert_eq!(read(None), Ok(None));
+        assert_eq!(read(Some("off")), Ok(Some(VariantBuild::Off)));
+        assert_eq!(read(Some("at-once")), Ok(Some(VariantBuild::AtOnce)));
+        assert_eq!(read(Some("behind")), Ok(Some(VariantBuild::Behind)));
+        assert_eq!(read(Some("OFF")), Ok(Some(VariantBuild::Off)));
+        assert_eq!(read(Some(" At-Once ")), Ok(Some(VariantBuild::AtOnce)));
+        assert_eq!(read(Some("on")), Err(()));
+        assert_eq!(read(Some("")), Err(()));
+    }
     /// Slint's defaults ask for a transparent window; the hook we hand
     /// it takes that back and leaves the rest.
     #[test]
