@@ -397,6 +397,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
       tint, by a setting (discussion 59, 2026-11-15)
 - [ ] The search field kept when the filter bar is off, by a setting
       of its own (issue 123, 2026-11-11)
+- [ ] The filter bar's marks (stars, flags, labels, kind, search)
+      switched apart from its metadata rows (camera, lens, ISO,
+      day); and the setting that hides the bar in the grid leaving
+      the CULLING panel's alone, or saying it hides both (issue 123,
+      2026-12-06)
+- [ ] The METADATA section's fields chosen in Settings, shown as one
+      plain list whatever IPTC section each belongs to (issue 106,
+      2026-12-06)
 - [ ] Stars, flag, and label set by the mouse on the picture's own
       marks: five outline stars when none is set, a click to rate and
       the same click to clear, and beside them pick and reject as
@@ -442,6 +450,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       import's names, the camera's model alone, the last digits of
       the camera's file name, and the file's date chosen over the
       capture date (issue 382)
+- [ ] A counter in an import's names that starts again at each
+      capture day and is kept between imports, so two cameras' frames
+      of one day never share a name (issue 382, 2026-12-06)
 - [ ] The export's Folder row offers the frame's own folder again
       once a folder was chosen (issues 389, 343)
 - [ ] A DNG that carries the edit to another program (issue 352)
