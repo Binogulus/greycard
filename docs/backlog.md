@@ -671,9 +671,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The filter bar folded or closed from the grid itself, by a
       button and a key: today only Settings turns it off (2026-11-15;
       two testers on pixls, 2026-12-06)
-- [ ] The filter bar's color labels kept in view in a narrow window:
-      at 1280 by 800 with the left pane open, some sit under the
-      search field (pixls, 2026-12-06)
 - [ ] Full screen from the library grid by a key, F as elsewhere:
       today it takes the lightbox and a double click (pixls,
       2026-12-06)
