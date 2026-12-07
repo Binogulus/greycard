@@ -21,7 +21,10 @@ use crate::map::{
     NativeGpsCache, clamp_lat, cluster_markers, fit_bounds, lat_lon_to_world_px, normalize_lon,
     screen_to_lat_lon, world_px_to_lat_lon,
 };
-use crate::{App, MapPinItem, STATE, Shared, State, UnlocatedPhotoItem, Worker, settings, sidecars, tr};
+use crate::{
+    App, MapPinItem, MapTileItem, STATE, Shared, State, UnlocatedPhotoItem, Worker, settings,
+    sidecars, tr,
+};
 
 struct MapRuntime {
     tiles: TileManager,
@@ -48,18 +51,20 @@ struct MapRuntime {
     unlocated_rows: Vec<usize>,
     unlocated_model: Rc<VecModel<UnlocatedPhotoItem>>,
     pins_model: Rc<VecModel<MapPinItem>>,
+    tiles_model: Rc<VecModel<MapTileItem>>,
     /// Cached Slint `Image` per cell index (keyed by raw RGB slice pointer & len)
     /// so panning/zooming never re-clones or re-uploads thumbnails.
     thumb_images: HashMap<usize, (usize, usize, Image)>,
     /// Cached EXIF exposure summary per file index so refreshes never re-query SQLite.
     exif_cache: HashMap<usize, String>,
     /// Last rendered map viewport key `(style, lat, lon, zoom, w, h, tile_ver)`.
-    /// When unchanged, `render_map_and_pins` skips allocating & uploading the 3MB map texture.
     last_map_key: Option<(MapStyle, u64, u64, u64, u32, u32, u64)>,
     /// Coalesces rapid thumbnail/view change notifications into a single debounced refresh.
     view_refresh_pending: bool,
-    /// Coalesces rapid pan/resize events into <= 60fps map renders.
+    /// Coalesces rapid pan/zoom/tile-arrival/resize events into <= 60fps map renders.
     render_pending: bool,
+    /// Debounces disk writes to settings.json during wheel zooming.
+    persist_pending: bool,
     /// Most recently placed/repositioned photo path, kept on top if it joins a cluster.
     last_placed_path: Option<PathBuf>,
     remembered_cluster_active: HashMap<PathBuf, usize>,
@@ -167,6 +172,31 @@ fn schedule_render(app_weak: Weak<App>, rt: &Rc<RefCell<MapRuntime>>) {
             let st = state.borrow();
             let mut rt_ref = rt_rc.borrow_mut();
             render_map_and_pins(&st, &app, &mut rt_ref);
+        }
+    });
+}
+
+fn schedule_persist_settings(rt: &Rc<RefCell<MapRuntime>>) {
+    {
+        let mut rt_ref = rt.borrow_mut();
+        if rt_ref.persist_pending {
+            return;
+        }
+        rt_ref.persist_pending = true;
+    }
+    let rt_w = Rc::downgrade(rt);
+    Timer::single_shot(Duration::from_millis(400), move || {
+        let Some(rt_rc) = rt_w.upgrade() else {
+            return;
+        };
+        let mut rt_ref = rt_rc.borrow_mut();
+        if !rt_ref.persist_pending {
+            return;
+        }
+        rt_ref.persist_pending = false;
+        if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+            let st = state.borrow();
+            persist_settings(&st, &rt_ref);
         }
     });
 }
@@ -493,7 +523,7 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
     render_map_and_pins(st, app, rt);
 }
 
-fn render_map_and_pins(st: &State, app: &App, rt: &mut MapRuntime) {
+fn render_map_and_pins(st: &State, _app: &App, rt: &mut MapRuntime) {
     let w = (rt.viewport_w.round() as u32).max(1);
     let h = (rt.viewport_h.round() as u32).max(1);
 
@@ -508,10 +538,32 @@ fn render_map_and_pins(st: &State, app: &App, rt: &mut MapRuntime) {
     );
     if rt.last_map_key != Some(map_key) {
         rt.last_map_key = Some(map_key);
-        let img = rt
-            .tiles
-            .render_viewport(rt.style, rt.center_lat, rt.center_lon, rt.zoom, w, h);
-        app.set_map_image(img);
+        let visible = rt.tiles.visible_tiles(
+            rt.style,
+            rt.center_lat,
+            rt.center_lon,
+            rt.zoom,
+            rt.viewport_w,
+            rt.viewport_h,
+        );
+        let cur_tiles = rt.tiles_model.row_count();
+        let new_tiles = visible.len();
+        for (i, t) in visible.into_iter().enumerate() {
+            let item = MapTileItem {
+                x: t.x,
+                y: t.y,
+                size: t.size,
+                img: t.img,
+            };
+            if i < cur_tiles {
+                rt.tiles_model.set_row_data(i, item);
+            } else {
+                rt.tiles_model.push(item);
+            }
+        }
+        while rt.tiles_model.row_count() > new_tiles {
+            rt.tiles_model.remove(rt.tiles_model.row_count() - 1);
+        }
     }
 
     let sel_set = selected_path_set(st, rt);
@@ -786,12 +838,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 if !app.get_map_open() {
                     return;
                 }
-                let state = STATE.with(|s| s.borrow().clone());
-                let rt = MAP_RT.with(|c| c.borrow().clone());
-                if let (Some(state), Some(rt)) = (state, rt) {
-                    let st = state.borrow();
-                    let mut rt = rt.borrow_mut();
-                    render_map_and_pins(&st, &app, &mut rt);
+                if let Some(rt) = MAP_RT.with(|c| c.borrow().clone()) {
+                    schedule_render(app.as_weak(), &rt);
                 }
             });
         })
@@ -801,6 +849,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
     app.set_map_unlocated(ModelRc::from(unlocated_model.clone()));
     let pins_model = Rc::new(VecModel::<MapPinItem>::default());
     app.set_map_pins(ModelRc::from(pins_model.clone()));
+    let tiles_model = Rc::new(VecModel::<MapTileItem>::default());
+    app.set_map_tiles(ModelRc::from(tiles_model.clone()));
 
     let rt = Rc::new(RefCell::new(MapRuntime {
         tiles: TileManager::new(tile_notifier),
@@ -823,11 +873,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         unlocated_rows: Vec::new(),
         unlocated_model,
         pins_model,
+        tiles_model,
         thumb_images: HashMap::new(),
         exif_cache: HashMap::new(),
         last_map_key: None,
         view_refresh_pending: false,
         render_pending: false,
+        persist_pending: false,
         last_placed_path: None,
         remembered_cluster_active: HashMap::new(),
         dock_selected: HashSet::new(),
@@ -890,12 +942,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
     }
 
     {
-        let (rt, app_weak) = (rt.clone(), app.as_weak());
+        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
         app.on_map_closed(move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
             let mut rt = rt.borrow_mut();
+            if rt.persist_pending {
+                rt.persist_pending = false;
+                let st = state.borrow();
+                persist_settings(&st, &rt);
+            }
             rt.repositioning_row = None;
             app.set_map_repositioning(false);
             app.set_map_menu_open(false);
@@ -928,7 +985,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
 
-    // 3. Pan & Zoom (pan coalesced to <= 60fps so fast mouse moves never hang)
+    // 3. Pan & Zoom (coalesced to <= 60fps so fast mouse/wheel moves never stall)
     {
         let (rt, app_weak) = (rt.clone(), app.as_weak());
         app.on_map_pan_by(move |dx, dy| {
@@ -945,39 +1002,40 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
     }
 
     {
-        let (state, rt, app_weak) = (state.clone(), rt.clone(), app.as_weak());
+        let (rt, app_weak) = (rt.clone(), app.as_weak());
         app.on_map_zoom_at(move |mx, my, delta| {
-            let Some(app) = app_weak.upgrade() else {
-                return;
+            let changed = {
+                let mut rt_ref = rt.borrow_mut();
+                let step = if delta > 0.0 { 1.0 } else { -1.0 };
+                let new_zoom = (rt_ref.zoom + step).round().clamp(MIN_ZOOM, MAX_ZOOM);
+                if (new_zoom - rt_ref.zoom).abs() < 1e-4 {
+                    false
+                } else {
+                    // Keep geographic point under cursor stationary while zooming.
+                    let (lat_under, lon_under) = screen_to_lat_lon(
+                        f64::from(mx),
+                        f64::from(my),
+                        rt_ref.center_lat,
+                        rt_ref.center_lon,
+                        rt_ref.zoom,
+                        rt_ref.viewport_w,
+                        rt_ref.viewport_h,
+                    );
+                    rt_ref.zoom = new_zoom;
+                    rt_ref.saved_zoom = Some(rt_ref.zoom);
+                    let (wx, wy) = lat_lon_to_world_px(lat_under, lon_under, rt_ref.zoom);
+                    let new_cx = wx - (f64::from(mx) - rt_ref.viewport_w * 0.5);
+                    let new_cy = wy - (f64::from(my) - rt_ref.viewport_h * 0.5);
+                    let (nlat, nlon) = world_px_to_lat_lon(new_cx, new_cy, rt_ref.zoom);
+                    rt_ref.center_lat = clamp_lat(nlat);
+                    rt_ref.center_lon = normalize_lon(nlon);
+                    true
+                }
             };
-            let st = state.borrow();
-            let mut rt = rt.borrow_mut();
-            // Integer zoom steps hit the 1:1 row-memcpy fast path in tiles.rs.
-            let step = if delta > 0.0 { 1.0 } else { -1.0 };
-            let new_zoom = (rt.zoom + step).round().clamp(MIN_ZOOM, MAX_ZOOM);
-            if (new_zoom - rt.zoom).abs() < 1e-4 {
-                return;
+            if changed {
+                schedule_persist_settings(&rt);
+                schedule_render(app_weak.clone(), &rt);
             }
-            // Keep geographic point under cursor stationary while zooming.
-            let (lat_under, lon_under) = screen_to_lat_lon(
-                f64::from(mx),
-                f64::from(my),
-                rt.center_lat,
-                rt.center_lon,
-                rt.zoom,
-                rt.viewport_w,
-                rt.viewport_h,
-            );
-            rt.zoom = new_zoom;
-            rt.saved_zoom = Some(rt.zoom);
-            let (wx, wy) = lat_lon_to_world_px(lat_under, lon_under, rt.zoom);
-            let new_cx = wx - (f64::from(mx) - rt.viewport_w * 0.5);
-            let new_cy = wy - (f64::from(my) - rt.viewport_h * 0.5);
-            let (nlat, nlon) = world_px_to_lat_lon(new_cx, new_cy, rt.zoom);
-            rt.center_lat = clamp_lat(nlat);
-            rt.center_lon = normalize_lon(nlon);
-            persist_settings(&st, &rt);
-            render_map_and_pins(&st, &app, &mut rt);
         });
     }
 

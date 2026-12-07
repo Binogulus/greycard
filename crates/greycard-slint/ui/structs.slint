@@ -646,3 +646,11 @@ export struct UnlocatedPhotoItem {
     selected: bool,
     is-raw: bool,
 }
+
+/// One 256x256 slippy-map tile (or scaled ancestor placeholder) on the Map View canvas.
+export struct MapTileItem {
+    x: length,
+    y: length,
+    size: length,
+    img: image,
+}
