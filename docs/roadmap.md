@@ -25,9 +25,6 @@ working, and what testers report against 0.14.0 is fixed.
       default", "Move the models there?", "Leave them", "Cannot find
       {}", "Moving the models...", "some models could not be moved"
       (§833)
-- [ ] The filter bar's color labels kept in view in a narrow window:
-      at 1280 by 800 with the left pane open, some sit under the
-      search field (pixls, 2026-12-06)
 - [ ] By hand on Windows, before the cut: the installer given a
       folder on another drive installs there, greycard starts, an
       upgrade asks nothing, and the uninstall takes the folder and

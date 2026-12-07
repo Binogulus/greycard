@@ -1161,6 +1161,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### The interface
 
+- [ ] The grid header's bar on one line at 1500 wide with four-digit
+      counts: the count or the buttons moved to the header's first
+      row; and the header's first row, still clipped at the least
+      width with the left pane open (§834)
 - [ ] The Rotate slider's refit can carry a crop edge across an edge
       arrow's band, and the arrow hops aside and back under the drag;
       a handle's drag holds the arrows still, a slider's does not

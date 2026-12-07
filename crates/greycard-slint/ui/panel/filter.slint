@@ -27,6 +27,8 @@ component Chip inherits Rectangle {
     /// is wider, so a chip on the panel is spelled closer.
     in property <bool> tight: false;
     in property <color> dot: Theme.text-muted;
+    /// The widest digit's width, for the count; none: its own width.
+    in property <length> digit-width: 0px;
     /// Whether Ctrl (Cmd on a Mac) was held: the press holds the
     /// chip out rather than ticking it.
     callback clicked(bool);
@@ -65,6 +67,11 @@ component Chip inherits Rectangle {
             // Said by the control it names.
             accessible-role: none;
             text: root.count;
+            // As wide as its digits at the widest digit's width, where
+            // the bar measures that: a count that changes keeps its
+            // chip's width until it gains or loses a digit, and the
+            // header's row its lines.
+            min-width: max(self.preferred-width, ("" + root.count).character-count * root.digit-width);
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             vertical-alignment: center;
@@ -120,6 +127,53 @@ component LabelChip inherits Chip {
         : root.label-code == 4 ? Theme.label-blue
         : root.label-code == 5 ? Theme.label-purple
         : transparent;
+}
+
+// A run of the header's chips: a group's, those from `from` up to `to`.
+// The bar lays a group out as two runs, so that at a bar narrower than
+// the group the second goes down a line.
+component ChipRun inherits HorizontalLayout {
+    in property <[FilterChip]> chips;
+    in property <int> from: 0;
+    in property <int> to: 1000;
+    /// Label chips, which say their color.
+    in property <bool> labels: false;
+    in property <length> digit-width;
+    /// A chip of the run, by its place in `chips`, and whether Ctrl
+    /// held it out.
+    callback clicked(int, bool);
+    width: self.preferred-width;
+    height: Theme.control-height - 4px;
+    // Each chip in a cell of its own, empty outside the run: the gap
+    // before a chip is the cell's, so empty cells take no room.
+    for chip[i] in root.chips: HorizontalLayout {
+        padding-left: i > root.from && i < root.to ? Theme.space-1 : 0px;
+        if i >= root.from && i < root.to && !root.labels: Chip {
+            text: chip.text;
+            count: chip.count;
+            on: chip.on;
+            out: chip.out;
+            digit-width: root.digit-width;
+            clicked(ctrl) => { root.clicked(i, ctrl); }
+        }
+        if i >= root.from && i < root.to && root.labels: LabelChip {
+            text: chip.text;
+            count: chip.count;
+            on: chip.on;
+            out: chip.out;
+            label-code: chip.code;
+            digit-width: root.digit-width;
+            clicked(ctrl) => { root.clicked(i, ctrl); }
+        }
+    }
+}
+
+// Where a run of the header's chips goes: its left, its line, and its
+// right end, from which the next is placed.
+struct FlowSpot {
+    x: length,
+    line: int,
+    end: length,
 }
 
 // A facet's row: its caption, then its chips, scrolled sideways when
@@ -352,10 +406,10 @@ export component SortButton inherits PanelButton {
 // The browser's filter: the rating chips and how they read, the flag
 // chips, the label chips, the facets (the EXIF's, the keyword and
 // the file's kind), and words or terms looked for. In the grid's
-// header, one row of chips with the words at its end and a row of
-// facets under it; the same chips a group to a row in the CULLING
-// section, where the panel, 280px at its narrowest, could not hold
-// the header's row.
+// header, one row of chips with the words at its end, wrapped at a
+// narrow window, and a row of facets under it; the same chips a group
+// to a row in the CULLING section, where the panel, 280px at its
+// narrowest, could not hold the header's row.
 export component FilterBar inherits Rectangle {
     in property <[FilterChip]> stars;
     in property <[FilterChip]> flags;
@@ -445,6 +499,67 @@ export component FilterBar inherits Rectangle {
     property <bool> ranges-shown: root.iso-range.values.length > 1 || root.focal-range.values.length > 1;
     property <bool> ranges-side-by-side: root.ranges-shown && HeaderRanges.side-by-side(root.width);
     property <bool> ranges-one-under-other: root.ranges-shown && !root.ranges-side-by-side;
+    // The top row's flow, from the left: each run of chips on the line
+    // before where it fits beside it, else on the next. A group is two
+    // runs, its chips' first half and the rest: it goes down a line
+    // whole where it fits on one, and splits where it is wider than the
+    // bar (a large folder's counts at the window's least with the left
+    // pane open). The rule between two groups sits in the middle of the
+    // gap, as wide as it ever was; the rating's mode rides with the
+    // stars. The words go last, at their least width.
+    property <length> group-gap: 2 * Theme.space-2 + 4 * Theme.space-1 + 1px;
+    pure function after(prev: FlowSpot, gap: length, need: length, w: length) -> FlowSpot {
+        return root.stacked || prev.end + gap + need <= root.width
+            ? { x: prev.end + gap, line: prev.line, end: prev.end + gap + w }
+            : { x: 0px, line: prev.line + 1, end: w };
+    }
+    // A group's first run asks for room for the whole group where the
+    // whole fits on a line.
+    pure function first-need(first: length, rest: length) -> length {
+        let whole = first + Theme.space-1 + rest;
+        return rest > 0px && whole <= root.width ? whole : first;
+    }
+    property <FlowSpot> stars-a-at: { x: 0px, line: 0, end: stars-a.preferred-width };
+    property <FlowSpot> stars-b-at: root.after(root.stars-a-at, Theme.space-1,
+        stars-b.preferred-width, stars-b.preferred-width);
+    property <FlowSpot> exact-at: root.after(root.stars-b-at, Theme.space-1,
+        exact-group.preferred-width, exact-group.preferred-width);
+    property <FlowSpot> flags-a-at: root.after(root.exact-at, root.group-gap,
+        root.first-need(flags-a.preferred-width, flags-b.preferred-width), flags-a.preferred-width);
+    property <FlowSpot> flags-b-at: root.after(root.flags-a-at, Theme.space-1,
+        flags-b.preferred-width, flags-b.preferred-width);
+    property <FlowSpot> labels-a-at: root.after(root.flags-b-at, root.group-gap,
+        root.first-need(labels-a.preferred-width, labels-b.preferred-width), labels-a.preferred-width);
+    property <FlowSpot> labels-b-at: root.after(root.labels-a-at, Theme.space-1,
+        labels-b.preferred-width, labels-b.preferred-width);
+    property <FlowSpot> tail-at: root.stacked ? { x: 0px, line: 0, end: 0px }
+        : root.after(root.labels-b-at, Theme.space-2, root.tail-need, tail.min-width);
+    // The words ask for room for the buttons too where both fit on a
+    // line, so the buttons are never left on one of their own.
+    property <length> tail-need: tail.min-width + Theme.space-2 + buttons.preferred-width <= root.width
+        ? tail.min-width + Theme.space-2 + buttons.preferred-width : tail.min-width;
+    // The buttons at the right end, of the words' line where they fit.
+    property <FlowSpot> buttons-at: {
+        x: root.width - buttons.preferred-width,
+        line: root.tail-at.line
+            + (!root.stacked && root.tail-at.x + tail.min-width + Theme.space-2 + buttons.preferred-width > root.width
+                ? 1 : 0),
+        end: root.width,
+    };
+    /// The lines the top row takes, one where it all fits: the grid's
+    /// header grows by the rest.
+    out property <int> top-lines: root.buttons-at.line + 1;
+    pure function line-y(line: int) -> length {
+        return line * (Theme.control-height + Theme.space-1);
+    }
+    // A chip run's top: centered on its line.
+    pure function run-y(line: int) -> length {
+        return root.line-y(line) + 2px;
+    }
+    // Where a group's chips split into its two runs.
+    pure function half(n: int) -> int {
+        return Math.ceil(n / 2);
+    }
     Rectangle {
         width: 0px;
         height: 0px;
@@ -461,7 +576,22 @@ export component FilterBar inherits Rectangle {
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
         }
+        // The digits, as a chip's count draws them: the widest is the
+        // width a count is given a digit.
+        d0 := Text { text: "0"; font-size: Theme.font-xs; }
+        d1 := Text { text: "1"; font-size: Theme.font-xs; }
+        d2 := Text { text: "2"; font-size: Theme.font-xs; }
+        d3 := Text { text: "3"; font-size: Theme.font-xs; }
+        d4 := Text { text: "4"; font-size: Theme.font-xs; }
+        d5 := Text { text: "5"; font-size: Theme.font-xs; }
+        d6 := Text { text: "6"; font-size: Theme.font-xs; }
+        d7 := Text { text: "7"; font-size: Theme.font-xs; }
+        d8 := Text { text: "8"; font-size: Theme.font-xs; }
+        d9 := Text { text: "9"; font-size: Theme.font-xs; }
     }
+    property <length> digit-width: max(d0.preferred-width, d1.preferred-width, d2.preferred-width,
+        d3.preferred-width, d4.preferred-width, d5.preferred-width, d6.preferred-width,
+        d7.preferred-width, d8.preferred-width, d9.preferred-width);
     VerticalLayout {
         spacing: Theme.space-2;
         // The panel's chip groups: Stars keeps its mode on the caption
@@ -642,132 +772,198 @@ export component FilterBar inherits Rectangle {
                 toggled(code, key, ctrl) => { root.facet-toggled(code, key, ctrl); }
             }
         }
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            // The header's chips, every group along the row before
-            // the words, with a rule between the groups. They keep
-            // their width while the field has some to give, and past
-            // that are clipped rather than wrapped at a narrow window.
-            if !root.stacked: Rectangle {
-                clip: true;
-                min-width: 0px;
-                preferred-width: chips.preferred-width;
-                horizontal-stretch: 0;
-                chips := HorizontalLayout {
-                    x: 0;
-                    width: max(parent.width, self.preferred-width);
-                    height: Theme.control-height - 4px;
-                    y: (parent.height - self.height) / 2;
-                    spacing: Theme.space-1;
-                    alignment: start;
-                    for chip[i] in root.stars: Chip {
-                        text: chip.text;
-                        count: chip.count;
-                        on: chip.on;
-                        clicked(ctrl) => { root.star-picked(i); }
-                    }
-                    Chip {
-                        text: root.exact ? @tr("exactly") : @tr("or more");
-                        shows-count: false;
-                        on: root.exact;
-                        clicked(ctrl) => { root.exact-toggled(); }
-                    }
-                    Rectangle { width: Theme.space-2; }
-                    Rectangle { width: 1px; background: Theme.border; }
-                    Rectangle { width: Theme.space-2; }
-                    for chip[i] in root.flags: bar-flag-chip := Chip {
-                        text: chip.text;
-                        count: chip.count;
-                        on: chip.on;
-                        out: chip.out;
-                        clicked(ctrl) => { root.flag-toggled(i, ctrl); }
-                    }
-                    Rectangle { width: Theme.space-2; }
-                    Rectangle { width: 1px; background: Theme.border; }
-                    Rectangle { width: Theme.space-2; }
-                    for chip[i] in root.labels: LabelChip {
-                        text: chip.text;
-                        count: chip.count;
-                        on: chip.on;
-                        out: chip.out;
-                        label-code: chip.code;
-                        clicked(ctrl) => { root.label-toggled(i, ctrl); }
-                    }
+        // The header's top row: the stars, the flags, and the labels,
+        // a rule between groups that share a line, then the words with
+        // the count and the buttons. The words give up width first, down
+        // to what a couple of words need; past that a run of chips that
+        // would not fit goes down a line, the words last, so no chip is
+        // ever cut or covered (`top-lines`). The CULLING section's bar
+        // has its chips above, and only the words here, on one line.
+        Rectangle {
+            height: root.top-lines * Theme.control-height + (root.top-lines - 1) * Theme.space-1;
+            stars-a := ChipRun {
+                x: root.stars-a-at.x;
+                y: root.run-y(root.stars-a-at.line);
+                chips: root.stacked ? [] : root.stars;
+                digit-width: root.digit-width;
+                to: root.half(root.stars.length);
+                clicked(i, ctrl) => { root.star-picked(i); }
+            }
+            stars-b := ChipRun {
+                x: root.stars-b-at.x;
+                y: root.run-y(root.stars-b-at.line);
+                chips: root.stacked ? [] : root.stars;
+                digit-width: root.digit-width;
+                from: root.half(root.stars.length);
+                clicked(i, ctrl) => { root.star-picked(i); }
+            }
+            exact-group := HorizontalLayout {
+                x: root.exact-at.x;
+                y: root.run-y(root.exact-at.line);
+                width: self.preferred-width;
+                height: Theme.control-height - 4px;
+                if !root.stacked: Chip {
+                    text: root.exact ? @tr("exactly") : @tr("or more");
+                    shows-count: false;
+                    on: root.exact;
+                    clicked(ctrl) => { root.exact-toggled(); }
                 }
             }
-            // What is left over, between the chips and the words, so
-            // the words, the count and Clear keep to the right.
-            if !root.stacked: Rectangle { horizontal-stretch: 1; }
-            field := LineEdit {
-                text <=> root.text;
-                // Filter bar's search hint; camera: and iso>= stay English
-                placeholder-text: @tr("Name, keyword, or camera:R6 iso>=3200");
-                // Named as its hint says.
-                accessible-label: self.placeholder-text;
-                // Wide enough for a few words and no wider: a field
-                // the width of the window reads as the header rather
-                // than as one control in it. In the header it gives
-                // up width to the chips down to what a few words need:
-                // at the editor's default width, the chips, the count,
-                // Save..., Clear and the Sort button all fit with it.
-                max-width: root.stacked ? 100000px : 360px;
-                min-width: root.stacked ? 0px : 136px;
-                // Match Clear and Sort in both the panel and the header.
+            if !root.stacked && root.flags-a-at.line == root.exact-at.line: Rectangle {
+                x: root.flags-a-at.x - (root.group-gap + 1px) / 2;
+                y: exact-group.y;
+                width: 1px;
+                height: exact-group.height;
+                background: Theme.border;
+            }
+            flags-a := ChipRun {
+                x: root.flags-a-at.x;
+                y: root.run-y(root.flags-a-at.line);
+                chips: root.stacked ? [] : root.flags;
+                digit-width: root.digit-width;
+                to: root.half(root.flags.length);
+                clicked(i, ctrl) => { root.flag-toggled(i, ctrl); }
+            }
+            flags-b := ChipRun {
+                x: root.flags-b-at.x;
+                y: root.run-y(root.flags-b-at.line);
+                chips: root.stacked ? [] : root.flags;
+                digit-width: root.digit-width;
+                from: root.half(root.flags.length);
+                clicked(i, ctrl) => { root.flag-toggled(i, ctrl); }
+            }
+            if !root.stacked && root.labels-a-at.line == root.flags-b-at.line: Rectangle {
+                x: root.labels-a-at.x - (root.group-gap + 1px) / 2;
+                y: flags-b.y;
+                width: 1px;
+                height: flags-b.height;
+                background: Theme.border;
+            }
+            labels-a := ChipRun {
+                x: root.labels-a-at.x;
+                y: root.run-y(root.labels-a-at.line);
+                chips: root.stacked ? [] : root.labels;
+                digit-width: root.digit-width;
+                labels: true;
+                to: root.half(root.labels.length);
+                clicked(i, ctrl) => { root.label-toggled(i, ctrl); }
+            }
+            labels-b := ChipRun {
+                x: root.labels-b-at.x;
+                y: root.run-y(root.labels-b-at.line);
+                chips: root.stacked ? [] : root.labels;
+                digit-width: root.digit-width;
+                labels: true;
+                from: root.half(root.labels.length);
+                clicked(i, ctrl) => { root.label-toggled(i, ctrl); }
+            }
+            tail := HorizontalLayout {
+                x: root.tail-at.x;
+                y: root.line-y(root.tail-at.line);
+                width: (root.buttons-at.line == root.tail-at.line ? root.buttons-at.x - Theme.space-2 : root.width)
+                    - self.x;
                 height: Theme.control-height;
-                horizontal-stretch: 1;
-                edited(t) => { root.text-edited(t); }
-                accepted(t) => { root.released(); }
-                changed has-focus => { Typing.box-focus(self.has-focus); }
-                key-pressed(e) => {
-                    // Esc undoes the whole excursion in one press:
-                    // the words go and the window's keys have the
-                    // focus back, so the next 1 to 5 is a rating
-                    // again and not a character.
-                    if (e.text == Key.Escape) {
-                        self.text = "";
-                        root.text-edited("");
-                        root.released();
-                        return accept;
+                spacing: Theme.space-2;
+                // What is left over, between the chips and the words, so
+                // the words, the count and Clear keep to the right.
+                if !root.stacked: Rectangle { horizontal-stretch: 1; }
+                field := LineEdit {
+                    text <=> root.text;
+                    // Filter bar's search hint; camera: and iso>= stay English
+                    placeholder-text: @tr("Name, keyword, or camera:R6 iso>=3200");
+                    // Named as its hint says.
+                    accessible-label: self.placeholder-text;
+                    // Wide enough for a few words and no wider: a field
+                    // the width of the window reads as the header rather
+                    // than as one control in it. In the header it gives
+                    // up width to the chips down to what a couple of words
+                    // need, and goes down a line past that: at the
+                    // editor's default width, the chips, the count,
+                    // Save..., Clear and the Sort button all fit on one
+                    // with it over a small folder.
+                    max-width: root.stacked ? 100000px : 360px;
+                    min-width: root.stacked ? 0px : 96px;
+                    // Match Clear and Sort in both the panel and the header.
+                    height: Theme.control-height;
+                    horizontal-stretch: 1;
+                    edited(t) => { root.text-edited(t); }
+                    accepted(t) => { root.released(); }
+                    changed has-focus => { Typing.box-focus(self.has-focus); }
+                    key-pressed(e) => {
+                        // Esc undoes the whole excursion in one press:
+                        // the words go and the window's keys have the
+                        // focus back, so the next 1 to 5 is a rating
+                        // again and not a character.
+                        if (e.text == Key.Escape) {
+                            self.text = "";
+                            root.text-edited("");
+                            root.released();
+                            return accept;
+                        }
+                        return reject;
                     }
-                    return reject;
+                }
+                // The count, and in the CULLING section's bar the order in
+                // words (the arrows on the Sort button say which way up).
+                // The grid's header says the order on its top row instead,
+                // where it takes no room from the chips.
+                Text {
+                    // Filter bar: frames shown of the frames in the folder
+                    text: @tr("{} of {}", root.shown, root.total)
+                        + (root.stacked && root.sort.label != "" ? " · " + root.sort.label : "");
+                    // In the header, as wide as the total's digits twice
+                    // at the widest digit's: the count narrowing as the
+                    // words filter keeps the field on its line.
+                    min-width: root.stacked ? self.preferred-width
+                        : max(self.preferred-width,
+                            of-words.preferred-width + 2 * ("" + root.total).character-count * root.digit-width);
+                    color: root.on ? Theme.text : Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
                 }
             }
-            // The count, and in the CULLING section's bar the order in
-            // words (the arrows on the Sort button say which way up).
-            // The grid's header says the order on its top row instead,
-            // where it takes no room from the chips.
-            Text {
-                // Filter bar: frames shown of the frames in the folder
-                text: @tr("{} of {}", root.shown, root.total)
-                    + (root.stacked && root.sort.label != "" ? " · " + root.sort.label : "");
-                color: root.on ? Theme.text : Theme.text-muted;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
+            // The buttons keep their words: the field gives way first,
+            // then the line goes down under the chips, and at the
+            // window's least with the left pane open the buttons go down
+            // under the words, at the right.
+            buttons := HorizontalLayout {
+                x: root.buttons-at.x;
+                y: root.line-y(root.buttons-at.line);
+                width: self.preferred-width;
+                height: Theme.control-height;
+                spacing: Theme.space-2;
+                if root.can-save: save-button := PanelButton {
+                    // Filter bar: save the filter as a smart collection
+                    text: @tr("Save...");
+                    min-width: self.preferred-width;
+                    enabled: root.on;
+                    clicked => { root.released(); root.save-smart(); }
+                }
+                PanelButton {
+                    text: @tr("Clear");
+                    min-width: self.preferred-width;
+                    enabled: root.on;
+                    clicked => { root.cleared(); root.released(); }
+                }
+                // The order, last on the row: the button says what the
+                // list is by and which way up, and opens the menu.
+                SortButton {
+                    sort: root.sort;
+                    sort-shown <=> root.sort-shown;
+                    takes-focus: root.takes-focus;
+                    picked(i) => { root.sort-picked(i); }
+                    turned(d) => { root.sort-turned(d); }
+                    released => { root.released(); }
+                }
             }
-            // The buttons keep their words: the chips before them give
-            // way first, clipped at a narrow window.
-            if root.can-save: save-button := PanelButton {
-                // Filter bar: save the filter as a smart collection
-                text: @tr("Save...");
-                min-width: self.preferred-width;
-                enabled: root.on;
-                clicked => { root.released(); root.save-smart(); }
-            }
-            PanelButton {
-                text: @tr("Clear");
-                min-width: self.preferred-width;
-                enabled: root.on;
-                clicked => { root.cleared(); root.released(); }
-            }
-            // The order, last on the row: the button says what the
-            // list is by and which way up, and opens the menu.
-            SortButton {
-                sort: root.sort;
-                sort-shown <=> root.sort-shown;
-                takes-focus: root.takes-focus;
-                picked(i) => { root.sort-picked(i); }
-                turned(d) => { root.sort-turned(d); }
-                released => { root.released(); }
+            // The count's words without its numbers, measured for its
+            // least width; after the count, so the catalog's entry
+            // keeps its place and its comment.
+            Rectangle {
+                width: 0px;
+                height: 0px;
+                visible: false;
+                of-words := Text { text: @tr("{} of {}", "", ""); font-size: Theme.font-xs; }
             }
         }
         // ISO and the focal length, side by side on a row of their

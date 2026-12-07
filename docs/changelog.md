@@ -34,6 +34,8 @@ design note behind it.
 
 ### Library
 
+- The filter bar wraps in a narrow window, so every color label stays in view beside the search field
+  ([§834](https://github.com/jessolmstead/greycard/blob/master/docs/notes/834-the-grid-headers-filter-bar-wraps.md)).
 - A folder of HEIF files, a Fujifilm camera's `.HIF` among them, no longer hangs the window on a
   slow drive: 0.14.0 opened every one at each redraw.
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had

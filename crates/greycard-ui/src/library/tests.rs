@@ -960,6 +960,445 @@ fn the_grid_header_holds_both_facet_rows_under_the_ranges() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The filter bar's chips as a folder of `count` frames to a chip would
+/// have them: six stars, three flags, and six labels.
+fn bar_chips(app: &crate::App, count: i32) {
+    bar_counts(app, count, count, count);
+}
+
+/// [`bar_chips`], with `count` on every chip and the bar's count
+/// saying `shown` of `total`.
+fn bar_counts(app: &crate::App, count: i32, shown: i32, total: i32) {
+    use crate::FilterChip;
+    let model = |texts: &[&str]| -> slint::ModelRc<FilterChip> {
+        let rows: Vec<FilterChip> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| FilterChip {
+                text: (*t).into(),
+                count,
+                code: i as i32,
+                ..Default::default()
+            })
+            .collect();
+        std::rc::Rc::new(slint::VecModel::from(rows)).into()
+    };
+    app.set_filter_stars(model(&["Any", "1+", "2+", "3+", "4+", "5"]));
+    app.set_filter_flags(model(&["Unflagged", "Pick", "Reject"]));
+    app.set_filter_labels(model(&["No label", "", "", "", "", ""]));
+    app.set_filter_total(total);
+    app.set_filter_shown(shown);
+}
+
+/// A window of 400 frames, the grid open with its filter bar, the left
+/// pane open, at a width where the header's top row takes one line
+/// over one-digit counts and two over five-digit ones.
+fn wrap_point_window() -> (crate::App, f32) {
+    use crate::testing::{settle, window};
+    let app = window(400);
+    app.set_filter_bar(true);
+    app.set_left_hidden(false);
+    bar_chips(&app, 9);
+    app.set_grid_open(true);
+    let lines = |app: &crate::App, w: f32, count: i32| {
+        bar_chips(app, count);
+        app.window().set_size(slint::LogicalSize::new(w, 800.0));
+        settle(app);
+        settle(app);
+        sheet_top(app)
+    };
+    let mut w = 1300.0;
+    while w < 2600.0 {
+        let one = lines(&app, w, 9);
+        let more = lines(&app, w, 99_999);
+        if more > one && lines(&app, w + 40.0, 9) == one {
+            bar_chips(&app, 9);
+            settle(&app);
+            settle(&app);
+            return (app, w);
+        }
+        w += 20.0;
+    }
+    panic!("no width where five-digit counts wrap the row and one-digit ones do not");
+}
+
+/// The grid sheet's top, under the header.
+fn sheet_top(app: &crate::App) -> f32 {
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "GridSheet::grid-sheet")
+        .next()
+        .map(|e| e.absolute_position().y)
+        .expect("the sheet")
+}
+
+/// A count that gains digits at a width near the header's wrap point
+/// adds a line to the header's top row: the sheet below it neither
+/// lays out afresh nor goes back to the selection. Its scroll moves by
+/// the header's change, so the cells keep their places on screen; and
+/// the same when the count loses them again and the line goes.
+#[test]
+fn a_header_line_gained_or_lost_leaves_the_cells_where_they_were() {
+    use crate::testing::settle;
+    let (app, _) = wrap_point_window();
+    app.invoke_select(0);
+    settle(&app);
+    // Wheeled well away from the selection, which is off the sheet.
+    app.invoke_scroll_by(3000.0);
+    settle(&app);
+    let scroll = app.get_grid_scroll();
+    assert!(scroll > 1000.0, "scrolled away: {scroll}");
+    // Where a row of cells is on screen: the sheet's top less the
+    // scroll, the same for every cell.
+    let on_screen = |app: &crate::App| sheet_top(app) - app.get_grid_scroll();
+    let at = on_screen(&app);
+    let top = sheet_top(&app);
+    bar_chips(&app, 99_999);
+    settle(&app);
+    settle(&app);
+    assert!(sheet_top(&app) > top, "the header grew by a line");
+    assert_eq!(on_screen(&app), at, "the cells moved as the header grew");
+    assert!(app.get_grid_scroll() > 1000.0, "back to the selection");
+    bar_chips(&app, 9);
+    settle(&app);
+    settle(&app);
+    assert_eq!(sheet_top(&app), top, "the line went");
+    assert_eq!(on_screen(&app), at, "the cells moved as the header shrank");
+    assert_eq!(app.get_grid_scroll(), scroll);
+}
+
+/// A header line gained with the sheet at its top leaves it there, its
+/// first row whole under the header: after a fresh open, and after
+/// Home from a sheet wheeled away. At its very bottom the sheet ends at
+/// its new end.
+#[test]
+fn a_header_line_gained_at_either_end_keeps_the_sheet_at_that_end() {
+    use crate::testing::{press, settle};
+    use slint::platform::Key;
+    let (app, _) = wrap_point_window();
+    // Keys reach the window's handler through a state.
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(400));
+    app.invoke_select(0);
+    settle(&app);
+    let counts = |app: &crate::App, count: i32| {
+        bar_chips(app, count);
+        settle(app);
+        settle(app);
+    };
+    assert_eq!(app.get_grid_scroll(), 0.0, "opened at the top");
+    let top = sheet_top(&app);
+    counts(&app, 99_999);
+    assert!(sheet_top(&app) > top, "the header grew by a line");
+    assert_eq!(app.get_grid_scroll(), 0.0, "the first row cut, opened");
+    counts(&app, 9);
+    app.invoke_scroll_by(3000.0);
+    settle(&app);
+    assert!(app.get_grid_scroll() > 0.0);
+    press(&app, Key::Home);
+    settle(&app);
+    assert_eq!(app.get_selected(), 0);
+    assert_eq!(app.get_grid_scroll(), 0.0, "Home");
+    counts(&app, 99_999);
+    assert!(sheet_top(&app) > top, "the header grew by a line");
+    assert_eq!(app.get_grid_scroll(), 0.0, "the first row cut after Home");
+    counts(&app, 9);
+    // The very bottom.
+    app.invoke_scroll_by(1_000_000.0);
+    settle(&app);
+    let end = app.get_grid_scroll();
+    assert!(end > 0.0);
+    counts(&app, 99_999);
+    let by = sheet_top(&app) - top;
+    assert!(by > 0.0, "the header grew by a line");
+    assert_eq!(app.get_grid_scroll(), end + by, "not at the new end");
+    assert!(!app.invoke_scroll_by(1.0), "short of the new end");
+}
+
+/// The header's height over `steps` of the bar's counts at each width
+/// from 600 to 2600 (never under the window's least), the left pane
+/// open: `steps` gives each step's chip count, shown, and total, and
+/// every step at a width must give the same header.
+fn header_holds_over(steps: &[(i32, i32, i32)], what: &str) {
+    use crate::testing::{settle, window};
+    let app = window(400);
+    app.set_filter_bar(true);
+    app.set_left_hidden(false);
+    bar_counts(&app, steps[0].0, steps[0].1, steps[0].2);
+    app.set_grid_open(true);
+    let mut w = app.get_least_width().max(600.0).round();
+    let mut lines = std::collections::BTreeSet::new();
+    while w <= 2600.0 {
+        app.window().set_size(slint::LogicalSize::new(w, 800.0));
+        let mut tops = Vec::new();
+        for &(count, shown, total) in steps {
+            bar_counts(&app, count, shown, total);
+            settle(&app);
+            settle(&app);
+            tops.push(sheet_top(&app));
+        }
+        assert!(
+            tops.iter().all(|t| *t == tops[0]),
+            "{what}: at {w} wide the header moved: {tops:?}"
+        );
+        lines.insert(tops[0] as i32);
+        w += 20.0;
+    }
+    // The sweep crossed a wrap point: the header took more than one
+    // height across it.
+    assert!(lines.len() > 1, "{what}: one header height {lines:?}");
+}
+
+/// The count after the words keeps its width while the words filter
+/// the folder down, and between counts of as many digits: the field
+/// never changes line under the typing, nor the header its height.
+#[test]
+fn the_bars_count_narrowing_moves_no_wrap_point() {
+    header_holds_over(
+        &[(9, 99_999, 99_999), (9, 9, 99_999), (9, 4_321, 99_999)],
+        "shown narrowing",
+    );
+    header_holds_over(
+        &[(9, 11_111, 11_111), (9, 88_888, 88_888)],
+        "the count's digits",
+    );
+}
+
+/// A chip's count keeps its width between counts of as many digits,
+/// set at the widest digit's: the header's lines hold as they change.
+#[test]
+fn a_chips_count_of_as_many_digits_moves_no_wrap_point() {
+    header_holds_over(
+        &[(11_111, 9, 9), (88_888, 9, 9), (11_111, 9, 9)],
+        "the chips' digits",
+    );
+}
+
+/// Opened at a laptop's 1280 at 90% with the left pane open, over
+/// four-digit counts, where the header's top row wraps: the filter
+/// bar's chips are built a step after the sheet's first layout, and the
+/// line they add lays the sheet out again from the top rather than
+/// holding its scroll, so the first row is whole under the header.
+/// Twice at most, the second at the header's full height.
+#[test]
+fn the_grid_opened_at_a_wrapping_width_lays_out_under_the_whole_header() {
+    use crate::testing::{settle, window};
+    let app = window(400);
+    app.set_filter_bar(true);
+    app.set_left_hidden(false);
+    bar_chips(&app, 1205);
+    app.window()
+        .set_size(slint::LogicalSize::new((1280.0f32 / 0.9).round(), 800.0));
+    settle(&app);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = asked.clone();
+    app.on_grid_range(move |scroll, h, cols, top| seen.borrow_mut().push((scroll, h, cols, top)));
+    app.invoke_select(0);
+    app.set_grid_open(true);
+    settle(&app);
+    settle(&app);
+    let asked = asked.borrow();
+    assert!(!asked.is_empty() && asked.len() <= 2, "{asked:?}");
+    let sheet =
+        i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "GridSheet::grid-sheet")
+            .next()
+            .map(|e| e.size().height)
+            .expect("the sheet");
+    let last = asked.last().unwrap();
+    assert_eq!((last.0, last.1), (0.0, sheet), "{asked:?}");
+    assert_eq!(app.get_grid_scroll(), 0.0);
+}
+
+/// The header's top row keeps every chip whole and clear of the words
+/// at any width the window takes: at a laptop's 1280 at a 90% scale
+/// with the left pane open, the label chips once ran under the field.
+/// The field gives up width first, then a group goes down a line, and
+/// the header grows by the lines, so the facet rows stay above the
+/// sheet. Over the fixture's counts and a large folder's, at 90, 100,
+/// and 125%, the left pane open and away, then every few pixels from
+/// the window's least with the pane open.
+#[test]
+fn the_grid_headers_chips_stay_whole_beside_the_words_at_any_width() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::WindowEvent;
+    use slint::{Model, VecModel};
+
+    use crate::testing::{bounds_of, settle, state_for, window};
+    let dir = scratch("header-wrap");
+    let app = window(0);
+    let (files, sidecars, reader) = folder(&dir);
+    let (state, _worker) = state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars = sidecars;
+        st.views.index_reader = Some(reader);
+        refresh_ids(&mut st);
+        crate::panel::browser::rebuild_browser(&mut st, &app);
+    }
+    app.set_filter_bar(true);
+    app.set_grid_open(true);
+    let least = app.get_least_width();
+    let small = (
+        app.get_filter_stars(),
+        app.get_filter_flags(),
+        app.get_filter_labels(),
+    );
+    assert!(small.2.row_count() >= 6, "the label chips");
+    // A large folder's: five-digit counts on every chip and the count.
+    let large = |chips: &slint::ModelRc<crate::FilterChip>| -> slint::ModelRc<crate::FilterChip> {
+        let rows: Vec<_> = chips
+            .iter()
+            .map(|mut c| {
+                c.count += 48_000;
+                c
+            })
+            .collect();
+        std::rc::Rc::new(VecModel::from(rows)).into()
+    };
+    let large = (large(&small.0), large(&small.1), large(&small.2));
+    let check = |at: &str| {
+        let sheet = ElementHandle::find_by_element_id(&app, "GridSheet::grid-sheet")
+            .next()
+            .expect("the sheet");
+        let (sheet_at, sheet_size) = bounds_of(&sheet);
+        let in_grid = |e: &ElementHandle| {
+            let p = e.absolute_position();
+            p.x >= sheet_at.x && p.x < sheet_at.x + sheet_size.width && p.y < sheet_at.y
+        };
+        let (bar_at, bar_size) = ElementHandle::find_by_element_type_name(&app, "FilterBar")
+            .find(in_grid)
+            .map(|e| bounds_of(&e))
+            .expect("the header's bar");
+        let (field_at, field_size) = ElementHandle::find_by_element_id(&app, "FilterBar::field")
+            .find(in_grid)
+            .map(|e| bounds_of(&e))
+            .expect("the field");
+        assert!(
+            field_size.width >= 96.0 - 0.5,
+            "{at}: a field {} wide",
+            field_size.width
+        );
+        let facets_top = ElementHandle::find_by_element_id(&app, "FacetChips::flick")
+            .filter(in_grid)
+            .map(|f| f.absolute_position().y)
+            .fold(f32::MAX, f32::min);
+        assert!(
+            facets_top >= field_at.y + field_size.height,
+            "{at}: a facet row over the field"
+        );
+        for f in ElementHandle::find_by_element_id(&app, "FacetChips::flick").filter(in_grid) {
+            let (p, s) = bounds_of(&f);
+            assert!(
+                p.y + s.height <= sheet_at.y + 0.5,
+                "{at}: a facet row under the sheet"
+            );
+        }
+        let (tail_at, tail_size) = ElementHandle::find_by_element_id(&app, "FilterBar::tail")
+            .find(in_grid)
+            .map(|e| bounds_of(&e))
+            .expect("the field's line");
+        // Save..., Clear, and Sort, whole in the bar and clear of the
+        // field.
+        let (buttons_at, buttons_size) =
+            ElementHandle::find_by_element_id(&app, "FilterBar::buttons")
+                .find(in_grid)
+                .map(|e| bounds_of(&e))
+                .expect("the buttons");
+        assert!(
+            buttons_at.x >= bar_at.x - 0.5
+                && buttons_at.x + buttons_size.width <= bar_at.x + bar_size.width + 0.5,
+            "{at}: the buttons at {}..{}, the bar {}..{}",
+            buttons_at.x,
+            buttons_at.x + buttons_size.width,
+            bar_at.x,
+            bar_at.x + bar_size.width
+        );
+        assert!(
+            buttons_at.y >= field_at.y + field_size.height
+                || field_at.x + field_size.width <= buttons_at.x - 0.5,
+            "{at}: the field runs under the buttons"
+        );
+        assert!(
+            facets_top >= buttons_at.y + buttons_size.height,
+            "{at}: a facet row over the buttons"
+        );
+        // The tail's own room, from the field on: its spacer is the
+        // chips' if they share the line.
+        let words_left = field_at.x;
+        let chips: Vec<_> = ElementHandle::find_by_element_type_name(&app, "LabelChip")
+            .chain(ElementHandle::find_by_element_type_name(&app, "Chip"))
+            .filter(in_grid)
+            .map(|e| bounds_of(&e))
+            .filter(|(p, _)| p.y < facets_top)
+            .collect();
+        // Five stars and All, the mode, three flags, six labels.
+        assert!(chips.len() >= 15, "{at}: {} chips", chips.len());
+        for (p, s) in chips {
+            assert!(
+                p.x >= bar_at.x - 0.5 && p.x + s.width <= bar_at.x + bar_size.width + 0.5,
+                "{at}: a chip at {}..{}, the bar {}..{}",
+                p.x,
+                p.x + s.width,
+                bar_at.x,
+                bar_at.x + bar_size.width
+            );
+            let same_line = p.y < tail_at.y + tail_size.height && p.y + s.height > tail_at.y;
+            assert!(
+                !same_line || p.x + s.width <= words_left - 0.5,
+                "{at}: a chip to {} under the field from {words_left}",
+                p.x + s.width
+            );
+        }
+    };
+    let size = |w: f32, scale: f32| {
+        app.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+        app.window().set_size(slint::PhysicalSize::new(
+            (w * scale).round() as u32,
+            (800.0 * scale) as u32,
+        ));
+        app.window().dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(w, 800.0),
+        });
+        settle(&app);
+        settle(&app);
+    };
+    for (counts, chips) in [("small", &small), ("large", &large)] {
+        app.set_filter_stars(chips.0.clone());
+        app.set_filter_flags(chips.1.clone());
+        app.set_filter_labels(chips.2.clone());
+        app.set_filter_total(if counts == "large" { 48_005 } else { 5 });
+        app.set_filter_shown(app.get_filter_total());
+        for scale in [0.9f32, 1.0, 1.25] {
+            for hidden in [false, true] {
+                app.set_left_hidden(hidden);
+                // A screen's width, the window filling it, in the
+                // layout's pixels at this scale; never under the least.
+                for screen in [1024.0f32, 1280.0, 1376.0, 1440.0, 1512.0, 1920.0, 2560.0] {
+                    let w = (screen / scale).max(least).round();
+                    size(w, scale);
+                    check(&format!(
+                        "{counts} counts, {screen} at {scale}, {w} wide, left pane {hidden}"
+                    ));
+                }
+                size(least, scale);
+                check(&format!(
+                    "{counts} counts, the least at {scale}, left pane {hidden}"
+                ));
+            }
+        }
+        app.set_left_hidden(false);
+        let mut w = least;
+        while w < 1700.0 {
+            size(w, 1.0);
+            check(&format!("{counts} counts, {w} wide"));
+            w += 29.0;
+        }
+    }
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// ISO and the focal length have no chips: `--filter iso:3200` at
 /// launch, and an older build's chips kept in a filter, come in as
 /// the range's terms in the text, and the range shows them and

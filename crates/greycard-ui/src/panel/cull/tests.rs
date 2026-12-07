@@ -3629,12 +3629,22 @@ fn a_frame_deleted_mid_sheet_leaves_the_grid_where_it_was() {
     // Down a little: the selected frame still whole.
     app.invoke_scroll_by(30.0);
     settle();
-    let scroll = app.get_grid_scroll();
-    assert!(scroll > 0.0);
+    assert!(app.get_grid_scroll() > 0.0);
+    // Where the cells are on screen: the sheet's top less the scroll.
+    // A header that gains or loses a line as the counts change moves
+    // the scroll with it, and the cells stay put.
+    let on_screen = |app: &App| {
+        i_slint_backend_testing::ElementHandle::find_by_element_id(app, "GridSheet::grid-sheet")
+            .next()
+            .map(|e| e.absolute_position().y)
+            .expect("the sheet")
+            - app.get_grid_scroll()
+    };
+    let at = on_screen(&app);
     drop_files(&mut state.borrow_mut(), &app, &worker, &[20], "gone".into());
     settle();
     assert_eq!(app.get_selected(), 20);
-    assert_eq!(app.get_grid_scroll(), scroll, "the sheet jumped");
+    assert_eq!(on_screen(&app), at, "the sheet jumped");
 }
 
 /// The last frames deleted from a sheet scrolled to its end: a row

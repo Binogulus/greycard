@@ -273,6 +273,12 @@ export component GridSheet inherits Rectangle {
     }
     callback grid-wheel(length, bool);
     callback grid-relay();
+    /// The sheet's height changed and nothing else: the scroll held,
+    /// moved by the header's change in height (`by`).
+    callback grid-hold(length);
+    // The header's height and the lightbox as the sheet last saw them.
+    property <length> head-was;
+    property <bool> lightbox-was;
     /// The scroll bar: a drag of its thumb or a press in its track
     /// scrolls to an offset, held to the range by the window as the
     /// wheel's scroll is. The thumb's length and top, and where a drag
@@ -312,6 +318,9 @@ export component GridSheet inherits Rectangle {
     callback filter-save-smart();
     /// Whether the bar offers Save...: not over a collection.
     in property <bool> filter-can-save: true;
+    /// The lines the bar's top row takes (`FilterBar.top-lines`), as
+    /// the bar last said: the header's height counts them.
+    property <int> filter-top-lines: 1;
     /// The bar's Sort menu, and its two picks.
     in property <SortMenu> sort-menu;
     callback sort-picked(int);
@@ -390,7 +399,7 @@ export component GridSheet inherits Rectangle {
         // made and unmade by an `if`: an element brought in by one is
         // built a frame late, and the sheet would be born at the
         // window's height and re-flow once the header came in.
-        Rectangle {
+        head := Rectangle {
             visible: !root.lightbox;
             // Two rows of controls and two of chips: the selection's
             // line, the filter's meta chips with its words, and its
@@ -404,10 +413,13 @@ export component GridSheet inherits Rectangle {
             // has no facet for leaves its room empty. The ranges' row,
             // between them, is there only while a range has values,
             // and the header grows by it: room left for it always would
-            // be a gap over most folders.
+            // be a gap over most folders. So is the bar's top row's
+            // second line and on, at a window too narrow for its chips
+            // and its words side by side; one where they fit.
             height: root.lightbox ? 0px
                 : root.filter-bar ? 2 * Theme.control-height + 2 * (Theme.control-height - 4px)
                     + 5 * Theme.space-2 + 1px
+                    + (root.filter-top-lines - 1) * (Theme.control-height + Theme.space-1)
                     + HeaderRanges.room(root.filter-iso-range.values.length > 1,
                         root.filter-focal-range.values.length > 1, self.width - 2 * Theme.space-4)
                 : Theme.control-height + 2 * Theme.space-2 + 1px;
@@ -633,8 +645,14 @@ export component GridSheet inherits Rectangle {
                 }
                 // Made and unmade by an `if`, unlike the header: the
                 // bar comes and goes only from the Settings sheet, and
-                // the one re-flow then is the change asked for.
+                // the one re-flow then is the change asked for. Its top
+                // row's lines reach the header's height as the bar says
+                // them; its chips are built a step after the sheet's
+                // first layout, so at a width where they wrap the sheet
+                // holds its scroll by the line they add.
                 if root.filter-bar: FilterBar {
+                    init => { root.filter-top-lines = self.top-lines; }
+                    changed top-lines => { root.filter-top-lines = self.top-lines; }
                     takes-focus: true;
                     wanted <=> root.filter-focus;
                     stars: root.filter-stars;
@@ -675,10 +693,32 @@ export component GridSheet inherits Rectangle {
             // selection back on screen from the top. Opened by G
             // the sheet is born at its full size, and `changed`
             // says nothing about a first value, so `init` reads
-            // it; `changed` is for the window resizing under it.
-            init => { root.grid-w = self.width; root.grid-h = self.height; root.grid-relay(); }
+            // it; `changed` is for the window resizing under it. A
+            // change of height alone moves no cell across the sheet:
+            // the scroll holds, by the header's change too, so that a
+            // header grown or shrunk by a line of the filter's chips
+            // (a count that gained a digit) leaves the cells still on
+            // screen. Into or out of the lightbox lays out afresh.
+            init => {
+                root.grid-w = self.width;
+                root.grid-h = self.height;
+                root.head-was = head.height;
+                root.lightbox-was = root.lightbox;
+                root.grid-relay();
+            }
             changed width => { root.grid-w = self.width; root.grid-relay(); }
-            changed height => { root.grid-h = self.height; root.grid-relay(); }
+            changed height => {
+                let by = head.height - root.head-was;
+                let afresh = root.lightbox != root.lightbox-was;
+                root.head-was = head.height;
+                root.lightbox-was = root.lightbox;
+                root.grid-h = self.height;
+                if (afresh) {
+                    root.grid-relay();
+                } else {
+                    root.grid-hold(by);
+                }
+            }
             // The cells ride on this one, which is also what sees
             // the wheel: a cell's own TouchArea rejects a scroll
             // and it rises to this, its parent, wherever the

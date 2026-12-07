@@ -713,6 +713,7 @@ export component App inherits Window {
             return;
         }
         root.lightbox-scroll = -1px;
+        root.grid-just-laid = false;
         root.grid-scroll = clamp(
             root.grid-scroll - by * (root.grid-row / 3 / 60px), 0px, root.grid-max);
         root.grid-report();
@@ -722,6 +723,7 @@ export component App inherits Window {
     /// follows.
     function grid-scroll-to(to: length) {
         root.lightbox-scroll = -1px;
+        root.grid-just-laid = false;
         root.grid-scroll = clamp(to, 0px, root.grid-max);
         root.grid-report();
     }
@@ -736,10 +738,33 @@ export component App inherits Window {
         root.grid-scroll = root.lightbox && root.lightbox-scroll >= 0px
             ? clamp(root.lightbox-scroll, 0px, root.grid-max) : 0px;
         root.grid-reveal();
+        root.grid-just-laid = true;
+    }
+    // Nothing has moved the sheet since it was laid out afresh.
+    property <bool> grid-just-laid;
+    /// The sheet's height changed and nothing else (the window's
+    /// height, the header's): the scroll holds, moved by the header's
+    /// change `by` so the cells keep their places on screen, held to
+    /// the new range. Nothing re-flows, so it does not go back to the
+    /// selection: a sheet wheeled away from it stays away. A sheet
+    /// laid out a moment ago and not moved since is laid out again:
+    /// the grid just opened, and the filter bar's chips, built a step
+    /// after it, added a line to the header.
+    function grid-hold(by: length) {
+        if (!root.grid-open || root.grid-h <= 0px) { return; }
+        if (root.grid-just-laid) {
+            root.grid-relay();
+            return;
+        }
+        // A sheet at its top stays there, its first row whole.
+        root.grid-scroll = root.grid-scroll <= 0px ? 0px
+            : clamp(root.grid-scroll + by, 0px, root.grid-max);
+        root.grid-report();
     }
     /// Scroll the least that brings the selected cell into view, the
     /// padding left beside it.
     function grid-reveal() {
+        root.grid-just-laid = false;
         if (!root.grid-open || root.grid-h <= 0px) { return; }
         // A folder with nothing chosen in it yet still has to say
         // what it shows, or its pictures wait behind the rest.
@@ -762,6 +787,7 @@ export component App inherits Window {
     public function scroll-by(by: length) -> bool {
         if (root.grid-open) {
             let was = root.grid-scroll;
+            root.grid-just-laid = false;
             root.grid-scroll = clamp(root.grid-scroll + by, 0px, root.grid-max);
             root.grid-report();
             return root.grid-scroll != was;
@@ -6034,6 +6060,7 @@ export component App inherits Window {
         menu-done => { root.menu-done(); }
         grid-wheel(a, b) => { root.grid-wheel(a, b); }
         grid-relay => { root.grid-relay(); }
+        grid-hold(by) => { root.grid-hold(by); }
         grid-scroll-to(a) => { root.grid-scroll-to(a); }
         bar-length(a, b) => { return root.bar-length(a, b); }
         bar-offset(a, b, c) => { return root.bar-offset(a, b, c); }
