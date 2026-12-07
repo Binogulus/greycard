@@ -483,7 +483,9 @@ fn copy(source: &Path, dest: &Path, bytes: u64, within: &Path) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{REMOVE, SAM, SKY};
+    #[cfg(unix)]
+    use crate::registry::REMOVE;
+    use crate::registry::{SAM, SKY};
 
     fn scratch(name: &str) -> PathBuf {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
