@@ -54,6 +54,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] A JPEG's lens found from its own tags and shown with its
+      corrections off, so an old camera's uncorrected JPEG is two
+      clicks from corrected, not a search (issue 343)
 - [ ] Monochrome sensors supported whole: the color tools out of the
       way on a monochrome file, a greyscale export with a grey
       profile, the DNG's vignette opcodes on one plane;
@@ -141,6 +144,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Develop tools and film
 
+- [ ] A preset that carries metadata fields (caption, a manual
+      lens's name) beside the develop settings (issue 343)
 - [ ] The mixer's Luminance sliders read from the wide mean too
       (§802): built on the issue's branch, halves their mottling on
       skin, moves a color edit by up to 19 levels at fine colored
@@ -412,6 +417,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Export and interop with other apps
 
+- [ ] An export into the frame's own folder named without
+      `.greycard` where nothing there would be mistaken for it or
+      written over, or by a setting (issue 343)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is (asked by a tester; a small audience)
@@ -435,7 +443,7 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the camera's file name, and the file's date chosen over the
       capture date (issue 382)
 - [ ] The export's Folder row offers the frame's own folder again
-      once a folder was chosen (issue 389)
+      once a folder was chosen (issues 389, 343)
 - [ ] A DNG that carries the edit to another program (issue 352)
 - [ ] An export that leaves out the location alone and keeps the rest
       of the metadata (discussion 147)

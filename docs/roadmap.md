@@ -778,8 +778,8 @@ What we mean to build, in no order within a theme.
       runtime's `libwebgpu_dawn.so` needs 2.38 where the CPU-only
       runtime needs 2.27, so Ubuntu 22.04 (2.35) may have no learned
       tools at all. Fall back to the CPU-only runtime where the
-      bundled one will not load. Reported on 20.04 (issue 294); not
-      tried on 22.04
+      bundled one will not load. Reported on 20.04 (issue 294) and
+      seen on Linux Mint 21.3, glibc 2.35 (issue 343's log)
 - [ ] The hardware greycard needs, said plainly on the install page:
       the GPU it wants, and what a machine without one gets (issue
       288)
