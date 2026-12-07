@@ -190,6 +190,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         country,
         rating,
         label,
+        gps,
     } = r;
     h.text(what, "");
     for (name, v) in [
@@ -209,6 +210,14 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         }
     }
     h.num("rating", rating.map_or(u64::MAX, u64::from));
+    match gps {
+        greycard_core::gps::GpsOverride::Keep => h.text("gps", "\0keep"),
+        greycard_core::gps::GpsOverride::Removed => h.text("gps", "\0removed"),
+        greycard_core::gps::GpsOverride::Set(c) => {
+            h.num("gps.lat", c.lat().to_bits());
+            h.num("gps.lon", c.lon().to_bits());
+        }
+    }
 }
 
 /// Named fields hashed one after another, each name and value with its
