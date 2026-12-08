@@ -476,9 +476,7 @@ fn save_edit_with(st: &mut State, edit: Edit, rested: bool) -> bool {
     if !recorded {
         return false;
     }
-    if crate::sidecars::writable(st, c) {
-        crate::sidecars::save_sidecar(st, c);
-    }
+    crate::sidecars::save_sidecar_if_writable(st, c);
     false
 }
 
@@ -508,9 +506,7 @@ pub(crate) fn take_sources(st: &mut State, sources: &[greycard_edit::retouch::Pa
     if !st.line_mut(c).is_some_and(|mut l| l.take_sources(sources)) {
         return false;
     }
-    if crate::sidecars::writable(st, c) {
-        crate::sidecars::save_sidecar(st, c);
-    }
+    crate::sidecars::save_sidecar_if_writable(st, c);
     true
 }
 

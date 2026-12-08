@@ -95,6 +95,22 @@ pub(crate) fn save_sidecar(st: &mut State, c: usize) -> bool {
     st.file_at(c).is_some_and(|file| save_file(st, file))
 }
 
+/// Save cell `c`'s sidecar when writable, or mark its file dirty when
+/// held by an in-flight move so [`crate::panel::move_frames::land`]
+/// flushes the edit once the file reaches its destination.
+pub(crate) fn save_sidecar_if_writable(st: &mut State, c: usize) -> bool {
+    if writable(st, c) {
+        save_sidecar(st, c)
+    } else {
+        if let Some(file) = st.file_at(c)
+            && crate::panel::move_frames::held_file(st, file)
+        {
+            crate::panel::move_frames::mark_dirty(st, file);
+        }
+        false
+    }
+}
+
 /// Write file `file`'s sidecar where it lives: for a frame the window
 /// follows on an archive's copy (§233), the save is made in memory and
 /// the file written off the window's thread by the archive write, with

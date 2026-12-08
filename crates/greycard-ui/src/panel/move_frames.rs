@@ -432,6 +432,22 @@ fn dest_in_view(st: &State, dest: &Path) -> bool {
 /// while the move ran, update the index, stacks, and browser list, and
 /// report what happened on the status line.
 pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, result: MoveResult) {
+    // Capture any develop adjustment still debouncing on save_timer before
+    // dropping sheets.moving, so save_edit records it in memory and marks
+    // the moving frame dirty for flushing at its destination below.
+    if st.develop.save_timer.running()
+        && st.current.and_then(|c| st.path_at(c)).is_some_and(|p| {
+            st.sheets
+                .moving
+                .as_ref()
+                .is_some_and(|m| m.planned.contains(p))
+        })
+    {
+        st.develop.save_timer.stop();
+        let edit = read_edit(app, &st.develop.edit, st.develop.target);
+        save_edit(st, edit);
+    }
+
     let in_flight = st.sheets.moving.take();
     let (dirty, closing) = match in_flight {
         Some(m) => (m.dirty, m.closing),
@@ -880,6 +896,83 @@ mod tests {
         assert!(
             status.contains("sidecar stayed behind") && status.contains("disk full"),
             "status should warn about stranded sidecar, got: {status}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn develop_edits_via_save_edit_and_pending_save_timer_survive_move() {
+        let root = scratch("save-edit-in-flight");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        let b = src.join("B.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+        std::fs::write(&b, b"raw-b").unwrap();
+
+        // 1. Direct save_edit during an in-flight move marks A dirty via
+        //    save_sidecar_if_writable and flushes the exposure edit at dst.
+        let app = window(2);
+        let (state, worker) = state_for(&app, vec![a.clone(), b.clone()]);
+        {
+            let mut st = state.borrow_mut();
+            st.window.write_sidecars = true;
+            st.current = Some(0);
+            start_move(&mut st, &app, &worker, vec![a.clone()], dst.clone());
+
+            let mut edit = greycard_edit::Edit::default();
+            edit.light.exposure = 1.25;
+            save_edit(&mut st, edit);
+            assert!(
+                !Sidecar::path_in(&a, Placement::Beside).exists(),
+                "must not write to source while moving"
+            );
+            assert!(st.sheets.moving.as_ref().unwrap().dirty.contains(&a));
+        }
+        land_all(&mut state.borrow_mut(), &app, &worker);
+
+        let moved_a = dst.join("A.CR3");
+        let loaded = Sidecar::load(&moved_a, &greycard_edit::Edit::default())
+            .unwrap()
+            .expect("sidecar flushed at destination after save_edit");
+        assert!(
+            (loaded.current().light.exposure - 1.25).abs() < 1e-4,
+            "exposure edit should survive move, got {}",
+            loaded.current().light.exposure
+        );
+
+        // 2. A slider change still sitting on save_timer when land() runs is
+        //    flushed before moving.take() and written at destination.
+        let app2 = window(2);
+        let (state2, worker2) = state_for(&app2, vec![b.clone(), moved_a.clone()]);
+        {
+            let mut st = state2.borrow_mut();
+            st.window.write_sidecars = true;
+            st.current = Some(0);
+            start_move(&mut st, &app2, &worker2, vec![b.clone()], dst.clone());
+
+            app2.set_light_enabled(true);
+            app2.set_exposure(0.75);
+            st.develop.save_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_secs(10),
+                || {},
+            );
+        }
+        land_all(&mut state2.borrow_mut(), &app2, &worker2);
+
+        let moved_b = dst.join("B.CR3");
+        let loaded_b = Sidecar::load(&moved_b, &greycard_edit::Edit::default())
+            .unwrap()
+            .expect("sidecar flushed at destination from pending save_timer");
+        assert!(
+            (loaded_b.current().light.exposure - 0.75).abs() < 1e-4,
+            "pending save_timer exposure should survive move, got {}",
+            loaded_b.current().light.exposure
         );
 
         let _ = std::fs::remove_dir_all(&root);
