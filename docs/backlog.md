@@ -559,9 +559,15 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Platforms, packaging, and code health
 
-- [ ] The ARM downloads harder to take by mistake: on the release page
-      the aarch64 AppImage sorts above the x86_64 one, and on an Intel
-      machine it fails with an error that does not say why (issue 473)
+- [ ] The right download made easy to pick: a release's files sort by
+      processor, so the ARM one comes first for every system and
+      nothing says which is which. A "Which file do I want?" table
+      with a direct link a row at the top of each release's notes,
+      and how to tell an Apple silicon Mac from an Intel one and an
+      ARM PC from an x64 one, there and in the guide; the files
+      renamed system first only when the Homebrew cask, the Flatpak,
+      and the site change with them; one universal Mac disk image
+      after that (issues 480, 475, 473)
 - [ ] A release every two weeks with a freeze two days before, and
       patch releases between; the rhythm published in the README,
       CONTRIBUTING, and on the site
