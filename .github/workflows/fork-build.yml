@@ -176,6 +176,7 @@ jobs:
           body: |
             Unsigned fork build based on upstream v0.14.0+ (`${{ github.sha }}`):
             - **Map View & Interactive Geotagging**: full-window map view, virtualized unlocated photo strip, drag-and-drop geotagging/repositioning/removal, `.gcd` sidecar GPS persistence, persisted zoom level & active photo focus, and GPS included in *Overwrite if changed* export fingerprint.
+            - **Move Frames Between Folders & Roots**: `Move to folder...` in the frame context menu and drag-and-drop from the grid and filmstrip onto **FOLDERS** and **ROOTS** (with 500 ms spring-loaded root subfolder preview), carrying `.gcd` sidecars, XMPs, and camera companion JPEGs with `rename_noreplace`, BLAKE3-verified cross-drive fallback, in-flight edit preservation, and catalog ID preservation.
           files: |
             target/dist/SHA256SUMS
             target/dist/greycard-${{ needs.version.outputs.version }}-*.tar.gz
