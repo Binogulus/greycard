@@ -1,4 +1,4 @@
-# Markesteijn's X-Trans demosaic on the GPU (2026-12-07)
+# §836. Markesteijn's X-Trans demosaic on the GPU (2026-12-07)
 
 Every Bayer demosaic had a device version and Markesteijn's did not,
 so an X-Trans frame's base develop always demosaiced on the CPU: 0.66 s

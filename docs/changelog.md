@@ -19,6 +19,10 @@ design note behind it.
   freeze comes from 0.14.0's per-edit shaders ([issue 472](https://github.com/jessolmstead/greycard/issues/472)).
 - A Heal's or Clone's source shows the repair's outline, so you can see what it covers before
   placing it ([issue 467](https://github.com/jessolmstead/greycard/issues/467)).
+- Fujifilm X-Trans frames demosaic on the GPU, with the same result as before to the bit
+  ([§836](https://github.com/jessolmstead/greycard/blob/master/docs/notes/836-markesteijn-on-the-gpu.md), [pull request 478](https://github.com/jessolmstead/greycard/pull/478)).
+- AI denoise blends its result on every core, so a large frame finishes sooner
+  ([§835](https://github.com/jessolmstead/greycard/blob/master/docs/notes/835-the-learned-blend-on-every-core.md), [pull request 485](https://github.com/jessolmstead/greycard/pull/485)).
 
 ### Camera match
 

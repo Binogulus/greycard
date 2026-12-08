@@ -1,6 +1,4 @@
-# The learned blend on every core
-
-*2026-12-07*
+# §835. The learned blend on every core (2026-12-07)
 
 The learned denoiser's blend (§567) mixes the network's picture and
 the plain demosaic after both are in the working space. It ran on one

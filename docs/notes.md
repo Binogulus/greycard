@@ -846,3 +846,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§832. Fujifilm DR Auto at 100% is fixed](notes/832-fujifilm-dr-auto-at-100-is-fixed.md) (2026-12-06)
 - [§833. Choosing where the models are kept](notes/833-choosing-where-the-models-are-kept.md) (2026-12-06)
 - [§834. The grid header's filter bar wraps](notes/834-the-grid-headers-filter-bar-wraps.md) (2026-12-06)
+- [§835. The learned blend on every core](notes/835-the-learned-blend-on-every-core.md) (2026-12-07)
+- [§836. Markesteijn's X-Trans demosaic on the GPU](notes/836-markesteijn-on-the-gpu.md) (2026-12-07)
