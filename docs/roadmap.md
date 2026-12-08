@@ -849,6 +849,9 @@ What we mean to build, in no order within a theme.
 
 ### The interface
 
+- [ ] A crop that cannot stay about its own center under Angle or the
+      tilts jumps to the frame's middle; step it toward the center
+      instead (PR 336, discussion 149)
 - [ ] The note of edits not saved is out of sight in the lightbox,
       with every pane hidden, and in the grid while an import's line
       shows; so is the archive's note beside it

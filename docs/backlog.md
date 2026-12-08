@@ -11,6 +11,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Lightroom creative profiles (`.xmp` looks) read with their table,
+      by a clean-room decoder from someone who has not read the DNG
+      SDK's source, each fact's source written down; until then `.cube`
+      is the way in (issue 334)
+- [ ] AgX's primaries opened up (the inset's and outset's rotation and
+      attenuation, as darktable's primaries tab has): a few named
+      starting points first, sliders only if they earn them; a frame
+      under hard blue or red LEDs as the test (discussion 319)
 - [ ] The gamut stage can raise one channel of a color far outside
       the output space as the color darkens, under Whites or Exposure
       down, by 0.08 to 0.14 of full scale on the grids tried; the
@@ -321,6 +329,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A time zone set for a camera that records none, so its frames'
+      capture time carries an offset, beside the capture time shift
+      (issue 326)
 - [ ] A frame renamed on one side of a backup pair keeps its old name
       in the destination's stack copy (§511): a stack's revision
       without file names, or Back up renaming the destination's file;
@@ -350,7 +361,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Geotagging from a GPX track: the camera's UTC offset, a manual
       offset for a clock left on the wrong time, a matching tolerance,
       the position written to the sidecar and the XMP, as digiKam and
-      darktable do
+      darktable do; a preview of the matches before anything is
+      written, the position shown in the info panel, and a position
+      copied to other frames from the frame menu; no map at first
+      (issue 318)
 - [ ] The sidecar written at the oldest schema that holds the edit,
       so an older build reads a newer build's file until a field it
       lacks is used; today a newer version is refused outright
@@ -545,6 +559,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Platforms, packaging, and code health
 
+- [ ] The ARM downloads harder to take by mistake: on the release page
+      the aarch64 AppImage sorts above the x86_64 one, and on an Intel
+      machine it fails with an error that does not say why (issue 473)
 - [ ] A release every two weeks with a freeze two days before, and
       patch releases between; the rhythm published in the README,
       CONTRIBUTING, and on the site
@@ -582,6 +599,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] A press beside a slider's handle scrubbing the value from where it
+      is, not jumping to the press; tried on a touchpad before deciding
+      (pixls, 2026-12-07)
 - [ ] A theme chosen at the first launch, each shown as a small
       preview, Charcoal the one already picked; Lambda's place as
       the default looked at again at 1.0
