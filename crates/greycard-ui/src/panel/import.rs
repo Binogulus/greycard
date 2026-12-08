@@ -857,7 +857,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = weak.upgrade() else {
                 return slint::CloseRequestResponse::HideWindow;
             };
-            if close_asked(&mut state.borrow_mut(), &app) {
+            let mut st = state.borrow_mut();
+            if close_asked(&mut st, &app) || crate::panel::move_frames::close_asked(&mut st, &app) {
                 slint::CloseRequestResponse::KeepWindowShown
             } else {
                 slint::CloseRequestResponse::HideWindow

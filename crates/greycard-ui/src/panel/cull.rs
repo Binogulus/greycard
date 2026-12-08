@@ -2705,6 +2705,10 @@ pub(crate) fn ask_rejects(st: &State, app: &App) {
         app.set_status(tr!("a delete is still under way").into());
         return;
     }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
+        return;
+    }
     let n = reject_count(st);
     if n == 0 {
         app.set_status(tr!("no frames are flagged reject").into());
@@ -2730,6 +2734,10 @@ pub(crate) fn ask_rejects(st: &State, app: &App) {
 pub(crate) fn move_rejects(st: &mut State, app: &App, worker: &Worker) {
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     // A batch of sidecars still out lands first, or its renames would
@@ -2930,6 +2938,10 @@ pub(crate) fn show_back(st: &State, app: &App) {
 pub(crate) fn move_back(st: &mut State, app: &App, worker: &Worker) {
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     let frames = back_frames(st);

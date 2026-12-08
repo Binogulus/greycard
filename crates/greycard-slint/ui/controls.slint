@@ -287,6 +287,21 @@ export global SectionDrag {
     in-out property <int> cancels: 0;
 }
 
+// A frame (or the current selection) dragged from the grid or the
+// filmstrip onto a folder in the left pane. Esc puts it back with
+// nothing moved.
+export global FrameDrag {
+    in-out property <bool> active: false;
+    in-out property <length> x: 0px;
+    in-out property <length> y: 0px;
+    in-out property <int> source-row: -1;
+    in-out property <int> count: 0;
+    in-out property <int> target-row: -1;
+    in-out property <string> target-root: "";
+    in-out property <string> target-name: "";
+    in-out property <int> cancels: 0;
+}
+
 // A section: a header of icon, title and chevron over a rule, and
 // the body under it. The header folds the body away and back. A
 // section with an effect carries a switch at the header's right: off,
