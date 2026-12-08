@@ -5012,6 +5012,8 @@ pub(crate) mod tests {
     /// was, and the walk goes on past it to the end.
     #[test]
     fn a_file_that_never_answers_in_time_is_given_up_and_the_walk_goes_on() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
         let root = scratch("net-bad-sector");
         let days: Vec<PathBuf> = (0..3).map(|d| root.join(format!("day{d}"))).collect();
         for (d, day) in days.iter().enumerate() {
@@ -5021,14 +5023,16 @@ pub(crate) mod tests {
             }
         }
         let bad = canonical(&days[1].join("f1.tif")).unwrap();
-        let limit = Duration::from_secs(2);
-        let mut lib = over_network(&root, limit, 2);
-        let b = bad.clone();
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        // Held until let go, not slept past the limit: a sleep's margin
+        // over it is one a loaded machine's late waiter can eat.
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, b) = (asleep.clone(), bad.clone());
         let _holding = hold(
             &root,
             Arc::new(move |p: &Path| {
-                if p == b {
-                    std::thread::sleep(limit + Duration::from_millis(300));
+                while a.load(SeqCst) && p == b {
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }),
         );
@@ -5040,9 +5044,13 @@ pub(crate) mod tests {
                 Some(bad.as_path()),
                 "{time}: {r:?}"
             );
+            // Back, then asleep again before the next pass asks it.
+            asleep.store(false, SeqCst);
             settled(&root);
+            asleep.store(true, SeqCst);
         }
         let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        asleep.store(false, SeqCst);
         assert!(!done.stopped && done.unanswered.is_none(), "{done:?}");
         assert_eq!(done.added, 8, "{done:?}");
         assert_eq!(done.errors.len(), 1, "{done:?}");
@@ -5120,18 +5128,19 @@ pub(crate) mod tests {
         let bad = day.join("bad.tif");
         write_frame(&bad, &R5, 1);
         write_frame(&day.join("other.tif"), &R6, 2);
-        let limit = Duration::from_millis(500);
-        let mut lib = over_network(&root, limit, 2);
+        let mut lib = over_network(&root, Duration::from_millis(500), 2);
         // Its row from before it went bad, as a share's indexed files have.
         lib.index_folder(&day, &mut quiet()).unwrap();
         let bad = canonical(&bad).unwrap();
+        // Held until let go, not slept past the limit: a sleep's margin
+        // over it is one a loaded machine's late waiter can eat.
         let asleep = Arc::new(AtomicBool::new(true));
         let (a, b) = (asleep.clone(), bad.clone());
         let _holding = hold(
             &root,
             Arc::new(move |p: &Path| {
-                if a.load(SeqCst) && p == b {
-                    std::thread::sleep(limit + Duration::from_millis(100));
+                while a.load(SeqCst) && p == b {
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }),
         );
@@ -5143,7 +5152,10 @@ pub(crate) mod tests {
                 Some(bad.as_path()),
                 "{time}: {r:?}"
             );
+            // Back, then asleep again before the next pass asks it.
+            asleep.store(false, SeqCst);
             settled(&root);
+            asleep.store(true, SeqCst);
         }
         let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
         assert_eq!((done.given_up, done.added), (1, 0), "{done:?}");
