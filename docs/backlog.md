@@ -1046,10 +1046,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A root looked at again (§787), what is left: a read that
       never returns, a root offline at launch, files failing one by
       one, and a disk that drops while nothing reads it. The log
-      from issue 329 showed none of these (§788). Its later logs
-      show a file given up on a share (no answer twice, 20 s each)
-      tried again on every pass, so one folder of large TIFFs slows
-      each pass alike: a given-up file left until it changes
+      from issue 329 showed none of these (§788)
+- [ ] A file given up on a share, what is left (issue 329): the list
+      is the session's, so each launch waits out its files once
+      (about 40 s each), and keeping it needs a column; no command
+      tries one again, only a change to the file or its root taken
+      out and put back; a root kept in another form than its
+      canonical one is not forgotten with its files; a file that
+      changes while even its stat goes unanswered is not read that
+      session; a given-up HEIF's head is still read each pass; and
+      the tests' 300 and 500 ms limits, tight for a loaded Windows
+      runner
 - [ ] The window's status kept as the root it is for, not as text,
       so two roots of one name do not take each other's words back;
       and the window's own folder pass set aside told as a root's

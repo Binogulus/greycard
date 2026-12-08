@@ -46,6 +46,9 @@ design note behind it.
   slow drive: 0.14.0 opened every one at each redraw.
 - A Sony `.HIF` shows in the grid: its embedded preview is one libheif refuses, and the tile said
   Unreadable ([issue 479](https://github.com/jessolmstead/greycard/issues/479)).
+- A file on a network share that gets no answer is left alone until it changes, not tried again on
+  every pass, so one slow folder no longer slows each pass
+  ([issue 329](https://github.com/jessolmstead/greycard/issues/329)).
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
   been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
