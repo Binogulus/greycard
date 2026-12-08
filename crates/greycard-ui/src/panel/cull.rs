@@ -2932,6 +2932,10 @@ pub(crate) fn move_back(st: &mut State, app: &App, worker: &Worker) {
         app.set_status(tr!("a delete is still under way").into());
         return;
     }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
+        return;
+    }
     let frames = back_frames(st);
     if frames.is_empty() {
         app.set_status(tr!("no frame chosen is in a rejects folder").into());

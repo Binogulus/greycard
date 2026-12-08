@@ -199,6 +199,7 @@ pub(crate) fn writable(st: &State, c: usize) -> bool {
 pub(crate) fn file_writable(st: &State, file: usize) -> bool {
     st.window.write_sidecars
         && !crate::panel::delete::held_file(st, file)
+        && !crate::panel::move_frames::held_file(st, file)
         && st.from_row.get(file).is_none_or(|r| r.read)
         && st.sidecars.get(file).is_none_or(|s| !s.read_only())
 }

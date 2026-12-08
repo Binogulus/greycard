@@ -10,7 +10,7 @@ import { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
 // the Rust side's tests.
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
+import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
@@ -196,6 +196,12 @@ export component App inherits Window {
     callback menu-meta(string, int);
     /// The frame right-clicked, shown in the desktop's file manager.
     callback menu-reveal();
+    callback menu-move-to-folder();
+    pure callback frame-drag-count(int) -> int;
+    callback frame-dropped-on-folder(int, int);
+    callback frame-dropped-on-root(int, string);
+    callback frame-drag-spring-root(string);
+    callback frame-drag-ended();
     /// The frame right-clicked, its own folder opened in the browser
     /// with it chosen; offered when that folder is not the place shown.
     in property <bool> menu-go-to-folder: false;
@@ -3678,6 +3684,17 @@ export component App inherits Window {
                 SectionDrag.cancels += 1;
                 return accept;
             }
+            // A frame drag in hand put back with nothing moved.
+            if (chord == "Esc" && FrameDrag.active) {
+                FrameDrag.active = false;
+                FrameDrag.target-row = -1;
+                FrameDrag.target-root = "";
+                FrameDrag.target-name = "";
+                FrameDrag.source-row = -1;
+                FrameDrag.cancels += 1;
+                root.frame-drag-ended();
+                return accept;
+            }
             // Any key but its own turns the Original back to the edit,
             // and goes on to do what it does. Not under a sheet, whose
             // keys leave the picture behind it alone.
@@ -5809,11 +5826,16 @@ export component App inherits Window {
             thumbs: root.thumbs;
             cells: root.strip-cells;
             selected <=> root.selected;
+            queue-view: root.frozen;
             frame-clicked(a, b, c) => { root.commit-texts(); root.frame-clicked(a, b, c); }
             frame-middle-clicked(r) => {
                 if (!root.sheet-open()) { root.frame-sync-asked(r); }
             }
             frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
+            drag-count(r) => { return root.frame-drag-count(r); }
+            frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
+            frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+            frame-drag-ended => { root.frame-drag-ended(); }
             stack-clicked(r) => { root.stack-badge(r); }
             menu-shown => { return root.menu-shown(); }
             ctrl-click-menu: root.ctrl-click-menu;
@@ -6096,6 +6118,10 @@ export component App inherits Window {
         filter-can-save: root.collection-open == "";
         reorder: root.collection-reorder;
         frame-moved(a, b) => { root.collection-moved(a, b); }
+        drag-count(r) => { return root.frame-drag-count(r); }
+        frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
+        frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+        frame-drag-ended => { root.frame-drag-ended(); }
         filter-cleared => { root.filter-cleared(); }
         sort-menu: root.sort-menu;
         sort-shown <=> root.sort-menu-shown;
@@ -6445,6 +6471,7 @@ export component App inherits Window {
                             menu-shown => { return root.menu-shown(); }
                             quiet: root.sheet-open();
                             tip(t, x, y) => { root.tip-at(t, x, y); }
+                            spring-root(p) => { root.frame-drag-spring-root(p); }
                         }
                         // The open root's folder tree, from the index.
                         // Its share of the pane's height (see `share-folders`):
@@ -7566,6 +7593,7 @@ export component App inherits Window {
         back-count: root.back-count;
         back-to: root.back-to;
         move-back => { root.move-back-asked(); root.menu-done(); }
+        move-to-folder => { root.menu-move-to-folder(); root.menu-done(); }
         collection-held: root.collection-held;
         collection-quick: root.collection-quick;
         collection-has-more: root.collection-has-more;
@@ -7700,6 +7728,33 @@ export component App inherits Window {
             text: root.tip-text;
             color: Theme.text;
             font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Floating pill following the pointer while dragging frames toward
+    // the folder tree or roots. Hidden during in-grid collection
+    // reordering until the pointer enters a drop target.
+    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || !root.collection-reorder): Rectangle {
+        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "";
+        x: max(4px, min(FrameDrag.x + 14px, root.width - self.width - 4px));
+        y: max(4px, min(FrameDrag.y + 14px, root.height - self.height - 4px));
+        width: min(drag-label.preferred-width + 2 * Theme.space-2, root.width - 8px);
+        height: drag-label.preferred-height + 2 * Theme.space-1;
+        background: Theme.raised;
+        border-color: has-target ? Theme.accent-text : Theme.border-strong;
+        border-width: 1px;
+        border-radius: Theme.radius-sm;
+        drag-label := Text {
+            x: Theme.space-2;
+            width: parent.width - 2 * Theme.space-2;
+            text: has-target
+                ? @tr("Move {n} frame to {}" | "Move {n} frames to {}" % max(1, FrameDrag.count), FrameDrag.target-name)
+                : @tr("Move {n} frame" | "Move {n} frames" % max(1, FrameDrag.count));
+            color: has-target ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            font-weight: has-target ? Theme.weight-medium : Theme.weight-regular;
             vertical-alignment: center;
             overflow: elide;
         }

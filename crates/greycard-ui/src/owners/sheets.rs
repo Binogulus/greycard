@@ -43,6 +43,10 @@ pub(crate) struct Sheets {
     /// no sidecar of those frames is written meanwhile
     /// (`panel::delete::held`).
     pub(crate) deleting: Option<std::collections::HashSet<PathBuf>>,
+    /// A move-to-folder job is out on its thread, with the frames it
+    /// is moving: another move or delete is refused until it lands, and
+    /// no sidecar of those frames is written meanwhile.
+    pub(crate) moving: Option<std::collections::HashSet<PathBuf>>,
     /// What the sheet offers to fetch, and whether something is coming.
     pub(crate) fetch: Option<Fetch>,
     pub(crate) fetching: bool,
