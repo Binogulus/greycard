@@ -31,6 +31,9 @@ pub(crate) fn write_sidecar(st: &mut State, c: usize) {
 /// written either way.
 pub(crate) fn write_file(st: &mut State, file: usize) {
     if !file_writable(st, file) {
+        if crate::panel::move_frames::held_file(st, file) {
+            crate::panel::move_frames::mark_dirty(st, file);
+        }
         return;
     }
     // Saved here, it is no longer a batch's to save.

@@ -600,6 +600,10 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
         app.set_status(tr!("a delete is still under way").into());
         return;
     }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
+        return;
+    }
     // An edit of the frame on screen still to be written goes to disk
     // first, so it goes with the frame (to the trash, to be restored
     // with it) or stays with it if the delete is refused.

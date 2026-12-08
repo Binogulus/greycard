@@ -3,27 +3,96 @@
 //! thread so cross-device moves never stall the UI.
 //!
 //! Disk operations live in [`crate::move_frames`]; this module handles
-//! the folder chooser, the in-flight guard, the background thread, and
-//! updating the index, stacks, and browser list when the move lands.
+//! the folder chooser, drag-and-drop onto folders and roots, the in-flight
+//! guard (including preserving edits made while a move is running and
+//! waiting cleanly at window close), progress updates, and updating the
+//! index, stacks, and browser list when the move lands.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use slint::ComponentHandle;
 
-use crate::move_frames::{self, MoveResult};
+use crate::move_frames::{self, MoveOptions, MoveResult};
 use crate::panel::browser::{chosen_frames, file_name, rebuild_browser};
 use crate::panel::cull::drop_files;
+use crate::panel::edit::{read_edit, save_edit};
 use crate::sort::View;
 use crate::worker::Worker;
 use crate::{App, Shared, State, chooser, tr};
+
+/// How long window close waits for the current frame of an in-flight move
+/// to finish before giving up.
+const CLOSE_WAIT: Duration = Duration::from_secs(15);
+
+/// State of a move job currently running off the window's thread.
+pub(crate) struct InFlight {
+    /// Source paths handed to the background thread.
+    pub(crate) planned: HashSet<PathBuf>,
+    /// Source paths edited in memory while the move was running; flushed
+    /// to disk at their new (or old, if skipped) paths when the move lands.
+    pub(crate) dirty: HashSet<PathBuf>,
+    /// Cooperative cancel flag checked between frames.
+    pub(crate) cancel: Arc<AtomicBool>,
+    /// True when the user asked to close the window while the move was
+    /// running; `land` quits the event loop once the current frame lands.
+    pub(crate) closing: bool,
+    /// Periodic timer updating the status line during multi-frame moves.
+    _progress: slint::Timer,
+}
 
 /// Whether file `file`'s sidecar is held by an in-flight move.
 pub(crate) fn held_file(st: &State, file: usize) -> bool {
     st.sheets
         .moving
         .as_ref()
-        .is_some_and(|planned| st.files.get(file).is_some_and(|f| planned.contains(f)))
+        .is_some_and(|m| st.files.get(file).is_some_and(|f| m.planned.contains(f)))
+}
+
+/// Record that `file` was edited in memory while held by an in-flight move,
+/// so [`land`] flushes its sidecar once the file reaches its destination.
+pub(crate) fn mark_dirty(st: &mut State, file: usize) {
+    if let Some(m) = st.sheets.moving.as_mut()
+        && let Some(path) = st.files.get(file)
+        && m.planned.contains(path)
+    {
+        m.dirty.insert(path.clone());
+    }
+}
+
+/// Called on window close: if a move is running, cancel remaining frames,
+/// keep the window open until the current frame lands cleanly, and close
+/// automatically in [`land`] (with a safety timeout).
+pub(crate) fn close_asked(st: &mut State, app: &App) -> bool {
+    let Some(m) = st.sheets.moving.as_mut() else {
+        return false;
+    };
+    m.cancel.store(true, Ordering::Relaxed);
+    m.closing = true;
+    app.set_status(tr!("finishing the move... the window closes once it has landed").into());
+    slint::Timer::single_shot(CLOSE_WAIT, move || {
+        let Some(state) = crate::STATE.with(|s| s.borrow().clone()) else {
+            return;
+        };
+        let closing = state
+            .borrow()
+            .sheets
+            .moving
+            .as_ref()
+            .is_some_and(|m| m.closing);
+        if closing {
+            tracing::warn!(
+                "move: had not landed after {:.0} s; closing without it",
+                CLOSE_WAIT.as_secs_f64()
+            );
+            let _ = slint::quit_event_loop();
+        }
+    });
+    true
 }
 
 /// Ask the user for a destination folder and move the chosen frames there.
@@ -181,11 +250,30 @@ pub(crate) struct Job {
     listed: Vec<PathBuf>,
     dest: PathBuf,
     apart: bool,
+    far: bool,
+    cancel: Arc<AtomicBool>,
+    done: Arc<AtomicUsize>,
+    bytes: Arc<AtomicU64>,
 }
 
 impl Job {
     fn run(self) -> (PathBuf, MoveResult) {
-        let res = move_frames::move_to_folder(&self.chosen, &self.listed, &self.dest, self.apart);
+        #[allow(clippy::needless_update)]
+        let opts = MoveOptions {
+            far: self.far,
+            cancel: Some(&self.cancel),
+            done: Some(&self.done),
+            bytes: Some(&self.bytes),
+            beat: &|| {},
+            ..MoveOptions::default()
+        };
+        let res = move_frames::move_to_folder_with(
+            &self.chosen,
+            &self.listed,
+            &self.dest,
+            self.apart,
+            &opts,
+        );
         (self.dest, res)
     }
 }
@@ -210,15 +298,65 @@ pub(crate) fn start_move(
         app.set_status(tr!("no frame to move").into());
         return;
     }
+    // Flush any pending develop save for the currently open frame before
+    // moving its sidecar, just as delete::confirm does.
+    if st.develop.save_timer.running()
+        && st
+            .current
+            .and_then(|c| st.path_at(c))
+            .is_some_and(|p| frames.iter().any(|f| f == p))
+    {
+        st.develop.save_timer.stop();
+        let edit = read_edit(app, &st.develop.edit, st.develop.target);
+        save_edit(st, edit);
+    }
     crate::panel::saves::finish(st, None);
+
     let n = frames.len();
-    st.sheets.moving = Some(frames.iter().cloned().collect());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicUsize::new(0));
+    let bytes = Arc::new(AtomicU64::new(0));
+    let far = greycard_ui::mounts::remote(&dest).is_some();
+
+    let progress = slint::Timer::default();
+    if n > 1 {
+        let done_c = done.clone();
+        let app_weak = app.as_weak();
+        progress.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(200),
+            move || {
+                let Some(app) = app_weak.upgrade() else {
+                    return;
+                };
+                let k = done_c.load(Ordering::Relaxed);
+                if k > 0 && k < n {
+                    app.set_status(
+                        tr!("moving {done} of {total} frames...", done = k, total = n).into(),
+                    );
+                }
+            },
+        );
+    }
+
+    st.sheets.moving = Some(InFlight {
+        planned: frames.iter().cloned().collect(),
+        dirty: HashSet::new(),
+        cancel: cancel.clone(),
+        closing: false,
+        _progress: progress,
+    });
     app.set_status(tr!("moving {n} frame..." | "moving {n} frames..." % n).into());
+
     let job = Job {
         chosen: frames,
         listed: st.files.clone(),
         dest,
         apart: st.views.jpegs_apart,
+        far,
+        cancel,
+        done,
+        bytes,
     };
     if !send_off(app, job) {
         st.sheets.moving = None;
@@ -290,10 +428,15 @@ fn dest_in_view(st: &State, dest: &Path) -> bool {
     }
 }
 
-/// Land a completed move on the window's thread: update the index,
-/// stacks, and browser list, and report what happened on the status line.
+/// Land a completed move on the window's thread: flush any edits made
+/// while the move ran, update the index, stacks, and browser list, and
+/// report what happened on the status line.
 pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, result: MoveResult) {
-    st.sheets.moving = None;
+    let in_flight = st.sheets.moving.take();
+    let (dirty, closing) = match in_flight {
+        Some(m) => (m.dirty, m.closing),
+        None => (HashSet::new(), false),
+    };
 
     for (path, why) in &result.skipped {
         tracing::warn!("{} left where it is: {why}", file_name(path));
@@ -301,7 +444,11 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
 
     let shown_dest = dunce::simplified(&dest).display().to_string();
     let mut status = if result.moved.is_empty() {
-        tr!("nothing moved")
+        if result.canceled {
+            tr!("move canceled")
+        } else {
+            tr!("nothing moved")
+        }
     } else {
         let sidecars = tr!("{n} sidecar" | "{n} sidecars" % result.sidecars);
         tr!(
@@ -328,10 +475,56 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
             why = why
         ));
     }
+    if let Some((sc, why)) = result.sidecars_left.first() {
+        status.push_str(&tr!(
+            "; {n} sidecar stayed behind ({name}: {why})"
+                | "; {n} sidecars stayed behind ({name}: {why})" % result.sidecars_left.len(),
+            name = file_name(sc),
+            why = why
+        ));
+    }
+    if result.canceled && !result.moved.is_empty() {
+        status.push_str(&tr!("; stopped early"));
+    }
     tracing::info!("move: {status}");
+
+    // Build path -> index map once (O(m)) instead of linear scanning per
+    // moved file (O(n * m)).
+    let index_by_path: HashMap<PathBuf, usize> = st
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.clone(), i))
+        .collect();
+
+    // Flush any edits/ratings/flags made in memory while the move was
+    // running: moved frames are written at their new destination paths,
+    // while skipped/unmoved frames are written at their original paths.
+    if !dirty.is_empty() {
+        let moved_map: HashMap<&Path, &Path> = result
+            .moved
+            .iter()
+            .map(|(from, to)| (from.as_path(), to.as_path()))
+            .collect();
+        for from in &dirty {
+            let Some(&i) = index_by_path.get(from) else {
+                continue;
+            };
+            if let Some(&to) = moved_map.get(from.as_path()) {
+                st.move_file(i, to.to_path_buf());
+                crate::sidecars::write_file(st, i);
+                st.move_file(i, from.clone());
+            } else {
+                crate::sidecars::write_file(st, i);
+            }
+        }
+    }
 
     if result.moved.is_empty() {
         app.set_status(status.into());
+        if closing {
+            let _ = slint::quit_event_loop();
+        }
         return;
     }
 
@@ -368,20 +561,12 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
     let matched: Vec<(usize, PathBuf)> = result
         .moved
         .iter()
-        .filter_map(|(from, to)| {
-            st.files
-                .iter()
-                .position(|f| f == from)
-                .map(|i| (i, to.clone()))
-        })
+        .filter_map(|(from, to)| index_by_path.get(from).map(|&i| (i, to.clone())))
         .collect();
 
     if matched.is_empty() {
         app.set_status(status.into());
-        return;
-    }
-
-    if dest_in_view(st, &dest) {
+    } else if dest_in_view(st, &dest) {
         let indices: Vec<usize> = matched.iter().map(|(i, _)| *i).collect();
         // Stacks are per-folder, so moved frames leave their old folder's stack.
         crate::stacks::left_files(st, &indices);
@@ -394,6 +579,10 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
     } else {
         let gone: Vec<usize> = matched.into_iter().map(|(i, _)| i).collect();
         drop_files(st, app, worker, &gone, status);
+    }
+
+    if closing {
+        let _ = slint::quit_event_loop();
     }
 }
 
@@ -528,19 +717,16 @@ mod tests {
             let mut st = state.borrow_mut();
             let _ = rebuild_browser(&mut st, &app);
             crate::tree::push_row_for_test(&st, dst.clone());
-            // Select A and B (cells 0 and 1), leave C (cell 2) unselected.
             st.current = Some(0);
             st.views.picked.push(0);
             st.views.picked.push(1);
             assert_eq!(drag_count(&st, 0), 2);
             assert_eq!(drag_count(&st, 2), 1);
 
-            // Offline destination is refused without starting a move.
             st.views.library.offline.insert(dst.clone());
             drop_on_folder(&mut st, &app, &worker, 0, 0);
             assert!(st.sheets.moving.is_none());
 
-            // Online destination moves the whole selection when dragging A.
             st.views.library.offline.remove(&dst);
             drop_on_folder(&mut st, &app, &worker, 0, 0);
             assert!(st.sheets.moving.is_some());
@@ -578,7 +764,6 @@ mod tests {
             let _ = rebuild_browser(&mut st, &app);
             st.current = Some(0);
 
-            // Spring-loading root_b temporarily switches shown_for to root_b.
             assert!(crate::tree::shown_for(&st).is_none());
             crate::tree::spring_root(&mut st, &app, &root_b);
             assert_eq!(
@@ -588,7 +773,6 @@ mod tests {
             crate::tree::clear_spring_root(&mut st, &app);
             assert!(crate::tree::shown_for(&st).is_none());
 
-            // Dropping directly onto root_b moves A and its sidecar there.
             drop_on_root(&mut st, &app, &worker, 0, &root_b.to_string_lossy());
             assert!(st.sheets.moving.is_some());
         }
@@ -598,6 +782,105 @@ mod tests {
         assert!(root_b.join("A.CR3").exists());
         assert!(Sidecar::path_in(&root_b.join("A.CR3"), Placement::Beside).exists());
         assert_eq!(state.borrow().files, vec![b]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn edits_made_during_in_flight_move_are_flushed_at_destination() {
+        let root = scratch("edit-in-flight");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        let b = src.join("B.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+        std::fs::write(&b, b"raw-b").unwrap();
+
+        let app = window(2);
+        let (state, worker) = state_for(&app, vec![a.clone(), b.clone()]);
+        {
+            let mut st = state.borrow_mut();
+            st.window.write_sidecars = true;
+            start_move(&mut st, &app, &worker, vec![a.clone()], dst.clone());
+            // Edit rating while A is in flight; write_file must hold off on
+            // disk write but record A as dirty.
+            st.sidecars[0].meta.rating = 5;
+            crate::sidecars::write_file(&mut st, 0);
+            assert!(!Sidecar::path_in(&a, Placement::Beside).exists());
+            assert!(st.sheets.moving.as_ref().unwrap().dirty.contains(&a));
+        }
+
+        land_all(&mut state.borrow_mut(), &app, &worker);
+
+        let moved_a = dst.join("A.CR3");
+        assert!(moved_a.exists());
+        let loaded = Sidecar::load(&moved_a, &greycard_edit::Edit::default())
+            .unwrap()
+            .expect("sidecar flushed at destination");
+        assert_eq!(loaded.meta.rating, 5);
+        assert_eq!(state.borrow().files, vec![b]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_are_blocked_while_move_is_in_flight_and_sidecars_left_warns_user() {
+        let root = scratch("guards-and-warn");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        let b = src.join("B.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+        std::fs::write(&b, b"raw-b").unwrap();
+
+        let app = window(2);
+        let (state, worker) = state_for(&app, vec![a.clone(), b.clone()]);
+        {
+            let mut st = state.borrow_mut();
+            st.sidecars[1].meta.flag = greycard_edit::meta::Flag::Reject;
+            start_move(&mut st, &app, &worker, vec![a.clone()], dst.clone());
+
+            // Concurrent ask_rejects and move_rejects are refused.
+            crate::panel::cull::ask_rejects(&st, &app);
+            assert!(!app.get_rejects_open());
+            assert_eq!(app.get_status(), "a move is still under way");
+
+            crate::panel::cull::move_rejects(&mut st, &app, &worker);
+            assert!(
+                b.exists(),
+                "rejected frame must stay untouched while moving"
+            );
+        }
+
+        // Discard queued job and land a synthetic result with a failed sidecar
+        // to verify the status bar reports sidecars_left instead of silent success.
+        SENT.with(|s| s.borrow_mut().clear());
+        let moved_a = dst.join("A.CR3");
+        std::fs::rename(&a, &moved_a).unwrap();
+        let res = MoveResult {
+            moved: vec![(a.clone(), moved_a)],
+            sidecars: 0,
+            companions: Vec::new(),
+            companions_left: Vec::new(),
+            sidecars_left: vec![(
+                Sidecar::path_in(&a, Placement::Beside),
+                "disk full".to_string(),
+            )],
+            skipped: Vec::new(),
+            canceled: false,
+        };
+        land(&mut state.borrow_mut(), &app, &worker, dst.clone(), res);
+        let status = app.get_status().to_string();
+        assert!(
+            status.contains("sidecar stayed behind") && status.contains("disk full"),
+            "status should warn about stranded sidecar, got: {status}"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
