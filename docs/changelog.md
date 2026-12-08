@@ -49,6 +49,8 @@ design note behind it.
 - A file on a network share that gets no answer is left alone until it changes, not tried again on
   every pass, so one slow folder no longer slows each pass
   ([issue 329](https://github.com/jessolmstead/greycard/issues/329)).
+- A rejected camera JPEG that cannot be moved keeps its sidecars beside it, not moved away without it
+  ([pull request 410](https://github.com/jessolmstead/greycard/pull/410)).
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
   been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
@@ -57,6 +59,8 @@ design note behind it.
 
 ### Masks
 
+- With more than 16 masks, the viewport and an export on the processor sharpen by the same 16 as the
+  graphics card ([pull request 415](https://github.com/jessolmstead/greycard/pull/415)).
 - A **Depth** mask selects by distance, from a depth map a model estimates on your machine; the
   model is a 1.3 GB download, offered when first used (issue 217,
   [§770](https://github.com/jessolmstead/greycard/blob/master/docs/notes/770-a-depth-model.md)).
