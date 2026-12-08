@@ -44,6 +44,8 @@ design note behind it.
   ([§834](https://github.com/jessolmstead/greycard/blob/master/docs/notes/834-the-grid-headers-filter-bar-wraps.md)).
 - A folder of HEIF files, a Fujifilm camera's `.HIF` among them, no longer hangs the window on a
   slow drive: 0.14.0 opened every one at each redraw.
+- A Sony `.HIF` shows in the grid: its embedded preview is one libheif refuses, and the tile said
+  Unreadable ([issue 479](https://github.com/jessolmstead/greycard/issues/479)).
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
   been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such

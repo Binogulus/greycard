@@ -810,6 +810,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] A HEIF whose embedded preview will not decode, what is left (issue
+      479): each tile decodes the whole picture, 2.5 s and 500 to 770 MB
+      for a 33 MP frame, eight at once on a 16-thread machine; the next
+      fitting thumbnail tried before the picture; the float path's
+      second copy in the thumbnail (`to_rgb32f` on one already float)
+      dropped; a cap on whole-picture decodes at once; the size mismatch
+      reported to libheif with a sample
+- [ ] A Sony `.HIF`'s range flag: libheif's `autocorrect_broken_input`
+      names Sony files whose `colr` box and HEVC stream disagree on full
+      or limited range, and we decode with it off; needs a sample to see
+      whether Develop shows the wrong range (issue 479)
 - [ ] lavapipe is 2.7 to 3.8 levels off the CPU on three of the
       widened parity sweep's 8,000 edits (seeds 2, 17, and 20), all
       under a profile tone curve flat at black and at white; a real
