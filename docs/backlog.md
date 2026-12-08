@@ -156,9 +156,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       only once it is chosen in the list; and the source set by a
       second click after the repair is placed, as a tester asked
       (issue 233)
-- [ ] A Heal's or Clone's source drawn with the repair's outline,
-      not as a dot alone, so it can be placed by what it covers
-      (issue 467)
 - [ ] Style brushes, as Capture One has them: a named brush chosen,
       and the first stroke makes a mask of that name with its
       sliders and the brush's size, feather, and flow set; some

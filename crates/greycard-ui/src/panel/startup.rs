@@ -21,7 +21,7 @@ use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
 use crate::panel::mask::{ask_for, chosen_shape, show_shape};
-use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines};
+use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines, source_outline};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
     show_crop_on_view, show_hover, show_source_shape, source_known, source_to_view, sync_display,
@@ -1451,6 +1451,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     let (edge, feather) = shown_outlines(st, &app, &edit);
                     if app.get_patch_outline() != edge {
                         app.set_patch_outline(edge.into());
+                    }
+                    // Where a heal or clone takes from, drawn as its edge is.
+                    let from = source_outline(st, &app, &edit);
+                    if app.get_patch_source_outline() != from {
+                        app.set_patch_source_outline(from.into());
                     }
                     // Those whose fills are still to come, on any tab.
                     let waiting = pending_outlines(st, &app, &edit);
