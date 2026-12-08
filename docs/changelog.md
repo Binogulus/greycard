@@ -35,6 +35,8 @@ design note behind it.
 ### Interface
 
 - **Support greycard** in Settings, About opens the project's Ko-fi page.
+- The keyword suggestions show in Develop: at the foot of the panel the list opened out of view
+  ([discussion 59](https://github.com/jessolmstead/greycard/discussions/59)).
 
 ### Library
 

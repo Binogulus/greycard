@@ -749,10 +749,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The filter bar folded or closed from the grid itself, by a
       button and a key: today only Settings turns it off (2026-11-15;
       two testers on pixls, 2026-12-06; issue 459)
-- [ ] The keyword suggestions brought into view: at the foot of the
-      Develop tab the list opens under the field, below the panel's
-      edge, and nothing scrolls to it; in the Library it shows
-      (discussion 59, 2026-12-07)
 - [ ] Report a problem on a Mac leaves the log's folder behind the
       browser, where a new user does not look for it: the two side
       by side, or a word in the form's place (issue 301)
