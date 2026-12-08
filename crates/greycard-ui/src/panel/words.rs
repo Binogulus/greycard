@@ -1131,6 +1131,13 @@ mod tests {
     /// changes the list brings it into view again. One wheel a window:
     /// a second, in the testing backend, lands where the first one's
     /// motion says, not by its own delta.
+    ///
+    /// The field is found where the opening left it: `testing::by_id`
+    /// scrolls the panel to its head and back, which is no user's
+    /// wheel. And the wheel is measured to leave the list's top in the
+    /// view: the testing backend finds no element clipped whole, so a
+    /// list the wheel took all the way out reads as closed, as a fixed
+    /// wheel did under a Mac's fonts.
     #[test]
     fn the_keyword_list_lets_the_wheel_move_the_panel() {
         use i_slint_backend_testing::ElementHandle;
@@ -1144,17 +1151,34 @@ mod tests {
                 .next()
                 .unwrap();
             let foot = view.absolute_position().y + view.size().height;
-            let list_bounds = || {
-                let list = ElementHandle::find_by_element_id(&app, "MetaSection::keyword-list")
+            let bounds = |id: &str, step: &str| {
+                let element = ElementHandle::find_by_element_id(&app, id)
                     .next()
-                    .expect("the list open");
-                (list.absolute_position().y, list.size().height)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{waited}, {step}: no {id} in view (foot {foot}); {} completions",
+                            app.get_keyword_completions().row_count()
+                        )
+                    });
+                (element.absolute_position(), element.size())
             };
-            let (y, height) = list_bounds();
-            assert!(y + height <= foot, "{waited}: the list in view");
-            // Up a little, over the field, which takes no wheel: the
-            // list goes past the foot, the field stays in view.
-            let (at, size) = testing::by_id(&app, "MetaSection::keyword-field");
+            let list = |step: &str| {
+                let (at, size) = bounds("MetaSection::keyword-list", step);
+                (at.y, size.height)
+            };
+            let (y, height) = list("opened");
+            assert!(
+                y + height <= foot,
+                "{waited}: the list {y}+{height} in view"
+            );
+            // Up, over the field, which takes no wheel: the list's top
+            // just above the foot, less of it than the one row left
+            // after the next key, and the field in view.
+            let (at, size) = bounds("MetaSection::keyword-field", "opened");
+            assert!(
+                at.y >= view.absolute_position().y && at.y + size.height <= foot,
+                "{waited}: the field in view"
+            );
             let before = app.get_panel_scroll();
             app.window()
                 .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
@@ -1163,22 +1187,25 @@ mod tests {
                         at.y + size.height / 2.0,
                     ),
                     delta_x: 0.0,
-                    delta_y: 40.0,
+                    delta_y: foot - 10.0 - y,
                 });
             let wheeled = app.get_panel_scroll();
             testing::settle(&app);
             testing::settle(&app);
             assert!(wheeled > before, "{waited}: the wheel moved the panel");
             assert_eq!(app.get_panel_scroll(), wheeled, "{waited}: and it stays");
-            let (y, height) = list_bounds();
-            assert!(y + height > foot, "{waited}: the list past the foot");
+            let (y, height) = list("wheeled");
+            assert!(
+                y < foot && y + height > foot,
+                "{waited}: the list {y}+{height} past the foot {foot}"
+            );
             assert_eq!(app.get_keyword_completions().row_count(), 3);
             // "seas": one word left, and the list in view again.
             type_text(&app, "s");
             testing::settle(&app);
             testing::settle(&app);
             assert_eq!(app.get_keyword_completions().row_count(), 1);
-            let (y, height) = list_bounds();
+            let (y, height) = list("typed");
             assert!(
                 y + height <= foot,
                 "{waited}: typed, the list {y}+{height} in view to {foot}"
