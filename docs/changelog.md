@@ -51,6 +51,8 @@ design note behind it.
   ([issue 329](https://github.com/jessolmstead/greycard/issues/329)).
 - A rejected camera JPEG that cannot be moved keeps its sidecars beside it, not moved away without it
   ([pull request 410](https://github.com/jessolmstead/greycard/pull/410)).
+- A tile no longer stays on the hourglass, or on the camera's picture, after a paste or a save: an
+  older answer could land after the newer one.
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
   been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such

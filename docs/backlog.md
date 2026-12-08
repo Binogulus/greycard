@@ -1047,6 +1047,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       never returns, a root offline at launch, files failing one by
       one, and a disk that drops while nothing reads it. The log
       from issue 329 showed none of these (§788)
+- [ ] A thumbnail answer older than the tile's, what is left: where a
+      frame sits in two cells (the export queue's view) the frame's
+      shared marks can still be set by the older cell's answer, and a
+      develop's own picture written into a tile is not stamped.
 - [ ] A file given up on a share, what is left (issue 329): the list
       is the session's, so each launch waits out its files once
       (about 40 s each), and keeping it needs a column; no command
