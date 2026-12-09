@@ -1550,7 +1550,7 @@ pub struct Origin {
     /// where it is said.
     pub said: Rights,
     /// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`),
-    /// in millimetres, when the source file carries one.
+    /// in millimeters, when the source file carries one.
     pub focal_length_35mm: Option<u16>,
 }
 

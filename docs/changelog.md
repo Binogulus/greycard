@@ -29,6 +29,11 @@ design note behind it.
 - A Fujifilm frame shot with Dynamic Range on Auto, where the camera chose 100%, now counts toward a
   camera match ([§832](https://github.com/jessolmstead/greycard/blob/master/docs/notes/832-fujifilm-dr-auto-at-100-is-fixed.md)).
 
+### Export
+
+- An export carries the 35 mm equivalent focal length, so a viewer shows it for a crop-sensor camera
+  ([§837](https://github.com/jessolmstead/greycard/blob/master/docs/notes/837-focal-length-in-35mm-format-in-exports.md), [pull request 454](https://github.com/jessolmstead/greycard/pull/454)).
+
 ### Install
 
 - The Windows installer asks where to install greycard, so it can go on another drive

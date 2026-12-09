@@ -1,4 +1,4 @@
-# FocalLengthIn35mmFormat in exports
+# §837. FocalLengthIn35mmFormat in exports
 
 An exported JPEG, PNG, WebP, or TIFF carries the source's exposure
 tags through `rawler`'s `RawMetadata::write_exif_tags`, which omits

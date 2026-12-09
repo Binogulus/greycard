@@ -1246,7 +1246,7 @@ pub fn exposure_lift_path(path: &Path) -> Option<f32> {
     })
 }
 
-/// `FocalLengthIn35mmFormat` (`0xA405`), in millimetres.
+/// `FocalLengthIn35mmFormat` (`0xA405`), in millimeters.
 const TAG_FOCAL_LENGTH_IN_35MM: u16 = 0xa405;
 
 /// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`,

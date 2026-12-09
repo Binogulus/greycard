@@ -1128,6 +1128,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] An export's History record matched by the state's id, not by
       the edit as shown: a frame turned after it was queued gets no
       record today (history-step-back's reviews)
+- [ ] The 35 mm equivalent focal length kept from HEIC and PNG sources,
+      and carried by merges and stacks (pull request 454)
 
 ### Speed and memory
 

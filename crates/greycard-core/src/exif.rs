@@ -68,7 +68,7 @@ pub struct Provenance<'a> {
     /// The user's author and copyright, over the camera's.
     pub rights: &'a Rights,
     /// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`,
-    /// `0xA405`) from the source file, in millimetres: `None` when the
+    /// `0xA405`) from the source file, in millimeters: `None` when the
     /// source had none or was zero, and carried as shot even when
     /// cropped.
     pub focal_length_35mm: Option<u16>,
