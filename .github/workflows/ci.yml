@@ -55,6 +55,15 @@ env:
   # fails, and the debug sections for wgpu, ort, Slint and rawler are
   # most of a build that filled the Linux runner's disk on 2026-09-21.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The workspace's own crates at opt-level 1 here, where Cargo.toml
+  # leaves them at 0 for a quick build at a desk: a leg is an hour of
+  # tests running to four minutes of them building, and with the
+  # dependencies already at 2 the loops left are ours (issue 359).
+  # Debug assertions and overflow checks belong to the dev profile and
+  # not to the level, so they stay on. Set for the whole workflow, so
+  # clippy, the ONNX Runtime step and the tests share one build of
+  # every build script.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
 
 jobs:
   check:
