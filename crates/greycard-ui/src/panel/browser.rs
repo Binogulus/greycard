@@ -2530,6 +2530,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // Planned on the list as it stood: a delete out holds
                 // the frames it names.
                 deleting: _,
+                moving: _,
+                move_confirm: _,
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 delete_asked: _,

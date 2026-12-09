@@ -9139,3 +9139,146 @@ msgstr ""
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Move {n} frame to {}"
+msgid_plural "Move {n} frames to {}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Move {n} frame"
+msgid_plural "Move {n} frames"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Move {n} frame to folder..."
+msgid_plural "Move {n} frames to folder..."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Move to folder..."
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "{} does not exist"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "it is in this folder already"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "it is a link"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "it is not a file"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
+#: crates/greycard-ui/src/panel/versions.rs
+msgid "a move is still under way"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "pictures are being moved; rename the look when that is done"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "finishing the move... the window closes once it has landed"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "no frame to move"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "choosing a folder to move to..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "Move to folder"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "move canceled"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "that folder is offline"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "moving {done} of {total} frames..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "moving {n} frame..."
+msgid_plural "moving {n} frames..."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "the move could not be started; nothing was moved"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "nothing moved"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; stopped early"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "{name} cannot be removed from source ({why})"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "source could not be removed ({why})"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "read-only"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved into an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "destination is outside the library roots"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "Move {n} frame to another drive?"
+msgid_plural "Move {n} frames to another drive?"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "Moving across drives copies and verifies each file before removing the original, and cannot be undone."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} source file stayed behind ({name}: {why})"
+msgid_plural "; {n} source files stayed behind ({name}: {why})"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural "; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] ""
+msgstr[1] ""

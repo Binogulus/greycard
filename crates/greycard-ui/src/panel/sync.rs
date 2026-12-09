@@ -819,8 +819,8 @@ fn sync_now(
                 st.develop.status_after_develop = Some((st.develop.generation, said));
                 return;
             }
-        } else if recorded && !wrote_file_of(&st, &synced, c) && crate::sidecars::writable(&st, c) {
-            crate::sidecars::save_sidecar(&mut st, c);
+        } else if recorded && !wrote_file_of(&st, &synced, c) {
+            crate::sidecars::save_sidecar_if_writable(&mut st, c);
         }
     }
     app.set_status(said.into());
