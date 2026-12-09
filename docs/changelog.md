@@ -62,6 +62,8 @@ design note behind it.
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
   a frame read-only. Update every machine that shares a folder
   ([§827](https://github.com/jessolmstead/greycard/blob/master/docs/notes/827-the-fields-outside-the-states-take-a-level.md)).
+- A Lightroom catalog kept in a folder inside its pictures folder finds them, and a folder whose
+  earliest pictures were moved is no longer refused ([issue 497](https://github.com/jessolmstead/greycard/issues/497)).
 
 ### Masks
 

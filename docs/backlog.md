@@ -993,6 +993,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Library, sidecars, culling, and search
 
+- [ ] A Lightroom root at the path the catalog names is taken on one sampled file being there,
+      with no check of sizes; the guess's size check would turn down another library at a
+      reused drive letter (issue 497's review)
 - [ ] A save rereads the XMP it is about to rewrite whole, with no
       bound (`xmp::stage_dated`); every other read stops at 64 MB
       (§705). Bounding it makes the save of a larger one fail

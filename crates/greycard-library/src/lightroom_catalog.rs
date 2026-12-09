@@ -85,7 +85,8 @@ pub const KNOWN: [(i64, &str); 2] = [
     (1_504_001, "Lightroom Classic 15.4 to 16.0"),
 ];
 
-/// How many of a root's files are looked for to take a mapping.
+/// How many of a root's first files are looked for to take a mapping,
+/// beside a sample spread through them ([`GUESS_CHECKED`]).
 const CHECKED: usize = 5;
 
 /// Why a catalog could not be imported.
@@ -2097,8 +2098,8 @@ fn write_stacks(
 
 /// Where a root not mapped may be now, beside where the catalog says:
 /// a folder of the root's name beside the catalog (a shoot's catalog
-/// usually sits beside its pictures' folder), or under one of the
-/// library's roots.
+/// usually sits beside its pictures' folder) or above it (a catalog
+/// kept inside its root), or under one of the library's roots.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Near {
     pub(crate) catalog_dir: Option<PathBuf>,
@@ -2151,6 +2152,14 @@ impl Near {
             }
             if let Some(up) = dir.parent() {
                 beside.push(up.join(name));
+            }
+            // A catalog kept inside its root, a folder or two down: a
+            // folder above it of the root's name. Each is taken only on
+            // the sample of its files, so a name alone takes nothing.
+            for above in dir.ancestors().skip(1).filter(|a| named(a)) {
+                if !beside.iter().any(|b| b == above) {
+                    beside.push(above.to_path_buf());
+                }
             }
             out.extend(
                 beside
@@ -2690,11 +2699,14 @@ pub(crate) fn map_roots(
             .iter()
             .filter(|i| i.root == root.id && i.master.is_none())
             .collect();
-        let sample: Vec<&Image> = own.iter().take(CHECKED).copied().collect();
-        let guess_sample: Vec<&Image> = evenly(own.len(), GUESS_CHECKED)
-            .into_iter()
-            .map(|i| own[i])
-            .collect();
+        let spread = evenly(own.len(), GUESS_CHECKED);
+        let guess_sample: Vec<&Image> = spread.iter().map(|&i| own[i]).collect();
+        // Its first files and the spread sample both, so a root whose
+        // first shoot was moved away is still known by the rest.
+        let mut taking: Vec<usize> = (0..own.len().min(CHECKED)).chain(spread).collect();
+        taking.sort_unstable();
+        taking.dedup();
+        let sample: Vec<&Image> = taking.into_iter().map(|i| own[i]).collect();
         let found_under = |dir: &Path| {
             sample
                 .iter()
@@ -2702,13 +2714,13 @@ pub(crate) fn map_roots(
                 .count()
         };
         // Given, it is taken or not on its own word; where the catalog
-        // says, on any of its first files there. Else a guess: of the
-        // folders of its name near the catalog or under the library's
-        // roots, the one holding most of a sample spread through its
-        // files, every one of them or all but one at their sizes, the
-        // nearest of those holding as many. A folder of the name with a
-        // file or two of the same names is another shoot's, and is
-        // passed over.
+        // says, on any of its first files or of a sample spread through
+        // them there. Else a guess: of the folders of its name near the
+        // catalog or under the library's roots, the one holding most of
+        // a sample spread through its files, every one of them or all
+        // but one at their sizes, the nearest of those holding as many.
+        // A folder of the name with a file or two of the same names is
+        // another shoot's, and is passed over.
         let mut guessed: Option<Held> = None;
         let mut missed: Option<NearMiss> = None;
         let (local, how) = match mapped {
@@ -2716,11 +2728,15 @@ pub(crate) fn map_roots(
             None => {
                 let here = PathBuf::from(&root.path);
                 let as_said = (here.is_absolute() && here.is_dir()).then_some(here);
+                // At the first file there: on a share, each look is a
+                // round trip, and the sample is counted again once taken.
                 let holds = |dir: &Path| {
                     if sample.is_empty() {
                         dir.is_dir()
                     } else {
-                        found_under(dir) > 0
+                        sample
+                            .iter()
+                            .any(|i| under(dir, &i.relative).is_some_and(|p| p.is_file()))
                     }
                 };
                 match as_said {
@@ -6243,6 +6259,142 @@ pub(crate) mod tests {
         assert_eq!(r.roots[0].how, Found::BesideCatalog, "{r}");
         assert_eq!(r.found, 3);
         greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// Frame `i` of [`plain_shoot`] on the disk, under `here`.
+    fn plain_frame(here: &Path, i: i64) -> PathBuf {
+        let path = here.join("2026").join(format!("f{i:04}.CR3"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("not a raw, {i}")).unwrap();
+        path
+    }
+
+    /// A catalog at `catalog` of `n` frames, `2026/f0001.CR3` on, under
+    /// one root named `name` at `root_path` on the machine it came
+    /// from; the files of those `on_disk` keeps written under `here`.
+    fn plain_shoot(
+        catalog: &Path,
+        root_path: &str,
+        name: &str,
+        n: i64,
+        here: &Path,
+        on_disk: impl Fn(i64) -> bool,
+    ) {
+        std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(here).unwrap();
+        let db = empty_catalog(catalog, "1504001");
+        db.execute(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, 'r', ?1, ?2, NULL)",
+            rusqlite::params![root_path, name],
+        )
+        .unwrap();
+        db.execute_batch("INSERT INTO AgLibraryFolder VALUES (2, 'f', NULL, '2026/', 1);")
+            .unwrap();
+        for i in 1..=n {
+            db.execute(
+                "INSERT INTO AgLibraryFile VALUES (?1, 'a', ?2, 'CR3', 2)",
+                rusqlite::params![i, format!("f{i:04}")],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO Adobe_images VALUES (?1, 'i', ?2, NULL, NULL, 0.0, 0.0, '')",
+                rusqlite::params![1000 + i, i],
+            )
+            .unwrap();
+            if on_disk(i) {
+                plain_frame(here, i);
+            }
+        }
+    }
+
+    fn plain_options(dir: &Path) -> Options {
+        Options {
+            library: dir.join("library").join("library.sqlite"),
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn a_root_holding_its_catalog_is_found_above_it() {
+        // The catalog in a folder of its own inside the root, the
+        // pictures in dated folders beside that one.
+        let dir = scratch("lrcat-inside");
+        let root = dir.join("Work");
+        let catalog = root.join("Lightroom").join("Work.lrcat");
+        plain_shoot(&catalog, "D:/Work/", "Work", 40, &root, |_| true);
+        let options = plain_options(&dir);
+        let r = import(&catalog, &options).unwrap();
+        assert_eq!(r.roots[0].how, Found::BesideCatalog, "{r}");
+        assert_eq!(r.roots[0].local.as_deref(), Some(root.as_path()), "{r}");
+        assert!(r.roots[0].confirmed, "{r}");
+        assert_eq!(r.found, 40);
+        // Two folders down inside it.
+        let deeper = root.join("catalogs").join("Lightroom");
+        std::fs::create_dir_all(deeper.parent().unwrap()).unwrap();
+        std::fs::rename(catalog.parent().unwrap(), &deeper).unwrap();
+        let r = import(&deeper.join("Work.lrcat"), &options).unwrap();
+        assert_eq!(r.roots[0].how, Found::BesideCatalog, "{r}");
+        assert_eq!(r.roots[0].local.as_deref(), Some(root.as_path()), "{r}");
+        assert!(r.roots[0].confirmed, "{r}");
+        assert_eq!(r.found, 40);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn a_folder_of_the_root_s_name_above_the_catalog_without_its_files_is_not_taken() {
+        let dir = scratch("lrcat-inside-not");
+        let above = dir.join("Work");
+        let catalog = above.join("Lightroom").join("Work.lrcat");
+        plain_shoot(&catalog, "D:/Work/", "Work", 40, &above, |_| false);
+        let options = plain_options(&dir);
+        let r = import(&catalog, &options).unwrap();
+        assert!(r.roots[0].local.is_none(), "{r}");
+        assert_eq!(r.roots[0].how, Found::Not, "{r}");
+        assert!(!r.roots[0].confirmed);
+        assert!(r.roots[0].near_miss.is_none(), "{r}");
+        assert_eq!(r.found, 0);
+        // A few of its names there: said as the nearest, not taken.
+        for i in 1..=5 {
+            plain_frame(&above, i);
+        }
+        let r = import(&catalog, &options).unwrap();
+        assert!(r.roots[0].local.is_none(), "{r}");
+        assert!(!r.roots[0].confirmed);
+        let miss = r.roots[0].near_miss.as_ref().unwrap();
+        assert_eq!(miss.dir, above);
+        assert!(miss.there > 0 && miss.there < miss.looked_for, "{miss:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn a_root_where_the_catalog_says_is_taken_though_its_first_frames_are_gone() {
+        // The root at the path the catalog names, its first shoot moved
+        // away and the rest there.
+        let dir = scratch("lrcat-early-gone");
+        let here = dir.join("disk").join("Work");
+        let catalog = dir.join("catalogs").join("Work.lrcat");
+        let said = format!("{}/", here.display());
+        plain_shoot(&catalog, &said, "Work", 40, &here, |i| i > 5);
+        let options = plain_options(&dir);
+        let r = import(&catalog, &options).unwrap();
+        assert_eq!(r.roots[0].how, Found::AsCatalogSays, "{r}");
+        assert_eq!(r.roots[0].local.as_deref(), Some(here.as_path()), "{r}");
+        assert!(r.roots[0].confirmed, "{r}");
+        assert_eq!((r.found, r.missing), (35, 5), "{r}");
+        // Given by its name, alike.
+        let given = Options {
+            roots: vec![("Work".into(), here.clone())],
+            ..options.clone()
+        };
+        let r = import(&catalog, &given).unwrap();
+        assert_eq!(r.roots[0].how, Found::Given, "{r}");
+        assert!(r.roots[0].confirmed, "{r}");
+        // None of its files there: refused.
+        greycard_core::testing::remove_dir_retry(&here.join("2026"));
+        let r = import(&catalog, &options).unwrap();
+        assert!(!r.roots[0].confirmed, "{r}");
+        assert_eq!(r.found, 0);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
