@@ -39,6 +39,7 @@ pub use rawler_backend::{
 };
 pub use style::{
     Adaptive, AdaptiveKind, CameraStyle, Maker, exposure_lift_path, exposure_lift_stream,
+    focal_length_35mm_path as focal_length_35mm,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use style::{LIFT_HEAD_READS, lift_heads_read_under};

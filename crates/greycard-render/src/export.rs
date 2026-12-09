@@ -1549,6 +1549,9 @@ pub struct Origin {
     /// ([`said_of`]), each over the settings' [`Settings::rights`]
     /// where it is said.
     pub said: Rights,
+    /// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`),
+    /// in millimetres, when the source file carries one.
+    pub focal_length_35mm: Option<u16>,
 }
 
 /// What a frame's meta says for its exports: its title, its caption,
@@ -1717,6 +1720,7 @@ pub fn write_seen(
         output: Some(&output),
         edit,
         rights: &rights,
+        focal_length_35mm: origin.focal_length_35mm,
     });
     // With no source's tags to carry, the user's rights and words alone,
     // when said; under Metadata None nothing, theirs included.
@@ -3739,6 +3743,7 @@ mod tests {
             source_name: Some("IMG_0001.CR3".into()),
             edit: Some(edit.to_json()),
             said: said.clone(),
+            ..Default::default()
         };
         let escaped = caption
             .replace('&', "&amp;")
@@ -3930,6 +3935,46 @@ mod tests {
             assert_eq!(back.dimensions(), (w, h));
             assert!(back.into_raw() == pixels, "{}", space.name());
         }
+
+        // `FocalLengthIn35mmFormat` from `Origin` rides into the exported JPEG.
+        let jpeg_path = dir.join("focal35.jpg");
+        let focal_origin = Origin {
+            focal_length_35mm: Some(70),
+            ..origin.clone()
+        };
+        let jpeg_settings = Settings {
+            format: Format::Jpeg,
+            ..Settings::default()
+        };
+        write(
+            &rendered,
+            &jpeg_settings,
+            &jpeg_path,
+            Some(&metadata),
+            &focal_origin,
+        )
+        .unwrap();
+        let mut decoder = image::ImageReader::open(&jpeg_path)
+            .unwrap()
+            .into_decoder()
+            .unwrap();
+        let exif = image::ImageDecoder::exif_metadata(&mut decoder)
+            .unwrap()
+            .expect("EXIF");
+        use ::rawler::formats::tiff::reader::TiffReader;
+        let tiff =
+            ::rawler::formats::tiff::GenericTiffReader::new_with_buffer(&exif, 0, 0, None).unwrap();
+        let exif_ifd = tiff
+            .root_ifd()
+            .get_sub_ifd(::rawler::tags::TiffCommonTag::ExifIFDPointer)
+            .unwrap();
+        assert_eq!(
+            exif_ifd
+                .get_entry(::rawler::tags::ExifTag::FocalLengthIn35mmFormat)
+                .unwrap()
+                .force_u16(0),
+            70
+        );
         // Without a source, nothing but the profile; without the
         // profile, nothing at all.
         let bare = Settings {

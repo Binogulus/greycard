@@ -67,6 +67,11 @@ pub struct Provenance<'a> {
     pub edit: Option<&'a str>,
     /// The user's author and copyright, over the camera's.
     pub rights: &'a Rights,
+    /// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`,
+    /// `0xA405`) from the source file, in millimetres: `None` when the
+    /// source had none or was zero, and carried as shot even when
+    /// cropped.
+    pub focal_length_35mm: Option<u16>,
 }
 
 /// Who made a picture and who holds its rights, as the user says
@@ -910,6 +915,9 @@ fn fill<W: Write + Seek>(
     );
     exif.add_untyped_tag(PIXEL_X_DIMENSION, Value::Long(vec![provenance.width]));
     exif.add_untyped_tag(PIXEL_Y_DIMENSION, Value::Long(vec![provenance.height]));
+    if let Some(focal) = provenance.focal_length_35mm.filter(|&f| f > 0) {
+        exif.add_tag(ExifTag::FocalLengthIn35mmFormat, focal);
+    }
     Ok(())
 }
 
@@ -1162,6 +1170,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         })
         .unwrap();
         let (root, exif) = read(&bytes);
@@ -1242,6 +1251,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         };
         let lens_of = |exif: &IFD| {
             (
@@ -1310,6 +1320,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         })
         .unwrap();
         let (root, exif) = read(&bytes);
@@ -1345,6 +1356,7 @@ mod tests {
                 output: Some("TIFF 16-bit, Rec.2020"),
                 edit: Some("{\"version\": 2}"),
                 rights: &NO_RIGHTS,
+                focal_length_35mm: None,
             }),
         )
         .unwrap();
@@ -1414,6 +1426,7 @@ mod tests {
             output: Some("TIFF, ProPhoto RGB"),
             edit: Some("{\"version\": 2}"),
             rights: &rights,
+            focal_length_35mm: None,
         };
         let tags = Tags::Provenance(&provenance);
         // Offsets differ with the strips' sizes, and so where each value
@@ -1491,6 +1504,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         };
         let tags = Tags::Provenance(&provenance);
         write_grey16_tiff_tagged(&mut file, w, h, &data, Some(&icc), tags).unwrap();
@@ -1538,6 +1552,7 @@ mod tests {
             output: Some("JPEG quality 88"),
             edit,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         }
     }
 
@@ -1687,6 +1702,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         })
         .unwrap();
         let (_, exif) = read(&bytes);
@@ -2080,5 +2096,48 @@ mod tests {
         let under = Rights::default().with_marks(2, "Red");
         let over = Rights::default().with_marks(0, "").over(&under);
         assert_eq!((over.rating, over.label.as_deref()), (Some(2), Some("Red")));
+    }
+
+    /// `FocalLengthIn35mmFormat` rides on `Provenance` into both the
+    /// EXIF payload and the 16-bit TIFF, and `0` or `None` is omitted.
+    #[test]
+    fn focal_length_35mm_is_written_when_nonzero() {
+        let m = metadata();
+        let make = |focal| Provenance {
+            metadata: &m,
+            software: "greycard test",
+            width: 4,
+            height: 3,
+            srgb: true,
+            written: None,
+            source_name: None,
+            output: None,
+            edit: None,
+            rights: &NO_RIGHTS,
+            focal_length_35mm: focal,
+        };
+
+        let (_, exif) = read(&payload(&make(Some(70))).unwrap());
+        assert_eq!(
+            exif.get_entry(ExifTag::FocalLengthIn35mmFormat)
+                .unwrap()
+                .force_u16(0),
+            70
+        );
+
+        let mut tiff = Cursor::new(Vec::new());
+        write_rgb16_tiff(&mut tiff, 4, 3, &[0; 36], None, Some(&make(Some(70)))).unwrap();
+        let (_, exif) = read(&tiff.into_inner());
+        assert_eq!(
+            exif.get_entry(ExifTag::FocalLengthIn35mmFormat)
+                .unwrap()
+                .force_u16(0),
+            70
+        );
+
+        for omitted in [None, Some(0)] {
+            let (_, exif) = read(&payload(&make(omitted)).unwrap());
+            assert!(exif.get_entry(ExifTag::FocalLengthIn35mmFormat).is_none());
+        }
     }
 }

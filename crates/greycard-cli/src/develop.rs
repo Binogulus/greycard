@@ -1349,6 +1349,7 @@ fn run_develop(
     // The developed picture is in sensor orientation; the EXIF says so
     // for the TIFF and the preview alike, as the DNG's does.
     let source_name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+    let focal_length_35mm = greycard_core::decode::focal_length_35mm(file);
     let provenance = |width: u32, height: u32, srgb: bool| greycard_core::exif::Provenance {
         metadata: &metadata,
         software: SOFTWARE,
@@ -1360,6 +1361,7 @@ fn run_develop(
         output: None,
         edit: None,
         rights: &greycard_core::exif::NO_RIGHTS,
+        focal_length_35mm,
     };
     if let Some(path) = &targets.tiff {
         let (w, h) = (developed.image.width as u32, developed.image.height as u32);
@@ -1450,6 +1452,7 @@ fn run_develop_picture(
         );
     }
     let source_name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+    let focal_length_35mm = greycard_core::decode::focal_length_35mm(file);
     let provenance = |width: u32, height: u32, srgb: bool| greycard_core::exif::Provenance {
         metadata: &p.metadata,
         software: SOFTWARE,
@@ -1461,6 +1464,7 @@ fn run_develop_picture(
         output: None,
         edit: None,
         rights: &greycard_core::exif::NO_RIGHTS,
+        focal_length_35mm,
     };
     if let Some(path) = &targets.tiff {
         let (w, h) = (p.image.width as u32, p.image.height as u32);

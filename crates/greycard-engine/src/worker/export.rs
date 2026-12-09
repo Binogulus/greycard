@@ -483,6 +483,10 @@ fn write_rendered(
         }
         m
     });
+    let focal_length_35mm = written
+        .source
+        .as_deref()
+        .and_then(greycard_core::decode::focal_length_35mm);
     let origin = greycard_render::export::Origin {
         source_name: written
             .source
@@ -491,6 +495,7 @@ fn write_rendered(
             .map(|n| n.to_string_lossy().into_owned()),
         edit: Some(edit.to_json()),
         said: written.said.clone(),
+        focal_length_35mm,
     };
     let started = Instant::now();
     let mut proof = (0, String::new());
