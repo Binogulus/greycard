@@ -66,6 +66,18 @@ impl Loop {
         let lender = self.lender.clone();
         std::thread::spawn(move || lender.take_back())
     }
+
+    /// The wait of an ask the window will not answer, ended as a wait
+    /// that ran out ends, with no answer, and without a length of time
+    /// the window's other answers would have to beat. For an ask whose
+    /// task `run_next` has already run, so the worker is past the look
+    /// at `leaving` it starts with.
+    fn give_up<T>(&self, waiting: JoinHandle<T>) -> T {
+        self.leaving.store(true, Ordering::Relaxed);
+        let answered = waiting.join().unwrap();
+        self.leaving.store(false, Ordering::Relaxed);
+        answered
+    }
 }
 
 /// A window with its state where the event loop's tasks find it, a
@@ -171,7 +183,10 @@ fn a_take_back_put_off_leaves_a_newer_loan_alone() {
     let Some((app, state, _unset)) = window_with_picture() else {
         return;
     };
-    let looped = Loop::new(&app, Duration::from_millis(100));
+    // A wait no busy machine outlasts: both lends below are to be
+    // answered in time, and a lend answered late says nothing lent
+    // (issue 492, where 100 ms ran out under load).
+    let looped = Loop::new(&app, Duration::from_secs(30));
     let lending = looped.lend();
     looped.run_next();
     let first = lending.join().unwrap();
@@ -183,7 +198,7 @@ fn a_take_back_put_off_leaves_a_newer_loan_alone() {
         let _held = state.borrow_mut();
         looped.run_next();
     }
-    back.join().unwrap();
+    looped.give_up(back);
     assert!(lent(&state), "put off");
     // A newer loan before the put-off take back runs.
     let lending = looped.lend();
