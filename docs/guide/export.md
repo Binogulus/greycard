@@ -193,6 +193,8 @@ pattern, text with these tokens in it:
 | `{seq:101}` | the same from 101; `{seq:0001}` is at least four digits wide |
 | `{date}` | the day it was taken, as `2026-10-31`; with no capture date, the day the file was last written, and with no file, today |
 | `{yyyy}`, `{mm}`, `{dd}` | the year, month, and day on their own, as `2026`, `10`, and `31` |
+| `{hours}`, `{mins}`, `{secs}` | the capture time's hour, minute, and second, each two digits |
+| `{ms}` | the capture time's milliseconds, three digits; `000` when not recorded |
 | `{date:%Y%m%d}` | the day by `%Y`, `%y`, `%m`, and `%d` (`%%` for a `%`): `20261031` |
 | `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
@@ -205,6 +207,15 @@ pattern with an unknown token, an unclosed `{`, or nothing left in it
 names each frame as `{name}` would; the line shows that name in
 yellow, and the log says why. The pattern is kept in a preset and
 for **Ctrl+E**.
+
+The time tokens use the shifted capture time too, keeping its recorded
+fraction. With no capture date, the time is the file's modification
+time and `{ms}` is `000`. `{name}` keeps the source's name instead,
+including any time it was named with at import.
+
+For `{ms}`, greycard reads the source file's metadata even when the
+frame is in the library index, which stores times only to the second.
+This extra read can slow naming, especially for files on a network drive.
 
 A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,

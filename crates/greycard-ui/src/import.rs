@@ -305,17 +305,19 @@ pub fn probe_file(file: &Path, seq: usize) -> (Fields, Option<greycard_core::dec
             greycard_core::decode::probe_path(file)
         }
     });
-    let (taken, camera, body) = match probed {
+    let (taken, milliseconds, camera, body) = match probed {
         Ok(Ok(p)) => (
             p.taken.as_deref().and_then(Day::from_exif),
+            p.milliseconds.unwrap_or(0),
             greycard_core::raw::camera_name(&p.make, &p.model),
             Some(p),
         ),
-        _ => (None, String::new(), None),
+        _ => (None, 0, String::new(), None),
     };
     let day = taken.unwrap_or_else(|| modified_day(file));
     let fields = Fields {
         day,
+        milliseconds: if taken.is_some() { milliseconds } else { 0 },
         name: stem_of(file),
         camera,
         seq,
@@ -1524,6 +1526,7 @@ fn sample() -> Fields {
             minute: 0,
             second: 0,
         },
+        milliseconds: 0,
         name: "IMG_0001".into(),
         camera: String::new(),
         seq: 1,

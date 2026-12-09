@@ -1049,6 +1049,7 @@ mod tests {
                 minute: 0,
                 second: 0,
             },
+            milliseconds: 0,
             name: "IMG_0001".into(),
             camera: "Canon EOS R6".into(),
             seq: 1,

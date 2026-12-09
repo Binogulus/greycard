@@ -2082,6 +2082,45 @@ fn the_name_line_reads_a_file_only_when_the_index_has_no_row() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+#[test]
+fn time_tokens_read_milliseconds_for_indexed_and_unindexed_frames() {
+    use greycard_library::fixture::{R5, write_frame_with_subseconds};
+    let dir = crate::testing::scratch_dir("export-name-milliseconds");
+    let files = vec![dir.join("a.tif"), dir.join("b.tif")];
+    for (i, file) in files.iter().enumerate() {
+        write_frame_with_subseconds(file, &R5, i as u16, Some("007"));
+    }
+    let mut lib = greycard_library::Library::open_in_memory().unwrap();
+    lib.index_file(&files[0]).unwrap();
+    let id = lib.by_path(&files[0]).unwrap().unwrap().id;
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.index_ids = vec![Some(id), None];
+        st.views.index_reader = Some(lib);
+        st.sidecars[0].meta.time_shift = 9 * 3600;
+        st.sidecars[1].meta.time_shift = 9 * 3600;
+        st.work.export_last_folder = Some(dir.join("out"));
+    }
+    forget_shots();
+    let pattern = "{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}";
+    let line = || name_example(&state.borrow(), pattern, "", "JPEG");
+    assert_eq!(line(), "20240825-003239-007.jpg");
+    state.borrow_mut().current = Some(1);
+    assert_eq!(line(), "20240825-003239-007.jpg");
+    let frames: SetFrames = files
+        .into_iter()
+        .map(|file| (file, Edit::default(), 0, false, None))
+        .collect();
+    assert_eq!(
+        set_stems(&state.borrow(), &frames, pattern),
+        ["20240825-003239-007", "20240825-003239-007"]
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// Where the element `id` is, and how big, if it is on show: the
 /// topmost of several.
 fn shown_id(app: &App, id: &str) -> Option<(slint::LogicalPosition, slint::LogicalSize)> {

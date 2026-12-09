@@ -2976,6 +2976,32 @@ mod tests {
         m
     }
 
+    #[test]
+    fn probe_matches_fractional_seconds_to_the_capture_date() {
+        let mut metadata = RawMetadata {
+            exif: ::rawler::exif::Exif {
+                date_time_original: Some("2026:07:04 18:30:00".into()),
+                create_date: Some("2026:07:04 18:30:01".into()),
+                sub_sec_time_original: Some("07".into()),
+                sub_sec_time_digitized: Some("9876".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(Probe::from_metadata(&metadata).milliseconds, Some(70));
+        metadata.exif.sub_sec_time_original = Some("1239".into());
+        assert_eq!(Probe::from_metadata(&metadata).milliseconds, Some(123));
+        metadata.exif.sub_sec_time_original = Some("12x".into());
+        assert_eq!(Probe::from_metadata(&metadata).milliseconds, None);
+        metadata.exif.sub_sec_time_original = Some("4".into());
+        metadata.exif.date_time_original = Some("2026:07:04".into());
+        assert_eq!(Probe::from_metadata(&metadata).milliseconds, None);
+        metadata.exif.date_time_original = None;
+        assert_eq!(Probe::from_metadata(&metadata).milliseconds, Some(987));
+        metadata.exif.create_date = None;
+        assert_eq!(Probe::from_metadata(&metadata).milliseconds, None);
+    }
+
     /// A body's metadata as rawler gives it, its EXIF naming the lens
     /// `exif` or none, after ours have read the raw `file`.
     fn lensed(make: &str, file: &[u8], exif: Option<&str>) -> RawMetadata {
@@ -5791,6 +5817,8 @@ pub struct Probe {
     /// in EXIF's `YYYY:MM:DD HH:MM:SS`. Not parsed here; a consumer
     /// that sorts by it normalizes it.
     pub taken: Option<String>,
+    /// The matching capture time's fractional second, in milliseconds.
+    pub milliseconds: Option<u16>,
     /// The EXIF orientation tag, the file's own; `Normal` when it
     /// carries none or one this build does not know.
     pub orientation: Orientation,
@@ -5825,6 +5853,28 @@ impl Probe {
                 .filter(|v| v.is_finite() && *v > 0.0)
         };
         let (make, model) = (metadata.make.trim(), metadata.model.trim());
+        let original = text(&exif.date_time_original);
+        let digitized = text(&exif.create_date);
+        let subsecond = if original.is_some() {
+            text(&exif.sub_sec_time_original)
+        } else if digitized.is_some() {
+            text(&exif.sub_sec_time_digitized)
+        } else {
+            None
+        };
+        let taken = original.or(digitized);
+        let milliseconds = taken
+            .as_deref()
+            .filter(|s| s.len() >= 19 && crate::exif::seconds_of(s).is_some())
+            .and(subsecond)
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| {
+                let mut digits: String = s.chars().take(3).collect();
+                while digits.len() < 3 {
+                    digits.push('0');
+                }
+                digits.parse().ok()
+            });
         Probe {
             make: make.to_string(),
             model: model.to_string(),
@@ -5834,7 +5884,8 @@ impl Probe {
             iso: shot.iso,
             exposure_time: rational(&exif.exposure_time),
             fnumber: rational(&exif.fnumber),
-            taken: text(&exif.date_time_original).or_else(|| text(&exif.create_date)),
+            taken,
+            milliseconds,
             orientation: exif
                 .orientation
                 .and_then(Orientation::from_exif)

@@ -2344,7 +2344,7 @@ fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many files [`shot_of`] has read, the index having no row.
+    /// How many files [`shot_of`] has read for naming.
     pub(crate) static SHOTS_READ: RefCell<usize> = const { RefCell::new(0) };
 }
 
@@ -2352,7 +2352,7 @@ thread_local! {
     /// The [`export_name::Shot`] of each file asked for since the
     /// sheet opened or the last export started: the sheet's line asks
     /// at every keystroke, and the set again as it starts.
-    static SHOTS: RefCell<HashMap<PathBuf, export_name::Shot>> = RefCell::new(HashMap::new());
+    static SHOTS: RefCell<HashMap<(PathBuf, bool), export_name::Shot>> = RefCell::new(HashMap::new());
 }
 
 /// Forget the files' shots: the sheet opened, or a set has its names.
@@ -2381,27 +2381,34 @@ fn any_output_sharpens(st: &State, app: &App) -> bool {
 
 /// What `{date}` and `{camera}` fill from for `source`, file `file` of
 /// the list when it is one: the index's row when it has one, which
-/// asks nothing of the disk, else the file's metadata read from the
-/// pieces of it it is in.
-fn shot_of(st: &State, file: Option<usize>, source: &Path) -> export_name::Shot {
-    if let Some(shot) = SHOTS.with(|s| s.borrow().get(source).cloned()) {
+/// asks nothing of the disk unless milliseconds are needed, else the
+/// file's metadata read from the pieces of it it is in.
+fn shot_of(
+    st: &State,
+    file: Option<usize>,
+    source: &Path,
+    milliseconds: bool,
+) -> export_name::Shot {
+    let key = (source.to_path_buf(), milliseconds);
+    if let Some(shot) = SHOTS.with(|s| s.borrow().get(&key).cloned()) {
         return shot;
     }
     let row = file
         .and_then(|f| st.views.index_ids.get(f).copied().flatten())
         .and_then(|id| st.views.index_reader.as_ref()?.by_id(id).ok().flatten());
-    let shot = match row {
-        Some(row) => export_name::Shot {
+    let shot = match (row, milliseconds) {
+        (Some(row), false) => export_name::Shot {
             taken: row.exif.taken,
+            milliseconds: None,
             camera: row.exif.camera,
         },
-        None => {
+        _ => {
             #[cfg(test)]
             SHOTS_READ.with(|n| *n.borrow_mut() += 1);
             export_name::read_shot(source)
         }
     };
-    SHOTS.with(|s| s.borrow_mut().insert(source.to_path_buf(), shot.clone()));
+    SHOTS.with(|s| s.borrow_mut().insert(key, shot.clone()));
     shot
 }
 
@@ -2427,7 +2434,7 @@ fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name:
         .iter()
         .map(|&source| {
             let file = files.get(source).copied();
-            let shot = shots.then(|| shot_of(st, file, source));
+            let shot = shots.then(|| shot_of(st, file, source, pattern.contains("{ms}")));
             let shift = match file {
                 Some(f) if date => st.sidecars[f].meta.time_shift,
                 _ if date => time_shift_of(st, source),

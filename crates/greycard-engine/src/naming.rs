@@ -76,6 +76,8 @@ pub struct Fields {
     /// The day it was taken: the EXIF's, or the file's modification
     /// day when the file says none.
     pub day: Day,
+    /// Capture-time milliseconds, or zero when not recorded.
+    pub milliseconds: u16,
     /// The source file's name without its extension.
     pub name: String,
     /// The camera as the panel names it; empty when unknown.
@@ -88,13 +90,15 @@ pub struct Fields {
 }
 
 /// The tokens a pattern may hold, for the sheet's hint and the error.
-pub const TOKENS: [&str; 8] = [
-    "{date}", "{yyyy}", "{mm}", "{dd}", "{name}", "{camera}", "{seq}", "{folder}",
+pub const TOKENS: [&str; 12] = [
+    "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}", "{secs}", "{ms}", "{name}",
+    "{camera}", "{seq}", "{folder}",
 ];
 
 /// The tokens an export's Name may hold.
-pub const EXPORT_TOKENS: [&str; 7] = [
-    "{name}", "{seq}", "{date}", "{yyyy}", "{mm}", "{dd}", "{camera}",
+pub const EXPORT_TOKENS: [&str; 11] = [
+    "{name}", "{seq}", "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}", "{secs}", "{ms}",
+    "{camera}",
 ];
 
 /// What an empty `{folder}` takes with it from beside it: the
@@ -218,6 +222,10 @@ fn fill(
                 "yyyy" => format!("{:04}", f.day.year),
                 "mm" => format!("{:02}", f.day.month),
                 "dd" => format!("{:02}", f.day.day),
+                "hours" => format!("{:02}", f.day.hour),
+                "mins" => format!("{:02}", f.day.minute),
+                "secs" => format!("{:02}", f.day.second),
+                "ms" => format!("{:03}", f.milliseconds),
                 "name" => f.name.clone(),
                 "camera" if f.camera.trim().is_empty() => "Unknown camera".into(),
                 "camera" => f.camera.trim().to_string(),
@@ -434,6 +442,7 @@ mod tests {
                 minute: 5,
                 second: 9,
             },
+            milliseconds: 0,
             name: "IMG_0042".into(),
             camera: "Canon EOS R5".into(),
             seq: 7,
@@ -468,6 +477,19 @@ mod tests {
             ..fields()
         };
         assert_eq!(expand("{camera}", &none).unwrap(), "Unknown camera");
+    }
+
+    #[test]
+    fn time_tokens_name_imports_and_exports() {
+        let pattern = "{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}";
+        let f = fields();
+        assert_eq!(expand(pattern, &f).unwrap(), "20260904-070509-000");
+        assert_eq!(export_stem(pattern, &f, 1).unwrap(), "20260904-070509-000");
+        let f = Fields {
+            milliseconds: 7,
+            ..f
+        };
+        assert_eq!(expand(pattern, &f).unwrap(), "20260904-070509-007");
     }
 
     #[test]

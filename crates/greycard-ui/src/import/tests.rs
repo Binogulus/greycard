@@ -35,6 +35,48 @@ fn go(o: &Options) -> Report {
     run(o, &scan(&o.source).unwrap(), &Job::default(), |_, _, _| {})
 }
 
+#[test]
+fn time_tokens_import_milliseconds_and_resolve_collisions() {
+    use greycard_library::fixture::{R5, write_frame_with_subseconds};
+    let root = dir("time-tokens");
+    let card = root.join("card");
+    let dest = root.join("dest");
+    std::fs::create_dir_all(&card).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    for (name, seed) in [("a.tif", 1), ("b.tif", 2)] {
+        write_frame_with_subseconds(&card.join(name), &R5, seed, Some("007"));
+    }
+    write_frame_with_subseconds(&card.join("c.tif"), &R5, 3, None);
+    let mut o = options(&card, &dest);
+    o.name = "{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}".into();
+    let report = go(&o);
+    assert!(report.error.is_none(), "{report:?}");
+    assert_eq!(report.frames, 3);
+    assert!(dest.join("20240824-153239-007.tif").exists());
+    assert!(dest.join("20240824-153239-007-1.tif").exists());
+    assert!(dest.join("20240824-153239-000.tif").exists());
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+#[test]
+fn time_tokens_read_a_raws_fractional_capture_time() {
+    use greycard_library::fixture::write_mosaic_dng_with_subseconds;
+    let root = dir("time-tokens-raw");
+    let raw = root.join("a.dng");
+    write_mosaic_dng_with_subseconds(&raw, "2024:08:24 15:32:39", "42");
+    let pattern = "{hours}{mins}{secs}-{ms}";
+    assert_eq!(
+        naming::expand(pattern, &fields_of(&raw, 1)).unwrap(),
+        "153239-420"
+    );
+    let shot = crate::export_name::read_shot(&raw);
+    assert_eq!(
+        crate::export_name::stem(pattern, &raw, Some(&shot), 0, 1, 1).unwrap(),
+        "153239-420"
+    );
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// Every file under `dir`, hidden ones included, links not followed.
 fn all(d: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();

@@ -77,6 +77,8 @@ them:
 |---|---|
 | `{date}` | The day the frame was taken, `2026-09-24` |
 | `{yyyy}` `{mm}` `{dd}` | The year, month and day on their own |
+| `{hours}` `{mins}` `{secs}` | The capture time's hour, minute and second, each two digits |
+| `{ms}` | The capture time's milliseconds, three digits; `000` when not recorded |
 | `{name}` | The camera's file name, without its extension |
 | `{camera}` | The camera model, or "Unknown camera" |
 | `{seq}` | The frame's place in this import, `0001`, `0002`, … |
@@ -96,9 +98,14 @@ If a pattern has a typo, such as an unknown token, the preview says
 "Not a pattern" and the import button stays off.
 
 The date is the day the frame was taken, or the day the file was
-saved when the frame doesn't say. Characters some systems refuse in a
-name (`:` or `?`, for one) become `_`, so the names work on Linux,
-macOS and Windows alike.
+saved when the frame doesn't say. The time tokens use the same source,
+but `{ms}` is `000` without a recorded capture fraction. Milliseconds
+do not guarantee unique names: a collision gets `-1`, `-2`, and so on.
+For a frame taken at 14:30:05.007 on 2026-10-31,
+`{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}` gives
+`20261031-143005-007` before the extension. Characters some systems
+refuse in a name (`:` or `?`, for one) become `_`, so the names work
+on Linux, macOS and Windows alike.
 
 ### Preset
 
