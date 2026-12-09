@@ -142,18 +142,22 @@ fn a_save_of_nothing_takes_another_writers_file() {
 /// would write it, nothing joined.
 #[test]
 fn a_false_change_writes_what_a_plain_save_would() {
-    let (dir, raw, mut s) = saved("checked-false");
-    rewrite_same_bytes(&Sidecar::path_for(&raw));
-    let mut plain = s.clone();
-    s.record(exposed(0.5));
-    plain.record(exposed(0.5));
-    assert!(!no_changes(&s, &raw));
-    let checked = s.save_checked(&raw, Placement::Beside, &stamp(200));
-    assert_eq!(checked.unwrap(), Checked::Written);
-    plain.advance(&stamp(200));
-    assert_eq!(s, plain);
-    assert_eq!(Sidecar::load_as_file(&raw).unwrap().unwrap(), plain);
-    greycard_core::testing::remove_dir_retry(&dir);
+    // One clock for the test: the two records each stamp the head's
+    // time, and the sidecars are compared whole.
+    crate::testing::fixed(1_000, "desk", || {
+        let (dir, raw, mut s) = saved("checked-false");
+        rewrite_same_bytes(&Sidecar::path_for(&raw));
+        let mut plain = s.clone();
+        s.record(exposed(0.5));
+        plain.record(exposed(0.5));
+        assert!(!no_changes(&s, &raw));
+        let checked = s.save_checked(&raw, Placement::Beside, &stamp(200));
+        assert_eq!(checked.unwrap(), Checked::Written);
+        plain.advance(&stamp(200));
+        assert_eq!(s, plain);
+        assert_eq!(Sidecar::load_as_file(&raw).unwrap().unwrap(), plain);
+        greycard_core::testing::remove_dir_retry(&dir);
+    });
 }
 
 /// A file from before revisions rewritten with its own bytes while an

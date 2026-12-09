@@ -3909,95 +3909,100 @@ mod tests {
     /// for key.
     #[test]
     fn hand_overs_round_trip_and_an_older_build_reads_past_them() {
-        let exposed = |ev: f32| {
-            let mut e = Edit::default();
-            e.light.exposure = ev;
-            e
-        };
-        let to = |app: &str, at: u64| HandedOver {
-            app: app.into(),
-            at,
-        };
-        let mut sidecar = Sidecar::default();
-        sidecar.record(exposed(1.0));
-        sidecar.record(exposed(2.0));
-        let web = Exported {
-            file: "/out/IMG_0001.jpg".into(),
-            preset: None,
-            at: 30,
-            fingerprint: None,
-            bytes: None,
-            hash: None,
-        };
-        assert!(sidecar.record_export(&exposed(1.0), web.clone()));
-        let without = serde_json::to_value(&sidecar).unwrap();
-        assert!(sidecar.record_handed(&exposed(1.0), to("PureRAW", 20)));
-        assert!(sidecar.record_handed(&exposed(1.0), to("Photo AI", 40)));
-        assert!(sidecar.record_handed(&exposed(2.0), to("PureRAW", 50)));
-        assert!(!sidecar.record_handed(&exposed(9.0), to("PureRAW", 60)));
-        assert_eq!(sidecar.last_export, Some(web));
-        // Nothing is a step: undo and redo carry them with their state.
-        assert!(sidecar.undo());
-        assert_eq!(sidecar.handed(2).len(), 1);
-        assert!(sidecar.redo());
-        // Each a row above its state, by time among the exports.
-        assert_eq!(
-            sidecar.rows(),
-            [
-                Row::Handed {
-                    state: 2,
-                    handed: 0
-                },
-                Row::State(2),
-                Row::Handed {
-                    state: 1,
-                    handed: 1
-                },
-                Row::Exported {
-                    state: 1,
-                    export: 0
-                },
-                Row::Handed {
-                    state: 1,
-                    handed: 0
-                },
-                Row::State(1),
-                Row::State(0),
-            ]
-        );
-        let json = serde_json::to_string(&sidecar).unwrap();
-        let back: Sidecar = crate::sidecar::plain(&json).unwrap();
-        assert_eq!(back, sidecar);
+        // One clock for the test: the sidecar before the hand-overs is
+        // compared whole with the one after, and a record between them
+        // stamps the head's time.
+        crate::testing::fixed(1_000, "desk", || {
+            let exposed = |ev: f32| {
+                let mut e = Edit::default();
+                e.light.exposure = ev;
+                e
+            };
+            let to = |app: &str, at: u64| HandedOver {
+                app: app.into(),
+                at,
+            };
+            let mut sidecar = Sidecar::default();
+            sidecar.record(exposed(1.0));
+            sidecar.record(exposed(2.0));
+            let web = Exported {
+                file: "/out/IMG_0001.jpg".into(),
+                preset: None,
+                at: 30,
+                fingerprint: None,
+                bytes: None,
+                hash: None,
+            };
+            assert!(sidecar.record_export(&exposed(1.0), web.clone()));
+            let without = serde_json::to_value(&sidecar).unwrap();
+            assert!(sidecar.record_handed(&exposed(1.0), to("PureRAW", 20)));
+            assert!(sidecar.record_handed(&exposed(1.0), to("Photo AI", 40)));
+            assert!(sidecar.record_handed(&exposed(2.0), to("PureRAW", 50)));
+            assert!(!sidecar.record_handed(&exposed(9.0), to("PureRAW", 60)));
+            assert_eq!(sidecar.last_export, Some(web));
+            // Nothing is a step: undo and redo carry them with their state.
+            assert!(sidecar.undo());
+            assert_eq!(sidecar.handed(2).len(), 1);
+            assert!(sidecar.redo());
+            // Each a row above its state, by time among the exports.
+            assert_eq!(
+                sidecar.rows(),
+                [
+                    Row::Handed {
+                        state: 2,
+                        handed: 0
+                    },
+                    Row::State(2),
+                    Row::Handed {
+                        state: 1,
+                        handed: 1
+                    },
+                    Row::Exported {
+                        state: 1,
+                        export: 0
+                    },
+                    Row::Handed {
+                        state: 1,
+                        handed: 0
+                    },
+                    Row::State(1),
+                    Row::State(0),
+                ]
+            );
+            let json = serde_json::to_string(&sidecar).unwrap();
+            let back: Sidecar = crate::sidecar::plain(&json).unwrap();
+            assert_eq!(back, sidecar);
 
-        // A build from before reads none of a key it does not know, on
-        // the line or a state: what it reads is the file without them.
-        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let o = value.as_object_mut().unwrap();
-        assert!(o.remove("handed_over").is_some());
-        for s in o["history"].as_array_mut().unwrap() {
-            s.as_object_mut().unwrap().remove("handed_over");
-        }
-        assert_eq!(value, without);
-        #[derive(Deserialize)]
-        struct Before {
-            current: Edit,
-            history: Vec<Edit>,
-            #[serde(default)]
-            exported: Vec<Exported>,
-        }
-        let before: Before = serde_json::from_str(&json).unwrap();
-        assert_eq!(before.current, exposed(2.0));
-        assert_eq!(before.history, vec![Edit::default(), exposed(1.0)]);
-        assert!(before.exported.is_empty());
+            // A build from before reads none of a key it does not know, on
+            // the line or a state: what it reads is the file without them.
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let o = value.as_object_mut().unwrap();
+            assert!(o.remove("handed_over").is_some());
+            for s in o["history"].as_array_mut().unwrap() {
+                s.as_object_mut().unwrap().remove("handed_over");
+            }
+            assert_eq!(value, without);
+            #[derive(Deserialize)]
+            struct Before {
+                current: Edit,
+                history: Vec<Edit>,
+                #[serde(default)]
+                exported: Vec<Exported>,
+            }
+            let before: Before = serde_json::from_str(&json).unwrap();
+            assert_eq!(before.current, exposed(2.0));
+            assert_eq!(before.history, vec![Edit::default(), exposed(1.0)]);
+            assert!(before.exported.is_empty());
 
-        // Read loosely, a record at a time.
-        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        value["handed_over"] = serde_json::json!([{"app": 3}, {"app": "x", "at": "noon"}]);
-        value["history"][1]["handed_over"] = serde_json::json!("lots");
-        let back: Sidecar = crate::sidecar::plain_value(value).unwrap();
-        assert_eq!(back.current_handed, [to("x", 0)]);
-        assert!(back.history[1].handed.is_empty());
-        assert_eq!(back.history[1].exports.len(), 1);
+            // Read loosely, a record at a time.
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            value["handed_over"] = serde_json::json!([{"app": 3}, {"app": "x", "at": "noon"}]);
+            value["history"][1]["handed_over"] = serde_json::json!("lots");
+            let back: Sidecar = crate::sidecar::plain_value(value).unwrap();
+            assert_eq!(back.current_handed, [to("x", 0)]);
+            assert!(back.history[1].handed.is_empty());
+            assert_eq!(back.history[1].exports.len(), 1);
+        });
     }
 
     /// A chosen source changes no state as written (§724): states that

@@ -4087,51 +4087,56 @@ mod tests {
     /// on from the flip, keeps its own step whole.
     #[test]
     fn a_switch_flipped_back_after_a_copy_saw_it_joins_as_an_undo() {
-        let dir = scratch("flip-back");
-        let (local, archive) = (
-            dir.join("local").join("IMG_0001.CR3"),
-            dir.join("archive").join("IMG_0001.CR3"),
-        );
-        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
-        let mut a = Sidecar::default();
-        a.record(exposed(0.5));
-        let flip = |s: &Sidecar| {
-            let mut e = s.current.clone();
-            e.lens.enabled = !e.lens.enabled;
-            e
-        };
-        let e = flip(&a);
-        a.line_mut(None).unwrap().record_rested(e, &[]);
-        let flipped = a.current_id.clone().unwrap();
-        save(&mut a, &local, 100, "desk");
-        std::fs::copy(Sidecar::path_for(&local), Sidecar::path_for(&archive)).unwrap();
-        let b = Sidecar::read_as_file(&Sidecar::path_for(&archive)).unwrap();
+        // One clock for the test: the flip back and the Undo each stamp
+        // the head's time, and the two joins are compared whole, so a
+        // second ticking over between them told them apart.
+        crate::testing::fixed(1_000, "desk", || {
+            let dir = scratch("flip-back");
+            let (local, archive) = (
+                dir.join("local").join("IMG_0001.CR3"),
+                dir.join("archive").join("IMG_0001.CR3"),
+            );
+            std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+            let mut a = Sidecar::default();
+            a.record(exposed(0.5));
+            let flip = |s: &Sidecar| {
+                let mut e = s.current.clone();
+                e.lens.enabled = !e.lens.enabled;
+                e
+            };
+            let e = flip(&a);
+            a.line_mut(None).unwrap().record_rested(e, &[]);
+            let flipped = a.current_id.clone().unwrap();
+            save(&mut a, &local, 100, "desk");
+            std::fs::copy(Sidecar::path_for(&local), Sidecar::path_for(&archive)).unwrap();
+            let b = Sidecar::read_as_file(&Sidecar::path_for(&archive)).unwrap();
 
-        let mut undone = a.clone();
-        let e = flip(&a);
-        assert!(a.line_mut(None).unwrap().record_rested(e, &[]));
-        assert_eq!(a.history.len(), 1, "the flip's step taken back");
-        save(&mut a, &local, 200, "desk");
-        assert!(undone.undo());
-        save(&mut undone, &local, 200, "desk");
+            let mut undone = a.clone();
+            let e = flip(&a);
+            assert!(a.line_mut(None).unwrap().record_rested(e, &[]));
+            assert_eq!(a.history.len(), 1, "the flip's step taken back");
+            save(&mut a, &local, 200, "desk");
+            assert!(undone.undo());
+            save(&mut undone, &local, 200, "desk");
 
-        assert_eq!(compare(&a, &b), Compared::Behind(Side::Other));
-        let j = join(&a, &b);
-        assert_eq!(ids(&j), ids(&a));
-        assert!(j.versions.is_empty(), "no copy kept of the flip");
-        assert!(!ids(&j).contains(&flipped));
-        assert_eq!(j.current.lens.enabled, Edit::default().lens.enabled);
-        assert_eq!(j, join(&undone, &b));
+            assert_eq!(compare(&a, &b), Compared::Behind(Side::Other));
+            let j = join(&a, &b);
+            assert_eq!(ids(&j), ids(&a));
+            assert!(j.versions.is_empty(), "no copy kept of the flip");
+            assert!(!ids(&j).contains(&flipped));
+            assert_eq!(j.current.lens.enabled, Edit::default().lens.enabled);
+            assert_eq!(j, join(&undone, &b));
 
-        // The archive went on from the flip: its step is its own.
-        let mut b = b;
-        b.record(exposed(3.0));
-        save(&mut b, &archive, 300, "laptop");
-        let j = join(&a, &b);
-        assert_eq!(exposures(&j).last(), Some(&3.0), "{:?}", exposures(&j));
-        assert_eq!(j, join(&undone, &b));
-        greycard_core::testing::remove_dir_retry(&dir);
+            // The archive went on from the flip: its step is its own.
+            let mut b = b;
+            b.record(exposed(3.0));
+            save(&mut b, &archive, 300, "laptop");
+            let j = join(&a, &b);
+            assert_eq!(exposures(&j).last(), Some(&3.0), "{:?}", exposures(&j));
+            assert_eq!(j, join(&undone, &b));
+            greycard_core::testing::remove_dir_retry(&dir);
+        });
     }
 
     #[test]
