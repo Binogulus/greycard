@@ -323,6 +323,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       (discussions 45 and 161)
 - [ ] A relative sync: the change, not the value, applied across the
       selected frames (issue 106)
+- [ ] A strength for a preset, 0 to 100, taking each slider it carries
+      part way from the frame's value (issue 222)
 
 ### Library, sidecars, culling, and search
 
@@ -454,6 +456,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the same click to clear, and beside them pick and reject as
       buttons, for whoever does not use the keys; in the grid too
       (issue 123, 2026-11-12)
+- [ ] A choice of file types in the Import sheet, such as raws only, so
+      JPEGs or other kinds can be left out of a copy (discussion 59)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -540,6 +544,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       print's size and paper; saved layouts; sent to the system's
       print dialog, or written as a PDF or a JPEG at the printer's
       resolution for a lab (discussion 59, 2026-11-23, and since)
+- [ ] A Subfolder that climbs from the raw's folder, such as `../Output`
+      beside a Capture One session's Capture folder, revisiting §242's
+      refusal of `..` (issue 487)
 
 ### Speed and memory
 
@@ -553,6 +560,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The develop's base kept on disk, so a frame left and opened
       again on a small card is quick without its neighbors' bases
       held in memory (discussion 59, 2026-11-04)
+- [ ] A single frame's sidecar and XMP written off the window's thread,
+      as a batch is, so a slow network share does not stall editing
+      (issue 470)
 
 ### Platforms, packaging, and code health
 
@@ -1172,8 +1182,6 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] `stack.rs` and `register.rs` warps: rows written the way the lens
       correction's were, with captured models re-read per pixel; the
       lens gain (§165) says they are the next place to look
-- [ ] A GPU X-Trans demosaic, if the CPU's 0.6 s on 40 MP becomes what
-      a develop waits on (§322)
 
 ### Platforms, packaging, and code health
 
