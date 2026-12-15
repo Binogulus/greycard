@@ -66,6 +66,18 @@ impl Loop {
         let lender = self.lender.clone();
         std::thread::spawn(move || lender.take_back())
     }
+
+    /// The wait of an ask the window will not answer, ended as a wait
+    /// that ran out ends, with no answer, and without a length of time
+    /// the window's other answers would have to beat. For an ask whose
+    /// task `run_next` has already run, so the worker is past the look
+    /// at `leaving` it starts with.
+    fn give_up<T>(&self, waiting: JoinHandle<T>) -> T {
+        self.leaving.store(true, Ordering::Relaxed);
+        let answered = waiting.join().unwrap();
+        self.leaving.store(false, Ordering::Relaxed);
+        answered
+    }
 }
 
 /// A window with its state where the event loop's tasks find it, a
@@ -171,7 +183,10 @@ fn a_take_back_put_off_leaves_a_newer_loan_alone() {
     let Some((app, state, _unset)) = window_with_picture() else {
         return;
     };
-    let looped = Loop::new(&app, Duration::from_millis(100));
+    // A wait no busy machine outlasts: both lends below are to be
+    // answered in time, and a lend answered late says nothing lent
+    // (issue 492, where 100 ms ran out under load).
+    let looped = Loop::new(&app, Duration::from_secs(30));
     let lending = looped.lend();
     looped.run_next();
     let first = lending.join().unwrap();
@@ -183,7 +198,7 @@ fn a_take_back_put_off_leaves_a_newer_loan_alone() {
         let _held = state.borrow_mut();
         looped.run_next();
     }
-    back.join().unwrap();
+    looped.give_up(back);
     assert!(lent(&state), "put off");
     // A newer loan before the put-off take back runs.
     let lending = looped.lend();
@@ -281,6 +296,33 @@ fn the_originals_pictures_are_let_go_and_said_once() {
     assert!(!st.develop.renderer.as_ref().unwrap().lent());
 }
 
+/// The Original beside the edit is the Original kept: let go with it,
+/// and said once, as the Original's; the view's renderer it was up on
+/// goes with it.
+#[test]
+fn the_original_beside_the_edit_is_let_go_with_the_originals() {
+    let Some((_app, state, _unset)) = window_with_picture() else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    let renderer = st.develop.renderer.as_ref().unwrap();
+    let kept = renderer.encoded_texture(64, 32, &[9; 64 * 32 * 4]);
+    crate::panel::original::keep_by_test(&mut st, false, Some(kept), None);
+    crate::panel::beside::renderer_by_test(&mut st);
+    let freed = lend(&mut st, 1);
+    assert!(
+        freed
+            .let_go
+            .contains(&("the Original's pictures", 64 * 32 * 4)),
+        "{freed:?}"
+    );
+    assert!(
+        !crate::panel::beside::kept_by_test(&st),
+        "its renderer let go"
+    );
+    assert!(take_back(&mut st, 1));
+}
+
 /// The Original's picture on its way up again, landed and not yet up,
 /// is said once, as the landed picture read to memory, not again as the
 /// Original's.
@@ -313,4 +355,57 @@ fn an_originals_picture_landing_is_said_once() {
         ["a picture landed, not yet up", "the developed picture"]
     );
     assert_eq!(freed.lent[0].1, (w * h * 8) as u64);
+}
+
+/// A develop landing on a card with no room for it even reduced to the
+/// floor (issue 195), over a picture of another size up: nothing is
+/// shown, and the new frame's guide and planes are not handed to a
+/// picture they are not of. Before, the planes met the old picture,
+/// which a debug build ends on and a release build draws the masks'
+/// Detail wrong with.
+#[test]
+fn a_picture_the_card_has_no_room_for_hands_no_planes() {
+    let Some((_app, state, _unset)) = window_with_picture() else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    let before = st.develop.renderer.as_ref().unwrap().developed_size();
+    let (w, h) = (2560usize, 1600usize);
+    assert_ne!(before, Some((w as u32, h as u32)));
+    let image = greycard_core::image::WorkingImage::new(w, h);
+    let planes = crate::detail::DetailPlanes {
+        width: w,
+        height: h,
+        data: vec![half::f16::ZERO; w * h * 4].into(),
+        sharpen: None,
+        sample: None,
+        meta: crate::detail::DetailMeta {
+            airlight: [0.9, 0.86, 0.8],
+            clip_level: 1.0,
+            sharpened: false,
+            pedestal: 0.0,
+        },
+        wants: greycard_edit::DetailWants {
+            texture: true,
+            ..Default::default()
+        },
+    };
+    let landed = crate::panel::deliver::Landed {
+        image: Developed::Halves(Arc::new(greycard_render::halves::Halves::from_image(
+            &image, None,
+        ))),
+        kind: st.develop.drawn_kind,
+        guide: Arc::new(crate::finish::Guide::NONE),
+        planes: Some(Arc::new(planes)),
+        white: crate::worker::WhiteBase::IDENTITY,
+        generation: 7,
+        full: None,
+    };
+    let renderer = st.develop.renderer.as_mut().unwrap();
+    renderer.refuse_uploads_from(Some(1));
+    crate::panel::viewport::picture_up(&mut st.develop, &landed);
+    let renderer = st.develop.renderer.as_ref().unwrap();
+    assert!(renderer.developed().is_none(), "nothing shown");
+    assert!(!renderer.detail_up(), "no planes handed");
+    assert_eq!(st.develop.drawn_generation, 7);
 }

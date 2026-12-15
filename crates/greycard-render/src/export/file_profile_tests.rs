@@ -448,6 +448,7 @@ fn a_file_too_large_or_gone_is_refused_and_writes_nothing() {
         width: 1,
         height: 1,
         pixels: Pixels::Eight(vec![1, 2, 3]),
+        picture: None,
     };
     let path = dir.join("out.png");
     let err = write(&rendered, &settings, &path, None, &Origin::default()).unwrap_err();
@@ -604,6 +605,7 @@ fn a_border_takes_each_channels_curve() {
         width: 4,
         height: 4,
         pixels: Pixels::Sixteen(vec![0; 48]),
+        picture: None,
     };
     border(&mut rendered, &settings);
     let Pixels::Sixteen(px) = &rendered.pixels else {

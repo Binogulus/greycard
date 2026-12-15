@@ -168,17 +168,20 @@ export component CurvesSection inherits Section {
     HorizontalLayout {
         spacing: Theme.space-2;
         padding-top: Theme.space-1;
-        alignment: end;
         if root.curve-mode == "Point": pick-button := PanelButton {
+            horizontal-stretch: 0;
             text: @tr("picker" => "Pick");
             icon: @image-url("../icons/pipette.svg");
             enabled: root.curves-enabled;
             primary: root.picking == "Curve";
             clicked => { root.pick-started("Curve"); }
         }
+        // The tool at the row's left, the action at its right.
+        Rectangle { horizontal-stretch: 1; }
         PanelButton {
+            horizontal-stretch: 0;
             text: @tr("Reset");
-            icon: @image-url("../icons/rotate-ccw.svg");
+            icon: @image-url("../icons/undo.svg");
             clicked => { root.curve-reset(); }
         }
     }

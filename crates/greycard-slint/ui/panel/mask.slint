@@ -3,9 +3,10 @@
 // slider, and the chosen mask's own controls, its shapes, and the one
 // row that adds another to it, the first of those sections.
 
-import { LineEdit } from "std-widgets.slint";
+
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Tips, TipArea, Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys } from "../controls.slint";
+import { Tips, TipArea, Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels } from "../controls.slint";
 
 // The list: Global, then each mask with its switch, the chosen one
 // with its bin; then New mask. It never scrolls with the sections
@@ -49,23 +50,24 @@ export component AdjustmentsList inherits Section {
         if (i == 0 && !root.mask-held) { return; }
         root.focus-keys();
         root.menu-row = i;
-        menu.show({ x: x - frame.absolute-position.x, y: y - frame.absolute-position.y });
+        menu.open(x - frame.absolute-position.x, y - frame.absolute-position.y);
     }
 
     // The height between the panel's tab bar and its footer. How many
     // rows show before the list scrolls follows it: as many as leave
     // the sections a view of at least 214 px, about six sliders, from
-    // one to six. On a window 800 px high that is one row, a view of
-    // 214 px where three rows left 154 (issue 157); from 1000 px up,
-    // six. The list gives up rows before the sections' view and the
+    // one to six. With 800 px under the top bar that is one row, a
+    // view of 214 px where three rows left 154 (issue 157); from
+    // 1000 px up, six. The list gives up rows before the sections' view and the
     // footer are squeezed.
     in property <length> room: 1000px;
     property <int> max-rows: 6;
     // What the list takes besides its rows: its block's padding (8 +
     // 8) and the line under it (1), the header (16) with its padding
     // (8 + 8), the box's padding round the body (8 + 8), the list's
-    // border (2), and New mask (28), right under it: 95 px.
-    property <length> chrome: Theme.space-2 * 2 + 1px + Theme.space-2 + Theme.icon + Theme.space-2 + Theme.space-2 * 2 + 2px + Theme.control-height;
+    // border (2), the air under it (4), and the button that adds a
+    // mask (an input's height, 32): 103 px.
+    property <length> chrome: Theme.space-2 * 2 + 1px + Theme.space-2 + Theme.icon + Theme.space-2 + Theme.space-2 * 2 + 2px + Theme.space-1 + Theme.input-height;
     // The least view of the sections a row is given up for.
     property <length> sections-view: 214px;
     // Set when the room changes, not bound: the window's height itself
@@ -114,29 +116,26 @@ export component AdjustmentsList inherits Section {
         border-width: 1px;
         border-color: Theme.border;
         height: min(rows.preferred-height, root.max-rows * root.pitch) + 2px;
-        menu := ContextMenuArea {
+        menu := PopMenu {
             x: 0;
             y: 0;
             width: 0px;
             height: 0px;
-            enabled: false;
-            Menu {
-                if root.menu-row > 0: MenuItem {
-                    title: @tr("Duplicate mask");
-                    activated => { root.duplicate-mask(root.menu-row - 1); root.menu-done(); }
-                }
-                if root.menu-row > 0: MenuItem {
-                    title: @tr("Copy mask");
-                    activated => { root.copy-mask(root.menu-row - 1); root.menu-done(); }
-                }
-                if root.menu-row > 0: MenuItem {
-                    title: @tr("Copy masks");
-                    activated => { root.copy-masks(); root.menu-done(); }
-                }
-                if root.mask-held: MenuItem {
-                    title: @tr("Paste mask");
-                    activated => { root.paste-mask(); root.menu-done(); }
-                }
+            if root.menu-row > 0: PopItem {
+                text: @tr("Duplicate mask");
+                activated => { root.duplicate-mask(root.menu-row - 1); root.menu-done(); }
+            }
+            if root.menu-row > 0: PopItem {
+                text: @tr("Copy mask");
+                activated => { root.copy-mask(root.menu-row - 1); root.menu-done(); }
+            }
+            if root.menu-row > 0: PopItem {
+                text: @tr("Copy masks");
+                activated => { root.copy-masks(); root.menu-done(); }
+            }
+            if root.mask-held: PopItem {
+                text: @tr("Paste mask");
+                activated => { root.paste-mask(); root.menu-done(); }
             }
         }
         list := ScrollPane {
@@ -158,8 +157,8 @@ export component AdjustmentsList inherits Section {
                     // Its key, for automation: its place, 0 Global.
                     accessible-id: i;
                     // A press while a menu is up is nothing, as a
-                    // click then only closes it: Slint's menu leaves
-                    // the window's other controls in reach.
+                    // click then only closes it: a menu leaves the
+                    // window's other controls in reach.
                     accessible-action-default => {
                         if (!root.menu-shown()) { root.target-changed(i); }
                     }
@@ -277,8 +276,11 @@ export component AdjustmentsList inherits Section {
             }
         }
     }
+    // A little air between the masks and the button that adds one.
+    Rectangle { height: Theme.space-1; }
     new-mask-button := PanelButton {
-        text: @tr("New mask");
+        // Masks list: the button that adds a mask, after its plus
+        text: @tr("Mask");
         icon: @image-url("../icons/plus.svg");
         clicked => { root.new-mask(); }
     }
@@ -332,6 +334,11 @@ export component AdjustmentsSection inherits Section {
     in property <[bool]> shape-failed;
     callback retry-shape(int);
     in-out property <int> component;
+    // The shape whose row is under the pointer, or -1: the view shows
+    // it alone in red, whatever Show mask says.
+    in-out property <int> shape-lit: -1;
+    callback shape-lit-changed();
+    changed component-names => { root.shape-lit = -1; root.shape-lit-changed(); }
     in-out property <bool> placing-into;
     in-out property <string> component-kind;
     in property <string> component-heading;
@@ -404,11 +411,11 @@ export component AdjustmentsSection inherits Section {
             VerticalLayout {
                 padding: Theme.space-2;
                 spacing: Theme.space-2;
-                name-field := LineEdit {
+                name-field := TextField {
                     text <=> root.adjustment-name;
                     placeholder-text: @tr("Name");
                     // Spoken by a screen reader: the mask's name field
-                    accessible-label: @tr("Mask name");
+                    name: @tr("Mask name");
                     edited(t) => { root.renamed(); }
                     // Enter or Escape gives the keys back to the
                     // window.
@@ -464,18 +471,11 @@ export component AdjustmentsSection inherits Section {
                 }
             }
         }
-        Text {
-            text: @tr("Shapes");
-            color: Theme.text-secondary;
-            font-size: Theme.font-xs;
-            font-weight: Theme.weight-medium;
-            vertical-alignment: center;
-            height: Theme.control-height - Theme.space-2;
-        }
         VerticalLayout {
-            padding-left: Theme.space-2;
             spacing: Theme.space-2;
-            Rectangle {
+            // The shapes' list: not there while the mask has no shape,
+            // where it would be a line across the card and a gap.
+            if root.component-names.length > 0: Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -504,6 +504,14 @@ export component AdjustmentsSection inherits Section {
                             accessible-action-default => { root.component-changed(i); }
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { root.component-changed(i); }
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.shape-lit = i;
+                                } else if (root.shape-lit == i) {
+                                    root.shape-lit = -1;
+                                }
+                                root.shape-lit-changed();
+                            }
                         }
                         HorizontalLayout {
                             padding-left: Theme.space-2;
@@ -609,7 +617,17 @@ export component AdjustmentsSection inherits Section {
                                     x: (parent.width - self.width) / 2;
                                     y: (parent.height - self.height) / 2;
                                 }
+                                // The focus came by a click, not the keys:
+                                // its words go when the pointer does.
+                                property <bool> clicked-in: false;
                                 invert-focus := FocusScope {
+                                    // The window or a popup taking the keys a
+                                    // moment is no new focus.
+                                    focus-lost(reason) => {
+                                        if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                                            invert-button.clicked-in = false;
+                                        }
+                                    }
                                     key-pressed(e) => {
                                         if (e.text == " " || e.text == Key.Return) {
                                             root.invert-shape-toggled(i);
@@ -621,11 +639,12 @@ export component AdjustmentsSection inherits Section {
                                 invert-hit := TouchArea {
                                     mouse-cursor: MouseCursor.pointer;
                                     clicked => {
+                                        invert-button.clicked-in = true;
                                         invert-focus.focus();
                                         root.invert-shape-toggled(i);
                                     }
                                 }
-                                if invert-hit.has-hover || invert-focus.has-focus: Rectangle {
+                                if invert-hit.has-hover || (invert-focus.has-focus && !invert-button.clicked-in): Rectangle {
                                     y: -self.height - 4px;
                                     x: parent.width - self.width;
                                     width: tip-text.width + Theme.space-2 * 2;
@@ -1026,6 +1045,7 @@ export component AdjustmentsSection inherits Section {
                     options: ["Add", "Subtract", "Erase"];
                     // Brush: what a stroke does
                     labels: [@tr("Add"), @tr("Subtract"), @tr("Erase")];
+                    icon: @image-url("../icons/brush.svg");
                     current <=> root.brush-op;
                 }
             }
@@ -1042,12 +1062,6 @@ export component AdjustmentsSection inherits Section {
                 height: Theme.control-height - Theme.space-2;
             }
             Rectangle {
-                // Dims while a chosen brush, sky or object is the one
-                // in hand, so the row it would otherwise duplicate
-                // reads as spoken for.
-                opacity: root.placing-into && root.placing == root.component-kind
-                    && (root.placing == "Brush" || root.placing == "Sky" || root.placing == "Object")
-                    ? 0.4 : 1.0;
                 VerticalLayout {
                     spacing: Theme.space-2;
                     // A mask with no shape yet has nothing to join,
@@ -1070,21 +1084,21 @@ export component AdjustmentsSection inherits Section {
                         PanelButton {
                             // Add a shape: the kinds
                             text: @tr("Linear");
-                            icon: @image-url("../icons/plus.svg");
+                            icon: @image-url("../icons/mask-linear.svg");
                             primary: root.placing == "Linear" && root.placing-into;
                             clicked => { root.add-shape("Linear", root.shape-mode); }
                         }
                         PanelButton {
                             // Add a shape: the kinds
                             text: @tr("Radial");
-                            icon: @image-url("../icons/plus.svg");
+                            icon: @image-url("../icons/mask-radial.svg");
                             primary: root.placing == "Radial" && root.placing-into;
                             clicked => { root.add-shape("Radial", root.shape-mode); }
                         }
                         brush-button := PanelButton {
                             // Add a shape: a brush; once one exists its button says Paint
                             text: root.component-kind == "Brush" ? @tr("Paint") : @tr("Brush");
-                            icon: root.component-kind == "Brush" ? @image-url("../icons/brush.svg") : @image-url("../icons/plus.svg");
+                            icon: @image-url("../icons/brush.svg");
                             primary: root.placing == "Brush" && root.placing-into;
                             clicked => { root.add-shape("Brush", root.shape-mode); }
                         }
@@ -1094,6 +1108,7 @@ export component AdjustmentsSection inherits Section {
                         shape-subject := PanelButton {
                             text: @tr("Subject");
                             icon: @image-url("../icons/user-round.svg");
+                            fetches: MaskModels.subject-missing;
                             clicked => { root.add-shape("Subject", root.shape-mode); }
                         }
                         // The Subject model's complement: everything a look
@@ -1101,6 +1116,7 @@ export component AdjustmentsSection inherits Section {
                         shape-background := PanelButton {
                             text: @tr("Background");
                             icon: @image-url("../icons/image.svg");
+                            fetches: MaskModels.subject-missing;
                             clicked => { root.add-shape("Background", root.shape-mode); }
                         }
                     }
@@ -1110,6 +1126,7 @@ export component AdjustmentsSection inherits Section {
                         PanelButton {
                             text: root.component-kind == "Sky" ? @tr("picker" => "Pick") : @tr("Sky");
                             icon: @image-url("../icons/cloud.svg");
+                            fetches: MaskModels.sky-missing;
                             primary: root.placing == "Sky" && root.placing-into;
                             clicked => { root.add-shape("Sky", root.shape-mode); }
                         }
@@ -1120,9 +1137,8 @@ export component AdjustmentsSection inherits Section {
                             // Raised from Rust when the answer is in, and
                             // opened a turn later from a timer, not from a
                             // change handler: those run mid-update, even
-                            // inside a frame's draw, and a native menu
-                            // (macOS) runs its own loop while it is up.
-                            // Opened only if Rust still wants it then.
+                            // inside a frame's draw. Opened only if Rust
+                            // still wants it then.
                             Timer {
                                 interval: 1ms;
                                 running: root.landscape-menu-shown;
@@ -1130,22 +1146,18 @@ export component AdjustmentsSection inherits Section {
                                     root.landscape-menu-shown = false;
                                     if (root.landscape-menu-wanted()) {
                                         root.menu-opening();
-                                        landscape-menu.show({ x: 0, y: landscape-button.height });
+                                        landscape-menu.open(0, landscape-button.height);
                                     }
                                 }
                             }
                             text: @tr("Landscape");
                             icon: @image-url("../icons/mountain.svg");
+                            fetches: MaskModels.sky-missing;
                             clicked => { root.find-landscape(root.shape-mode); }
-                            landscape-menu := ContextMenuArea {
-                                width: 0px;
-                                height: 0px;
-                                enabled: false;
-                                Menu {
-                                    for offer[i] in root.landscape-offers: MenuItem {
-                                        title: offer;
-                                        activated => { root.add-landscape(root.landscape-kinds[i]); }
-                                    }
+                            landscape-menu := PopMenu {
+                                for offer[i] in root.landscape-offers: PopItem {
+                                    text: offer;
+                                    activated => { root.add-landscape(root.landscape-kinds[i]); }
                                 }
                             }
                         }
@@ -1155,6 +1167,7 @@ export component AdjustmentsSection inherits Section {
                         PanelButton {
                             text: root.component-kind == "Object" ? @tr("picker" => "Pick") : @tr("Object");
                             icon: @image-url("../icons/mouse-pointer-click.svg");
+                            fetches: MaskModels.object-missing;
                             primary: root.placing == "Object" && root.placing-into;
                             clicked => { root.add-shape("Object", root.shape-mode); }
                         }
@@ -1169,43 +1182,39 @@ export component AdjustmentsSection inherits Section {
                                 if (self.want) {
                                     root.parts-menu-shown = false;
                                     root.menu-opening();
-                                    parts-menu.show({ x: 0, y: self.height });
+                                    parts-menu.open(0, self.height);
                                 }
                             }
                             text: @tr("People");
                             icon: @image-url("../icons/users-round.svg");
+                            fetches: MaskModels.people-missing;
                             primary: root.placing == "Part";
                             clicked => {
                                 root.menu-opening();
-                                parts-menu.show({ x: 0, y: self.height });
+                                parts-menu.open(0, self.height);
                             }
-                            parts-menu := ContextMenuArea {
-                                width: 0px;
-                                height: 0px;
-                                enabled: false;
-                                Menu {
-                                    MenuItem { title: @tr("Whole person"); activated => { root.add-part("Whole person", root.shape-mode); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: @tr("Face"); enabled: false; }
-                                    MenuItem { title: @tr("Face"); activated => { root.add-part("Face", root.shape-mode); } }
-                                    MenuItem { title: @tr("Facial skin"); activated => { root.add-part("Facial skin", root.shape-mode); } }
-                                    MenuItem { title: @tr("Eyebrows"); activated => { root.add-part("Eyebrows", root.shape-mode); } }
-                                    MenuItem { title: @tr("Eyes"); activated => { root.add-part("Eyes", root.shape-mode); } }
-                                    MenuItem { title: @tr("Iris"); activated => { root.add-part("Iris", root.shape-mode); } }
-                                    MenuItem { title: @tr("Lips"); activated => { root.add-part("Lips", root.shape-mode); } }
-                                    MenuItem { title: @tr("Teeth"); activated => { root.add-part("Teeth", root.shape-mode); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: @tr("Body"); enabled: false; }
-                                    MenuItem { title: @tr("Skin"); activated => { root.add-part("Skin", root.shape-mode); } }
-                                    MenuItem { title: @tr("Hair"); activated => { root.add-part("Hair", root.shape-mode); } }
-                                    MenuItem { title: @tr("Hands"); activated => { root.add-part("Hands", root.shape-mode); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: @tr("Clothing"); enabled: false; }
-                                    MenuItem { title: @tr("clothing" => "Top"); activated => { root.add-part("Top", root.shape-mode); } }
-                                    MenuItem { title: @tr("Bottoms"); activated => { root.add-part("Bottoms", root.shape-mode); } }
-                                    MenuItem { title: @tr("Shoes"); activated => { root.add-part("Shoes", root.shape-mode); } }
-                                    MenuItem { title: @tr("All clothing"); activated => { root.add-part("All clothing", root.shape-mode); } }
-                                }
+                            parts-menu := PopMenu {
+                                PopItem { text: @tr("Whole person"); activated => { root.add-part("Whole person", root.shape-mode); } }
+                                PopLine { }
+                                PopItem { text: @tr("Face"); enabled: false; }
+                                PopItem { text: @tr("Face"); activated => { root.add-part("Face", root.shape-mode); } }
+                                PopItem { text: @tr("Facial skin"); activated => { root.add-part("Facial skin", root.shape-mode); } }
+                                PopItem { text: @tr("Eyebrows"); activated => { root.add-part("Eyebrows", root.shape-mode); } }
+                                PopItem { text: @tr("Eyes"); activated => { root.add-part("Eyes", root.shape-mode); } }
+                                PopItem { text: @tr("Iris"); activated => { root.add-part("Iris", root.shape-mode); } }
+                                PopItem { text: @tr("Lips"); activated => { root.add-part("Lips", root.shape-mode); } }
+                                PopItem { text: @tr("Teeth"); activated => { root.add-part("Teeth", root.shape-mode); } }
+                                PopLine { }
+                                PopItem { text: @tr("Body"); enabled: false; }
+                                PopItem { text: @tr("Skin"); activated => { root.add-part("Skin", root.shape-mode); } }
+                                PopItem { text: @tr("Hair"); activated => { root.add-part("Hair", root.shape-mode); } }
+                                PopItem { text: @tr("Hands"); activated => { root.add-part("Hands", root.shape-mode); } }
+                                PopLine { }
+                                PopItem { text: @tr("Clothing"); enabled: false; }
+                                PopItem { text: @tr("clothing" => "Top"); activated => { root.add-part("Top", root.shape-mode); } }
+                                PopItem { text: @tr("Bottoms"); activated => { root.add-part("Bottoms", root.shape-mode); } }
+                                PopItem { text: @tr("Shoes"); activated => { root.add-part("Shoes", root.shape-mode); } }
+                                PopItem { text: @tr("All clothing"); activated => { root.add-part("All clothing", root.shape-mode); } }
                             }
                         }
                     }

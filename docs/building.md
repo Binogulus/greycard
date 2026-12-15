@@ -353,6 +353,13 @@ kept where `cargo test` keeps a passing test's output (`-- --nocapture`
 shows it). `GREYCARD_REQUIRE_ORT=1`, which the CI sets, makes each of
 them fail instead.
 
+The CI runs the tests under [cargo-nextest](https://nexte.st), which
+runs each test in a process of its own across every binary at once and
+so uses all the cores. `cargo test` runs the same tests and is all a
+change needs; with nextest installed (`cargo install cargo-nextest
+--locked`), `cargo nextest run` is the CI's way, and
+`.config/nextest.toml` its settings.
+
 `hooks/pre-push` runs the first two for you on a push that touches
 code, and lets a push of docs alone through at once. The tests it
 leaves to you and to the CI, which runs them on three platforms.

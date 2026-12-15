@@ -24,6 +24,12 @@
 //! copyright 2026 Daniel Vogelbacher), which follows the DNG SDK's
 //! exposure tone (Adobe).
 //!
+//! A file's own render whose file carries no curve takes
+//! [`ToneCurve::default_render`]: the points of rawler's
+//! `DEFAULT_RENDER_POINTS` (the same file, LGPL-2.1, copyright 2026
+//! Daniel Vogelbacher), the curve rawler's reference render takes in
+//! the same place.
+//!
 //! The spline is sampled once into a table that the CPU and the shader
 //! read by linear interpolation, so the two read the same numbers.
 //! [`TABLE_STEPS`] says how fine and why.
@@ -35,6 +41,8 @@
 //! table is held to 0..1, the range a display value has, and a table
 //! that is not all finite numbers (spacing near the floats' limit) is
 //! no curve.
+
+use std::sync::{Arc, LazyLock};
 
 /// Steps of the table over 0..1, with a sample at each end
 /// (`TABLE_STEPS + 1` samples). Linear interpolation between samples
@@ -79,6 +87,30 @@ impl ToneCurve {
         }
         let spline = Spline::through(points);
         Self::sampled(points, |x| spline.at(x))
+    }
+
+    /// The curve a file's own render takes where the file carries none
+    /// (`RawFrame::own_curve`): an S-curve through a fixed point near
+    /// 0.116 that keeps a picture's brightness and adds contrast about
+    /// it, so the brightness is the file's `BaselineExposure` and its
+    /// gain table's. Ported from rawler (the module's doc), whose
+    /// author fitted it to the tone of 65 cameras' JPEGs with their
+    /// brightening taken out.
+    pub fn default_render() -> Arc<ToneCurve> {
+        static CURVE: LazyLock<Arc<ToneCurve>> = LazyLock::new(|| {
+            Arc::new(
+                ToneCurve::new(&[
+                    [0.0, 0.0],
+                    [0.02, 0.012],
+                    [0.08, 0.073],
+                    [0.25, 0.291],
+                    [0.55, 0.655],
+                    [1.0, 1.0],
+                ])
+                .expect("the default curve's points are a curve"),
+            )
+        });
+        CURVE.clone()
     }
 
     /// This curve after the ramp a negative `BaselineExposure` of `ev`
@@ -256,6 +288,27 @@ mod tests {
         let r = s.after_negative_exposure(-0.5);
         let at = 0.2_f32 * (-0.5_f32).exp2();
         assert!((r.at(0.2) - s.at(at)).abs() < 1e-4);
+    }
+
+    /// The default render's curve through its points, rising, from black
+    /// to white, with its fixed point near 0.116: darker under it,
+    /// brighter over it (rawler's cases).
+    #[test]
+    fn the_default_render_is_an_s_curve_about_its_fixed_point() {
+        let c = ToneCurve::default_render();
+        for &[x, y] in c.points() {
+            assert!((c.at(x) - y).abs() < 1e-5, "{x}: {}", c.at(x));
+        }
+        assert!(c.table().windows(2).all(|w| w[0] < w[1]));
+        assert_eq!((c.at(0.0), c.at(1.0)), (0.0, 1.0));
+        assert!((c.at(0.116) - 0.116).abs() < 0.002, "{}", c.at(0.116));
+        for x in [0.01, 0.02, 0.05, 0.08] {
+            assert!(c.at(x) < x, "{x}");
+        }
+        for x in [0.15, 0.25, 0.55, 0.9] {
+            assert!(c.at(x) > x, "{x}");
+        }
+        assert_eq!(c.white(), [1.0, 1.0]);
     }
 
     /// The natural spline through (0, 0), (0.5, 0.75), (1, 1), worked by

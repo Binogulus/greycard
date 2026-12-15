@@ -66,7 +66,7 @@
 //! `Purpose::ModelsSee`, the retouch left out.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -271,16 +271,26 @@ pub fn develop(
     develop_as(path, edit, turn, lenses, &Purpose::Reduced)
 }
 
-/// [`develop`], with the fills kept on disk read through `fills`.
+/// [`develop`], with the fills kept on disk read through `fills` and
+/// the frame's depth `depth` given to a stage that reads it
+/// ([`depth_ready`]).
 pub fn develop_reading(
     path: &Path,
     edit: &Edit,
     turn: u8,
     lenses: Option<&greycard_lens::Database>,
-    fills: Option<&FillReader>,
+    (fills, depth): (Option<&FillReader>, Option<&crate::stages::DepthRef>),
     hold: &dyn crate::walk::Hold,
 ) -> Result<Developed, Why> {
-    walk_reduced(path, edit, turn, lenses, &Purpose::Reduced, fills, hold)
+    walk_reduced(
+        path,
+        edit,
+        turn,
+        lenses,
+        &Purpose::Reduced,
+        (fills, depth),
+        hold,
+    )
 }
 
 /// A reduced develop's hold while a frame is open in the editor, so a
@@ -351,7 +361,7 @@ impl Models for ReadFills<'_> {
         patch: &greycard_edit::retouch::Patch,
         region: &greycard_core::develop::retouch::Region,
         picture: &WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         NoModels.fill(patch, region, picture)
     }
 
@@ -363,9 +373,10 @@ impl Models for ReadFills<'_> {
         factor: usize,
         full: (usize, usize),
         shown: Option<&crate::shown::Shown>,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         self.0?
             .fill_read_only(patch, region, picture, factor, full, shown)
+            .map(Into::into)
     }
 
     fn could_fill_more(
@@ -398,17 +409,18 @@ pub fn develop_as(
     lenses: Option<&greycard_lens::Database>,
     purpose: &Purpose,
 ) -> Result<Developed, Why> {
-    walk_reduced(path, edit, turn, lenses, purpose, None, &NoHold)
+    walk_reduced(path, edit, turn, lenses, purpose, (None, None), &NoHold)
 }
 
-/// [`develop_as`], the fills read through `fills`.
+/// [`develop_as`], the fills read through `fills`, and `depth` given to
+/// a stage that reads it (none draws without it).
 fn walk_reduced(
     path: &Path,
     edit: &Edit,
     turn: u8,
     lenses: Option<&greycard_lens::Database>,
     purpose: &Purpose,
-    fills: Option<&FillReader>,
+    (fills, depth): (Option<&FillReader>, Option<&crate::stages::DepthRef>),
     hold: &dyn crate::walk::Hold,
 ) -> Result<Developed, Why> {
     debug_assert!(
@@ -431,6 +443,7 @@ fn walk_reduced(
     let decode = started.elapsed().as_secs_f64();
     let facts = input.facts(turn);
     let mut steps = stages(edit, purpose, &facts, lenses);
+    steps.given_depth(depth);
     // Nothing is kept for a walk after this one: a kept point holds its
     // picture, and the next stage would copy it rather than change it.
     steps.steps.retain(|s| !matches!(s, Step::Keep(_)));
@@ -605,6 +618,62 @@ pub fn masks_ready(ai: &mut Ai, path: &Path, edit: &Edit, turn: u8) -> Result<()
     Ok(())
 }
 
+/// The frame's depth for a stage of `edit`'s reduced develop that reads
+/// it, from the cache alone, asked before anything is decoded
+/// ([`ReducedDepth`]). Not in the cache, the develop draws without what
+/// reads it (the owner's decision 4: a thumbnail shows the blur only
+/// once the map is cached), and its pictures are kept under a stamp
+/// that says so (`edited_pictures::undepthed`), taken out when the map
+/// is made, so the frame is made again with it. No model runs here.
+pub fn depth_ready(ai: &mut Ai, path: &Path, edit: &Edit, turn: u8) -> ReducedDepth {
+    if !crate::stages::wants_depth(edit, &Purpose::Reduced) {
+        return ReducedDepth::Off;
+    }
+    if let Some(depth) = ai.develop_depth_cached(path, edit, turn) {
+        return ReducedDepth::Given(depth);
+    }
+    let why = ai
+        .develop_depth_missing(path, edit, turn)
+        .unwrap_or_else(|| "not made yet".into());
+    let wait = crate::edited_pictures::DepthWait::on(ai.develop_depth_file(path, edit, turn));
+    ReducedDepth::Without(why, wait)
+}
+
+/// The frame's depth for a reduced develop ([`depth_ready`]).
+#[derive(Debug)]
+pub enum ReducedDepth {
+    /// No stage of the edit reads it.
+    Off,
+    /// From the cache.
+    Given(crate::stages::DepthRef),
+    /// Not cached, and why: the develop draws without it, and its
+    /// pictures wait on the map.
+    Without(String, crate::edited_pictures::DepthWait),
+}
+
+impl ReducedDepth {
+    /// The map to give the walk, if there is one.
+    pub fn map(&self) -> Option<&crate::stages::DepthRef> {
+        match self {
+            ReducedDepth::Given(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Whether the develop goes without what reads the depth.
+    pub fn without(&self) -> bool {
+        matches!(self, ReducedDepth::Without(..))
+    }
+
+    /// What the pictures made without the depth wait on, if they are.
+    pub fn wait(&self) -> Option<&crate::edited_pictures::DepthWait> {
+        match self {
+            ReducedDepth::Without(_, wait) => Some(wait),
+            _ => None,
+        }
+    }
+}
+
 /// The learned masks `edit` draws, from the mask cache alone, for the
 /// frame at `path` whose full develop is `full`. `Err` names the
 /// shapes whose rasters are not cached at that aspect.
@@ -726,6 +795,9 @@ pub struct Reducer {
     network: Mutex<Vec<PathBuf>>,
     /// How many develops were begun, for the tests and the log.
     develops: AtomicUsize,
+    /// Whether its models held a WebGPU session when its lock was last
+    /// let go ([`AiGuard`]), read without the lock.
+    webgpu: AtomicBool,
 }
 
 /// What a frame whose pictures could not be made waits on before it is
@@ -742,6 +814,63 @@ enum Left {
     /// A look not there, a raster that does not read back, a model run
     /// that failed: stands until the key moves, or a fetch.
     Missing,
+}
+
+/// The reducer's models on its own threads, behind their lock: the
+/// worker reads whether they keep ONNX Runtime's WebGPU context alive,
+/// and lets them go, without waiting on a develop of theirs.
+///
+/// Its lock is taken for every thumbnail's mask reads on several
+/// threads, so a held lock is no sign of a session: whether it holds one
+/// is the flag each release of the lock leaves ([`AiGuard`]), read
+/// without the lock. A session opened under the lock counts from its
+/// release; letting go still takes the lock, without waiting, so
+/// nothing is pulled from under a run.
+impl crate::ai::Elsewhere for Reducer {
+    fn holds_webgpu(&self) -> bool {
+        match self.ai.try_lock() {
+            Ok(ai) => {
+                let holds = ai.holds_webgpu();
+                self.webgpu.store(holds, Ordering::SeqCst);
+                holds
+            }
+            Err(_) => self.webgpu.load(Ordering::SeqCst),
+        }
+    }
+
+    fn let_go_webgpu(&self) -> bool {
+        let gone = self.ai.let_go_webgpu();
+        if gone {
+            self.webgpu.store(false, Ordering::SeqCst);
+        }
+        gone
+    }
+}
+
+/// The reducer's models, held: on release, whether they hold a WebGPU
+/// session is left in the reducer's flag ([`Reducer`]'s `Elsewhere`).
+struct AiGuard<'a> {
+    ai: std::sync::MutexGuard<'a, Ai>,
+    webgpu: &'a AtomicBool,
+}
+
+impl std::ops::Deref for AiGuard<'_> {
+    type Target = Ai;
+    fn deref(&self) -> &Ai {
+        &self.ai
+    }
+}
+
+impl std::ops::DerefMut for AiGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Ai {
+        &mut self.ai
+    }
+}
+
+impl Drop for AiGuard<'_> {
+    fn drop(&mut self) {
+        self.webgpu.store(self.ai.holds_webgpu(), Ordering::SeqCst);
+    }
 }
 
 impl Reducer {
@@ -781,6 +910,7 @@ impl Reducer {
             quiet: Mutex::new(IDLE),
             network: Mutex::default(),
             develops: AtomicUsize::new(0),
+            webgpu: AtomicBool::new(false),
         }
     }
 
@@ -910,10 +1040,13 @@ impl Reducer {
 
     /// The reader of the mask cache and the store, on the folder the
     /// user chose for the models as it stands.
-    fn ai(&self) -> std::sync::MutexGuard<'_, Ai> {
+    fn ai(&self) -> AiGuard<'_> {
         let mut ai = self.ai.lock().expect("reduced ai");
         ai.follow_user_store();
-        ai
+        AiGuard {
+            ai,
+            webgpu: &self.webgpu,
+        }
     }
 
     /// `frame`'s masks under `key` are to be asked of the worker; whether
@@ -1160,6 +1293,17 @@ impl Reducer {
         // decode: the look, and the learned masks' rasters or models.
         look_ready(edit)?;
         masks_ready(&mut self.ai(), path, edit, turn)?;
+        let depth = depth_ready(&mut self.ai(), path, edit, turn);
+        if let ReducedDepth::Without(why, wait) = &depth {
+            // Kept without it on an earlier run, and its map still not
+            // made: they stand, and nothing is decoded.
+            if edited.note_undepthed(&hash, key, wait) {
+                return Ok(true);
+            }
+            tracing::info!(
+                "the edit's pictures of {name}: without the depth map ({why}); kept as such"
+            );
+        }
         let Some(marked) = edited.mark(&hash, key, crate::edited_pictures::REDUCED_RECIPE) else {
             // Being made by another of these threads (another link to
             // the same content, a copy): its pictures are this frame's
@@ -1185,7 +1329,14 @@ impl Reducer {
             return Err(Why::GaveWay);
         }
         let developed = self.pool().install(|| {
-            develop_reading(path, edit, turn, lenses.as_deref(), fills.as_ref(), &aside)
+            develop_reading(
+                path,
+                edit,
+                turn,
+                lenses.as_deref(),
+                (fills.as_ref(), depth.map()),
+                &aside,
+            )
         })?;
         let rasters = rasters(&mut self.ai(), path, edit, turn, developed.full)?;
         // The edit may have moved while the develop ran. A frame opened
@@ -1224,7 +1375,7 @@ impl Reducer {
             _ => String::new(),
         };
         let kept = edited
-            .store_reduced(&hash, key, &made, &marked)
+            .store_reduced_as(&hash, key, &made, &marked, depth.wait())
             .map_err(|e| Why::Failed(e.to_string()))?;
         drop(marked);
         match kept {
@@ -1257,6 +1408,49 @@ impl Reducer {
 
 #[cfg(test)]
 mod tests {
+    /// Thumbnails being reduced hold the reducer's lock for their mask
+    /// reads: a frame left short of memory meanwhile still lets the
+    /// remove's sessions go (Remove, not Blocked), since the reducer's
+    /// models hold no WebGPU session. Where they hold one, its flag says
+    /// so through the lock, and the remove's are kept.
+    #[test]
+    fn thumbnails_being_reduced_do_not_keep_the_remove_held() {
+        use crate::ai::{Ai, Elsewhere, Moment, give_back_unified};
+        use crate::memory::Beside;
+        const GIB: u64 = 1 << 30;
+        let short = Some(Beside {
+            room: 4 * GIB,
+            during: GIB,
+            need: 2 * GIB,
+            shelf: 0,
+        });
+        let open = || {
+            let mut ai = Ai::for_test(
+                greycard_ai::Store::at("no-store"),
+                vec![greycard_ai::Provider::WebGpu],
+            );
+            ai.unet_by_test = Some((1024, 5 * GIB));
+            ai.set_removes_ran_by_test(true);
+            ai
+        };
+        for holds in [false, true] {
+            let mut models = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+            models.freed_by_test = if holds { GIB } else { 0 };
+            let reducer = Arc::new(Reducer::with_ai(models));
+            // A mask read, its lock let go: the flag left.
+            drop(reducer.ai());
+            let mut ai = open();
+            ai.set_elsewhere(vec![reducer.clone() as Arc<dyn Elsewhere>]);
+            // A thumbnail's mask reads under way.
+            let reading = reducer.ai();
+            assert_eq!(reducer.holds_webgpu(), holds);
+            let gave = give_back_unified(&mut [&mut ai], short, Moment::Left(None));
+            drop(reading);
+            assert_eq!(gave, !holds, "holds {holds}");
+            assert_eq!(ai.unet_by_test.is_none(), !holds, "holds {holds}");
+        }
+    }
+
     /// A look whose tables are all made for another display curve of
     /// ours is set aside under a camera profile's own tone curve, not
     /// missing: the export does not report it and the reduced develop
@@ -1393,8 +1587,11 @@ mod tests {
                 patch: &greycard_edit::retouch::Patch,
                 region: &greycard_core::develop::retouch::Region,
                 picture: &WorkingImage,
-            ) -> Option<Vec<f32>> {
-                self.0.fill(patch, region, picture).ok().map(|(d, _)| d)
+            ) -> Option<crate::ai::FillValues> {
+                self.0
+                    .fill(patch, region, picture)
+                    .ok()
+                    .map(|(d, _)| d.into())
             }
             fn could_fill_more(
                 &mut self,
@@ -1429,7 +1626,7 @@ mod tests {
         ai.forget(Some(path.clone()));
         let reader = ai.fill_reader(&path).expect("a reader on disk");
         assert!(matches!(
-            develop_reading(&path, &edit, 0, None, Some(&reader), &NoHold),
+            develop_reading(&path, &edit, 0, None, (Some(&reader), None), &NoHold),
             Err(Why::OnOpen(_))
         ));
         // The full develop makes the fill and keeps it.
@@ -1448,8 +1645,8 @@ mod tests {
         )
         .expect("the full develop");
         assert!(full.without.is_empty());
-        let read =
-            develop_reading(&path, &edit, 0, None, Some(&reader), &NoHold).expect("the fill read");
+        let read = develop_reading(&path, &edit, 0, None, (Some(&reader), None), &NoHold)
+            .expect("the fill read");
         // The hole is the fill's, the patch's point (in units of the
         // width) at its center.
         let w = read.image.width;
@@ -1529,7 +1726,7 @@ mod tests {
         let raw = dir.join("aside.dng");
         crate::testing::linear_dng(&raw, 600, 400, "Test", "Cam");
         let aside = StandAside::new(&edited);
-        let read = develop_reading(&raw, &warm, 0, None, None, &aside);
+        let read = develop_reading(&raw, &warm, 0, None, (None, None), &aside);
         assert!(matches!(read, Err(Why::GaveWay)), "{:?}", read.map(|_| ()));
         let hash = greycard_library::hash_file(&frame.path).unwrap();
         let key = edited.key_of(&frame.path, &warm);
@@ -1927,6 +2124,40 @@ mod tests {
         }
         // Each read its file: the decode, and the Sky's size.
         assert_eq!(greycard_core::decode::maps_under(&raws), 0, "raws mapped");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A lens blur whose depth answer is on disk but will not read
+    /// (damaged, half written): the frame is decoded once and kept
+    /// without the blur, and the next ask finds it kept rather than
+    /// decoding it again, the damaged file not taken for a map made. A
+    /// map written over it ends them.
+    #[test]
+    fn a_damaged_depth_answer_decodes_the_frame_once() {
+        let dir = scratch("damaged-answer");
+        let mut blurred = Edit::for_picture();
+        blurred.lens_blur.enabled = true;
+        blurred.lens_blur.amount = 1.0;
+        let (frame, edited) = frame(&dir, "blur.png", &blurred, None);
+        let store = || greycard_ai::Store::at(dir.join("models"));
+        let answer = Ai::for_test_on_disk(store())
+            .develop_depth_file(&frame.path, &blurred, 0)
+            .expect("kept on disk");
+        std::fs::create_dir_all(answer.parent().unwrap()).unwrap();
+        std::fs::write(&answer, b"not a map").unwrap();
+        let reducer = Reducer::with_ai(Ai::for_test_on_disk(store()));
+        let hash = greycard_library::hash_file(&frame.path).unwrap();
+        let key = edited.key_of(&frame.path, &blurred);
+        assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        assert_eq!(reducer.develops(), 1);
+        assert!(edited.all_kept(&hash, key), "kept, not let go");
+        for _ in 0..3 {
+            assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        }
+        assert_eq!(reducer.develops(), 1, "decoded once");
+        // Written over (another length): a map made, the pictures stale.
+        std::fs::write(&answer, b"another map's bytes").unwrap();
+        assert!(!edited.all_kept(&hash, key));
         crate::testing::remove_dir_retry(&dir);
     }
 

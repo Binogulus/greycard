@@ -1,0 +1,372 @@
+// Top bar across the window above the strips and body: the banner for a
+// lost GPU in the middle, and at its right, in this order: the jobs
+// running (what they are doing in words, then the ring of how far they
+// have got), a newer release while there is one, and the Help menu.
+// The jobs' list opens under the bar on a click.
+
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
+import { Theme } from "../theme.slint";
+import { JobRow } from "../structs.slint";
+import { PanelButton } from "../kit/button.slint";
+import { ScrollPane } from "../kit/scroll.slint";
+import { StripIcon, StripCard } from "sidebars.slint";
+import { Ring, JobLine } from "jobs.slint";
+
+// The jobs' button: what the jobs are doing in two parts, the second
+// quieter, and the ring, red once a job has failed. The ring is last,
+// so in the right-aligned bar it stays where it is as the words change.
+component JobsButton inherits Rectangle {
+    in property <int> running;
+    in property <bool> failed;
+    in property <float> share;
+    in property <string> label;
+    in property <string> label-more;
+    in property <bool> lit;
+    callback clicked();
+    width: row.preferred-width;
+    height: Theme.strip-button;
+    border-radius: Theme.radius-md;
+    background: root.lit ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    // Jobs: the top bar's jobs button, and how many are running
+    accessible-label: @tr("Jobs: {n} running" | "Jobs: {n} running" % root.running);
+    accessible-description: root.label-more == "" ? root.label
+        : root.label == "" ? root.label-more
+        : root.label + " · " + root.label-more;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        if root.label != "": jobs-words := Text {
+            accessible-role: none;
+            text: root.label;
+            font-size: Theme.font-sm;
+            color: root.failed && root.running == 0 ? Theme.warn-red : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.label-more != "": jobs-words-more := Text {
+            accessible-role: none;
+            text: root.label-more;
+            font-size: Theme.font-sm;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+        ring := Ring {
+            y: (parent.height - self.height) / 2;
+            share: root.running > 0 ? root.share : 1;
+            ink: root.running > 0 ? Theme.accent : root.failed ? Theme.warn-red : Theme.text-muted;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.dismissed = true;
+            root.clicked();
+        }
+        changed has-hover => { if (!self.has-hover) { root.dismissed = false; } }
+    }
+    property <bool> dismissed: false;
+    StripCard {
+        // The top bar's jobs button's card
+        label: @tr("Jobs");
+        hovered: ta.has-hover;
+        dismissed: root.dismissed;
+        below: true;
+        anchor-w: root.width;
+        anchor-h: root.height;
+    }
+}
+
+export component TopBar inherits Rectangle {
+    /// The jobs list, its count running, a failure among it, and the
+    /// share of the running work done (-1 for none).
+    in property <[JobRow]> jobs;
+    in property <int> jobs-running;
+    in property <bool> jobs-failed;
+    in property <float> jobs-share;
+    /// What the jobs are doing, in two parts ("Exporting", "+1 · 2
+    /// pending"), and whether there are any: with none, no button.
+    in property <string> jobs-label;
+    in property <string> jobs-label-more;
+    in property <bool> jobs-any;
+    callback job-stopped(int);
+    callback job-dismissed(int);
+    changed jobs-any => {
+        if (!root.jobs-any) {
+            jobs-list.close();
+        }
+    }
+    /// Set by Rust (`--sheet jobs`) to show the list; cleared at once.
+    in-out property <bool> jobs-shown;
+    changed jobs-shown => {
+        if (self.jobs-shown) {
+            self.jobs-shown = false;
+            jobs-list.show();
+        }
+    }
+    /// Help menu item chosen: "keys", "guide", or "report".
+    callback help-picked(string);
+    /// Fired when the Help button is clicked so the window can focus keys.
+    callback help-opened();
+    /// Set by Rust (e.g. `--sheet help`) to open the Help menu; `help-taken` clears it.
+    in property <bool> help-asked;
+    callback help-taken();
+    changed help-asked => {
+        if (self.help-asked) {
+            root.help-taken();
+            help-menu.open(0, 0);
+        }
+    }
+    /// Version string of a newer release, or "" when none is available.
+    in property <string> update-version;
+    callback update-open();
+    callback update-dismissed();
+    /// The banner: the ops are on the CPU after a lost GPU.
+    in property <bool> gpu-banner;
+    /// The GPU was lost again in the run the retry started: the banner
+    /// says so and offers no retry (`gpu_lost::Offer::FailedAgain`).
+    in property <bool> gpu-retry-failed;
+    /// Attempt to Re-Enable GPU (`gpu_lost::offer_gpu_again`).
+    callback gpu-again();
+    callback gpu-banner-dismissed();
+
+    background: Theme.base;
+    accessible-role: groupbox;
+    // Top bar landmark for screen readers
+    accessible-label: @tr("Top bar");
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    right-row := HorizontalLayout {
+        alignment: end;
+        // Align the rightmost button's center with the right tool strip.
+        padding-right: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        spacing: Theme.space-1;
+        if root.jobs-any: jobs-button := JobsButton {
+            y: (parent.height - self.height) / 2;
+            running: root.jobs-running;
+            failed: root.jobs-failed;
+            share: root.jobs-share;
+            label: root.jobs-label;
+            label-more: root.jobs-label-more;
+            lit: jobs-list.is-open;
+            clicked => { jobs-list.show(); }
+        }
+        if root.update-version != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: update-button.width;
+            height: update-button.height;
+            update-button := StripIcon {
+                entry: {
+                    id: "update",
+                    // Top bar update popup: a newer version is available; {} is its version
+                    name: @tr("{} is available", root.update-version),
+                    key: "",
+                    icon: @image-url("../icons/circle-arrow-up.svg"),
+                };
+                checkable: false;
+                card-below: true;
+                lit: update-list.is-open;
+                chosen => { update-list.show(); }
+            }
+            Rectangle {
+                x: parent.width - self.width - 3px;
+                y: 3px;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.accent;
+            }
+        }
+        help := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "help",
+                name: @tr("Help"),
+                key: "",
+                icon: @image-url("../icons/circle-help.svg"),
+            };
+            checkable: false;
+            spoken: @tr("Help menu");
+            card-below: true;
+            chosen => {
+                root.help-opened();
+                help-menu.open(0, 0);
+            }
+        }
+    }
+    // A lost GPU put the ops on the CPU: said in the middle of the
+    // bar, with the GPU to ask for again once, until dismissed. As
+    // wide as its words, and never into the row at the right (the
+    // jobs' words grow it): its width, and at least two buttons', is
+    // kept clear on each side.
+    property <length> banner-clear: max(2 * Theme.sidebar-strip, right-row.preferred-width) + Theme.space-2;
+    // Top bar banner: an error on the GPU turned acceleration off
+    property <string> gpu-failed: @tr("Error encountered on the GPU: Disabling GPU acceleration");
+    // Top bar banner: the GPU failed again after a retry
+    property <string> gpu-failed-again: @tr("Error encountered on the GPU again: GPU acceleration stays off");
+    if root.gpu-banner: gpu-banner := Rectangle {
+        width: min(self.preferred-width, root.width - 2 * root.banner-clear);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        height: Theme.control-height + 2 * Theme.space-1;
+        background: Theme.raised;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.warn-yellow;
+        accessible-role: groupbox;
+        accessible-label: banner-text.text;
+        HorizontalLayout {
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-1;
+            spacing: Theme.space-2;
+            Image {
+                source: @image-url("../icons/triangle-alert.svg");
+                colorize: Theme.warn-yellow;
+                width: Theme.icon;
+                height: Theme.icon;
+                y: (parent.height - self.height) / 2;
+            }
+            banner-text := Text {
+                text: root.gpu-retry-failed ? root.gpu-failed-again : root.gpu-failed;
+                font-size: Theme.font-sm;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if !root.gpu-retry-failed: gpu-again-button := PanelButton {
+                y: (parent.height - self.height) / 2;
+                // Top bar banner: turns GPU acceleration back on
+                text: @tr("Attempt to Re-Enable GPU");
+                // Top bar banner: what Attempt to Re-Enable GPU does
+                words: @tr("Saves and restarts greycard on the GPU");
+                horizontal-stretch: 0;
+                clicked => { root.gpu-again(); }
+            }
+            gpu-banner-dismiss := PanelButton {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("../icons/x.svg");
+                // Top bar banner: hides the banner for this run
+                words: @tr("Dismiss");
+                width: Theme.control-height;
+                horizontal-stretch: 0;
+                clicked => { root.gpu-banner-dismissed(); }
+            }
+        }
+    }
+    // The jobs' list, under the bar's right end.
+    jobs-list := PopupWindow {
+        width: min(360px, root.width - 2 * Theme.space-2);
+        x: root.width - self.width - Theme.space-2;
+        y: root.height + Theme.space-1;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: Theme.space-3;
+                if root.jobs.length > 0: ScrollPane {
+                    height: min(jobs-rows.preferred-height, 360px);
+                    jobs-rows := VerticalLayout {
+                        spacing: Theme.space-3;
+                        for job in root.jobs: JobLine {
+                            job: job;
+                            stopped(id) => { root.job-stopped(id); }
+                            dismissed(id) => { root.job-dismissed(id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    update-list := PopupWindow {
+        width: min(320px, root.width - 2 * Theme.space-2);
+        x: root.width - self.width - Theme.space-2;
+        y: root.height + Theme.space-1;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            HorizontalLayout {
+                padding: Theme.space-1 + 2px;
+                update-row := Rectangle {
+                    height: 40px;
+                    border-radius: Theme.radius-md;
+                    background: update-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("{} is available", root.update-version);
+                    accessible-action-default => { root.update-open(); update-list.close(); }
+                    update-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.update-open(); update-list.close(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-1;
+                        spacing: Theme.space-2;
+                        Image {
+                            source: @image-url("../icons/sparkles.svg");
+                            colorize: Theme.accent-text;
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            // Top bar update popup: a newer version is available; {} is its version
+                            text: @tr("{} is available", root.update-version);
+                            font-size: Theme.font-sm;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        update-dismiss := PanelButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("../icons/x.svg");
+                            accessible-role: button;
+                            // Top bar update popup: dismisses the version notice
+                            accessible-label: @tr("Not now: do not offer {} again", root.update-version);
+                            words: @tr("Not now");
+                            width: Theme.control-height;
+                            horizontal-stretch: 0;
+                            clicked => { root.update-dismissed(); update-list.close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    help-menu := PopMenu {
+        x: help.x;
+        y: root.height;
+        width: 0px;
+        height: 0px;
+        PopItem {
+            // Help menu: opens the keyboard shortcuts sheet
+            text: @tr("Keys (?)");
+            activated => { root.help-picked("keys"); }
+        }
+        PopItem {
+            text: @tr("User guide");
+            activated => { root.help-picked("guide"); }
+        }
+        PopLine { }
+        PopItem {
+            text: @tr("Report a problem...");
+            activated => { root.help-picked("report"); }
+        }
+    }
+}

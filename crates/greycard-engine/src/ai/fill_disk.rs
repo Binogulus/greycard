@@ -30,17 +30,27 @@ impl Ai {
         let Some(((engine, lesser), stored, data)) = read else {
             return false;
         };
+        let hidden = self.hidden_key(window, size);
+        let made = (patch.clone(), window, hidden, stored, engine, lesser, data);
+        // LaMa's fill of a removal past the remove's old size cap: the
+        // remove makes it where it can hold it here, and its fill takes
+        // the slot; LaMa's is shown meanwhile ([`Ai::stand_in`]), and
+        // served if the card is short of the remove when asked.
+        if engine == Engine::Lama && self.remove_runs_here(patch, window) {
+            tracing::info!(
+                "fill {}: the fill cache's was LaMa's, made past the remove's old size cap; the remove makes it now",
+                patch.name()
+            );
+            self.superseded.insert((patch.id, patch.seed), made);
+            return false;
+        }
         tracing::info!(
             "fill {}: read from the fill cache, {}x{} made by {engine:?}",
             patch.name(),
             region.width,
             region.height
         );
-        let hidden = self.hidden_key(window, size);
-        self.fills.insert(
-            (patch.id, patch.seed),
-            (patch.clone(), window, hidden, stored, engine, lesser, data),
-        );
+        self.fills.insert((patch.id, patch.seed), made);
         true
     }
 
@@ -111,11 +121,12 @@ impl Ai {
         image: &WorkingImage,
         window: Window,
         made: (Engine, bool),
-        mut data: Vec<f32>,
-    ) -> Vec<f32> {
-        for v in &mut data {
-            *v = half::f16::from_f32(v.clamp(-65504.0, 65504.0)).to_f32();
-        }
+        data: Vec<f32>,
+    ) -> FillData {
+        let data: FillData = data
+            .iter()
+            .map(|v| half::f16::from_f32(v.clamp(-65504.0, 65504.0)))
+            .collect();
         let size = (image.width, image.height);
         let print = window_print(image, region, window);
         if let Some(path) = self.fill_path(patch, region, size, window) {
@@ -131,6 +142,9 @@ impl Ai {
             );
         }
         let hidden = self.hidden_key(window, size);
+        // LaMa's kept from before the remove took the window has served
+        // its turn once another fill takes the slot.
+        self.superseded.remove(&(patch.id, patch.seed));
         self.fills.insert(
             (patch.id, patch.seed),
             (
@@ -140,7 +154,7 @@ impl Ai {
                 print,
                 made.0,
                 made.1,
-                data.clone(),
+                Arc::clone(&data),
             ),
         );
         data
@@ -412,12 +426,17 @@ pub(super) fn window_print(image: &WorkingImage, region: &Region, window: Window
 /// number of bins leaves the reduced picture's pixels off the full
 /// ones by that side modulo the factor, at most one full pixel at a
 /// factor of two; the median compare takes it in.
+///
+/// Each row of blocks is summed on its own thread, its pixels added in
+/// the order one pass down the window adds them, so the print is the
+/// same to the bit on any number of threads (the tests' `print_plain`).
 fn reduced_print(
     image: &WorkingImage,
     region: &Region,
     window: Window,
     factor: usize,
 ) -> WindowPrint {
+    use rayon::prelude::*;
     let covered = |px: usize, py: usize| {
         px >= region.x
             && px < region.x + region.width
@@ -429,7 +448,6 @@ fn reduced_print(
         window.width.div_ceil(PRINT_BLOCK),
         window.height.div_ceil(PRINT_BLOCK),
     );
-    let mut sums = vec![([0.0f64; 3], 0usize); bw * bh];
     let (x0, x1) = (
         window.x / factor,
         (window.x + window.width).div_ceil(factor).min(image.width),
@@ -441,31 +459,42 @@ fn reduced_print(
             .min(image.height),
     );
     let inside = |c: usize, from: usize, len: usize| c >= from && c < from + len;
-    for ry in y0..y1 {
-        let cy = ry * factor + factor / 2;
-        if !inside(cy, window.y, window.height) {
-            continue;
-        }
-        for rx in x0..x1 {
-            let cx = rx * factor + factor / 2;
-            if !inside(cx, window.x, window.width) {
-                continue;
+    let rows: Vec<Vec<([f64; 3], usize)>> = (0..bh)
+        .into_par_iter()
+        .map(|by| {
+            // The window's rows whose blocks are this row's.
+            let top = window.y + by * PRINT_BLOCK;
+            let band = top..(top + PRINT_BLOCK).min(window.y + window.height);
+            let mut sums = vec![([0.0f64; 3], 0usize); bw];
+            for ry in y0..y1 {
+                let cy = ry * factor + factor / 2;
+                if !band.contains(&cy) {
+                    continue;
+                }
+                for rx in x0..x1 {
+                    let cx = rx * factor + factor / 2;
+                    if !inside(cx, window.x, window.width) {
+                        continue;
+                    }
+                    let hole = (0..factor).any(|dy| {
+                        (0..factor).any(|dx| covered(rx * factor + dx, ry * factor + dy))
+                    });
+                    if hole {
+                        continue;
+                    }
+                    let i = (ry * image.width + rx) * 3;
+                    let (sum, n) = &mut sums[(cx - window.x) / PRINT_BLOCK];
+                    for (s, v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
+                        *s += f64::from(*v);
+                    }
+                    *n += 1;
+                }
             }
-            let hole = (0..factor)
-                .any(|dy| (0..factor).any(|dx| covered(rx * factor + dx, ry * factor + dy)));
-            if hole {
-                continue;
-            }
-            let i = (ry * image.width + rx) * 3;
-            let (sum, n) =
-                &mut sums[((cy - window.y) / PRINT_BLOCK) * bw + (cx - window.x) / PRINT_BLOCK];
-            for (s, v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
-                *s += f64::from(*v);
-            }
-            *n += 1;
-        }
-    }
-    sums.iter()
+            sums
+        })
+        .collect();
+    rows.iter()
+        .flatten()
         .map(|(sum, n)| {
             if *n == 0 {
                 return [EMPTY_BLOCK; 3];
@@ -491,7 +520,7 @@ fn write_fill(
     window: Window,
     region: (usize, usize),
     print: &[[u16; 3]],
-    data: &[f32],
+    data: &[half::f16],
 ) -> bool {
     use std::io::Write;
     let part = path.with_extension("fill-part");
@@ -512,9 +541,10 @@ fn write_fill(
             }
         }
         for v in data {
-            out.write_all(&half::f16::from_f32(*v).to_le_bytes())?;
+            out.write_all(&v.to_le_bytes())?;
         }
-        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        let out = out.into_inner().map_err(|e| e.into_error())?;
+        greycard_core::fs::sync_file(&out, &part, true)?;
         std::fs::rename(&part, path)?;
         Ok(())
     };
@@ -551,7 +581,7 @@ fn read_slot(
     window: Window,
     region: (usize, usize),
     takes: impl Fn(&[[u16; 3]]) -> bool,
-) -> Option<((Engine, bool), WindowPrint, Vec<f32>)> {
+) -> Option<((Engine, bool), WindowPrint, FillData)> {
     let mut files: Vec<_> = slot_files(slot)
         .into_iter()
         .filter_map(|f| {
@@ -575,7 +605,7 @@ fn write_slot(
     window: Window,
     region: (usize, usize),
     print: &[[u16; 3]],
-    data: &[f32],
+    data: &[half::f16],
 ) -> bool {
     let files = slot_files(slot);
     let same = |f: &Path| {
@@ -619,7 +649,7 @@ fn read_fill(
     window: Window,
     region: (usize, usize),
     takes: impl FnOnce(&[[u16; 3]]) -> bool,
-) -> Option<((Engine, bool), WindowPrint, Vec<f32>)> {
+) -> Option<((Engine, bool), WindowPrint, FillData)> {
     use std::io::Read;
     // The header and the print first: a slot of another version or
     // picture is not read through on every develop.
@@ -683,7 +713,7 @@ fn read_fill(
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|b| half::f16::from_le_bytes(*b).to_f32())
+        .map(|b| half::f16::from_le_bytes(*b))
         .collect();
     Some((engine, print, data))
 }
@@ -934,7 +964,7 @@ impl FillReader {
 /// two grids are off by that side modulo the factor (at most one full
 /// pixel at two), which a thumbnail does not show.
 fn box_down(
-    data: &[f32],
+    data: &[half::f16],
     full: &Region,
     region: &Region,
     image: &WorkingImage,
@@ -955,7 +985,7 @@ fn box_down(
                     }
                     let i = ((fy - full.y) * full.width + (fx - full.x)) * 3;
                     for (s, v) in sum.iter_mut().zip(&data[i..i + 3]) {
-                        *s += v;
+                        *s += f32::from(*v);
                     }
                     n += 1;
                 }

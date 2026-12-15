@@ -5,7 +5,8 @@
 # On Linux, macOS and Windows, since the file chooser, the monitor
 # profile and the window subsystem each have a Linux side and an
 # everywhere-else side behind cfg, and a change to one cannot be seen
-# to compile from the others. The Mac runner is Apple silicon and, on
+# to compile from the others. The macOS side is linted from Linux
+# (clippy-macos-from-linux below), not on the Mac. The Mac runner is Apple silicon and, on
 # a private repo, costs ten Linux minutes to the minute; drop it from
 # the matrix if that is too dear.
 #
@@ -55,6 +56,15 @@ env:
   # fails, and the debug sections for wgpu, ort, Slint and rawler are
   # most of a build that filled the Linux runner's disk on 2026-09-21.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The workspace's own crates at opt-level 1 here, where Cargo.toml
+  # leaves them at 0 for a quick build at a desk: a leg is an hour of
+  # tests running to four minutes of them building, and with the
+  # dependencies already at 2 the loops left are ours (issue 359).
+  # Debug assertions and overflow checks belong to the dev profile and
+  # not to the level, so they stay on. Set for the whole workflow, so
+  # clippy, the ONNX Runtime step and the tests share one build of
+  # every build script.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
 
 jobs:
   check:
@@ -80,6 +90,22 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: The runner's machine
+        # A hosted runner of one label is not always the same machine:
+        # Linux's test step has run at about 57 minutes or about 85,
+        # little between, with clippy slower in the same runs. The image
+        # names itself in the log but not its processor, so say it
+        # here, as a notice the run's annotations keep, to tell a slow
+        # change from a slow runner when comparing timings (#359).
+        run: |
+          case "$RUNNER_OS" in
+            Linux) cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -1) ;;
+            macOS) cpu=$(sysctl -n machdep.cpu.brand_string) ;;
+            Windows) cpu=$(powershell -NoProfile -Command \
+              "(Get-CimInstance Win32_Processor | Select-Object -First 1).Name" | tr -d '\r') ;;
+          esac
+          echo "::notice title=Runner machine::$cpu, $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads"
 
       - name: Room to build
         # The hosted image ships .NET, Android and Haskell toolchains
@@ -116,17 +142,28 @@ jobs:
           ls -d "/c/Program Files"*"/Microsoft Visual Studio"/*/*/VC/Tools/MSVC/*/ \
             2>/dev/null || echo "no VC/Tools/MSVC directory found"
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           components: rustfmt, clippy
 
+      # Saved from master only: a pull request restores master's cache
+      # and leaves none of its own. A pull request's cache serves only
+      # its own later runs, and each one's three legs saved about 2 GB
+      # against the repository's 10 GB, so master's own were evicted
+      # and the next pull request built every dependency (#359).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: cargo fmt
         run: cargo fmt --check
 
       - name: cargo clippy
+        # Not on the Mac: its code is linted from Linux, in a job of
+        # its own, so the Mac leg holds one of an account's five macOS
+        # runners for less of the hour.
+        if: runner.os != 'macOS'
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: ONNX Runtime library
@@ -136,7 +173,63 @@ jobs:
         # build fingerprint) run here as they did when it was linked in.
         run: scripts/ort-dylib.sh debug
 
-      - name: cargo test
+      # A prebuilt binary at a pinned version, a few seconds; built
+      # from source it is minutes of every run.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: sccache
+        # The workspace's own crates cached by a hash of what goes into
+        # each compile, in the Actions cache: rust-cache keeps only the
+        # dependencies, and without this every run compiles every crate
+        # of ours, greycard-slint's 8 to 19 minutes among them (#359).
+        # Libraries only; anything linked (test binaries, a library's
+        # test build) can't be cached. Written from master only, like
+        # rust-cache: a pull request reads master's entries. Only the
+        # build and test steps go through it, so clippy is untouched.
+        # SCCACHE_IDLE_TIMEOUT is 0 where it runs: its server otherwise
+        # quits ten minutes after the last compile was asked for, even
+        # with one still running, and on the Mac greycard-slint outlasts
+        # that and starts over.
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+
+      - name: Build the tests
+        # The test binaries built apart from their run, so the step
+        # times say how much of a leg is compiling and how much testing,
+        # and with --timings, which crates the compile goes to: at
+        # opt-level 1 the workspace's own crates build on every run,
+        # since rust-cache keeps only the dependencies (issue 359). The
+        # same command and environment as the run, so nothing builds
+        # twice.
+        env:
+          GREYCARD_REQUIRE_ORT: '1'
+          GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
+          WGPU_BACKEND: ${{ runner.os == 'Linux' && 'vulkan' || '' }}
+          SCCACHE_GHA_ENABLED: 'on'
+          SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/master' && 'READ_WRITE' || 'READ_ONLY' }}
+          SCCACHE_IDLE_TIMEOUT: '0'
+          RUSTC_WRAPPER: sccache
+        run: cargo nextest run --locked --profile ci --no-run --timings
+
+      - name: sccache's hits
+        # What came from the cache and what could not, in the log.
+        if: success() || failure()
+        run: sccache --show-stats
+
+      - name: The build's timings
+        if: success() || failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cargo-timings-${{ matrix.os }}
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: cargo nextest
         # On Linux a GPU test that finds no adapter fails instead of
         # returning, so a broken lavapipe cannot pass the GPU tests by
         # skipping them. The Mac and Windows runners are not held to
@@ -149,11 +242,59 @@ jobs:
         # so a test that cannot find it fails rather than skipping, and
         # a library that lands where the tests do not look turns the
         # run red instead of leaving the runtime paths unchecked.
+        # Under nextest, a process a test over all the binaries at once
+        # (.config/nextest.toml), where cargo test ran the
+        # binaries in turn.
         env:
           GREYCARD_REQUIRE_ORT: '1'
           GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
           WGPU_BACKEND: ${{ runner.os == 'Linux' && 'vulkan' || '' }}
-        run: cargo test --locked
+          SCCACHE_GHA_ENABLED: 'on'
+          SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/master' && 'READ_WRITE' || 'READ_ONLY' }}
+          SCCACHE_IDLE_TIMEOUT: '0'
+          RUSTC_WRAPPER: sccache
+        run: cargo nextest run --locked --profile ci
+
+      - name: cargo test --doc
+        # nextest runs no doctests. The workspace has none today, and
+        # this is seconds on the build above; one added later runs here.
+        run: cargo test --locked --doc
+
+  # clippy for aarch64-apple-darwin, on Linux: the macOS-only code is
+  # linted here, where a Linux runner is plentiful, not on the Mac,
+  # where an account may run five at once (#359). Checking does not
+  # link, so no macOS linker or library is needed; zig compiles the four
+  # C build scripts (blake3, ring, lcms2-sys, libsqlite3-sys) with the
+  # macOS C headers it ships, and no Apple SDK is used.
+  clippy-macos-from-linux:
+    if: github.event_name != 'schedule'
+    name: clippy for macOS, on Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: zig and cargo-zigbuild
+        run: |
+          python3 -m pip install --user --break-system-packages ziglang==0.15.2
+          cargo install --locked cargo-zigbuild@0.24.1
+
+      - name: cargo clippy
+        # cargo-zigbuild's own clippy, called directly: through cargo,
+        # as a zigbuild subcommand, it only builds.
+        run: |
+          cargo-zigbuild clippy --locked --all-targets \
+            --target aarch64-apple-darwin -- -D warnings
 
   # The translators' catalogs: the template against the source and each
   # language's placeholders, in seconds with no build. A catalog behind
@@ -185,13 +326,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: cargo check
         run: cargo check --locked --manifest-path fuzz/Cargo.toml
@@ -209,11 +352,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       # Built from source, pinned and locked, and kept under its version
       # and the platform; see release.yml. The paths are release.yml's

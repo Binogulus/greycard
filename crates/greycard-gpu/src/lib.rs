@@ -19,10 +19,16 @@
 //! ([`Context::denoise_profiled`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
-//! the reference's on the CPU, and the Bayer demosaics: AMaZE
+//! the reference's on the CPU, the effects' block sums and apply
+//! ([`Context::effects`]), their blur staying the reference's on the
+//! CPU, the lens blur and the depth's upsample it reads
+//! ([`Context::lens_blur_of`]), and the Bayer demosaics: AMaZE
 //! ([`Context::demosaic_amaze`]), RCD, VNG4, and their duals
 //! ([`Context::demosaic_rcd`], [`Context::demosaic_vng4`],
-//! [`Context::demosaic_rcd_dual`]).
+//! [`Context::demosaic_rcd_dual`]), and Markesteijn's on X-Trans
+//! ([`Context::demosaic_markesteijn`]); and the film simulation's
+//! per-pixel model, greycard-film's rather than greycard-core's
+//! ([`Context::film`]).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,13 +55,26 @@ mod defringe;
 mod dehaze;
 mod demosaic;
 mod denoise;
+mod effects;
+mod film;
+/// What FXC will not compile, found without Windows: for the tests of
+/// every crate with shaders.
+#[cfg(any(test, feature = "testing"))]
+pub mod fxc;
 mod lens;
+mod lens_blur;
 mod local_contrast;
+mod memory;
 mod plumbing;
 mod sharpen;
 mod transfer;
+mod xtrans;
 
 pub use denoise::DenoiseTerms;
+pub use film::FilmTables;
+pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
+pub use local_contrast::KernelBuild;
+pub use memory::{Shortage, declined_for_room};
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
 
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +92,14 @@ pub enum Error {
     /// that raced another thread's submits.
     #[error("the GPU while {what}: {error}")]
     Gpu { what: &'static str, error: String },
+    /// The device had no room for what `what` made: caught in the
+    /// out-of-memory scope, the device itself kept. The caller lets
+    /// what it keeps on the device go and tries once more, then runs
+    /// the work on the CPU and tells the context
+    /// ([`Context::short_of_memory`]), so a picture as large goes to
+    /// the CPU for a while without asking the card.
+    #[error("the GPU ran out of memory while {what}: {error}")]
+    OutOfMemory { what: &'static str, error: String },
     #[error("{0}")]
     Unsupported(String),
     #[error("reading back from the GPU: {0}")]
@@ -340,12 +367,27 @@ pub struct Context {
     ca_xtrans: OnceLock<std::result::Result<ca_xtrans::Pipelines, String>>,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
+    /// The effects' pipelines, built on their first use as the
+    /// defringe's are.
+    effects: OnceLock<std::result::Result<effects::Pipelines, String>>,
+    /// The lens blur's pipelines, built on their first use as the
+    /// defringe's are.
+    lens_blur: OnceLock<std::result::Result<lens_blur::Pipelines, String>>,
+    /// Whether a caller keeps the lens blur's planes between walks
+    /// ([`Context::keeps_lens_blur_planes`]).
+    lens_blur_keeps: AtomicBool,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
     /// the largest shader here, and a device that cannot build them
     /// still runs every other op.
     demosaic: OnceLock<std::result::Result<demosaic::Pipelines, String>>,
     amaze: OnceLock<std::result::Result<amaze::Pipelines, String>>,
+    /// Markesteijn's X-Trans demosaic's pipelines, built on their first
+    /// use as the X-Trans CA's are.
+    xtrans: OnceLock<std::result::Result<xtrans::Pipelines, String>>,
     denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
+    /// The film's pipeline, built on its first use as the defringe's
+    /// is.
+    film: OnceLock<std::result::Result<film::Pipelines, String>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
     demosaic_rows: std::sync::atomic::AtomicUsize,
@@ -373,6 +415,11 @@ pub struct Context {
     /// error naming the loss, or the device's lost callback on a device
     /// of our own.
     lost: Arc<AtomicBool>,
+    /// The pictures the card last had no room for ([`memory::Short`]).
+    memory: memory::Short,
+    /// The sharpen's delta asked past the device's side, where set: for
+    /// the tests ([`Context::refuse_sharpen_delta`]).
+    delta_refused: AtomicBool,
 }
 
 impl Context {
@@ -426,12 +473,12 @@ impl Context {
     fn build(device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo) -> Result<Self> {
         let name = info.name;
         let max_dimension = device.limits().max_texture_dimension_2d;
-        // A discrete GPU's memory is its own, so the sharpen's and the
-        // local contrast's planes are kept there between runs; an
-        // integrated or unified-memory GPU (Apple's), a virtual one or
-        // the CPU shares the machine's: the local contrast's planes are
-        // made for a run, and the sharpen's kept only until the picture
-        // rests.
+        // A discrete GPU's memory is its own, so the sharpen's, the
+        // local contrast's, and the lens blur's planes are kept there
+        // between runs. An integrated or unified-memory GPU (Apple's), a
+        // virtual one, or the CPU shares the machine's: the local
+        // contrast's planes are made for a run, and the sharpen's and
+        // the lens blur's kept only until the picture rests.
         let keep = info.device_type == wgpu::DeviceType::DiscreteGpu;
         let sharpen = scoped(&device, "building the sharpen's pipelines", || {
             Ok(sharpen::Pipelines::new(&device, keep))
@@ -461,9 +508,14 @@ impl Context {
             ca_xtrans: OnceLock::new(),
             local_contrast,
             dehaze,
+            effects: OnceLock::new(),
+            lens_blur: OnceLock::new(),
+            lens_blur_keeps: AtomicBool::new(keep),
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
+            xtrans: OnceLock::new(),
             denoise: OnceLock::new(),
+            film: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
@@ -472,6 +524,8 @@ impl Context {
             denoise_pace: denoise::Pace::default(),
             demosaic_traffic: Default::default(),
             lost: Arc::new(AtomicBool::new(false)),
+            memory: memory::Short::default(),
+            delta_refused: AtomicBool::new(false),
         })
     }
 
@@ -529,6 +583,17 @@ impl Context {
             &self.device,
             "building AMaZE's pipelines",
             || amaze::Pipelines::new(&self.device),
+        )
+    }
+
+    /// Markesteijn's pipelines, as [`Context::demosaic_pipelines`] are
+    /// built.
+    fn xtrans_pipelines(&self) -> Result<&xtrans::Pipelines> {
+        build_once(
+            &self.xtrans,
+            &self.device,
+            "building Markesteijn's pipelines",
+            || xtrans::Pipelines::new(&self.device),
         )
     }
 
@@ -650,7 +715,9 @@ impl Context {
     /// The picture on screen is the edit's at rest, no settle to come:
     /// a working set kept only through an interaction (the sharpen's,
     /// off a discrete GPU, 1.8 GB at 102 MP) is let go, the next
-    /// develop making it again.
+    /// develop making it again. A caller holding the lens blur's planes
+    /// lets them go then too, off a discrete GPU
+    /// ([`Context::keeps_lens_blur_planes`]).
     pub fn at_rest(&self) {
         if !self.sharpen.keeps() {
             self.sharpen.release();
@@ -677,6 +744,23 @@ impl Context {
         self.local_contrast.set_keeps(keep);
     }
 
+    /// Whether a caller is to keep the lens blur's planes
+    /// ([`LensBlurPlanes`]) and its upload at rest: on a discrete GPU by
+    /// default, as the sharpen's working set; else kept through an
+    /// interaction, so an Amount drag blurs from them, and let go once
+    /// the picture rests ([`Context::at_rest`]). The caller holds them,
+    /// so the caller asks, and lets go when it tells the context the
+    /// picture rests.
+    pub fn keeps_lens_blur_planes(&self) -> bool {
+        self.lens_blur_keeps.load(Ordering::Relaxed)
+    }
+
+    /// Keep the lens blur's planes at rest or not, against the device's
+    /// default: for the tests.
+    pub fn keep_lens_blur_planes(&self, keep: bool) {
+        self.lens_blur_keeps.store(keep, Ordering::Relaxed);
+    }
+
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
@@ -698,6 +782,7 @@ impl Context {
                 "a {width}x{height} picture; this device takes up to {max} a side"
             )));
         }
+        self.memory.room(width, height)?;
         Ok((width as u32, height as u32))
     }
 
@@ -813,8 +898,18 @@ impl Context {
     }
 
     /// A texture for an op's result as the viewport draws it: RGBA
-    /// half floats, the op's mask in the alpha.
-    pub fn viewport_texture(&self, width: u32, height: u32) -> wgpu::Texture {
+    /// half floats, the op's mask in the alpha. Made in a scope, so a
+    /// device with no room for it says so as [`Error::OutOfMemory`]
+    /// rather than through the device's uncaptured handler, which
+    /// panics.
+    pub fn viewport_texture(&self, width: u32, height: u32) -> Result<wgpu::Texture> {
+        self.memory.room(width as usize, height as usize)?;
+        self.scoped("making the viewport's texture", || {
+            Ok(self.viewport_texture_unscoped(width, height))
+        })
+    }
+
+    fn viewport_texture_unscoped(&self, width: u32, height: u32) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("developed"),
             size: wgpu::Extent3d {
@@ -855,13 +950,18 @@ impl Context {
         if self.is_lost() {
             return Err(Error::Lost(format!("lost before {what}")));
         }
-        let out = match scoped(&self.device, what, f) {
+        let out = match scoped(&self.device, what, || {
+            self.memory.injected(what)?;
+            f()
+        }) {
             // A lost device's errors mostly name what it made invalid
             // and not the loss, which a wait then shows.
-            Err(Error::Gpu { what, error }) => match self.wait() {
-                Err(Error::Lost(why)) => Err(Error::Lost(format!("{what}: {why}"))),
-                _ => Err(Error::Gpu { what, error }),
-            },
+            Err(e @ (Error::Gpu { what, .. } | Error::OutOfMemory { what, .. })) => {
+                match self.wait() {
+                    Err(Error::Lost(why)) => Err(Error::Lost(format!("{what}: {why}"))),
+                    _ => Err(e),
+                }
+            }
             out => out,
         };
         if matches!(out, Err(Error::Lost(_))) {
@@ -929,12 +1029,26 @@ fn scoped<T>(
     .flatten()
     .next();
     match (result, caught) {
-        (_, Some(error)) if is_loss(&error) => Err(Error::Lost(format!("{what}: {error}"))),
-        (_, Some(error)) => Err(Error::Gpu {
+        (_, Some(error)) => Err(caught_error(what, error)),
+        (result, None) => result,
+    }
+}
+
+/// What an error a scope caught while `what` ran is to the caller: the
+/// device's loss, the device out of memory, or any other.
+fn caught_error(what: &'static str, error: wgpu::Error) -> Error {
+    if is_loss(&error) {
+        return Error::Lost(format!("{what}: {error}"));
+    }
+    match error {
+        wgpu::Error::OutOfMemory { .. } => Error::OutOfMemory {
             what,
             error: error.to_string(),
-        }),
-        (result, None) => result,
+        },
+        error => Error::Gpu {
+            what,
+            error: error.to_string(),
+        },
     }
 }
 

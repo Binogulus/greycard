@@ -9,9 +9,9 @@
 // highlight, Return takes it (the first match until moved), Escape
 // closes, and Tab goes round the field and the buttons, never the rows.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton, ScrollPane } from "../controls.slint";
+import { PanelButton, ScrollPane, TextField } from "../controls.slint";
 import { CollectionChoice } from "../structs.slint";
 
 // A row of the list, as the collections pane's rows are: plain, lit
@@ -136,8 +136,8 @@ export component ChoiceSheet inherits Rectangle {
                     color: Theme.text;
                     wrap: word-wrap;
                 }
-                search := LineEdit {
-                    accessible-label: root.placeholder;
+                search := TextField {
+                    name: root.placeholder;
                     placeholder-text: root.placeholder;
                     init => { self.focus(); }
                     edited(text) => { root.narrowed(); }

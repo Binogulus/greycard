@@ -82,7 +82,28 @@ pub(super) fn left_out_words(
             "fill {name}: the fill model failed ({why}); left as it was"
         ));
     }
+    // The window's develop: an export says its own, naming the stages.
+    if let DepthReport::Missing(why) = &fills.depth {
+        out.push(format!("the depth map: {why}; without what reads it"));
+    }
     out
+}
+
+/// A test's store of the models, or nothing outside the tests.
+#[cfg(test)]
+type TestStore = Option<greycard_ai::Store>;
+#[cfg(not(test))]
+type TestStore = ();
+
+/// Another set of the worker's models: on a test's store where it gave
+/// one, else the user's.
+fn fresh_ai(store: &TestStore) -> Ai {
+    #[cfg(test)]
+    if let Some(s) = store {
+        return Ai::for_test_on_disk(s.clone());
+    }
+    let _ = store;
+    Ai::new()
 }
 
 pub(super) fn run(
@@ -104,6 +125,16 @@ pub(super) fn run(
     };
     let (lock, cv) = &*queue;
     let mut ai = Ai::new();
+    // The thumbnails' reducer's models, on their own threads: what keeps
+    // ONNX Runtime's context alive is read across them as well.
+    if let Some(b) = &background {
+        ai.set_elsewhere(vec![b.reducer.clone() as Arc<dyn crate::ai::Elsewhere>]);
+    }
+    // A test's store, which every model set the worker makes reads.
+    #[cfg(test)]
+    let mut test_store: TestStore = None;
+    #[cfg(not(test))]
+    let test_store: TestStore = ();
     match greycard_ai::Store::user() {
         Ok(store) => {
             tracing::info!("model store {}", store.root().display());
@@ -200,6 +231,16 @@ pub(super) fn run(
     // The file whose open failed last, with what it failed of, until an
     // open succeeds: a develop of that frame is answered with it.
     let mut failed_open: Option<(PathBuf, String)> = None;
+    // When the open frame's open landed, or the last of the fills the
+    // worker makes after it, if nothing else had touched the editor by
+    // then: the frame is only looked at.
+    let mut rested: Option<Instant> = None;
+    // The longest stage of the last prefetch, which a request sent
+    // meanwhile would have waited out.
+    let mut longest_stage = prefetch::LongestStage::default();
+    // The frame the next step reaches, by its list, and whether it is on
+    // a network share.
+    let mut far: Option<((u64, PathBuf), bool)> = None;
     // What the log was last told of the prefetch's depth and the
     // walk's direction, said again only when either changes.
     let mut depth_said: Option<(prefetch::Depth, prefetch::Side)> = None;
@@ -310,11 +351,16 @@ pub(super) fn run(
                 // land on the models it makes.
                 #[cfg(test)]
                 if let Some(store) = q.models_by_test.take() {
-                    ai = Ai::for_test_on_disk(store);
+                    ai = Ai::for_test_on_disk(store.clone());
+                    test_store = Some(store);
                 }
                 #[cfg(test)]
                 if let Some(v) = q.fill_by_test.take() {
                     ai.fill_by_test = Some(v);
+                }
+                #[cfg(test)]
+                if let Some(f) = q.depth_by_test.take() {
+                    ai.depth_by_test = Some(f);
                 }
                 #[cfg(test)]
                 {
@@ -573,12 +619,42 @@ pub(super) fn run(
                         ai.held_beside(unified::Here::of(here_by_test).fitted_ram().is_some()),
                     );
                 }
+                let untouched = rested.is_some_and(|at| !edited.touched_after(at));
+                let quick = gpu.is_some() && longest_stage.quick();
+                // Whether the next frame is on a share, asked once a list
+                // and off the lock, then the queue looked at again. Only
+                // once the short wait is out, when its prefetch would
+                // begin: a job sent right after the landing is not held
+                // behind an answer slow to come.
+                let idle = edited.idle_for();
+                let next = (untouched && quick && q.settling.is_none())
+                    .then_some(q.neighbors.as_ref())
+                    .flatten()
+                    .and_then(|n| Some((n.round, n.next_step()?.to_path_buf())));
+                let on_share = far
+                    .as_ref()
+                    .filter(|(of, _)| Some(of) == next.as_ref())
+                    .map(|(_, on_share)| *on_share);
+                if let Some(next) = next
+                    && on_share.is_none()
+                    && idle >= prefetch::AFTER_A_STEP
+                {
+                    drop(q);
+                    let on_share = peeks.far(&next.1);
+                    far = Some((next, on_share));
+                    q = lock.lock().expect("worker queue");
+                    continue;
+                }
                 let now = prefetch::Idle {
                     landed,
                     open: base.as_ref(),
                     waiting: pending.is_some() || keep_in.is_some(),
                     shelf: shelf.as_ref(),
-                    idle: edited.idle_for(),
+                    idle,
+                    untouched,
+                    settling: q.settling.is_some(),
+                    quick,
+                    far: on_share.unwrap_or(false),
                     frame_open: edited.any_open(),
                     device_lost: q.gpu_lost.is_some(),
                 };
@@ -672,7 +748,15 @@ pub(super) fn run(
                         // What the list names first in line to stay,
                         // a base it skips as shelved among them.
                         shelf.bring_forward(&keep);
+                        // The longest it runs between two asks.
+                        let asked_at = std::cell::Cell::new(Instant::now());
+                        let longest = std::cell::Cell::new(std::time::Duration::ZERO);
+                        let ran = || {
+                            let since = asked_at.replace(Instant::now()).elapsed();
+                            longest.set(longest.get().max(since));
+                        };
                         let ahead = |facts: &crate::stages::Facts| {
+                            ran();
                             let q = lock.lock().expect("worker queue");
                             prefetch::with_window(
                                 prefetch::ahead(
@@ -697,6 +781,12 @@ pub(super) fn run(
                                 &ahead,
                             )
                         }));
+                        ran();
+                        match &held {
+                            Ok(Fetched::Landed) => longest_stage.ran(longest.get(), false),
+                            Ok(Fetched::Abandoned(..)) => longest_stage.ran(longest.get(), true),
+                            _ => {}
+                        }
                         edited.set_prefetching(false);
                         wake();
                         // A device the prefetch let go is gone for the open
@@ -1022,7 +1112,7 @@ pub(super) fn run(
         // develop, denoise and masks are not what failed and are kept;
         // the borrowed `Ai` is not trusted and goes, the model with it.
         if let Job::PersonOn(job) = job {
-            let other = people_ai.get_or_insert_with(Ai::new);
+            let other = people_ai.get_or_insert_with(|| fresh_ai(&test_store));
             ai.lend_parts(other);
             let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 person_on(&job, other, lenses.as_deref())
@@ -1065,7 +1155,15 @@ pub(super) fn run(
         }
         // A frame of a set: written, counted, and the set said to be
         // done after its last; a panic in it is that frame's failure.
-        if let Job::ExportFrame { set, index, frame } = job {
+        if let Job::ExportFrame {
+            set,
+            index,
+            mut frame,
+        } = job
+        {
+            // Read here, not on the window's thread, and before the
+            // fingerprint, which it is part of.
+            frame.take_position();
             let mut panicked = false;
             // The frame was tried again for a short.
             let mut retried = false;
@@ -1200,7 +1298,7 @@ pub(super) fn run(
                         } else {
                             // The editor's People model, lent for the
                             // frame rather than a second one loaded.
-                            let other = set_ai.get_or_insert_with(Ai::new);
+                            let other = set_ai.get_or_insert_with(|| fresh_ai(&test_store));
                             other.set_patience(Some(patience.clone()));
                             other.set_cpu_fallback(fall);
                             other.set_fill_fallback(fall);
@@ -1297,6 +1395,15 @@ pub(super) fn run(
             } else {
                 work()
             };
+            // The frame's depth map, made for its lens blur: the
+            // thumbnails the reduced develop made without it are made
+            // again with it.
+            depth_made(
+                &edited,
+                &ai,
+                (&frame.source, &frame.edit, frame.turn),
+                &deliver,
+            );
             // A device the export's walk let go is gone for the open
             // frame too, as after a prefetch.
             if gpu.is_none()
@@ -1436,6 +1543,14 @@ pub(super) fn run(
                 | Job::Fill { .. }
                 | Job::Settle { .. }
         );
+        // Whether the frame is as its open left it, this job the open or
+        // a fill the worker queued behind it.
+        let only_opened = match &job {
+            Job::Open { .. } => true,
+            Job::Fill { .. } => rested.is_some_and(|at| !edited.touched_after(at)),
+            _ => false,
+        };
+        let began = Instant::now();
         // A picture with no Part on it lets the People model go: it
         // holds about a gigabyte, and two with a picture's crops.
         if matches!(job, Job::Open { .. }) {
@@ -2142,6 +2257,7 @@ pub(super) fn run(
                         shelf.as_ref(),
                         gpu.as_ref(),
                     ));
+                    ai.set_fill_available(unified::available_now(available_by_test));
                     let lent = Arc::new(Mutex::new(shelf.take()));
                     ai.set_shelf_let_go(Some(unified::shelf_let_go(&lent, opened_path.clone())));
                     lent_shelf = Some(lent);
@@ -2160,6 +2276,29 @@ pub(super) fn run(
                     let release =
                         release.or_else(|| fills_release_by_test.clone().map(|r| r.release()));
                     ai.set_card_release(release);
+                    // The frame's depth first, which this round's walk
+                    // reads from the cache.
+                    if due.depth {
+                        super::depth::round(&mut ai, &due.edit, turn, &mut |ai| {
+                            give_back(ai, [&mut people_ai, &mut set_ai, &mut masks_ai], true, lock);
+                        });
+                        // The thumbnails the reduced develop made without
+                        // it are made again with it.
+                        if let Some(file) = ai.open_file().map(std::path::Path::to_path_buf)
+                            && ai.develop_depth_cached(&file, &due.edit, turn).is_some()
+                        {
+                            for frame in edited.depth_arrived(&file) {
+                                deliver(Outcome::EditedKept { frame });
+                            }
+                        }
+                    }
+                    // The worker's other models, idle on this thread
+                    // through the fills, lent to it so what keeps ONNX
+                    // Runtime's context alive is read and let go across
+                    // them; back after, and after a panic. Lent after the
+                    // depth's round, whose give-back takes them as its own.
+                    let others = unified::lend_others([&mut masks_ai, &mut people_ai, &mut set_ai]);
+                    ai.lend_others(others);
                     let (mut outcome, _) = develop_round(
                         f,
                         &due.edit,
@@ -2176,6 +2315,11 @@ pub(super) fn run(
                     ai.set_card_release(None);
                     ai.set_fill_fallback(false);
                     ai.set_fill_room(None);
+                    ai.set_fill_available(None);
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
+                    );
                     ai.set_shelf_let_go(None);
                     if let Some(lent) = lent_shelf.take() {
                         shelf = unified::take_lent(&lent);
@@ -2244,6 +2388,7 @@ pub(super) fn run(
                             round: Round::next(round.ahead),
                             left: ahead.max(1),
                             highlight: false,
+                            depth: false,
                         },
                     );
                     // On unified memory, once the round is over and no
@@ -2379,7 +2524,7 @@ pub(super) fn run(
                 }
             }
             Job::MasksFor(frame) => {
-                let ai = masks_ai.get_or_insert_with(Ai::new);
+                let ai = masks_ai.get_or_insert_with(|| fresh_ai(&test_store));
                 // Given way between two shapes to a develop, a save or a
                 // frame opened: the rest is made after, from the front.
                 let waiting = || {
@@ -2504,6 +2649,7 @@ pub(super) fn run(
             Job::Fetch { .. }
             | Job::FetchRuntime { .. }
             | Job::FetchLenses
+            | Job::FetchFilm { .. }
             | Job::Gpu
             | Job::Thumbnail { .. }
             | Job::CachedThumbnail { .. }
@@ -2523,8 +2669,14 @@ pub(super) fn run(
         if let Some(lent) = lent_shelf.take() {
             ai.set_shelf_let_go(None);
             ai.set_fill_room(None);
+            ai.set_fill_available(None);
             shelf = unified::take_lent(&lent);
         }
+        // And the worker's other models lent to it.
+        unified::take_others(
+            ai.take_others(),
+            [&mut masks_ai, &mut people_ai, &mut set_ai],
+        );
         if let Err(payload) = held {
             fills_due = None;
             whole_due = None;
@@ -2560,7 +2712,7 @@ pub(super) fn run(
             }
         }
         if developing {
-            edited.touch();
+            rested = edited.touch_at_rest(began).filter(|_| only_opened);
             if let Some(b) = &background {
                 b.hold(false);
             }
@@ -2600,6 +2752,9 @@ pub(super) fn run(
             && lock.lock().expect("worker queue").develop.is_none()
         {
             g.at_rest();
+            if let Some(b) = base.as_mut() {
+                b.kept.at_rest(g);
+            }
         }
     }
 }
@@ -2832,6 +2987,9 @@ pub(super) struct FillsDue {
     left: usize,
     /// The highlight fill is among them.
     highlight: bool,
+    /// The frame's depth for a stage that reads it is among them: made
+    /// before the round's walk ([`super::depth::round`]).
+    depth: bool,
 }
 
 impl FillsDue {
@@ -2853,7 +3011,7 @@ impl FillsDue {
         turn: u8,
         round: Round,
         before: Option<usize>,
-        base: Option<&mut FrameKept>,
+        mut base: Option<&mut FrameKept>,
     ) -> Option<Self> {
         let Outcome::Developed {
             generation, fills, ..
@@ -2875,13 +3033,27 @@ impl FillsDue {
                 tracing::info!("{why}");
             }
             fills.pending.clear();
-            if let Some(h) = base {
+            if let Some(h) = base.as_deref_mut() {
                 h.filling = false;
                 h.left_out.extend(left);
                 h.kept.drop_unmade();
             }
         }
-        if fills.pending.is_empty() && !fills.highlight_pending {
+        // The depth is made in the first round after its picture, made
+        // or failed there: a fill's round still without it (its edit's
+        // key moved under it) leaves it, so the rounds end.
+        let depth = fills.depth == DepthReport::Pending && before.is_none();
+        if fills.depth == DepthReport::Pending && before.is_some() {
+            tracing::info!("the depth map: its round ended without it");
+            // The picture is without what reads the depth: not the
+            // edit's, and not kept as it.
+            if let Some(h) = base {
+                h.filling = !fills.pending.is_empty();
+                h.left_out
+                    .push("the depth map: its round ended without it".into());
+            }
+        }
+        if fills.pending.is_empty() && !fills.highlight_pending && !depth {
             return None;
         }
         Some(Self {
@@ -2891,6 +3063,7 @@ impl FillsDue {
             round,
             left: fills.pending.len(),
             highlight: fills.highlight_pending,
+            depth,
         })
     }
 }
@@ -3410,4 +3583,26 @@ fn give_back_due(ai: &Ai, others: [&Option<Ai>; 3]) -> bool {
     let mut all: Vec<&Ai> = vec![ai];
     all.extend(others.into_iter().filter_map(Option::as_ref));
     crate::ai::give_back_due(&all)
+}
+
+/// The thumbnails of the file at `source` that the reduced develop made
+/// without the frame's depth, taken out where an export of it under
+/// `edit` at `turn` made the map its lens blur reads, and their cells
+/// told, so they are made again with it ([`Edited::depth_arrived`]).
+pub(super) fn depth_made(
+    edited: &crate::edited_pictures::Edited,
+    ai: &Ai,
+    (source, edit, turn): (&std::path::Path, &Edit, u8),
+    deliver: &Deliver,
+) {
+    if edit.lens_blur.options().is_none()
+        || !ai
+            .develop_depth_file(source, edit, turn % 4)
+            .is_some_and(|p| p.is_file())
+    {
+        return;
+    }
+    for frame in edited.depth_arrived(source) {
+        deliver(Outcome::EditedKept { frame });
+    }
 }

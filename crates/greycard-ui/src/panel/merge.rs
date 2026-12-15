@@ -3,7 +3,11 @@
 //! a panorama's frames, or a focus stack, merged by the engine's merge
 //! (the one `greycard merge hdr`, `greycard merge pano`, or `greycard
 //! stack` runs) into a linear DNG beside the first of them,
-//! `<first>-HDR.dng`, `<first>-pano.dng`, or `<first> stack.dng`.
+//! `<first>-HDR.dng`, `<first>-pano.dng`, or `<first>-stack.dng`, the
+//! first as the grid shows them. A focus stack's and a panorama's
+//! frames are handed to the engine in the order they were taken, which
+//! is the order through the focus or the turn; a bracket's order is
+//! nothing to its merge.
 //!
 //! The merge reads every frame whole, seconds a frame, so it runs on a
 //! thread of its own, saying each frame as it comes in the status line;
@@ -355,9 +359,49 @@ pub(crate) fn left(app: &App) {
     app.set_merge_again_shown(false);
 }
 
+/// The jobs list's name for a merge.
+fn job_name(job: &Job) -> String {
+    let n = job.frames();
+    match job {
+        Job::Merge(m) => match m.kind {
+            // Jobs list: a merge, by how many frames and what it makes
+            Kind::Hdr => tr!("Merge {n} frame to HDR" | "Merge {n} frames to HDR" % n),
+            Kind::Pano => {
+                tr!("Merge {n} frame to a panorama" | "Merge {n} frames to a panorama" % n)
+            }
+            Kind::Focus => {
+                tr!("Merge {n} frame to a focus stack" | "Merge {n} frames to a focus stack" % n)
+            }
+        },
+        // Jobs list: a merged file made again from its frames
+        Job::Again(_) => tr!("Merge {n} frame again" | "Merge {n} frames again" % n),
+    }
+}
+
+/// The merge in hand's line on the jobs list. A merge cannot say how
+/// far it has got as a share, so its row's bar turns.
+fn job_said(app: &App, line: &str) {
+    let Some(state) = crate::STATE.with(|s| s.borrow().clone()) else {
+        return;
+    };
+    let Ok(mut st) = state.try_borrow_mut() else {
+        return;
+    };
+    if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Merge) {
+        st.work.jobs.progress(id, 0, line.to_string());
+        st.work.jobs.show(app);
+    }
+}
+
 /// `job` run now, or after the merge in hand.
 fn queue(st: &mut State, app: &App, worker: &Worker, job: Job) {
     app.set_merge_running(true);
+    // On the jobs list, a merge to a row, in the order asked; a merge
+    // runs to its end.
+    st.work
+        .jobs
+        .start_work(job_name(&job), 0, crate::jobs::Kind::Merge, false);
+    st.work.jobs.show(app);
     let start = with_queue(|q| {
         if q.running {
             q.waiting.push_back(job);
@@ -399,9 +443,90 @@ fn step_line(step: Step) -> String {
 const FIRST: &str = "first.dng";
 const SECOND: &str = "second.dng";
 
+/// When a frame was taken, for the order a chain of frames is merged
+/// in: the EXIF's time, normalized, and its fraction of a second; none
+/// for a frame that does not say or will not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Taken {
+    at: Option<String>,
+    milliseconds: Option<u16>,
+}
+
+impl Taken {
+    /// The camera's own clock, not the index's shifted time: a burst
+    /// is one body's, and its clock orders it. Read from the file's
+    /// head and tail alone, so a long stack on a share is not read
+    /// whole before its first frame. A picture is no frame of a merge,
+    /// which refuses it, and has none.
+    fn of(path: &Path) -> Taken {
+        if greycard_core::picture::is_picture_path(path) {
+            return Taken::default();
+        }
+        match greycard_core::decode::probe_ends_path(path) {
+            Ok(p) => Taken {
+                at: p
+                    .taken
+                    .as_deref()
+                    .and_then(greycard_library::normalize_taken),
+                milliseconds: p.milliseconds,
+            },
+            Err(e) => {
+                tracing::warn!("merge: {}: no capture time read: {e:#}", path.display());
+                Taken::default()
+            }
+        }
+    }
+}
+
+/// The order `files` were taken in, as indices into them: by time,
+/// then the fraction of a second, then the file's name (a camera's
+/// numbering within one second), then its path. Should any frame have
+/// no time, by name and path alone: a frame put last for want of one
+/// would leave its neighbors' chain broken where it was.
+fn capture_order(files: &[PathBuf], taken: &[Taken]) -> Vec<usize> {
+    let name = |k: usize| files[k].file_name().map(|n| n.to_string_lossy());
+    let timed = taken.iter().all(|t| t.at.is_some());
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (ta, tb) = (&taken[a], &taken[b]);
+        let at = if timed {
+            ta.at
+                .cmp(&tb.at)
+                .then(ta.milliseconds.cmp(&tb.milliseconds))
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        at.then_with(|| name(a).cmp(&name(b)))
+            .then_with(|| files[a].cmp(&files[b]))
+    });
+    order
+}
+
 impl Merge {
-    fn run(self, said: &dyn Fn(String)) -> Done {
+    /// The frames, their edits, and what waits put in the order they
+    /// were taken. A focus stack places each frame on its neighbor in
+    /// the list and a panorama matches each with its neighbors, so the
+    /// list must run through the focus or the turn, which a burst's
+    /// capture order does; the grid's order, a stack's top first, need
+    /// not. The engine keeps the order it is given (the command line's
+    /// frames are in focus order by its word, and a recipe's are
+    /// replayed as made), so the window puts it right here.
+    fn in_capture_order(&mut self) {
+        let taken: Vec<Taken> = self.files.iter().map(|f| Taken::of(f)).collect();
+        let order = capture_order(&self.files, &taken);
+        self.files = order.iter().map(|&k| self.files[k].clone()).collect();
+        self.edits = order.iter().map(|&k| self.edits[k].clone()).collect();
+        self.waiting = order.iter().map(|&k| self.waiting[k]).collect();
+    }
+
+    fn run(mut self, said: &dyn Fn(String)) -> Done {
         let frames = self.files.len();
+        // The file is named for the first frame the grid shows, a
+        // stack's top, as it was before the frames were ordered.
+        let named = self.files[0].clone();
+        if matches!(self.kind, Kind::Focus | Kind::Pano) {
+            self.in_capture_order();
+        }
         let made = (|| -> anyhow::Result<Made> {
             let edit_of = |k: usize| match self.edits[k].clone() {
                 Some(edit) => Ok(edit),
@@ -415,7 +540,10 @@ impl Merge {
                         // The frames are walked under the reference's
                         // edit, as a bracket's are; a reference the
                         // stack finds is the window's only by asking.
-                        let options = focus::Options::default();
+                        let options = focus::Options {
+                            out: Some(focus::default_output(&named)),
+                            ..focus::Options::default()
+                        };
                         let known = focus::reference_of(self.files.len(), options.reference);
                         let walked = match known {
                             Some(k) => edit_of(k)?,
@@ -480,7 +608,7 @@ impl Merge {
                         // fails leaves the first to keep.
                         let held = merge::hold(
                             &merge::Files(&self.files),
-                            &pano::default_output(&self.files[0]),
+                            &pano::default_output(&named),
                             Default::default(),
                         )?;
                         // Under `edit`, the learned denoiser on each frame
@@ -697,7 +825,7 @@ fn denoise_models() -> greycard_engine::testing::PlainDenoiser {
 /// The merges on a thread of their own, each landed on the window's as
 /// it is done, the next asked run after it.
 #[cfg(not(test))]
-fn send_off(_st: &mut State, app: &App, _worker: &Worker, job: Job) {
+fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
     app.set_status(
         tr!(
             "merging frame {index} of {of}",
@@ -717,6 +845,7 @@ fn send_off(_st: &mut State, app: &App, _worker: &Worker, job: Job) {
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(app) = weak.upgrade() {
+                            job_said(&app, &line);
                             app.set_status(line.into());
                         }
                     });
@@ -755,6 +884,13 @@ fn send_off(_st: &mut State, app: &App, _worker: &Worker, job: Job) {
             q.waiting.clear();
         });
         app.set_merge_running(false);
+        // Every merge asked ends on the list, none of them run.
+        let line = tr!("not merged: {why}", why = e.to_string());
+        while let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Merge) {
+            st.work.jobs.mark_failed(id);
+            st.work.jobs.finish(id, false, line.clone());
+        }
+        st.work.jobs.show(app);
     }
 }
 
@@ -776,6 +912,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
                 heard(&line);
             }
         });
+        job_said(app, &line);
         app.set_status(line.into());
     });
     LANDED.with(|l| l.borrow_mut().push(done));
@@ -810,11 +947,24 @@ fn skipped_words(why: merge::LearnedSkipped) -> String {
 /// A merge done: the file given to the indexer and stacked on top of
 /// its sources, the list read again, the status said.
 fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
+    // The merge in hand's row ends, however it went.
+    let job_done = |failed: bool, line: &str| {
+        let mut st = state.borrow_mut();
+        if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Merge) {
+            if failed {
+                st.work.jobs.mark_failed(id);
+            }
+            st.work.jobs.finish(id, false, line.to_string());
+            st.work.jobs.show(app);
+        }
+    };
     let made = match done.made {
         Ok(made) => made,
         Err(e) => {
             tracing::warn!("merge: {e:#}");
-            app.set_status(tr!("not merged: {why}", why = format!("{e:#}")).into());
+            let line = tr!("not merged: {why}", why = format!("{e:#}"));
+            job_done(true, &line);
+            app.set_status(line.into());
             return;
         }
     };
@@ -832,6 +982,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
         Some(why) => tr!("{line}; {why}", line = said, why = why),
         None => said,
     };
+    job_done(false, &said);
     // Not a raw tool's result, whatever its name.
     crate::panel::edit_in::wrote(&state.borrow(), &made.out);
     let stack = match done.lands {
@@ -843,7 +994,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
             // "developing...", and in culling the loupe's: this one is
             // put back once it lands.
             if reopened {
-                st.develop.status_after_develop = Some((st.develop.generation, said.clone()));
+                crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
             } else if let Some(c) = st.current
                 && st.path_at(c) == Some(&made.out)
                 && let Some(cull) = st.culling.cull.as_mut()

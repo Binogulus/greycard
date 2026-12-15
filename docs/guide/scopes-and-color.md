@@ -9,8 +9,8 @@ greycard's colors don't match another app.
 ## The histogram and the scopes
 
 The scopes sit at the top of the right panel, under the file's name,
-and stay there while the sections scroll. They are hidden while you
-cull. Pick one from the row under it:
+and stay there while the sections scroll. Pick one from the row under
+it:
 
 | Scope | Shows |
 |---|---|
@@ -21,6 +21,12 @@ cull. Pick one from the row under it:
 
 The scope you pick is remembered. The histogram also shows behind the
 curve in **CURVES**, on the Develop tab and in a mask.
+
+In Cull on the **Camera JPEG**, the scopes read the picture on screen,
+not a develop: the camera's JPEG, or a version's own picture when you
+compare versions. In a compare they read the frame you chose. The
+pointer's readout, the clipping squares, and **Selection** are the
+develop's, and are not there.
 
 Point at the picture and the scope shows that spot. Its levels, 0 to
 255, appear at the top of the scope: **R**, **G** and **B**, and **L**
@@ -75,12 +81,18 @@ covers the whole frame, even with **Selection** on.
 
 ## Focus peaking
 
-Press **Shift+J** in the Loupe, in Cull or Develop, to paint the
+Press **Shift+J** in Library's Loupe or in Develop, to paint the
 sharpest parts of the picture green, and again to take the paint off.
-The measure is the picture's own, so a frame sharp in one place paints
-there and a frame sharp throughout paints most of itself. It is taken
-on the picture as shown, so at 1:1 it finds a missed focus that Fit
-hides. The choice is remembered.
+What paints at a spot depends on the picture there and the zoom, not
+on what else is in view, so it stays put as you pan: a frame sharp in
+one place paints there, a frame sharp throughout paints most of
+itself, and a frame with nothing sharp, grain and all, paints little
+or nothing. It looks for crisp edges, so a sharp frame of very low
+contrast, a soft-lit face, paints only its crispest details, its eyes
+and hair. It is taken on the picture as shown, so at 1:1 it finds a
+missed focus that Fit hides, and at 200% and above, with **Show actual
+pixels at 200% and above** on, it paints along the edges of the sharp
+parts' pixels. The choice is remembered.
 
 ## Soft proofing
 

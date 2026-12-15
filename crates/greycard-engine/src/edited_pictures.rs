@@ -91,15 +91,35 @@ use crate::worker::ThumbCache;
 /// first sample (process 7), 2026-12-05. Here with the process, as the
 /// others; the CA is before the masks' tap, so a learned mask's raster
 /// of an X-Trans frame keeps its key (`DEVELOP_RECIPE` is not raised).
-pub const EDITED_RECIPE: u16 = 0x800d;
+///
+/// 0x800f: Texture's wider epsilon and soft knee (process 8),
+/// 2026-12-08. Here for 0x8007's reason: the Detail section comes after
+/// the full develop's masks' tap. The reduced develop's models see
+/// their picture through it, but only with Texture on, and as at 7 a
+/// raster keeps its key rather than every mask be made again.
+///
+/// On a Mac it also carries [`FP16_CHECKED_MAC`].
+pub const EDITED_RECIPE: u16 = 0x800f | FP16_CHECKED_MAC;
+
+/// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
+/// learned denoiser's fp16 file, which ran on Core ML only, answered
+/// some chips with blocks of black and white that passed its tile
+/// check, and the pictures made from those answers are kept under the
+/// recipe the others are; since its tiles are checked strictly
+/// (`greycard_ai::denoise`), none kept before is read again on a Mac.
+/// Nothing elsewhere, where fp16 never ran, so no picture there is
+/// made again. A bit the edit's recipes never use otherwise (their low
+/// bits are small), so a raise of the low bits never meets it. Not in
+/// [`REDUCED_RECIPE`]: the reduced develop runs no denoise.
+pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else { 0 };
 
 /// The recipe the pictures the reduced develop made are kept under
 /// (`reduced`): the edit's too, and looked up after
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x800e with [`EDITED_RECIPE`]'s 0x800d.
-pub const REDUCED_RECIPE: u16 = 0x800e;
+/// take these ones' place. 0x8010 with [`EDITED_RECIPE`]'s 0x800f.
+pub const REDUCED_RECIPE: u16 = 0x8010;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
@@ -107,18 +127,31 @@ pub const REDUCED_RECIPE: u16 = 0x800e;
 /// this with it. One re-keyed by the DNG decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`) leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (7, 0x800d);
+const RECIPE_FOR_PROCESS: (u32, u16) = (8, 0x800f);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 12] = [
+const RETIRED_RECIPES: [u16; 14] = [
     0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
+    0x800d, 0x800e,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked
 /// up.
 const EDIT_RECIPES: [u16; 2] = [EDITED_RECIPE, REDUCED_RECIPE];
+
+/// The stamp the reduced develop keeps the pictures of an edit's `key`
+/// under when they were made without the frame's depth, which a stage
+/// of the edit reads (a lens blur; the owner's decision: a thumbnail
+/// shows the blur only once the map is cached). Looked up after the
+/// edit's own, and only while the map they wait on is not cached
+/// ([`Edited::undepthed_stands`]), so once it is the frame is made again
+/// with it.
+pub fn undepthed(key: u64) -> u64 {
+    // "lensblur"
+    key ^ 0x6c65_6e73_626c_7572
+}
 
 /// The long edge of the larger picture, the one the culling loupe and
 /// compare show: the local previews' own.
@@ -282,6 +315,51 @@ pub struct Edited {
     /// written, refitted, renamed or removed since moves it
     /// ([`Edited::files_moved`]).
     made_under: Mutex<String>,
+    /// The pictures kept without the frame's depth ([`undepthed`]), by
+    /// content hash and key, and the file the depth's answer is kept in
+    /// once made, which ends them (none where the depth is kept in no
+    /// file: the window's round alone ends them then,
+    /// [`Edited::depth_arrived`]). Not kept across runs: such a picture
+    /// not known here counts as not kept, and the reduced develop notes
+    /// it again without a decode where its map is still not made.
+    undepthed: Mutex<HashMap<(String, u64), DepthWait>>,
+}
+
+/// What the reduced develop's pictures wait on when they are made
+/// without the frame's depth: the file its answer is kept in once made
+/// (`Ai::develop_depth_file`), if it is kept in one, and that file as
+/// it stood when the cache could not read it, if it was there (damaged,
+/// or half written): only a file that is there and not that one is a
+/// map made, so one that will not read never sends the frame round
+/// again and again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepthWait {
+    file: Option<PathBuf>,
+    unread: Option<(u64, Option<std::time::SystemTime>)>,
+}
+
+impl DepthWait {
+    /// The wait on the answer file `file`, asked just after the cache
+    /// could not read it: as it stands now, if it is there, it is not a
+    /// map made.
+    pub fn on(file: Option<PathBuf>) -> Self {
+        let unread = file.as_deref().and_then(Self::stat);
+        Self { file, unread }
+    }
+
+    fn stat(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+        let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        Some((m.len(), m.modified().ok()))
+    }
+
+    /// Whether the map waited on is made: its file is there, and not as
+    /// the cache found it unreadable.
+    fn made(&self) -> bool {
+        self.file
+            .as_deref()
+            .and_then(Self::stat)
+            .is_some_and(|now| Some(now) != self.unread)
+    }
 }
 
 type Frame = Option<greycard_core::raw::CameraFrame>;
@@ -489,6 +567,7 @@ impl Edited {
             prefetching: std::sync::atomic::AtomicBool::new(false),
             dirs: Mutex::new(None),
             made_under: Mutex::new(String::new()),
+            undepthed: Mutex::new(HashMap::new()),
         };
         *this.made_under.lock().expect("made under") = this.under_now();
         // The index makes its keys with the same name.
@@ -515,6 +594,16 @@ impl Edited {
     /// moved.
     pub fn touch(&self) {
         *self.touched.lock().expect("touched") = Instant::now();
+    }
+
+    /// A develop the worker began at `began` ended, which is a touch as
+    /// any end is ([`Edited::touch`]): when that was, if nothing else
+    /// had touched the editor since the develop began.
+    pub fn touch_at_rest(&self, began: Instant) -> Option<Instant> {
+        let mut touched = self.touched.lock().expect("touched");
+        let at_rest = *touched <= began;
+        *touched = Instant::now();
+        at_rest.then_some(*touched)
     }
 
     /// How long since a develop was last asked for or ended, or a
@@ -661,6 +750,15 @@ impl Edited {
         true
     }
 
+    /// The film's pack read, or read again after a download: a film
+    /// keyed before as off, or as neither while the read was out
+    /// (`film::keyed`), keys otherwise now, so every frame held under a
+    /// key has it read again when it is next looked up, as after
+    /// [`Edited::files_moved`].
+    pub fn film_moved(&self) {
+        self.read_all_again();
+    }
+
     /// The frames held as edited.
     pub fn held_frames(&self) -> Vec<Key> {
         self.wants().keys().cloned().collect()
@@ -678,6 +776,11 @@ impl Edited {
     /// the develop reads now, the file's camera frame taken in as the
     /// index takes it (`greycard_edit::key::framed_key`).
     pub fn key_of(&self, path: &Path, edit: &Edit) -> u64 {
+        // A film that acts in the edit is keyed by the pack's read, which
+        // this thread (never the window's) waits for; nothing else does.
+        if edit.film.acts() {
+            crate::film::pack();
+        }
         self.key_under(edit, path, camera_of(path))
     }
 
@@ -696,6 +799,11 @@ impl Edited {
         camera: Option<greycard_core::raw::CameraFrame>,
     ) -> u64 {
         let lenses = self.lenses();
+        // The film keyed as it acts here: a film carried to a machine
+        // with no pack keys as the picture made without it, and one
+        // keyed before the pack's read answers keys as neither.
+        let (keyed, unread) = crate::film::keyed(edit);
+        let edit = &*keyed;
         let key = match &*self.dirs.lock().expect("key dirs") {
             Some((looks, profiles)) => greycard_edit_io::key::develop_key_in(
                 edit,
@@ -704,6 +812,15 @@ impl Edited {
                 lenses.as_deref(),
             ),
             None => greycard_edit_io::key::develop_key(edit, lenses.as_deref()),
+        };
+        let key = match unread {
+            Some(salt) => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (key, salt, "film unread").hash(&mut h);
+                h.finish()
+            }
+            None => key,
         };
         Self::framed(key, edit, path, camera)
     }
@@ -817,9 +934,11 @@ impl Edited {
         self.wants().contains_key(frame)
     }
 
-    /// The key this frame was last shown under, when one was found.
-    fn shown_key(&self, frame: &Key) -> Option<u64> {
-        match self.wants().get(frame) {
+    /// The key this frame was last shown under, when one was found, on
+    /// a `wants` already locked, for a check-and-set that holds one
+    /// lock throughout.
+    fn shown_key_in(wants: &HashMap<Key, Held>, frame: &Key) -> Option<u64> {
+        match wants.get(frame) {
             Some(Held {
                 want: Want::Key(k), ..
             }) => Some(*k),
@@ -834,12 +953,15 @@ impl Edited {
     /// another copy of the same content may show its own. Whether that
     /// changed what it shows.
     pub fn settle_key(&self, frame: &Key, hash: &str, key: u64, iso: Iso) -> bool {
-        let was = self.shown_key(frame);
-        if let Some(old) = was.filter(|&old| old != key && !self.wanted_elsewhere(frame, old)) {
-            self.remove_key(hash, old);
-        }
-        let row = self.wants().get(frame).and_then(|h| h.row);
-        self.wants().insert(
+        // The whole check-and-set under one lock: with the lookups and
+        // the insert in separate ones, a version of the same file
+        // settled in between would have its `Held` overwritten here,
+        // and its key's pictures taken out while it shows them.
+        let mut wants = self.wants();
+        let was = Self::shown_key_in(&wants, frame);
+        let stale = was.filter(|&old| old != key && !Self::wanted_elsewhere_in(&wants, frame, old));
+        let row = wants.get(frame).and_then(|h| h.row);
+        wants.insert(
             frame.clone(),
             Held {
                 want: Want::Key(key),
@@ -848,6 +970,15 @@ impl Edited {
                 hint: Some(key),
             },
         );
+        // The removal under the same lock: a version of the same file
+        // settling onto `old` in between would find its pictures kept,
+        // and then have them taken out. `remove_key` locks only the
+        // cache, and nothing in this file takes the cache and then
+        // `wants`, so the wants → cache order cannot deadlock.
+        if let Some(old) = stale {
+            self.remove_key(hash, old);
+        }
+        drop(wants);
         was != Some(key)
     }
 
@@ -860,20 +991,41 @@ impl Edited {
     /// frame that last showed another key, and another file at the same
     /// key (its pictures are under its own hash), are no reason to keep
     /// ours.
-    fn wanted_elsewhere(&self, frame: &Key, key: u64) -> bool {
-        self.wants()
+    /// On a `wants` already locked, for a check-and-set that holds one
+    /// lock throughout.
+    fn wanted_elsewhere_in(wants: &HashMap<Key, Held>, frame: &Key, key: u64) -> bool {
+        wants
             .iter()
             .any(|(other, held)| other != frame && other.path == frame.path && held.may_show(key))
     }
 
     /// Every picture of `key` for content `hash` taken out, under both
-    /// recipes; how many.
+    /// recipes; how many. Runs under the `wants` lock, so that no
+    /// settle can land between the stale-key decision and the removal.
     fn remove_key(&self, hash: &str, key: u64) -> usize {
+        #[cfg(any(test, feature = "testing"))]
+        assert!(
+            self.wants.try_lock().is_err(),
+            "remove_key must run while holding the wants lock"
+        );
+        self.undepthed
+            .lock()
+            .expect("undepthed")
+            .remove(&(hash.to_string(), key));
         match self.cache.lock().expect("thumbnail cache").as_mut() {
-            Some(cache) => EDIT_RECIPES
-                .iter()
-                .map(|&recipe| cache.remove_tag(hash, Tag { recipe, stamp: key }))
-                .sum(),
+            Some(cache) => {
+                EDIT_RECIPES
+                    .iter()
+                    .map(|&recipe| cache.remove_tag(hash, Tag { recipe, stamp: key }))
+                    .sum::<usize>()
+                    + cache.remove_tag(
+                        hash,
+                        Tag {
+                            recipe: REDUCED_RECIPE,
+                            stamp: undepthed(key),
+                        },
+                    )
+            }
             None => 0,
         }
     }
@@ -928,6 +1080,11 @@ impl Edited {
     /// frame's develop's picture first, then the reduced develop's. The
     /// JPEG is decoded outside the cache's lock.
     pub fn lookup(&self, hash: &str, size: u32, shows: Shows) -> Option<Thumb> {
+        // Asked outside the cache's lock: it may stat a file.
+        let undepthed_too = match shows {
+            Shows::Edit(k) => self.undepthed_stands(hash, k) != Some(false),
+            _ => false,
+        };
         let (tag, bytes) = {
             let cache = self.cache.lock().expect("thumbnail cache");
             let cache = cache.as_ref().filter(|c| c.cap() > 0)?;
@@ -936,6 +1093,10 @@ impl Edited {
                 Shows::Edit(k) => EDIT_RECIPES
                     .iter()
                     .map(|&recipe| Tag { recipe, stamp: k })
+                    .chain(undepthed_too.then_some(Tag {
+                        recipe: REDUCED_RECIPE,
+                        stamp: undepthed(k),
+                    }))
                     .collect(),
                 Shows::Newest => vec![cache.newest(hash, &EDIT_RECIPES)?],
             };
@@ -951,11 +1112,100 @@ impl Edited {
 
     /// Whether every picture of the edit is kept for `hash` under `key`,
     /// by either develop: a save that changed nothing of the picture (a
-    /// rating) makes none.
+    /// rating) makes none. Those kept without the frame's depth count
+    /// only while the map they wait on is known not to be made
+    /// ([`Edited::undepthed_stands`]).
     pub fn all_kept(&self, hash: &str, key: u64) -> bool {
         EDIT_RECIPES
             .iter()
             .any(|&recipe| self.all_kept_by(hash, key, recipe))
+            || (self.undepthed_stands(hash, key) == Some(true)
+                && self.all_kept_by(hash, undepthed(key), REDUCED_RECIPE))
+    }
+
+    /// Whether the pictures of content `hash` under `key` kept without
+    /// the frame's depth still stand: the map they wait on is not made
+    /// (a stat of its file); none where they are not known this run, and
+    /// a lookup shows them then as it would, but they do not count as
+    /// kept, so the reduced develop looks again.
+    pub fn undepthed_stands(&self, hash: &str, key: u64) -> Option<bool> {
+        let wait = self
+            .undepthed
+            .lock()
+            .expect("undepthed")
+            .get(&(hash.to_string(), key))
+            .cloned()?;
+        Some(!wait.made())
+    }
+
+    /// Whether every picture of content `hash` under `key` is kept
+    /// without the frame's depth, waiting on `wait`, which is noted:
+    /// the reduced develop's look after a run that did not know them,
+    /// the map still not made, so they count as kept without a decode.
+    pub fn note_undepthed(&self, hash: &str, key: u64, wait: &DepthWait) -> bool {
+        if wait.made() || !self.all_kept_by(hash, undepthed(key), REDUCED_RECIPE) {
+            return false;
+        }
+        self.undepthed
+            .lock()
+            .expect("undepthed")
+            .insert((hash.to_string(), key), wait.clone());
+        true
+    }
+
+    /// The pictures of content `hash` under `key` kept without the
+    /// frame's depth taken out, and forgotten; whether there were any.
+    fn drop_undepthed(&self, hash: &str, key: u64) -> bool {
+        self.undepthed
+            .lock()
+            .expect("undepthed")
+            .remove(&(hash.to_string(), key));
+        let tag = Tag {
+            recipe: REDUCED_RECIPE,
+            stamp: undepthed(key),
+        };
+        self.cache
+            .lock()
+            .expect("thumbnail cache")
+            .as_mut()
+            .is_some_and(|c| c.remove_tag(hash, tag) > 0)
+    }
+
+    /// The frame's depth map was made for the file at `path` (by the
+    /// window's round, or an export): the pictures the reduced develop
+    /// kept of its frames without it ([`undepthed`]) are taken out where
+    /// the map they wait on is the one made, or they wait on no file, so
+    /// their cells ask again and they are made with it. The frames whose
+    /// were.
+    pub fn depth_arrived(&self, path: &Path) -> Vec<Key> {
+        let Ok(hash) = greycard_library::hash_file(path) else {
+            return Vec::new();
+        };
+        let keys: Vec<(Key, u64)> = self
+            .wants()
+            .iter()
+            .filter(|(frame, _)| frame.path == path)
+            .filter_map(|(frame, held)| match held.want {
+                Want::Key(k) => Some((frame.clone(), k)),
+                _ => None,
+            })
+            .collect();
+        keys.into_iter()
+            .filter(|(_, k)| {
+                let wait = self
+                    .undepthed
+                    .lock()
+                    .expect("undepthed")
+                    .get(&(hash.clone(), *k))
+                    .cloned();
+                // One waiting on another map (another lens correction
+                // of the same file) stays.
+                wait.is_none_or(|w| w.file.is_none())
+                    || self.undepthed_stands(&hash, *k) == Some(false)
+            })
+            .filter(|(_, k)| self.drop_undepthed(&hash, *k))
+            .map(|(frame, _)| frame)
+            .collect()
     }
 
     /// Whether every picture of the edit is kept for `hash` under `key`
@@ -1044,14 +1294,20 @@ impl Edited {
     /// pictures of the key it showed are taken out (another copy's of
     /// the same content are left). Whether it showed anything else.
     pub fn reset(&self, frame: &Key, hash: Option<&str>) -> bool {
-        let old = self.shown_key(frame);
-        let held = self.wants().remove(frame).is_some();
+        // The removal under the same lock as the check, as in
+        // `settle_key`: a version of the same file settling onto `old`
+        // in between would find its pictures kept, and then have them
+        // taken out.
+        let mut wants = self.wants();
+        let old = Self::shown_key_in(&wants, frame);
+        let held = wants.remove(frame).is_some();
         let removed = match (old, hash) {
-            (Some(old), Some(hash)) if !self.wanted_elsewhere(frame, old) => {
+            (Some(old), Some(hash)) if !Self::wanted_elsewhere_in(&wants, frame, old) => {
                 self.remove_key(hash, old)
             }
             _ => 0,
         };
+        drop(wants);
         held || removed > 0
     }
 
@@ -1119,6 +1375,7 @@ impl Edited {
                 },
             );
         }
+        self.drop_undepthed(hash, key);
         self.settle_key(frame, hash, key, iso);
         Ok(Some(bytes))
     }
@@ -1135,14 +1392,54 @@ impl Edited {
         made: &Made,
         marked: &Marked,
     ) -> std::io::Result<Option<u64>> {
+        self.store_reduced_as(hash, key, made, marked, None)
+    }
+
+    /// [`Edited::store_reduced`], under the [`undepthed`] stamp when
+    /// made without the depth a stage of the edit reads (`without`, what
+    /// they wait on). Made with it, those kept without it go. Made
+    /// without it, and its map made meanwhile (the window's round, or an
+    /// export, between the develop's look at the cache and here), they go
+    /// again at once: the cell asks again, and the frame is made with it.
+    pub fn store_reduced_as(
+        &self,
+        hash: &str,
+        key: u64,
+        made: &Made,
+        marked: &Marked,
+        without: Option<&DepthWait>,
+    ) -> std::io::Result<Option<u64>> {
         if self.all_kept_by(hash, key, EDITED_RECIPE) {
             return Ok(None);
         }
+        let Some(wait) = without else {
+            let tag = Tag {
+                recipe: REDUCED_RECIPE,
+                stamp: key,
+            };
+            let kept = self.put_made(hash, tag, made, marked)?;
+            if kept.is_some() {
+                self.drop_undepthed(hash, key);
+            }
+            return Ok(kept);
+        };
+        self.undepthed
+            .lock()
+            .expect("undepthed")
+            .insert((hash.to_string(), key), wait.clone());
         let tag = Tag {
             recipe: REDUCED_RECIPE,
-            stamp: key,
+            stamp: undepthed(key),
         };
-        self.put_made(hash, tag, made, marked)
+        let kept = self.put_made(hash, tag, made, marked)?;
+        if wait.made() {
+            tracing::info!(
+                "the edit's pictures of {hash}: the depth map was made while they were made \
+                 without it; let go"
+            );
+            self.drop_undepthed(hash, key);
+        }
+        Ok(kept)
     }
 
     /// The pictures of `made` encoded and written under `tag`; the bytes
@@ -1441,15 +1738,14 @@ pub fn make(
     reduced: &WorkingImage,
     finish: &Finish,
 ) -> Result<Made, greycard_render::geometry::TooLarge> {
-    // The camera's frame resolved into the geometry at the full
-    // develop's size, as the export resolves it, for the renderers that
-    // take a whole geometry.
+    // The crop decided at the full develop's size, the camera's frame
+    // where none is stored, as the export decides it, and carried to
+    // the reduced picture as fractions: checked again there, a crop
+    // flush with a leaning edge could fail on the reduced picture's
+    // shape and be refitted, and the thumbnail show another crop.
     let (fw, fh) = (finish.full.0 as f32, finish.full.1 as f32);
     let edit = &Edit {
-        geometry: finish
-            .edit
-            .geometry
-            .with_camera_frame(fw, fh, finish.camera),
+        geometry: finish.edit.geometry.decided_at(fw, fh, finish.camera),
         ..finish.edit.clone()
     };
     let framed;
@@ -1586,11 +1882,13 @@ pub fn unturned(thumb: Thumb, (turns, flip): (u8, bool)) -> Thumb {
 }
 
 /// `picture` area-averaged to `size` on its long edge; left as it is
-/// when it is no larger. How every made size is made from the 2048.
+/// when it is no larger. How every made size is made from the 2048. A
+/// size of 0 is taken as 1, and a picture with no pixels is left as it is.
 pub fn shrunk(picture: &Thumb, size: u32) -> Thumb {
+    let size = size.max(1);
     let (w, h) = (picture.width, picture.height);
     let long = w.max(h);
-    if long <= size {
+    if w == 0 || h == 0 || long <= size {
         return picture.clone();
     }
     let scale = size as f64 / long as f64;
@@ -1701,6 +1999,25 @@ pub mod tests {
     use super::*;
     use crate::testing::edited::{Heard, rig};
 
+    /// A develop's end is a touch whether or not the editor was at rest
+    /// while it ran, and says which.
+    #[test]
+    fn a_develops_end_says_whether_the_editor_was_at_rest() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let began = Instant::now();
+        let ended = edited.touch_at_rest(began).expect("at rest");
+        assert!(ended >= began && !edited.touched_after(ended));
+
+        // A control moved while the next one runs.
+        let began = Instant::now();
+        while Instant::now() == began {}
+        edited.touch();
+        let moved = Instant::now();
+        while Instant::now() == moved {}
+        assert_eq!(edited.touch_at_rest(began), None);
+        assert!(edited.touched_after(moved), "a touch all the same");
+    }
+
     /// The edit's two recipes are apart from each other and from the
     /// camera's (the high bit), and from every value they held before,
     /// so a picture kept under a retired one is never read back.
@@ -1708,7 +2025,7 @@ pub mod tests {
     fn the_edits_recipes_are_new_and_apart() {
         // Raised for this build's process (`greycard_edit::key::PROCESS_KEYED`),
         // unless each process since was the DNG decode's to re-key.
-        assert_eq!(RECIPE_FOR_PROCESS.1, EDITED_RECIPE);
+        assert_eq!(RECIPE_FOR_PROCESS.1, EDITED_RECIPE & !FP16_CHECKED_MAC);
         let by_decode = |p| {
             greycard_edit::key::PROCESS_BY_DNG_DECODE
                 .iter()
@@ -1728,6 +2045,31 @@ pub mod tests {
         }
     }
 
+    /// A Mac's edited pictures made before the fp16 tiles were checked
+    /// strictly are never read again, and no other platform's are
+    /// made again: the recipe differs on a Mac only, by a bit no recipe
+    /// of the edit's, retired or in use, or the camera's, holds.
+    #[test]
+    fn a_macs_edited_pictures_are_made_again_and_no_others() {
+        let before = RECIPE_FOR_PROCESS.1;
+        assert_eq!(EDITED_RECIPE == before, !cfg!(target_os = "macos"));
+        assert_eq!(FP16_CHECKED_MAC != 0, cfg!(target_os = "macos"));
+        let mac = before | 0x4000;
+        for held in
+            RETIRED_RECIPES
+                .into_iter()
+                .chain([before, REDUCED_RECIPE, crate::worker::THUMB_RECIPE])
+        {
+            assert_eq!(held & 0x4000, 0, "{held:#x}");
+            assert_ne!(mac, held);
+        }
+        assert_eq!(
+            REDUCED_RECIPE & 0x4000,
+            0,
+            "the reduced develop runs no denoise"
+        );
+    }
+
     /// A CR3's pictures are keyed with the headroom's version, as its
     /// index row is, and every other file's keep the edit's own key;
     /// nothing is read for it.
@@ -1742,6 +2084,47 @@ pub mod tests {
         let headroom = greycard_edit::key::headroom_key(own, true);
         assert_eq!(edited.key_known(cr3, &edit), headroom);
         assert_eq!(edited.key_of(cr3, &edit), headroom);
+    }
+
+    /// A film on with no pack keys as the edit with the film off, and
+    /// once the pack is read with its stocks, as a key of its own; before
+    /// the read answers, as neither.
+    #[test]
+    fn a_film_keys_as_it_acts_here() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let pack = crate::film::made_pack();
+        let mut on = Edit::default();
+        on.film.enabled = true;
+        on.film.negative = "test_film".into();
+        on.film.paper = "test_paper".into();
+        let mut off = on.clone();
+        off.film.enabled = false;
+        let nef = Path::new("not-there/a.NEF");
+        let key = |e: &Edit| edited.key_known(nef, e);
+        let off_key = crate::film::with_read(Some(None), || key(&off));
+        let no_pack = crate::film::with_read(Some(None), || key(&on));
+        assert_eq!(no_pack, off_key, "no pack: the picture without the film");
+        let with_pack = crate::film::with_read(Some(Some(pack)), || key(&on));
+        assert_ne!(with_pack, off_key, "the pack: a key of its own");
+        let unread = crate::film::with_read(None, || key(&on));
+        assert!(unread != off_key && unread != with_pack, "unread: neither");
+    }
+
+    /// The film's pack read again: a key found is read again when the
+    /// frame is next looked up, as after a look moved.
+    #[test]
+    fn the_film_moved_reads_every_key_again() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let path = &Key::file("/x/IMG_0001.CR3");
+        assert!(edited.note(path, true, None, None));
+        edited.settle_key(path, "ab", 5, None);
+        assert_eq!(edited.shows(path), Shows::Edit(5));
+        edited.film_moved();
+        assert_eq!(
+            edited.shows(path),
+            Shows::Newest,
+            "read again, from a sidecar that is not there"
+        );
     }
 
     /// A DNG's pictures are keyed with the DNG decode's version, as its
@@ -1966,6 +2349,133 @@ pub mod tests {
             middle((w as u32, h as u32)),
         );
         assert!(at_full > at_own + 60, "{at_full} against {at_own}");
+    }
+
+    /// A crop let past the picture's edge is in the edit's thumbnail as
+    /// the export has it: the corners the turned picture leaves are
+    /// black, and the picture between them is not.
+    #[test]
+    fn a_thumbnail_of_a_crop_past_the_edge_has_its_black_corners() {
+        let (w, h) = (BIG as usize, BIG as usize * 2 / 3);
+        let reduced = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.18; w * h * 3],
+        };
+        let edit = Edit {
+            geometry: Geometry {
+                angle: 10.0,
+                crop: Some(greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0])),
+                past_edge: true,
+                ..Geometry::default()
+            },
+            ..Edit::default()
+        };
+        let finish = Finish {
+            edit,
+            turn: 0,
+            source: (w as u32, h as u32),
+            full: (w as u32, h as u32),
+            rasters: Default::default(),
+            clip_level: 1.0,
+            guide: None,
+            kind: greycard_render::finish::Source::SCENE,
+            white: None,
+            detail: None,
+            camera: None,
+            own_curve: None,
+        };
+        let big = make(&reduced, &finish).unwrap().big;
+        let at = |x: u32, y: u32| big.rgb[((y * big.width + x) * 3) as usize];
+        assert_eq!(at(0, 0), 0, "a corner");
+        assert_eq!(at(big.width - 1, big.height - 1), 0, "the corner across");
+        assert!(at(big.width / 2, big.height / 2) > 60, "the picture");
+    }
+
+    /// A crop as large as fits on a turned picture, flush with its
+    /// edges at the full develop's size, is in the edit's thumbnail as
+    /// that size has it: made from a reduced picture a pixel off the
+    /// full develop's shape, the thumbnail is the one made under the
+    /// crop the full size decides, not one refitted on the reduced
+    /// picture.
+    #[test]
+    fn a_thumbnail_shows_the_crop_the_full_develop_decides() {
+        let (fw, fh) = (6000u32, 4006u32);
+        let (w, h) = (1500usize, 1001usize);
+        let mut reduced = WorkingImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let k = (y * w + x) * 3;
+                reduced.data[k] = 0.05 + 0.5 * x as f32 / w as f32;
+                reduced.data[k + 1] = 0.05 + 0.5 * y as f32 / h as f32;
+                reduced.data[k + 2] = 0.2;
+            }
+        }
+        let leaning = Geometry {
+            angle: 10.0,
+            ..Geometry::default()
+        };
+        let largest = leaning.largest_fit((0.5, 0.5), 0.75, fw as f32, fh as f32);
+        let stored = Geometry {
+            crop: Some(largest),
+            ..leaning
+        };
+        let thumbnail = |geometry: Geometry| {
+            let finish = Finish {
+                edit: Edit {
+                    geometry,
+                    ..Edit::default()
+                },
+                turn: 0,
+                source: (w as u32, h as u32),
+                full: (fw, fh),
+                rasters: Default::default(),
+                clip_level: 1.0,
+                guide: None,
+                kind: greycard_render::finish::Source::SCENE,
+                white: None,
+                detail: None,
+                camera: None,
+                own_curve: None,
+            };
+            make(&reduced, &finish).unwrap().big
+        };
+        let decided = stored.decided_at(fw as f32, fh as f32, None);
+        assert_eq!(decided.crop, Some(largest), "the crop stands at full size");
+        // The same crop drawn in by a two-hundredth about its middle,
+        // which stands at every size: the thumbnail all but the same.
+        let (cx, cy) = largest.center();
+        let inside = Geometry {
+            crop: Some(greycard_edit::geometry::Crop {
+                x: cx - largest.w * 0.4975,
+                y: cy - largest.h * 0.4975,
+                w: largest.w * 0.995,
+                h: largest.h * 0.995,
+            }),
+            ..stored.clone()
+        };
+        let (made, meant) = (thumbnail(stored), thumbnail(inside));
+        let shape = |t: &Thumb| t.width as f32 / t.height as f32;
+        assert!(
+            (shape(&made) / shape(&meant) - 1.0).abs() < 0.01,
+            "{}x{} against {}x{}",
+            made.width,
+            made.height,
+            meant.width,
+            meant.height
+        );
+        let at = |t: &Thumb, u: f32, v: f32| {
+            let (x, y) = ((u * t.width as f32) as u32, (v * t.height as f32) as u32);
+            let k = ((y * t.width + x) * 3) as usize;
+            [t.rgb[k], t.rgb[k + 1]].map(i32::from)
+        };
+        for (u, v) in [(0.05, 0.05), (0.95, 0.05), (0.05, 0.95), (0.95, 0.95)] {
+            let (a, b) = (at(&made, u, v), at(&meant, u, v));
+            assert!(
+                (a[0] - b[0]).abs() <= 3 && (a[1] - b[1]).abs() <= 3,
+                "at {u} {v}: {a:?} against {b:?}"
+            );
+        }
     }
 
     /// A frame edited without being opened: its sidecar saved on disk
@@ -2206,6 +2716,147 @@ pub mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// The reduced develop's pictures made without the frame's depth
+    /// are kept under a stamp of their own: shown for the edit's key and
+    /// counted as kept while the map they wait on is not made, so the
+    /// frame is not made again for nothing. Once its file is there (an
+    /// export made it, the command line's, or the window's round) they
+    /// neither count nor show, though nothing took them out; the window's
+    /// word that the map came takes them out and names the frame. The
+    /// edit's own pictures are not touched.
+    #[test]
+    fn pictures_made_without_the_depth_stand_until_the_map_is_made() {
+        let dir = crate::testing::scratch_dir("edited-undepthed");
+        let edited = Edited::new(undepthed_cache(&dir));
+        let file = dir.join("a.tif");
+        std::fs::write(&file, b"the frame's bytes").unwrap();
+        let hash = greycard_library::hash_file(&file).unwrap();
+        let frame = Key::file(&file);
+        edited.settle_key(&frame, &hash, 7, None);
+        let answer = dir.join("a.answer.png");
+        let wait = DepthWait::on(Some(answer.clone()));
+        let marked = edited.mark(&hash, 7, REDUCED_RECIPE).expect("free");
+        edited
+            .store_reduced_as(&hash, 7, &undepthed_made(), &marked, Some(&wait))
+            .unwrap()
+            .expect("kept");
+        drop(marked);
+        assert!(edited.all_kept(&hash, 7));
+        assert!(!edited.all_kept_by(&hash, 7, REDUCED_RECIPE));
+        assert!(edited.lookup(&hash, BIG, Shows::Edit(7)).is_some());
+        assert!(edited.depth_arrived(&file).is_empty(), "its map not made");
+        // The map made elsewhere: stale at once, untold.
+        std::fs::write(&answer, b"the map").unwrap();
+        assert!(!edited.all_kept(&hash, 7));
+        assert!(edited.lookup(&hash, BIG, Shows::Edit(7)).is_none());
+        // And not taken for kept by the next run, which knows nothing of
+        // them, while the map is there.
+        let next = Edited::new(edited.cache.clone());
+        next.settle_key(&frame, &hash, 7, None);
+        assert!(!next.all_kept(&hash, 7));
+        assert!(!next.note_undepthed(&hash, 7, &wait), "the map is there");
+        assert_eq!(edited.depth_arrived(&dir.join("b.tif")), Vec::<Key>::new());
+        assert_eq!(edited.depth_arrived(&file), vec![frame]);
+        assert!(!edited.all_kept_by(&hash, undepthed(7), REDUCED_RECIPE));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The next run knows nothing of the pictures kept without the
+    /// depth: they show, but do not count as kept until the reduced
+    /// develop notes them again, which it does only while their map is
+    /// not made.
+    #[test]
+    fn the_next_run_notes_pictures_without_the_depth_again() {
+        let dir = crate::testing::scratch_dir("edited-undepthed-next");
+        let cache = undepthed_cache(&dir);
+        let file = dir.join("a.tif");
+        std::fs::write(&file, b"the frame's bytes").unwrap();
+        let hash = greycard_library::hash_file(&file).unwrap();
+        let wait = DepthWait::on(Some(dir.join("a.answer.png")));
+        let first = Edited::new(cache.clone());
+        first.settle_key(&Key::file(&file), &hash, 7, None);
+        let marked = first.mark(&hash, 7, REDUCED_RECIPE).expect("free");
+        first
+            .store_reduced_as(&hash, 7, &undepthed_made(), &marked, Some(&wait))
+            .unwrap();
+        drop(marked);
+        let next = Edited::new(cache);
+        next.settle_key(&Key::file(&file), &hash, 7, None);
+        assert!(!next.all_kept(&hash, 7), "not known this run");
+        assert!(next.lookup(&hash, BIG, Shows::Edit(7)).is_some());
+        assert!(!next.note_undepthed(&hash, 8, &wait), "none kept under 8");
+        assert!(next.note_undepthed(&hash, 7, &wait));
+        assert!(next.all_kept(&hash, 7));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The map made between the reduced develop's look at the cache and
+    /// its keep: the pictures made without it go at once, so the cell,
+    /// which asks again, finds the frame not kept and it is made with
+    /// the map. Made with it, the pictures kept without it go.
+    #[test]
+    fn a_map_made_while_the_pictures_were_made_lets_them_go() {
+        let dir = crate::testing::scratch_dir("edited-undepthed-race");
+        let edited = Edited::new(undepthed_cache(&dir));
+        let file = dir.join("a.tif");
+        std::fs::write(&file, b"the frame's bytes").unwrap();
+        let hash = greycard_library::hash_file(&file).unwrap();
+        edited.settle_key(&Key::file(&file), &hash, 7, None);
+        let answer = dir.join("a.answer.png");
+        let wait = DepthWait::on(Some(answer.clone()));
+        let marked = edited.mark(&hash, 7, REDUCED_RECIPE).expect("free");
+        // The window's round makes the map while this develop runs.
+        std::fs::write(&answer, b"the map").unwrap();
+        edited
+            .store_reduced_as(&hash, 7, &undepthed_made(), &marked, Some(&wait))
+            .unwrap();
+        drop(marked);
+        assert!(!edited.all_kept(&hash, 7));
+        assert!(
+            !edited.all_kept_by(&hash, undepthed(7), REDUCED_RECIPE),
+            "let go"
+        );
+        assert_eq!(edited.undepthed_stands(&hash, 7), None, "and forgotten");
+        // Kept without it again (the map gone), then made with it.
+        std::fs::remove_file(&answer).unwrap();
+        let marked = edited.mark(&hash, 7, REDUCED_RECIPE).expect("free");
+        edited
+            .store_reduced_as(&hash, 7, &undepthed_made(), &marked, Some(&wait))
+            .unwrap();
+        drop(marked);
+        assert!(edited.all_kept(&hash, 7));
+        let marked = edited.mark(&hash, 7, REDUCED_RECIPE).expect("free");
+        edited
+            .store_reduced_as(&hash, 7, &undepthed_made(), &marked, None)
+            .unwrap();
+        drop(marked);
+        assert!(edited.all_kept_by(&hash, 7, REDUCED_RECIPE));
+        assert!(!edited.all_kept_by(&hash, undepthed(7), REDUCED_RECIPE));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    fn undepthed_cache(dir: &Path) -> ThumbCache {
+        Arc::new(Mutex::new(Some(
+            greycard_library::thumbs::Thumbs::at(
+                dir.join("thumbs"),
+                greycard_library::thumbs::DEFAULT_CAP,
+            )
+            .with_previews(BIG, greycard_library::thumbs::DEFAULT_PREVIEW_CAP),
+        )))
+    }
+
+    fn undepthed_made() -> Made {
+        let picture = |size: u32| Thumb {
+            width: size,
+            height: size / 2,
+            rgb: vec![90; (size * (size / 2) * 3) as usize],
+        };
+        Made {
+            big: picture(BIG),
+            thumbs: crate::made::MADE.iter().map(|&s| (s, picture(s))).collect(),
+        }
+    }
+
     /// A save of the open frame queued while the engine is busy, the
     /// file written over past its hashed head before the engine takes
     /// it (the same hash, the same key), and the reread the rewrite
@@ -2382,12 +3033,225 @@ pub mod tests {
         );
     }
 
+    /// `settle_key` settles what it shows and keeps the row's guess:
+    /// the key's `Held` over the frame's, and a second settle of the
+    /// same key is no change.
+    #[test]
+    fn settle_key_keeps_the_row_and_says_when_it_turned() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let file = Key::file("/x/IMG_0001.CR3");
+        edited
+            .wants()
+            .insert(file.clone(), Held::from_row(None, Some(11)));
+        assert!(edited.settle_key(&file, "ab", 5, None));
+        assert!(!edited.settle_key(&file, "ab", 5, None), "already at it");
+        let wants = edited.wants();
+        let held = wants.get(&file).expect("held");
+        assert_eq!(held.want, Want::Key(5));
+        assert_eq!(held.row, Some(11), "the row's guess rides along");
+        assert_eq!(held.hint, Some(5));
+    }
+
+    /// Two threads settling two versions of one file never overwrite
+    /// each other's `Held`: each frame ends at the key its own thread
+    /// settled, with the row its entry had. The whole check-and-set is
+    /// under one lock, so the stale-key decision sees the other frame's
+    /// `Held` as the insert does.
+    #[test]
+    fn settle_key_from_two_threads_of_one_file_keeps_each_held() {
+        let edited = Arc::new(Edited::new(Arc::new(Mutex::new(None))));
+        let path = "/x/IMG_0001.CR3";
+        let own = Key::file(path);
+        let warm = Key::of(path, Some("abcd"));
+        edited
+            .wants()
+            .insert(own.clone(), Held::from_row(None, Some(11)));
+        edited
+            .wants()
+            .insert(warm.clone(), Held::from_row(None, Some(22)));
+        let mut hands = Vec::new();
+        for (frame, key) in [(own.clone(), 5u64), (warm.clone(), 6u64)] {
+            let edited = edited.clone();
+            hands.push(std::thread::spawn(move || {
+                for _ in 0..200 {
+                    edited.settle_key(&frame, "ab", key, None);
+                }
+            }));
+        }
+        for hand in hands {
+            hand.join().expect("a settle thread");
+        }
+        let wants = edited.wants();
+        assert_eq!(
+            wants.get(&own).map(|h| (h.want, h.row, h.hint)),
+            Some((Want::Key(5), Some(11), Some(5)))
+        );
+        assert_eq!(
+            wants.get(&warm).map(|h| (h.want, h.row, h.hint)),
+            Some((Want::Key(6), Some(22), Some(6)))
+        );
+    }
+
+    /// Two threads exchanging one shared key between two versions of
+    /// one file: a version settling onto the key finds its pictures
+    /// there, and they stay while it shows them. Without the removal
+    /// under the `wants` lock, the other thread's removal can land
+    /// after this settle and before it reads the cache, and the
+    /// pictures go while the frame shows them.
+    #[test]
+    fn two_threads_exchanging_a_shared_key_keep_its_pictures() {
+        let dir = crate::testing::scratch_dir("edited-shared-key-threads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache: ThumbCache = Arc::new(Mutex::new(Some(
+            greycard_library::thumbs::Thumbs::at(
+                dir.join("thumbs"),
+                greycard_library::thumbs::DEFAULT_CAP,
+            )
+            .with_previews(BIG, greycard_library::thumbs::DEFAULT_PREVIEW_CAP),
+        )));
+        let edited = Arc::new(Edited::new(cache.clone()));
+        let hash = "ab".repeat(32);
+        let kept = Thumb {
+            width: 2,
+            height: 1,
+            rgb: vec![0; 6],
+        };
+        let tag = |key: u64| Tag {
+            recipe: EDITED_RECIPE,
+            stamp: key,
+        };
+        cache
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .put(&hash, 128, tag(5), &kept)
+            .unwrap();
+        let has = |key: u64| {
+            cache
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .has(&hash, 128, tag(key))
+        };
+        let path = "/x/IMG_0001.CR3";
+        let own = Key::file(path);
+        let warm = Key::of(path, Some("abcd"));
+        edited.note_all([
+            (own.clone(), true, None, None),
+            (warm.clone(), true, None, None),
+        ]);
+        edited.settle_key(&own, &hash, 5, None);
+        edited.settle_key(&warm, &hash, 6, None);
+        // The two settling threads and this one, which holds the cache.
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let left_for_5 = |i: u64| if i == 0 { 6 } else { 100 + i - 1 };
+        const ROUNDS: u64 = 500;
+        let mut hands = Vec::new();
+        // On even rounds own leaves 5 for a key of its own while warm
+        // leaves its own key for 5; on odd rounds the other way about.
+        // Round i's own key is 100 + i, and the key a frame leaves for
+        // 5 is the one it took the round before (6 at first). Every
+        // round starts with pictures under both keys shown, so every
+        // round has something to lose: a version that settled onto 5
+        // and found its pictures there must still find them once the
+        // other thread's settle is done, and the key it left, which no
+        // frame wants now, keeps none. A thread notes what it finds
+        // wrong and goes on through the rounds, so that the other is
+        // never left waiting at a barrier.
+        for (frame, to_5_on_even) in [(own.clone(), false), (warm.clone(), true)] {
+            let edited = edited.clone();
+            let barrier = barrier.clone();
+            let cache = cache.clone();
+            let hash = hash.clone();
+            hands.push(std::thread::spawn(move || {
+                let has = |key: u64| {
+                    cache
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .has(&hash, 128, tag(key))
+                };
+                let mut wrong = Vec::new();
+                for i in 0..ROUNDS {
+                    let takes_5 = (i % 2 == 0) == to_5_on_even;
+                    barrier.wait();
+                    let to = if takes_5 { 5 } else { 100 + i };
+                    edited.settle_key(&frame, &hash, to, None);
+                    let seen = takes_5 && has(5);
+                    barrier.wait();
+                    if seen && !has(5) {
+                        wrong.push(format!(
+                            "round {i}: 5's pictures went while a frame showed it"
+                        ));
+                    }
+                    let left = left_for_5(i);
+                    if takes_5 && has(left) {
+                        wrong.push(format!(
+                            "round {i}: {left}'s pictures kept with no frame wanting it"
+                        ));
+                    }
+                    barrier.wait();
+                }
+                wrong
+            }));
+        }
+        for i in 0..ROUNDS {
+            // Each round's pictures put, and the cache held a moment
+            // into the settles: a removal waits on it, so where one ran
+            // after the `wants` lock was let go, the other thread's
+            // settle and its look at the cache would come in between.
+            let mut held = cache.lock().unwrap();
+            for key in [5, left_for_5(i)] {
+                held.as_mut()
+                    .unwrap()
+                    .put(&hash, 128, tag(key), &kept)
+                    .unwrap();
+            }
+            barrier.wait();
+            std::thread::sleep(std::time::Duration::from_micros(200));
+            drop(held);
+            barrier.wait();
+            // The checks done before the next round puts.
+            barrier.wait();
+        }
+        let wrong: Vec<String> = hands
+            .into_iter()
+            .flat_map(|hand| hand.join().expect("a swap thread"))
+            .collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // Both move on for good: nobody shows 5 any more, and it goes.
+        edited.settle_key(&own, &hash, 7, None);
+        edited.settle_key(&warm, &hash, 9, None);
+        assert!(!has(5));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn the_made_sizes_are_shrunk_from_the_big_one() {
         let big = picture(300, 200);
         assert_eq!(shrunk(&big, 128).width, 128);
         assert_eq!(shrunk(&big, 128).height, 85);
         assert_eq!(shrunk(&big, 360), big);
+    }
+
+    /// A size of nothing gives one pixel, and a picture with no width or
+    /// height is left as it is: neither panics.
+    #[test]
+    fn shrinking_to_or_from_nothing_does_not_panic() {
+        let one = shrunk(&picture(300, 200), 0);
+        assert_eq!((one.width, one.height, one.rgb.len()), (1, 1, 3));
+        for (w, h) in [(0, 200), (300, 0), (0, 0)] {
+            let empty = Thumb {
+                width: w,
+                height: h,
+                rgb: Vec::new(),
+            };
+            assert_eq!(shrunk(&empty, 128), empty);
+            assert_eq!(shrunk(&empty, 0), empty);
+        }
     }
 
     /// Two frames of one content showing the same key (a New version's

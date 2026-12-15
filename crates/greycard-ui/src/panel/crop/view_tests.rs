@@ -693,3 +693,32 @@ fn the_guides_first_stroke_is_kept_on_its_release() {
     }
     assert_eq!(app.get_guide_mode(), "Vertical", "the tool still in hand");
 }
+
+/// The frame's own turn is the frame menu's: Turn left and Turn right
+/// there, each the turn [ and ] make.
+#[test]
+fn the_frame_menu_turns_the_frame() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let app = crate::testing::window(2);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    app.invoke_select(0);
+    let turns = Rc::new(RefCell::new(Vec::new()));
+    let seen = turns.clone();
+    app.on_frame_turned(move |by| seen.borrow_mut().push(by));
+    for (title, by) in [("Turn left", -1), ("Turn right", 1)] {
+        app.set_menu_at(0);
+        crate::testing::press(&app, slint::platform::Key::Shift);
+        assert!(app.get_menu_up());
+        let title = crate::i18n::text(title);
+        let entry = crate::testing::menu_entries(&app)
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(title.as_str()))
+            .expect("the entry");
+        entry.mock_single_click(slint::platform::PointerEventButton::Left);
+        crate::testing::press(&app, slint::platform::Key::Shift);
+        assert_eq!(turns.borrow().last(), Some(&by), "{title}");
+        app.set_menu_at(-1);
+        crate::testing::press(&app, slint::platform::Key::Shift);
+    }
+}

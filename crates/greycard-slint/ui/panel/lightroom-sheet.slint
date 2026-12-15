@@ -8,11 +8,11 @@
 // stay: a catalog of many roots, or long details, never puts the set
 // or the buttons off the sheet.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
 import { LoadingCard } from "loading.slint";
-import { PanelButton, Toggle, ScrollPane } from "../controls.slint";
-import { LightroomRoot, ReportLine } from "../structs.slint";
+import { PanelButton, Toggle, ScrollPane, Heading, Rule, Notice, PathText, NamedLine, TextField, Tally } from "../controls.slint";
+import { LightroomRoot, ReportLine, Fact } from "../structs.slint";
 
 // A line of the details: its word in a column, then what it says.
 component Line inherits HorizontalLayout {
@@ -78,7 +78,6 @@ export component LightroomSheet inherits Rectangle {
     /// 0 the roots, 1 the dry run's summary, 2 what was written.
     in property <int> lr-step;
     in property <string> lr-title;
-    in property <string> lr-subtitle;
     /// A word over the sheet: a refusal, an error.
     in property <string> lr-note;
     in property <[LightroomRoot]> lr-roots;
@@ -94,6 +93,8 @@ export component LightroomSheet inherits Rectangle {
     in property <string> lr-remedy;
     /// The dry run in two or three short sentences.
     in property <string> lr-summary;
+    /// The dry run in figures: frames, found, with edits, and what the catalog holds besides.
+    in property <[Fact]> lr-facts;
     /// What the write did, in one line.
     in property <string> lr-done;
     /// The rest of the report, under Details.
@@ -148,63 +149,56 @@ export component LightroomSheet inherits Rectangle {
             }
             body := VerticalLayout {
                 padding: Theme.space-5;
-                spacing: Theme.space-2;
+                spacing: Theme.space-3;
                 // The head. Each wrapped note says its height: the sheet is
                 // sized from the body's, which otherwise counts a note in a
                 // layout of its own, as the warning's, one line however many
                 // it wraps to, and cuts the foot.
-                Text {
-                    text: root.lr-title;
-                    font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
+                VerticalLayout {
+                    spacing: Theme.space-1;
+                    NamedLine {
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        text: root.lr-title;
+                        // A path fits at its own size, not the title's.
+                        name-size: Theme.font-xs;
+                    }
                 }
-                if root.lr-subtitle != "": Text {
-                    text: root.lr-subtitle;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                    font-size: Theme.font-xs;
-                    color: Theme.text-secondary;
-                }
-                if root.lr-note != "": Text {
+                if root.lr-note != "": Notice {
                     text: root.lr-note;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                    font-size: Theme.font-sm;
-                    color: Theme.warn-red;
                 }
                 // The one thing that can lose work, over the summary.
-                if root.lr-step > 0 && root.lr-warning != "": VerticalLayout {
-                    spacing: 2px;
+                if root.lr-step > 0 && root.lr-warning != "": Notice {
+                    text: root.lr-warning;
+                    more: root.lr-remedy;
+                }
+                // What the dry run found, or what the write did, under
+                // a heading as a settings section's.
+                if root.lr-step == 1 && root.lr-facts.length > 0: Tally {
+                    facts: root.lr-facts;
+                }
+                // The write's one line; the dry run's words only where
+                // there are no figures to show for it.
+                if root.lr-step == 2 || (root.lr-step == 1 && root.lr-facts.length == 0): VerticalLayout {
+                    spacing: Theme.space-2;
                     Text {
-                        text: root.lr-warning;
+                        text: root.lr-step == 1 ? root.lr-summary : root.lr-done;
                         wrap: word-wrap;
                         height: self.preferred-height;
                         font-size: Theme.font-sm;
-                        color: Theme.warn-red;
+                        color: Theme.text;
                     }
-                    Text {
-                        text: root.lr-remedy;
-                        wrap: word-wrap;
-                        height: self.preferred-height;
-                        font-size: Theme.font-xs;
-                        color: Theme.text-secondary;
-                    }
-                }
-                // What the dry run found, or what the write did.
-                if root.lr-step > 0: Text {
-                    text: root.lr-step == 1 ? root.lr-summary : root.lr-done;
-                    wrap: word-wrap;
-                    height: self.preferred-height;
-                    font-size: Theme.font-sm;
-                    color: Theme.text;
                 }
                 // Details' header and the middle, which scrolls: the roots, or
                 // the details. Folded, the empty scroll takes no spacing.
+                if root.lr-step == 0 && root.lr-roots.length > 0: Heading {
+                    // Lightroom import sheet: the heading over the catalog's folders and where they are here
+                    text: @tr("Folders");
+                }
                 middle := VerticalLayout {
                     vertical-stretch: 1;
+                    // The folders in from their heading, as a settings section's rows.
+                    padding-left: root.lr-step == 0 ? Theme.space-4 : 0px;
                     spacing: root.shows-list ? Theme.space-2 : 0px;
                     if root.lr-step > 0 && root.lr-details.length > 0: details-fold := Fold {
                         open <=> root.details-open;
@@ -212,7 +206,9 @@ export component LightroomSheet inherits Rectangle {
 
                     scroll := ScrollPane {
                         vertical-stretch: 1;
-                        min-height: root.shows-list ? 72px : 0px;
+                        // The folders at their own height, a short list leaving no gap
+                        // under it; the details keep room to scroll in.
+                        min-height: !root.shows-list ? 0px : root.lr-step == 0 ? min(72px, list.preferred-height) : 72px;
                         preferred-height: root.shows-list ? list.preferred-height : 0px;
                         content-height: list.preferred-height;
                         content-width: self.visible-width;
@@ -255,11 +251,9 @@ export component LightroomSheet inherits Rectangle {
                                         // the wrong folder of the name shows here,
                                         // and the catalog's path when the name
                                         // alone could be another root's.
-                                        if r.under != "": Text {
+                                        if r.under != "": PathText {
                                             text: r.under;
                                             color: Theme.text-muted;
-                                            font-size: Theme.font-xs;
-                                            overflow: elide;
                                         }
                                     }
                                     PanelButton {
@@ -280,8 +274,14 @@ export component LightroomSheet inherits Rectangle {
                     }
                 }
                 // The foot: the set and the switches, then the buttons.
+                if root.lr-step == 0: Rule { }
+                if root.lr-step == 0: Heading {
+                    // Lightroom import sheet: the heading over the collection set and the switches
+                    text: @tr("Options");
+                }
                 if root.lr-step == 0: VerticalLayout {
-                    spacing: Theme.space-2;
+                    padding-left: Theme.space-4;
+                    spacing: Theme.space-3;
                     HorizontalLayout {
                         spacing: Theme.space-2;
                         set-words := Text {
@@ -291,8 +291,8 @@ export component LightroomSheet inherits Rectangle {
                             font-size: Theme.font-sm;
                             vertical-alignment: center;
                         }
-                        LineEdit {
-                            accessible-label: set-words.text;
+                        TextField {
+                            name: set-words.text;
                             horizontal-stretch: 1;
                             text <=> root.lr-set;
                             placeholder-text: @tr("None: the collections at the top");
@@ -304,6 +304,7 @@ export component LightroomSheet inherits Rectangle {
                     }
                     if root.lr-already > 0: Toggle {
                         label: @tr("Write over the {n} frame with edits here already" | "Write over the {n} frames with edits here already" % root.lr-already);
+                        destructive: true;
                         checked <=> root.lr-force;
                     }
                 }

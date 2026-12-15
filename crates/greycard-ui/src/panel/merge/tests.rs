@@ -152,6 +152,20 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     assert_eq!(app.get_status(), "merged 3 frames into IMG_0-HDR.dng");
     assert!(out.is_file());
     assert!(!with_queue(|q| q.running));
+    // Its row on the jobs list, ended with the same line.
+    let rows: Vec<(String, String, String)> = app
+        .get_jobs()
+        .iter()
+        .map(|r| (r.name.to_string(), r.phase.to_string(), r.line.to_string()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "Merge 3 frames to HDR".to_string(),
+            "done".to_string(),
+            "Merged 3 frames into IMG_0-HDR.dng".to_string()
+        )]
+    );
 
     // Its edit: the reference's, less the exposure.
     let sidecar = Sidecar::load_as_file(&out)
@@ -263,7 +277,7 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
 
 /// Two frames of one subject: Merge to Focus stack is offered only
 /// with more than one frame chosen, refuses one, and with two
-/// writes `<first> stack.dng` beside them, on top of a stack of
+/// writes `<first>-stack.dng` beside them, on top of a stack of
 /// them, with the reference's edit less the learned denoiser.
 #[test]
 fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
@@ -272,8 +286,8 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
         std::fs::read_to_string(Path::new(greycard_slint::PANEL_DIR).join("frame-menu.slint"))
             .unwrap();
     let item = menu
-        .split("MenuItem {")
-        .zip(menu.split("MenuItem {").skip(1))
+        .split("PopItem {")
+        .zip(menu.split("PopItem {").skip(1))
         .find(|(_, body)| body.contains("root.merge-focus()"))
         .map(|(guard, _)| guard.rsplit('\n').next().unwrap().to_string())
         .expect("the item");
@@ -344,7 +358,7 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     state.borrow_mut().views.picked = vec![cell(0)];
     app.invoke_merge_focus();
     assert_eq!(app.get_status(), "choose two frames or more to merge");
-    let out = shoot.join("IMG_0 stack.dng");
+    let out = shoot.join("IMG_0-stack.dng");
     assert!(!out.exists());
 
     // Both: each frame said as it is read, the file written.
@@ -358,7 +372,7 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     state.borrow_mut().views.picked = vec![cell(0), cell(1)];
     app.invoke_merge_focus();
     HEARD.with(|h| *h.borrow_mut() = None);
-    assert_eq!(app.get_status(), "merged 2 frames into IMG_0 stack.dng");
+    assert_eq!(app.get_status(), "merged 2 frames into IMG_0-stack.dng");
     assert!(out.is_file());
     assert_eq!(
         heard.borrow()[..2],
@@ -381,7 +395,7 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     let stacks = state.borrow().views.stacks.list.clone();
     assert_eq!(stacks.len(), 1);
     assert_eq!(stacks[0].refs.len(), 3);
-    assert!(stacks[0].refs[0].hint.ends_with("IMG_0 stack.dng"));
+    assert!(stacks[0].refs[0].hint.ends_with("IMG_0-stack.dng"));
 
     drop(writer);
     drop(app);
@@ -849,7 +863,7 @@ fn rig_of(name: &str, kind: Kind) -> Rig {
     state.borrow_mut().views.picked = cells;
     let name = if focus {
         app.invoke_merge_focus();
-        "IMG_0 stack.dng"
+        "IMG_0-stack.dng"
     } else {
         app.invoke_merge_hdr();
         "IMG_0-HDR.dng"
@@ -957,13 +971,15 @@ fn the_row_is_offered_on_a_merge_it_can_make_again() {
     r.app.set_collapsed_noise(false);
     r.open(&r.out);
     assert!(r.app.get_merge_again_shown());
-    // On the panel, below the learned tier's sliders.
+    // On the panel, below the mode row, whatever the mode: the recipe
+    // ran no tier.
+    crate::testing::settle(&r.app);
     // In the panel's own terms: each lookup scrolls it its own way.
     let (at, _) = crate::testing::by_id(&r.app, row);
     let at = at.y - r.app.get_panel_scroll();
-    let (blend, _) = crate::testing::by_id(&r.app, "NoiseSection::chroma-slider");
-    let blend = blend.y - r.app.get_panel_scroll();
-    assert!(at > blend, "{at} under {blend}");
+    let (mode, _) = crate::testing::by_id(&r.app, "NoiseSection::mode-choice");
+    let mode = mode.y - r.app.get_panel_scroll();
+    assert!(at > mode, "{at} under {mode}");
 
     r.open(&r.old);
     assert!(!r.app.get_merge_again_shown());
@@ -982,6 +998,123 @@ fn the_row_is_offered_on_a_merge_it_can_make_again() {
     assert!(r.app.get_merge_again_shown());
     let _ = &r.root;
     r.done();
+}
+
+/// A window on its Develop tab, tall enough that the panel, which
+/// builds only what it shows, builds the Noise section open, as on a
+/// merge the row is offered on.
+fn merge_noise() -> (App, Rc<crate::Shared>, Rc<Worker>) {
+    let app = window(1);
+    let (state, worker) = state_for(&app, crate::testing::folder(1));
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 6000.0));
+    app.set_panel_tab("Develop".into());
+    app.set_raw_input(true);
+    app.set_collapsed_noise(false);
+    app.set_merge_again_shown(true);
+    crate::testing::settle(&app);
+    (app, state, worker)
+}
+
+/// The Noise section's mode, as its row says it.
+fn noise_mode(app: &App) -> String {
+    crate::testing::all_by_id(app, "NoiseSection::mode-choice")
+        .first()
+        .expect("the mode row")
+        .query_descendants()
+        .match_id("Segmented::seg")
+        .find_all()
+        .into_iter()
+        .find(|s| s.accessible_checked() == Some(true))
+        .and_then(|s| crate::testing::key_of(&s))
+        .unwrap_or_default()
+}
+
+/// On a merge the frames' tier acts on no develop of it, and the
+/// profiled denoise still does: with it on, the section says
+/// Profiled and shows its Strength, whatever tier the row holds; off,
+/// a tier held is Learned, and none is Off.
+#[test]
+fn a_merge_says_its_profiled_denoise_and_keeps_its_strength() {
+    let (app, _state, _worker) = merge_noise();
+    let strength = "NoiseSection::strength-slider";
+    let shown = |denoise: bool, tier: &str| {
+        app.set_denoise(denoise);
+        app.set_merge_again_tier(tier.into());
+        crate::testing::settle(&app);
+        (noise_mode(&app), crate::testing::count_id(&app, strength))
+    };
+    assert_eq!(shown(true, "off"), ("profiled".into(), 1));
+    assert_eq!(shown(false, "off"), ("off".into(), 0));
+    assert_eq!(shown(true, "balanced"), ("profiled".into(), 1));
+    assert_eq!(shown(false, "balanced"), ("learned".into(), 0));
+    // Profiled picked from Learned turns it on, its strength shown.
+    crate::testing::click_segment(&app, "NoiseSection::mode-choice", "profiled");
+    crate::testing::settle(&app);
+    assert!(app.get_denoise());
+    assert_eq!(noise_mode(&app), "profiled");
+    assert_eq!(crate::testing::count_id(&app, strength), 1);
+}
+
+/// On a merge whose recipe ran no tier, the row and its button are
+/// there in every mode, under the mode's controls: the frames' tier
+/// is chosen there, whichever denoiser runs on the file, and only Off
+/// clears it.
+#[test]
+fn the_row_is_there_in_every_mode_on_a_merge() {
+    let (app, _state, _worker) = merge_noise();
+    let button = "NoiseSection::merge-again-button";
+    let row = "NoiseSection::again-tier-choice";
+    // The tiers as startup lists them, off left to the mode row.
+    app.set_denoise_tiers(slint::ModelRc::new(slint::VecModel::from(
+        Learned::ALL
+            .iter()
+            .filter(|t| t.tier().is_some())
+            .map(|t| slint::SharedString::from(t.name()))
+            .collect::<Vec<_>>(),
+    )));
+    app.set_denoise(false);
+    app.set_merge_again_tier("off".into());
+    crate::testing::settle(&app);
+    let pick = |mode: &str| {
+        crate::testing::click_segment(&app, "NoiseSection::mode-choice", mode);
+        crate::testing::settle(&app);
+        assert_eq!(noise_mode(&app), mode, "picked");
+        app.get_merge_again_tier().to_string()
+    };
+    // Every move between the three, each read back as picked: Learned
+    // takes the last tier, Profiled leaves the frames' tier held, and
+    // Off clears it.
+    assert_eq!(pick("profiled"), "off");
+    assert_eq!(pick("learned"), "balanced");
+    assert_eq!(pick("off"), "off");
+    assert_eq!(pick("learned"), "balanced");
+    assert_eq!(pick("profiled"), "balanced");
+    assert_eq!(pick("off"), "off");
+    // A tier chosen on the row in Profiled survives Learned and back.
+    pick("profiled");
+    crate::testing::click_segment(&app, row, "best");
+    crate::testing::settle(&app);
+    assert_eq!(noise_mode(&app), "profiled");
+    assert_eq!(pick("learned"), "best");
+    assert_eq!(pick("profiled"), "best");
+    pick("off");
+    for mode in ["off", "profiled", "learned", "off"] {
+        if noise_mode(&app) != mode {
+            pick(mode);
+        }
+        assert_eq!(noise_mode(&app), mode);
+        assert_eq!(crate::testing::count_id(&app, button), 1, "in {mode}");
+        assert_eq!(crate::testing::count_id(&app, row), 1, "in {mode}");
+        let under = |id: &str| crate::testing::by_id(&app, id).0.y - app.get_panel_scroll();
+        assert!(
+            under(button) > under("NoiseSection::mode-choice"),
+            "in {mode}"
+        );
+        if mode == "profiled" {
+            assert!(under(button) > under("NoiseSection::strength-slider"));
+        }
+    }
 }
 
 /// Pressed, the row makes the open merge again with its frames
@@ -1133,7 +1266,7 @@ fn the_row_makes_a_focus_stack_again() {
     assert_eq!(r.app.get_merge_again_tier(), "off", "the recipe ran none");
     r.app.set_merge_again_tier("balanced".into());
     r.app.invoke_merge_again();
-    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0 stack.dng");
+    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0-stack.dng");
     assert!(!r.app.get_merge_running());
     let made = greycard_core::decode::merge_tag_path(&r.out)
         .unwrap()
@@ -1198,4 +1331,144 @@ fn a_never_opened_dr400_anchor_merges_as_an_opened_one() {
     let off = edit_on_disk(&raf, false, Fresh::default()).unwrap();
     assert_eq!(off.lift, Some(2.0));
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// Frames are put in the order they were taken: by time, then the
+/// fraction of a second, then the name. Should one have no time, all
+/// go by name alone.
+#[test]
+fn frames_are_ordered_by_when_they_were_taken() {
+    let files: Vec<PathBuf> = ["d/IMG_9.dng", "d/IMG_1.dng", "d/IMG_5.dng", "d/IMG_3.dng"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let at = |t: &str, ms: Option<u16>| Taken {
+        at: Some(t.into()),
+        milliseconds: ms,
+    };
+    let taken = [
+        at("2026-11-01 12:00:01", Some(100)),
+        at("2026-11-01 12:00:02", None),
+        at("2026-11-01 12:00:01", Some(50)),
+        at("2026-11-01 12:00:00", None),
+    ];
+    // IMG_3 the second before, IMG_5 earlier in the second than IMG_9,
+    // IMG_1 the second after, whatever their names.
+    assert_eq!(capture_order(&files, &taken), [3, 2, 0, 1]);
+    // Within one second and with no fraction, the camera's numbering.
+    let same = vec![at("2026-11-01 12:00:00", None); 4];
+    assert_eq!(capture_order(&files, &same), [1, 3, 2, 0]);
+    // One frame with no time: every frame by name, none moved to an
+    // end for want of a time.
+    let mut one_short = taken.clone();
+    one_short[2] = Taken::default();
+    assert_eq!(capture_order(&files, &one_short), [1, 3, 2, 0]);
+}
+
+/// Four frames of a focus stack, IMG_0 to IMG_3, written in `dir`
+/// and taken in an order their names do not give: IMG_3, then IMG_1
+/// in the same second, told apart by its fraction, then IMG_2, then
+/// IMG_0.
+fn focus_frames(dir: &Path) -> Vec<PathBuf> {
+    use greycard_core::merge::testing::write_dng_taken;
+    std::fs::create_dir_all(dir).unwrap();
+    let (w, h) = (192, 128);
+    let taken = [
+        ("2026:11:01 12:00:03", None),
+        ("2026:11:01 12:00:01", Some("500")),
+        ("2026:11:01 12:00:02", None),
+        ("2026:11:01 12:00:01", Some("250")),
+    ];
+    taken
+        .iter()
+        .enumerate()
+        .map(|(k, &(at, sub))| {
+            let p = dir.join(format!("IMG_{k}.dng"));
+            let samples = mosaic(w, h, 0.25, Noise::ASSUMED, 30 + k as u64);
+            write_dng_taken(&p, samples, (w, h), "Focus", at, sub);
+            p
+        })
+        .collect()
+}
+
+/// The frames a merged file's recipe names, in its order.
+fn recipe_frames(out: &Path) -> Vec<String> {
+    greycard_core::decode::merge_tag_path(out)
+        .unwrap()
+        .expect("our tag")
+        .frames
+}
+
+/// A focus stack chosen with its frames scrambled, the stack's top
+/// first, is chained in the order the frames were taken, and the file
+/// is still named for the top. The capture time read from a frame's
+/// ends is the one the whole file gives.
+#[test]
+fn a_focus_stack_chains_its_frames_in_the_order_they_were_taken() {
+    let dir = crate::testing::scratch_dir("merge-focus-order");
+    let frames = focus_frames(&dir);
+    for f in &frames {
+        let ends = greycard_core::decode::probe_ends_path(f).unwrap();
+        let whole = greycard_core::decode::probe_path(f).unwrap();
+        assert_eq!(
+            (&ends.taken, ends.milliseconds),
+            (&whole.taken, whole.milliseconds)
+        );
+    }
+    assert_eq!(Taken::of(&frames[3]).milliseconds, Some(250));
+    let given: Vec<PathBuf> = [2, 0, 3, 1].iter().map(|&k| frames[k].clone()).collect();
+    let done = Merge {
+        kind: Kind::Focus,
+        files: given,
+        edits: vec![None; 4],
+        waiting: vec![false; 4],
+        stack: None,
+        placement: Placement::default(),
+        write_sidecars: false,
+        fresh: Fresh::default(),
+    }
+    .run(&|_| {});
+    let made = done.made.expect("merged");
+    assert_eq!(made.out, dir.join("IMG_2-stack.dng"));
+    assert_eq!(
+        recipe_frames(&made.out),
+        ["IMG_3.dng", "IMG_1.dng", "IMG_2.dng", "IMG_0.dng"]
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A stack whose recipe was written with its frames out of capture
+/// order, as the window wrote one before it ordered them, is made
+/// again in the order the recipe records.
+#[test]
+fn an_old_focus_stack_is_made_again_in_its_recorded_order() {
+    let dir = crate::testing::scratch_dir("merge-focus-old-order");
+    let frames = focus_frames(&dir);
+    let given: Vec<PathBuf> = [2, 0, 1, 3].iter().map(|&k| frames[k].clone()).collect();
+    let first = focus::stack(
+        &given,
+        &Edit::default(),
+        &focus::Options::default(),
+        &mut greycard_engine::walk::NoModels,
+        &|_: Step| {},
+    )
+    .unwrap();
+    let recorded = ["IMG_2.dng", "IMG_0.dng", "IMG_1.dng", "IMG_3.dng"];
+    assert_eq!(recipe_frames(&first.out), recorded);
+    let tag = greycard_core::decode::merge_tag_path(&first.out)
+        .unwrap()
+        .unwrap();
+    let done = Remerge {
+        file: first.out.clone(),
+        frames: tag.frames.len(),
+        reference: dir.join(&tag.frames[tag.reference]),
+        edit: Some(Box::new(Edit::default())),
+        tier: None,
+        fresh: Fresh::default(),
+    }
+    .run(&|_| {});
+    let made = done.made.expect("made again");
+    assert_eq!(made.out, first.out);
+    assert_eq!(recipe_frames(&made.out), recorded);
+    crate::testing::remove_dir_retry(&dir);
 }

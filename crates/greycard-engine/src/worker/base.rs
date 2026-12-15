@@ -338,6 +338,23 @@ impl<'a> WorkerModels<'a> {
 }
 
 impl WorkerModels<'_> {
+    /// An export's depth for `steps` ([`super::depth::for_export`]),
+    /// under the walk's edit and turn: what was left out without it. A run the card stayed
+    /// short of, in a patient walk, fails the item as a mask's does.
+    pub(super) fn depth_for_export(&mut self, steps: &mut crate::stages::Steps) -> Option<String> {
+        if self.short.is_some() || !steps.reads_depth() {
+            return None;
+        }
+        self.ai.take_short();
+        let left_out = super::depth::for_export(steps, self.ai, &self.edit, self.turn);
+        if let Some(why) = self.ai.take_short()
+            && self.patient
+        {
+            self.short = Some(format!("the depth map: {why}"));
+        }
+        left_out
+    }
+
     /// A picture an earlier walk kept, with a removal made below its
     /// size in it, taken ([`Ai::step_down`]).
     pub(super) fn step_down(&mut self) {
@@ -463,9 +480,9 @@ impl crate::walk::Models for WorkerModels<'_> {
         if self.ai.denoiser_tiling(model).is_none() {
             self.denoiser(model)?;
         }
-        if let (Some(c), Some(tiling)) = (cache, self.ai.denoiser_tiling(model)) {
+        if let (Some(c), Some((tiling, runs))) = (cache, self.ai.denoiser_tiling(model)) {
             let start = Instant::now();
-            if let Some(rgb) = cached(c, model, tiling, prepared) {
+            if let Some(rgb) = cached(c, model, tiling, runs, prepared) {
                 self.learned = LearnedReport::Cached {
                     seconds: start.elapsed().as_secs_f64(),
                 };
@@ -506,14 +523,19 @@ impl crate::walk::Models for WorkerModels<'_> {
         patch: &Patch,
         region: &Region,
         picture: &WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         if !self.fills.pending.contains(&patch.id) {
             return None;
         }
-        self.ai.stand_in(patch, region, picture)
+        self.ai.stand_in(patch, region, picture).map(Into::into)
     }
 
-    fn fill(&mut self, patch: &Patch, region: &Region, picture: &WorkingImage) -> Option<Vec<f32>> {
+    fn fill(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        picture: &WorkingImage,
+    ) -> Option<crate::ai::FillValues> {
         // A fill the model has to make is said so before it starts,
         // since it takes a while, unless the walk's budget is spent,
         // when it is left for later. The count is what the retouch had
@@ -531,11 +553,10 @@ impl crate::walk::Models for WorkerModels<'_> {
         let started = Instant::now();
         let (deliver, generation, (of, made)) = (self.deliver, self.generation, self.ahead);
         let budget = self.budget;
-        // A removal whose window is past the remove's largest is LaMa's
-        // ([`crate::ai::engine_for`]): said so as it starts.
-        let (window, _) = self.ai.window_of(patch, region, picture);
-        let lesser =
-            patch.remove && greycard_ai::remove::factor_for(window.width, window.height).is_none();
+        // A removal LaMa makes, a thin hole in a window past four times
+        // the remove's largest, or a window past it the remove cannot
+        // hold here ([`crate::ai::engine_for`]): said so as it starts.
+        let lesser = self.ai.removal_made_by_lama(patch, region, picture);
         let fill = self.ai.fill_or_run(
             patch,
             region,
@@ -581,7 +602,7 @@ impl crate::walk::Models for WorkerModels<'_> {
                     self.fills.seconds += started.elapsed().as_secs_f64();
                 }
                 self.fills.engines.push((patch.id, engine));
-                Some(data)
+                Some(data.into())
             }
             Err(NoFill::Missing(model)) => {
                 self.fills.missing.push((patch.name(), model));
@@ -767,11 +788,12 @@ pub(crate) fn run_tiling(
 /// The learned denoiser's answer for `prepared` kept in `cache` at
 /// `tiling`, or at one of the smaller tiles a card short of it runs at
 /// ([`crate::ai::DENOISE_SMALLER_TILES`]): the same answer, kept under
-/// the tiling it ran at.
+/// the tiling it ran at. `runs` is what it ran on, which keys it too.
 pub(crate) fn cached(
     cache: &greycard_ai::DenoiseCache,
     model: &'static greycard_ai::Model,
     tiling: greycard_ai::denoise::Tiling,
+    runs: greycard_ai::denoise::Runs,
     prepared: &Prepared,
 ) -> Option<Vec<f32>> {
     let smaller = crate::ai::DENOISE_SMALLER_TILES
@@ -782,7 +804,7 @@ pub(crate) fn cached(
         .find_map(|tile| {
             let at = greycard_ai::denoise::Tiling { tile, ..tiling };
             cache.read(
-                greycard_ai::DenoiseCache::key(model, at, prepared),
+                greycard_ai::DenoiseCache::key(model, at, runs, prepared),
                 prepared,
             )
         })
@@ -813,8 +835,17 @@ pub(crate) fn network(
         .noise_model()
         .context("the learned denoiser needs the frame's noise model")?;
     let start = Instant::now();
-    let key = cache.map(|c| (c, greycard_ai::DenoiseCache::key(model, tiling, prepared)));
-    let (rgb, report) = match cache.and_then(|c| cached(c, model, tiling, prepared)) {
+    // Keyed by what it runs on before the run: an answer whose run
+    // turned fp16 off part way is kept as the fp16 run's, every tile of
+    // it checked, and an fp32 run never reads it.
+    let runs = denoiser.runs();
+    let key = cache.map(|c| {
+        (
+            c,
+            greycard_ai::DenoiseCache::key(model, tiling, runs, prepared),
+        )
+    });
+    let (rgb, report) = match cache.and_then(|c| cached(c, model, tiling, runs, prepared)) {
         Some(rgb) => (
             rgb,
             LearnedReport::Cached {
@@ -988,26 +1019,27 @@ mod learned_tests {
         ));
         crate::testing::remove_dir_retry(&dir);
         let cache = greycard_ai::DenoiseCache::at(dir.clone());
+        let cpu = greycard_ai::denoise::Runs::new(false);
         let rgb = vec![0.25f32; prepared.width * prepared.height * 3];
         let put = |tile: usize| {
-            let key = greycard_ai::DenoiseCache::key(model, at(tile), &prepared);
+            let key = greycard_ai::DenoiseCache::key(model, at(tile), cpu, &prepared);
             cache.write(key, &frame, &prepared, &rgb).unwrap();
         };
-        assert!(cached(&cache, model, at(512), &prepared).is_none());
+        assert!(cached(&cache, model, at(512), cpu, &prepared).is_none());
         put(256);
-        assert!(cached(&cache, model, at(512), &prepared).is_some());
-        assert!(cached(&cache, model, at(1024), &prepared).is_some());
-        assert!(cached(&cache, model, at(256), &prepared).is_some());
+        assert!(cached(&cache, model, at(512), cpu, &prepared).is_some());
+        assert!(cached(&cache, model, at(1024), cpu, &prepared).is_some());
+        assert!(cached(&cache, model, at(256), cpu, &prepared).is_some());
         crate::testing::remove_dir_retry(&dir);
         put(512);
-        assert!(cached(&cache, model, at(1024), &prepared).is_some());
+        assert!(cached(&cache, model, at(1024), cpu, &prepared).is_some());
         assert!(
-            cached(&cache, model, at(384), &prepared).is_none(),
+            cached(&cache, model, at(384), cpu, &prepared).is_none(),
             "never a larger tile"
         );
         crate::testing::remove_dir_retry(&dir);
         put(1024);
-        assert!(cached(&cache, model, at(512), &prepared).is_none());
+        assert!(cached(&cache, model, at(512), cpu, &prepared).is_none());
         crate::testing::remove_dir_retry(&dir);
     }
 }

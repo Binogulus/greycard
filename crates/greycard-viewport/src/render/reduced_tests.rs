@@ -21,6 +21,128 @@ fn small_device(what: &str, side: u32) -> Option<(gpu::Device, gpu::Queue)> {
     )
 }
 
+/// A count of the errors that reach `device`'s uncaptured handler,
+/// whose default panics.
+fn uncaptured(device: &gpu::Device) -> Arc<std::sync::atomic::AtomicUsize> {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    device.on_uncaptured_error(Arc::new(move |e| {
+        eprintln!("uncaptured: {e}");
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    count
+}
+
+/// A picture the card has no room for goes up reduced by twice the
+/// factor at a time and draws (issue 195), the planes beside it reduced
+/// alike; while the shortage holds, one as large goes up reduced at once
+/// and a smaller one whole; after it, whole again. Nothing reaches the
+/// device's uncaptured handler.
+#[test]
+fn a_picture_the_card_has_no_room_for_goes_up_reduced() {
+    let Some((device, queue)) = device("an upload short of room") else {
+        return;
+    };
+    let count = uncaptured(&device);
+    let (w, h) = (2560usize, 1600usize);
+    let halves = Halves::from_image(&marked(w, h, (1200, 700)), None);
+    let mut renderer = Renderer::new(&device, &queue);
+    // The shortage's while is wall clock: held until expired below, so
+    // a slow draw between does not outlast it.
+    renderer.shortage.hold();
+    renderer.refuse_upload_from = (w * h) as u64;
+    assert!(renderer.upload(&halves));
+    let texture = renderer.developed().expect("a picture up");
+    assert_eq!((texture.width(), texture.height()), (1280, 800));
+    assert_eq!(renderer.developed_size(), Some((2560, 1600)));
+    assert_eq!(renderer.reduced_by(), 2);
+    assert_eq!(renderer.source_factor(2560, 1600), 2, "the planes alike");
+    let v = view_of(w, h, 0.1, (1280.0, 800.0));
+    let shot = renderer.render(256, 160, &v).0;
+    renderer.read_back(&shot).expect("drawn");
+
+    // The card has room again, but the shortage holds a while.
+    renderer.refuse_upload_from = 0;
+    renderer.upload(&halves);
+    assert_eq!(renderer.reduced_by(), 2, "as large goes up reduced at once");
+    let smaller = Halves::from_image(&marked(2000, 1250, (900, 500)), None);
+    renderer.upload(&smaller);
+    assert_eq!(renderer.reduced_by(), 1, "a smaller one whole");
+    assert_eq!(renderer.source_factor(2000, 1250), 1);
+    // A larger picture while it holds goes up no larger than the last
+    // that fit, short of the floor: 3200x2000 halved is 1600x1000, and
+    // quartered would pass under it.
+    renderer.upload(&Halves::from_image(&marked(3200, 2000, (900, 500)), None));
+    assert_eq!(renderer.reduced_by(), 2);
+    renderer.shortage.expire();
+    renderer.upload(&halves);
+    assert_eq!(renderer.reduced_by(), 1, "whole again after the while");
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// A card with no room even for the picture at the floor's side takes
+/// the picture before down too and shows none, says so in the log, and
+/// takes planes of the new picture's size without a fault; never a
+/// panic, and nothing reaches the uncaptured handler.
+#[test]
+fn a_card_with_no_room_at_the_floor_shows_nothing() {
+    let Some((device, queue)) = device("an upload short of room at the floor") else {
+        return;
+    };
+    let count = uncaptured(&device);
+    let mut renderer = Renderer::new(&device, &queue);
+    let before = Halves::from_image(&marked(400, 300, (100, 100)), None);
+    assert!(renderer.upload(&before));
+    renderer.refuse_upload_from = 1;
+    let (w, h) = (2560usize, 1600usize);
+    assert!(!renderer.upload(&Halves::from_image(&marked(w, h, (1200, 700)), None)));
+    assert!(renderer.developed().is_none(), "the picture before is down");
+    let planes = Arc::new(super::tests::parity_planes(w, h));
+    renderer.set_detail(Some(&planes));
+    let v = view_of(w, h, 0.1, (1280.0, 800.0));
+    let shot = renderer.render(256, 160, &v).0;
+    renderer.read_back(&shot).expect("drawn");
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// A picture taken back after a loan, when the card it was lent to has
+/// no room for it, goes up as a landing picture does: reduced further,
+/// the planes alike, and the shortage noted; past the floor nothing is
+/// shown and no planes go up. A real refusal of wgpu's each time, and
+/// nothing reaches the uncaptured handler.
+#[test]
+fn a_picture_taken_back_to_a_card_with_no_room_steps_down() {
+    let Some((device, queue)) = device("a take back short of room") else {
+        return;
+    };
+    let count = uncaptured(&device);
+    let (w, h) = (3200usize, 2000usize);
+    let halves = Halves::from_image(&marked(w, h, (1500, 900)), None);
+    let planes = Arc::new(super::tests::parity_planes(w, h));
+    for (refuse, up) in [((w * h) as u64, Some((1600, 1000))), (1, None)] {
+        let mut renderer = Renderer::new(&device, &queue);
+        assert!(renderer.upload(&halves));
+        assert!(!renderer.lend().is_empty(), "lent");
+        renderer.refuse_upload_from = refuse;
+        assert!(renderer.take_back(Some(&planes)));
+        let texture = renderer.developed().map(|t| (t.width(), t.height()));
+        assert_eq!(texture, up);
+        match up {
+            Some(_) => {
+                assert_eq!(renderer.reduced_by(), 2);
+                assert_eq!(renderer.source_factor(3200, 2000), 2, "the planes alike");
+                assert!(renderer.detail_up());
+                assert!(renderer.shortage.left((w * h) as u64).is_some());
+            }
+            None => assert!(!renderer.detail_up(), "no planes without a picture"),
+        }
+        let v = view_of(w, h, 0.08, (1600.0, 1000.0));
+        let shot = renderer.render(256, 160, &v).0;
+        renderer.read_back(&shot).expect("drawn");
+    }
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 /// A smooth picture with a sharp block at a known place: a ramp each
 /// way, a slow ripple, and a bright square from (`bx`, `by`) 40
 /// pixels a side, so a draw in the wrong place shows.
@@ -385,7 +507,9 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
 fn mapping_free_shader() -> String {
     let shader = include_str!("../viewport.wgsl");
     let start = shader.find("fn to_texture(").expect("to_texture");
-    let end = start + shader[start..].find("\n}\n").expect("its end") + 3;
+    // Its closing brace's line, `\n` or `\r\n` as the checkout made it.
+    let close = start + shader[start..].find("\n}").expect("its end") + 2;
+    let end = close + shader[close..].find('\n').expect("its end") + 1;
     format!(
         "{}fn to_texture(s: vec2<f32>) -> vec2<f32> {{\n    return s;\n}}\n{}",
         &shader[..start],
@@ -773,4 +897,98 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
             assert!(read(past) < 0.1, "{w}x{h} box {at}: the pick past it");
         }
     }
+}
+
+/// Peaking's floor on a picture gone up reduced: each texel covers
+/// twice the zoom's display pixels, so at 1:1 the floor is the one for
+/// twice (its lowest) and not 1:1's, and the device paints what the
+/// CPU reference paints at that zoom. A soft wave the 1:1 floor would
+/// leave bare paints.
+#[test]
+fn peaking_on_a_reduced_picture_takes_the_texels_spread() {
+    let Some((device, queue)) = small_device("peaking on a reduced picture", 256) else {
+        return;
+    };
+    let (w, h) = (512usize, 320usize);
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let v = 0.2 + 0.08 * (x as f32 * 0.5).sin() * (y as f32 * 0.5).sin();
+            data.extend_from_slice(&[v, v, v]);
+        }
+    }
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    assert!(renderer.upload(&Halves::from_image(&image, None)));
+    assert_eq!(renderer.reduced_by(), 2);
+    let (vw, vh) = (240u32, 150u32);
+    let mut view = view_of(w, h, 1.0, (w as f32 / 2.0, h as f32 / 2.0));
+    let off = renderer.render(vw, vh, &view).0;
+    let off = renderer.read_back(&off).unwrap();
+    view.peaking = Some([1.0, 0.0, 1.0]);
+    let on = renderer.render(vw, vh, &view).0;
+    let on = renderer.read_back(&on).unwrap();
+    let base: Vec<[u8; 4]> = off.pixels().map(|p| p.0).collect();
+    let rect = shown_rect(&view, (0, 0, vw, vh)).expect("the picture is shown");
+    let spread = crate::peaking::reference(&base, vw, vh, &[rect], &[2.0]);
+    let at_one = crate::peaking::reference(&base, vw, vh, &[rect], &[1.0]);
+    let got: Vec<bool> = on
+        .pixels()
+        .zip(off.pixels())
+        .map(|(a, b)| a != b && a.0 == [255, 0, 255, 255])
+        .collect();
+    let painted = got.iter().filter(|&&g| g).count();
+    assert!(painted > 0, "nothing painted");
+    assert!(spread != at_one, "the two floors paint alike here");
+    assert_eq!(
+        spread.iter().zip(&got).filter(|(a, b)| a != b).count(),
+        0,
+        "the device against the CPU at the texels' spread"
+    );
+
+    // The same of the loupe's tile, an encoded picture gone up reduced.
+    let bytes: Vec<u8> = image
+        .data
+        .chunks(3)
+        .flat_map(|c| {
+            let v = (greycard_core::color::srgb_encode(c[0]) * 255.0).round() as u8;
+            [v, v, v, 255]
+        })
+        .collect();
+    let texture = renderer.encoded_texture(w as u32, h as u32, &bytes);
+    assert_eq!(texture.width(), w as u32 / 2);
+    let tile = |view: &View| Tile {
+        texture: &texture,
+        full: (w as u32, h as u32),
+        view: view.clone(),
+        rect: (0, 0, vw, vh),
+    };
+    let view = view_of(w, h, 1.0, (w as f32 / 2.0, h as f32 / 2.0));
+    let off = renderer.render_encoded(vw, vh, [0.0; 3], &[tile(&view)], None);
+    let off = renderer.read_back(&off).unwrap();
+    let on = renderer.render_encoded(vw, vh, [0.0; 3], &[tile(&view)], Some([1.0, 0.0, 1.0]));
+    let on = renderer.read_back(&on).unwrap();
+    let base: Vec<[u8; 4]> = off.pixels().map(|p| p.0).collect();
+    let rect = shown_rect(&view, (0, 0, vw, vh)).expect("the picture is shown");
+    let spread = crate::peaking::reference(&base, vw, vh, &[rect], &[2.0]);
+    let at_one = crate::peaking::reference(&base, vw, vh, &[rect], &[1.0]);
+    let got: Vec<bool> = on
+        .pixels()
+        .zip(off.pixels())
+        .map(|(a, b)| a != b && a.0 == [255, 0, 255, 255])
+        .collect();
+    assert!(got.iter().any(|&g| g), "the tile: nothing painted");
+    assert!(
+        spread != at_one,
+        "the tile: the two floors paint alike here"
+    );
+    assert_eq!(
+        spread.iter().zip(&got).filter(|(a, b)| a != b).count(),
+        0,
+        "the tile: the device against the CPU at the texels' spread"
+    );
 }

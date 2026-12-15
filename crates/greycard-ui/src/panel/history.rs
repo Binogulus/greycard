@@ -547,8 +547,8 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     // replaced: an undo of the switch shows the custom white again,
     // and a redo of it gives back nothing.
     crate::panel::color::forget_before_as_shot(st);
-    if save && crate::sidecars::writable(st, c) {
-        crate::sidecars::save_sidecar(st, c);
+    if save {
+        crate::sidecars::save_sidecar_if_writable(st, c);
     }
     if st.culling.cull.is_some() {
         return;
@@ -564,7 +564,6 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
         st.develop.target = None;
     }
     show_edit(st, &edit, app, st.develop.target);
-    show_history(st, app);
     // The panel's edit is the state's whether or not the engine has
     // to develop again: `read_edit` takes from it all the panel does
     // not show (the masks, the global look while a mask is chosen),
@@ -574,9 +573,17 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     // A geometry that shows a Fill otherwise (an undo across a crop
     // change, a preset's or a paste's crop) makes it again, as the
     // panel's own crop change does (`crop::fills_see_otherwise`).
-    let develop = !same_develop(&edit, &st.develop.edit)
+    // The engine's own test on a raw's facts (`beside::develops_alike`),
+    // so a stage added to the develop is compared here without a list
+    // to keep (issue 634: an undo of a Bloom, a Lens blur, or a Film
+    // move only redrew).
+    let develop = !crate::panel::beside::develops_alike(st, app, &edit, &st.develop.edit)
         || crate::panel::crop::fills_see_otherwise(st, &edit.geometry);
     st.develop.edit = edit;
+    // The history's read of the panel after the state is its edit,
+    // so the strip's dots and the headers' resets are the step's,
+    // not the masks and patches of the one moved from.
+    show_history(st, app);
     crate::panel::original::off(st, app, develop);
     if !develop || !crate::panel::edit::develops_here(st) {
         app.window().request_redraw();
@@ -600,21 +607,69 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
 
 /// Whether `a` and `b` develop the same picture, so far as the window
 /// can tell without the frame: the sections a develop is made from, and
-/// which Detail bands the masks ask for. The rest (the light, a look,
-/// a mask's amounts) is the finish's. The worker's own test is the
-/// frame's list; this one only saves asking for a develop that would
-/// change nothing.
-fn same_develop(a: &Edit, b: &Edit) -> bool {
-    a.white_balance == b.white_balance
-        && a.noise == b.noise
-        && a.demosaic == b.demosaic
-        && a.highlight_fill == b.highlight_fill
-        && a.camera == b.camera
-        && a.lens == b.lens
-        && a.retouch == b.retouch
-        && a.detail == b.detail
-        && a.sharpen == b.sharpen
+/// which Detail bands the masks ask for. The rest (a look, a mask's
+/// amounts, the crop) is the finish's. Where the frame is at hand the
+/// engine's own test on its list decides (`beside::develops_alike`);
+/// this one stands in for a picture, whose facts the window lacks, and
+/// errs toward asking: a develop that changes nothing costs time, one
+/// not asked for leaves the old picture up.
+pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
+    // Every field named, none passed over with `..`: a section added to
+    // `Edit` does not compile here until it is put on one side.
+    let Edit {
+        version: _,
+        process: _,
+        frame_pending: _,
+        light: _,
+        display_curve: _,
+        white_balance,
+        noise,
+        detail,
+        sharpen,
+        output_sharpen: _,
+        curves: _,
+        mixer: _,
+        color: _,
+        bw: _,
+        grading: _,
+        tint: _,
+        look_lut: _,
+        lens,
+        geometry: _,
+        vignette: _,
+        grain: _,
+        effects,
+        lens_blur,
+        film,
+        demosaic,
+        highlight_fill,
+        camera,
+        adjustments: _,
+        retouch,
+        lift,
+        own_render,
+        placed_under: _,
+        unturned: _,
+    } = a;
+    // The Bloom's and the Halation's thresholds, and the film, read
+    // the picture at the Exposure (`stages::effects_stops`).
+    let exposure_read = |e: &Edit| !e.effects.is_off() || e.film.acts();
+    *white_balance == b.white_balance
+        && *noise == b.noise
+        && *demosaic == b.demosaic
+        && *highlight_fill == b.highlight_fill
+        && *camera == b.camera
+        && *lens == b.lens
+        && *retouch == b.retouch
+        && *detail == b.detail
+        && *sharpen == b.sharpen
+        && *lens_blur == b.lens_blur
+        && *effects == b.effects
+        && *film == b.film
+        && *lift == b.lift
+        && *own_render == b.own_render
         && a.detail_wants() == b.detail_wants()
+        && (!(exposure_read(a) || exposure_read(b)) || a.light.exposure == b.light.exposure)
 }
 
 /// The mark an undo (`back`) or a redo out of culling would step, as
@@ -695,6 +750,10 @@ fn step_edit(st: &mut State, app: &App, worker: &Worker, back: bool) {
     if !moved {
         return;
     }
+    // A finished word up reports what was just taken back; a step
+    // that develops replaces it anyway, one that does not would
+    // leave it standing.
+    crate::panel::plate::take_down(st, app);
     take_current(st, app, worker);
 }
 
@@ -740,7 +799,7 @@ fn show_marks_step(state: &Rc<Shared>, app: &App, next: Option<usize>, said: Opt
     if let Some(said) = said {
         let mut st = state.borrow_mut();
         if st.develop.generation != generation {
-            st.develop.status_after_develop = Some((st.develop.generation, said.clone()));
+            crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
         }
         app.set_status(said.into());
     }
@@ -950,6 +1009,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             } else {
                 line.go_to(index)
             };
+            // As at an undo: a finished word up goes down, a step with
+            // no develop leaving nothing else to replace it.
+            if moved {
+                crate::panel::plate::take_down(&mut st, &app);
+            }
             st.develop.status_kept = None;
             if !moved {
                 return;
@@ -1091,7 +1155,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     .is_some_and(|mut l| l.restore_snapshot(i as usize))
                 {
                     leave_cull(&mut st, &app, &worker, None);
-                    app.set_status(tr!("{name} restored", name = name).into());
+                    let said = tr!("{name} restored", name = name);
+                    crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 return;
             }
@@ -1108,7 +1173,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.set_status(tr!("{name} restored", name = name).into());
                     take_current(&mut st, &app, &worker);
                 } else {
-                    app.set_status(tr!("{name} is the current state", name = name).into());
+                    let said = tr!("{name} is the current state", name = name);
+                    crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 return;
             }
@@ -1184,7 +1250,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             peek(&mut st, &app, None, "");
             write_sidecar(&mut st, c);
             show_history(&st, &app);
-            app.set_status(tr!("{name} removed", name = removed.name).into());
+            let said = tr!("{name} removed", name = removed.name);
+            crate::panel::plate::say_done(&mut st, &app, said);
         });
     }
 }

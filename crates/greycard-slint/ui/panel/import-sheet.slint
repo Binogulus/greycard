@@ -5,9 +5,14 @@
 // place: a folder added to the library where it is, nothing copied.
 // Over everything until a choice is made.
 
-import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { PanelButton, Toggle, Segmented, ScrollPane } from "../controls.slint";
+import { Fact, Renamed } from "../structs.slint";
+import { PanelButton, Toggle, Segmented, ScrollPane, Heading, Rule, PathText, Tally, NamePreview, IconChoice, TextField } from "../controls.slint";
+
+// The width the rows' labels share, so what follows them lines up.
+global Rows {
+    out property <length> label: 76px;
+}
 
 // A folder: its path, or what is missing, and the button that asks
 // the desktop for one.
@@ -19,14 +24,18 @@ component FolderRow inherits HorizontalLayout {
     callback choose();
     callback clear();
     spacing: Theme.space-2;
-    Text { text: root.label; width: 76px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-    Text {
-        text: root.path == "" ? root.empty : root.path;
-        color: root.path == "" ? Theme.text-muted : Theme.text-secondary;
+    Text { text: root.label; width: Rows.label; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+    if root.path == "": Text {
+        text: root.empty;
+        color: Theme.text-muted;
         font-size: Theme.font-sm;
         vertical-alignment: center;
         horizontal-stretch: 1;
         overflow: elide;
+    }
+    if root.path != "": PathText {
+        text: root.path;
+        horizontal-stretch: 1;
     }
     if root.clearable && root.path != "": PanelButton {
         text: @tr("Clear");
@@ -55,8 +64,13 @@ export component ImportSheet inherits Rectangle {
     in-out property <string> import-preset;
     /// What the source holds, or what is being looked for.
     in property <string> import-note;
-    /// Where the first frame would land, or why nothing would.
+    in property <[Fact]> import-facts;
+    /// Where the first frame would land, as a sentence, or why nothing
+    /// would; and its name, its folder and its new name for the plate,
+    /// empty when there is no name to show.
     in property <string> import-preview;
+    in property <string> import-preview-note;
+    in property <Renamed> import-renamed;
     /// A word on the folders, when there is one to say.
     in property <string> import-folders-note;
     /// Frames to import; none keeps the button off.
@@ -70,6 +84,7 @@ export component ImportSheet inherits Rectangle {
     /// Add in place's folder, and what it holds.
     in property <string> import-place;
     in property <string> import-place-note;
+    in property <[Fact]> import-place-facts;
     /// Which folder to ask the desktop for: source, destination,
     /// backup, or place (Add in place's).
     callback import-choose(string);
@@ -135,10 +150,10 @@ export component ImportSheet inherits Rectangle {
                         }
                         Text {
                             text: root.import-mode == "Copy"
-                                ? @tr("Copies are verified; the card is untouched.")
+                                ? @tr("Copies are verified; the originals stay untouched.")
                                 : @tr("Adds a folder and its subfolders to the library where it is; nothing is copied.");
                             wrap: word-wrap;
-                                height: self.preferred-height;
+                            height: self.preferred-height;
                             font-size: Theme.font-xs;
                             color: Theme.text-secondary;
                         }
@@ -151,12 +166,14 @@ export component ImportSheet inherits Rectangle {
                                 empty: @tr("No folder chosen");
                                 choose => { root.import-choose("place"); }
                             }
-                            HorizontalLayout {
-                                padding-left: 76px + Theme.space-2;
+                            if root.import-place-facts.length > 0: Tally {
+                                facts: root.import-place-facts;
+                            }
+                            if root.import-place-note != "": HorizontalLayout {
                                 Text {
                                     text: root.import-place-note;
                                     wrap: word-wrap;
-                                height: self.preferred-height;
+                                    height: self.preferred-height;
                                     font-size: Theme.font-xs;
                                     color: Theme.text-secondary;
                                 }
@@ -164,112 +181,141 @@ export component ImportSheet inherits Rectangle {
                         }
                         if root.import-mode == "Copy": VerticalLayout {
                             spacing: Theme.space-2;
-                            FolderRow {
-                                // Import sheet: the source row
-                                label: @tr("From");
-                                path: root.import-source;
-                                empty: @tr("No card found");
-                                choose => { root.import-choose("source"); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 76px + Theme.space-2;
-                                Text {
-                                    text: root.import-note;
-                                    wrap: word-wrap;
-                                height: self.preferred-height;
-                                    font-size: Theme.font-xs;
-                                    color: Theme.text-secondary;
-                                }
-                            }
-                            FolderRow {
-                                // Import sheet: the destination row
-                                label: @tr("To");
-                                path: root.import-destination;
-                                empty: @tr("No folder chosen");
-                                choose => { root.import-choose("destination"); }
-                            }
-                            HorizontalLayout {
+                            // Import sheet: the heading over where the frames come from
+                            Heading { text: @tr("From"); }
+                            VerticalLayout {
+                                // Under its heading, in from it as a settings section's rows.
+                                padding-left: Theme.space-4;
                                 spacing: Theme.space-2;
-                                // Import sheet: the subfolder pattern row
-                                folders-words := Text { accessible-role: none; text: @tr("Folders"); width: 76px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: folders-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.import-subfolder;
-                                    // Import sheet: the subfolder pattern when it is empty
-                                    placeholder-text: @tr("none");
+                                FolderRow {
+                                    // Import sheet: the source row
+                                    label: @tr("Folder");
+                                    path: root.import-source;
+                                    empty: @tr("No card found");
+                                    choose => { root.import-choose("source"); }
+                                }
+                                if root.import-facts.length > 0: Tally {
+                                    facts: root.import-facts;
+                                }
+                                if root.import-note != "": HorizontalLayout {
+                                    Text {
+                                        text: root.import-note;
+                                        wrap: word-wrap;
+                                        height: self.preferred-height;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                    }
                                 }
                             }
-                            HorizontalLayout {
+                            Rule { }
+                            // Import sheet: the heading over where the frames go
+                            Heading { text: @tr("To"); }
+                            VerticalLayout {
+                                // Under its heading, in from it as a settings section's rows.
+                                padding-left: Theme.space-4;
                                 spacing: Theme.space-2;
-                                name-words := Text { accessible-role: none; text: @tr("Name"); width: 76px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                LineEdit {
-                                    accessible-label: name-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.import-name;
-                                    placeholder-text: "{name}";
+                                FolderRow {
+                                    // Import sheet: the destination row
+                                    label: @tr("Folder");
+                                    path: root.import-destination;
+                                    empty: @tr("No folder chosen");
+                                    choose => { root.import-choose("destination"); }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Import sheet: the subfolder pattern row
+                                    folders-words := Text { accessible-role: none; text: @tr("Folders"); width: Rows.label; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    TextField {
+                                        name: folders-words.text;
+                                        horizontal-stretch: 1;
+                                        text <=> root.import-subfolder;
+                                        // Import sheet: the subfolder pattern when it is empty
+                                        placeholder-text: @tr("none");
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    name-words := Text { accessible-role: none; text: @tr("Name"); width: Rows.label; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    TextField {
+                                        name: name-words.text;
+                                        horizontal-stretch: 1;
+                                        text <=> root.import-name;
+                                        placeholder-text: "{name}";
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: Rows.label + Theme.space-2;
+                                    Text {
+                                        text: @tr("{}; a / in Folders makes a folder in a folder.", "{date} {yyyy} {mm} {dd} {hours} {mins} {secs} {ms} {name} {num} {camera} {seq} {total} {date-seq} {folder}");
+                                        wrap: word-wrap;
+                                        height: self.preferred-height;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                    }
+                                }
+                                // What the two patterns make of the first
+                                // frame, under the fields that hold them.
+                                if root.import-preview != "": HorizontalLayout {
+                                    padding-left: Rows.label + Theme.space-2;
+                                    preview := NamePreview {
+                                        from: root.import-renamed.from;
+                                        folder: root.import-renamed.folder;
+                                        name: root.import-renamed.name;
+                                        problem: root.import-renamed.name == "" ? root.import-preview : "";
+                                        note: root.import-preview-note;
+                                        said: root.import-preview + (root.import-preview-note == "" ? "" : "\n" + root.import-preview-note);
+                                    }
                                 }
                             }
-                            HorizontalLayout {
-                                padding-left: 76px + Theme.space-2;
-                                Text {
-                                    text: @tr("{}; a / in Folders makes a folder in a folder.", "{date} {yyyy} {mm} {dd} {name} {camera} {seq} {folder}");
+                            Rule { }
+                            // Import sheet: the heading over the preset, the backup and the check
+                            Heading { text: @tr("On the way"); }
+                            VerticalLayout {
+                                // Under its heading, in from it as a settings section's rows.
+                                padding-left: Theme.space-4;
+                                spacing: Theme.space-2;
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    preset-words := Text { accessible-role: none; text: @tr("Preset"); width: Rows.label; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    presets := IconChoice {
+                                        name: preset-words.text;
+                                        horizontal-stretch: 1;
+                                        by-index: true;
+                                        options: root.import-preset-labels;
+                                        current-index <=> root.import-preset-index;
+                                        selected-index(i) => { root.import-preset = root.import-presets[i]; }
+                                    }
+                                }
+                                FolderRow {
+                                    // Import sheet: the backup row
+                                    label: @tr("Backup");
+                                    path: root.import-backup;
+                                    empty: @tr("None: one copy only");
+                                    clearable: true;
+                                    choose => { root.import-choose("backup"); }
+                                    clear => { root.import-backup-cleared(); }
+                                }
+                                if root.import-folders-note != "": HorizontalLayout {
+                                    padding-left: Rows.label + Theme.space-2;
+                                    Text {
+                                        text: root.import-folders-note;
+                                        wrap: word-wrap;
+                                        height: self.preferred-height;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                    }
+                                }
+                                Toggle {
+                                    label: @tr("Verify against original");
+                                    checked <=> root.import-verify;
+                                }
+                                verify-note := Text {
+                                    text: @tr("Compares every byte with the source (slower).");
                                     wrap: word-wrap;
-                                height: self.preferred-height;
+                                    height: self.preferred-height;
                                     font-size: Theme.font-xs;
                                     color: Theme.text-muted;
                                 }
-                            }
-                            HorizontalLayout {
-                                padding-left: 76px + Theme.space-2;
-                                Text {
-                                    text: root.import-preview;
-                                    wrap: word-wrap;
-                                height: self.preferred-height;
-                                    font-size: Theme.font-sm;
-                                    color: Theme.text;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                preset-words := Text { accessible-role: none; text: @tr("Preset"); width: 76px; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                presets := ComboBox {
-                                    accessible-label: preset-words.text;
-                                    horizontal-stretch: 1;
-                                    model: root.import-preset-labels;
-                                    current-index <=> root.import-preset-index;
-                                    selected(v) => { root.import-preset = root.import-presets[self.current-index]; }
-                                }
-                            }
-                            FolderRow {
-                                // Import sheet: the backup row
-                                label: @tr("Backup");
-                                path: root.import-backup;
-                                empty: @tr("None: one copy only");
-                                clearable: true;
-                                choose => { root.import-choose("backup"); }
-                                clear => { root.import-backup-cleared(); }
-                            }
-                            if root.import-folders-note != "": HorizontalLayout {
-                                padding-left: 76px + Theme.space-2;
-                                Text {
-                                    text: root.import-folders-note;
-                                    wrap: word-wrap;
-                                height: self.preferred-height;
-                                    font-size: Theme.font-xs;
-                                    color: Theme.text-secondary;
-                                }
-                            }
-                            Toggle {
-                                label: @tr("Verify against the card");
-                                checked <=> root.import-verify;
-                            }
-                            verify-note := Text {
-                                text: @tr("Verify compares every byte (slower).");
-                                wrap: word-wrap;
-                                height: self.preferred-height;
-                                font-size: Theme.font-xs;
-                                color: Theme.text-muted;
                             }
                         }
                     }

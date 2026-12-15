@@ -60,7 +60,7 @@ fn rendered(image: &WorkingImage, edit: &Edit, settings: &Settings) -> Rendered 
 /// What the finish hands the encode for `render`'s picture: three
 /// channels a pixel, under the sRGB curve, unquantized.
 fn encoded(image: &WorkingImage, edit: &Edit, settings: &Settings) -> Vec<[f32; 3]> {
-    let (floats, _) = finish_framed(
+    let (floats, _, _) = finish_framed(
         image,
         image.width as f32,
         image.width as f32,

@@ -51,6 +51,7 @@ use crate::panel::browser::{
 use crate::panel::cull::leave_cull;
 use crate::panel::edit::{panel_state, read_edit, save_edit};
 use crate::panel::history::{show_history, take_current, take_current_with};
+use crate::panel::plate::Said;
 use crate::settings::SyncShift;
 use crate::sidecars::write_sidecar;
 use crate::worker::Worker;
@@ -194,12 +195,14 @@ fn curveless(file: Option<&std::path::Path>) -> bool {
     file.is_some_and(greycard_core::picture::is_picture_path)
 }
 
-/// `choice` as it leaves `file`: without the display curve from a
-/// picture, so the status line counts what went.
+/// `choice` as it leaves `file`: without the display curve and the
+/// film from a picture, both a raw's alone, so the status line counts
+/// what went.
 fn choice_leaving(choice: &Choice, file: Option<&std::path::Path>) -> Choice {
     let mut out = choice.clone();
     if curveless(file) {
-        out.sections.retain(|s| *s != Section::DisplayCurve);
+        out.sections
+            .retain(|s| !matches!(s, Section::DisplayCurve | Section::Film));
     }
     out
 }
@@ -213,7 +216,7 @@ pub(crate) fn sync_targets(st: &State) -> Vec<usize> {
 /// What the sheet says it will do.
 fn sync_words(st: &State) -> String {
     let n = sync_targets(st).len();
-    let from = st.current.map(|c| frame_name(st, c)).unwrap_or_default();
+    let from = super::name_mark(st.current.map(|c| frame_name(st, c)).unwrap_or_default());
     tr!(
         "From {from} onto {n} other frame." | "From {from} onto {n} other frames." % n,
         from = from
@@ -782,8 +785,9 @@ fn mosaics_unread(
 /// and develops, as a paste onto it does; the words ride that develop.
 /// A frame that had the sections already moves nothing, but what the
 /// panel held and the save timer had yet to write is the frame's
-/// newest state, recorded here, so it is written here too.
-fn sync_now(
+/// newest state, recorded here, so it is written here too. Frames left
+/// alone, their sidecars missing, are the word over the sync's own.
+pub(crate) fn sync_now(
     state: &Rc<Shared>,
     app: &App,
     worker: &Worker,
@@ -810,20 +814,24 @@ fn sync_now(
         said.push_str(&tr!(", each shifted {}", shift.words()));
     }
     tracing::info!("{said} in {:.1} ms", took.as_secs_f64() * 1e3);
+    let said = match crate::rows::missing_said(&st, targets) {
+        Some(missing) => Said::Stays(missing),
+        None => Said::done_unless(said, left_off(&synced)),
+    };
     if let Some(c) = on_screen {
         if synced.moved.contains(&c) {
             // The lay wrote the frame's file with the rest.
             let before = st.develop.generation;
             take_current_with(&mut st, app, worker, false);
             if st.develop.generation != before {
-                st.develop.status_after_develop = Some((st.develop.generation, said));
+                crate::panel::plate::stash(&mut st, said);
                 return;
             }
-        } else if recorded && !wrote_file_of(&st, &synced, c) && crate::sidecars::writable(&st, c) {
-            crate::sidecars::save_sidecar(&mut st, c);
+        } else if recorded && !wrote_file_of(&st, &synced, c) {
+            crate::sidecars::save_sidecar_if_writable(&mut st, c);
         }
     }
-    app.set_status(said.into());
+    crate::panel::plate::say(&mut st, app, said);
 }
 
 /// A middle click's sync from a frame, held while it waits on its
@@ -852,6 +860,7 @@ fn last_checks(st: &State, app: &App, from: usize) -> carry::Checks {
     checks.set_section(Section::Crop, false);
     if curveless(st.path_at(from).map(PathBuf::as_path)) {
         checks.set_section(Section::DisplayCurve, false);
+        checks.set_section(Section::Film, false);
     }
     checks
 }
@@ -1368,13 +1377,20 @@ pub(crate) fn apply_preset_to(
             probe,
         );
         let moved = synced.moved.len();
-        app.set_status(preset_onto_words(st, &preset.name, moved, targets.len(), &synced).into());
+        // Frames left alone, their sidecars missing: that is the word.
+        let said = crate::rows::missing_said(st, &targets)
+            .unwrap_or_else(|| preset_onto_words(st, &preset.name, moved, targets.len(), &synced));
+        app.set_status(said.into());
         return;
     };
     // The frame on screen under a root that is offline: nothing to lay
-    // the preset over, said.
+    // the preset over, said; or its sidecar missing, said with the rest
+    // of the frames' that are.
     if !crate::rows::load_frame(st, app, c) {
-        crate::rows::say_offline_for(st, app, c, &tr!(": the preset is not applied"));
+        match crate::rows::missing_said(st, frames) {
+            Some(said) => app.set_status(said.into()),
+            None => crate::rows::say_offline_for(st, app, c, &tr!(": the preset is not applied")),
+        }
         return;
     }
     // Loaded, the panel is the frame's own (`rows::take` opened it);
@@ -1426,14 +1442,13 @@ pub(crate) fn apply_preset_to(
             };
             let applied = current_preset.applied(&edit);
             if applied == edit {
-                app.set_status(
-                    tr!(
-                        "{} is on already{left_off_tail}",
-                        preset.name,
-                        left_off_tail = left_off_tail
-                    )
-                    .into(),
+                let said = tr!(
+                    "{} is on already{left_off_tail}",
+                    preset.name,
+                    left_off_tail = left_off_tail
                 );
+                let tail = !left_off_tail.is_empty();
+                crate::panel::plate::say(st, app, Said::done_unless(said, tail));
                 return;
             }
             if let Some(mut line) = st.line_mut(c) {
@@ -1449,14 +1464,13 @@ pub(crate) fn apply_preset_to(
             // left-off tail leave_cull cannot know about, is the one
             // that stands once it has had its say.
             leave_cull(st, app, worker, None);
-            app.set_status(
-                tr!(
-                    "{} applied{left_off_tail}",
-                    preset.name,
-                    left_off_tail = left_off_tail
-                )
-                .into(),
+            let said = tr!(
+                "{} applied{left_off_tail}",
+                preset.name,
+                left_off_tail = left_off_tail
             );
+            let tail = !left_off_tail.is_empty();
+            crate::panel::plate::say(st, app, Said::done_unless(said, tail));
             return;
         }
         // Whatever the panel holds is a state first, then the preset
@@ -1464,14 +1478,13 @@ pub(crate) fn apply_preset_to(
         let edit = read_edit(app, &st.develop.edit, st.develop.target);
         let applied = current_preset.applied(&edit);
         if applied == edit {
-            app.set_status(
-                tr!(
-                    "{} is on already{left_off_tail}",
-                    preset.name,
-                    left_off_tail = left_off_tail
-                )
-                .into(),
+            let said = tr!(
+                "{} is on already{left_off_tail}",
+                preset.name,
+                left_off_tail = left_off_tail
             );
+            let tail = !left_off_tail.is_empty();
+            crate::panel::plate::say(st, app, Said::done_unless(said, tail));
             return;
         }
         if let Some(edit) = panel_state(st, edit)
@@ -1487,15 +1500,17 @@ pub(crate) fn apply_preset_to(
             preset.name,
             left_off_tail = left_off_tail
         );
+        // With the left-off tail it is a warning, and stays.
+        let said = Said::done_unless(said, !left_off_tail.is_empty());
         // As the set's own non-culling branch below: left for the
         // develop this generation is when one is actually asked for,
         // so the tail is not lost the moment it lands.
         let before = st.develop.generation;
         take_current(st, app, worker);
         if st.develop.generation == before {
-            app.set_status(said.into());
+            crate::panel::plate::say(st, app, said);
         } else {
-            st.develop.status_after_develop = Some((st.develop.generation, said));
+            crate::panel::plate::stash(st, said);
         }
         return;
     }
@@ -1552,11 +1567,17 @@ pub(crate) fn apply_preset_to(
     let current_written = current_changed && wrote_file_of(st, &synced, c);
     let moved = synced.moved.len() + usize::from(current_changed);
     let asked = targets.len() + 1;
-    let said = preset_onto_words(st, &preset.name, moved, asked, &synced);
+    let said = match crate::rows::missing_said(st, &targets) {
+        Some(missing) => Said::Stays(missing),
+        None => Said::done_unless(
+            preset_onto_words(st, &preset.name, moved, asked, &synced),
+            left_off(&synced),
+        ),
+    };
     if !current_changed {
         // Nothing async is coming for the current frame: what
         // happened across the set is the word that stands.
-        app.set_status(said.into());
+        crate::panel::plate::say(st, app, said);
     } else if st.culling.cull.is_some() {
         // Saved here, as the single-frame culling branch above does:
         // `leave_cull(.., None)` would otherwise never see its own
@@ -1571,7 +1592,7 @@ pub(crate) fn apply_preset_to(
         // guaranteed to be the one left standing the way the
         // non-culling one below is.
         leave_cull(st, app, worker, None);
-        app.set_status(said.into());
+        crate::panel::plate::say(st, app, said);
     } else {
         // The develop sets its own "developing..." now. Left here for
         // that generation, `said` is the line the develop's landing
@@ -1582,11 +1603,17 @@ pub(crate) fn apply_preset_to(
         if st.develop.generation == before {
             // No develop was asked for after all: the panel's change
             // did not reach the engine.
-            app.set_status(said.into());
+            crate::panel::plate::say(st, app, said);
         } else {
-            st.develop.status_after_develop = Some((st.develop.generation, said));
+            crate::panel::plate::stash(st, said);
         }
     }
+}
+
+/// Whether a sync's or a preset's report carries the tail of what it
+/// left off ([`profile_left_off_words`]): a warning then, which stays.
+fn left_off(synced: &Synced) -> bool {
+    !synced.profile_left_off.is_empty() || !synced.demosaic_left_off.is_empty()
 }
 
 /// The tail every report of a sync or a preset onto a set shares: the
@@ -1768,7 +1795,7 @@ fn copy_of(st: &mut State, app: &App, cell: usize, masks_only: bool) {
     }
     st.sheets.clipboard = Some(clip);
     app.set_clip_from(name.clone().into());
-    app.set_status(tr!("copied the settings of {name}", name = name).into());
+    crate::panel::plate::say_done(st, app, tr!("copied the settings of {name}", name = name));
 }
 
 /// The checks a paste's sheet opens with, over the copied frame's
@@ -1791,6 +1818,7 @@ fn paste_checks(st: &State, clip: &Clipboard) -> carry::Checks {
     // A picture's curve does not go: its row says so.
     if curveless(Some(&clip.from.path)) {
         checks.set_section(Section::DisplayCurve, false);
+        checks.set_section(Section::Film, false);
     }
     // A crop goes only when ticked on the sheet, for that once.
     checks.set_section(Section::Crop, false);
@@ -1825,14 +1853,15 @@ fn paste_last(st: &State) -> carry::Checks {
 /// frame copied from left out when it is among them.
 fn paste_words(st: &State, clip: &Clipboard, targets: &[usize]) -> String {
     let onto = match targets {
-        [one] => frame_name(st, *one),
+        [one] => super::name_mark(frame_name(st, *one)),
         _ => tr!("{n} frame" | "{n} frames" % targets.len()),
     };
-    let set = chosen_frames(st);
-    if set.len() > targets.len() {
+    // The frame copied from is in the selection: said, so nobody
+    // wonders whether the paste lands on it too.
+    if chosen_frames(st).len() > targets.len() {
         tr!(
             "Onto {onto}; {}, which they came from, is left as it is.",
-            clip.name(),
+            super::name_mark(clip.name()),
             onto = onto
         )
     } else {
@@ -2084,18 +2113,23 @@ fn lay_paste(
         )
     };
     said.push_str(&profile_left_off_words(st, &synced));
+    // Frames left alone, their sidecars missing: that is the word.
+    let said = match crate::rows::missing_said(st, targets) {
+        Some(missing) => Said::Stays(missing),
+        None => Said::done_unless(said, left_off(&synced)),
+    };
     if current_changed {
         // As a preset click's: the develop sets its own words, and
         // these go first once it lands.
         let before = st.develop.generation;
         take_current_with(st, app, worker, !current_written);
         if st.develop.generation == before {
-            app.set_status(said.into());
+            crate::panel::plate::say(st, app, said);
         } else {
-            st.develop.status_after_develop = Some((st.develop.generation, said));
+            crate::panel::plate::stash(st, said);
         }
     } else {
-        app.set_status(said.into());
+        crate::panel::plate::say(st, app, said);
     }
     synced
 }
@@ -2135,6 +2169,7 @@ fn sync_ready(st: &mut State, app: &App) -> bool {
         st.sheets
             .sync_checks
             .set_section(Section::DisplayCurve, false);
+        st.sheets.sync_checks.set_section(Section::Film, false);
     }
     true
 }

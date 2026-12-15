@@ -2,10 +2,10 @@
 // location, typed in the window and written to every frame chosen, as
 // a rating key writes its stars (`panel/words.rs`).
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
 import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
-import { Section, Typing } from "../controls.slint";
+import { Section, Typing, Folds, TextField } from "../controls.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
 // every frame. One that only some of the frames carry is dimmed, and
@@ -72,7 +72,7 @@ component WordChip inherits Rectangle {
 // frames say and gives the keys back, so the next 1 to 5 is a rating
 // again. One line: a line feed pasted is a space (Slint's own), and a
 // caption read from a file keeps its lines until it is typed over.
-component WordField inherits LineEdit {
+component WordField inherits TextField {
     /// What the frames chosen say, which Esc puts back.
     in property <string> shown;
     in property <bool> mixed;
@@ -167,7 +167,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.title;
         shown: root.frame-texts.title;
         mixed: root.frame-texts-mixed.title;
-        accessible-label: @tr("Frame title");
+        name: @tr("Frame title");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(0, t); }
         focus-keys => { root.focus-keys(); }
@@ -180,7 +180,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.caption;
         shown: root.frame-texts.caption;
         mixed: root.frame-texts-mixed.caption;
-        accessible-label: @tr("Caption");
+        name: @tr("Caption");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(1, t); }
         focus-keys => { root.focus-keys(); }
@@ -213,10 +213,10 @@ export component MetaSection inherits Section {
             }
         }
     }
-    keyword-field := LineEdit {
+    keyword-field := TextField {
         text <=> root.keyword-text;
         // Metadata: the keyword field's hint
-        accessible-label: @tr("Add keywords");
+        name: @tr("Add keywords");
         enabled: root.frame-meta-on;
         placeholder-text: @tr("Add keywords");
         edited(t) => { root.keyword-typed(t); }
@@ -266,7 +266,44 @@ export component MetaSection inherits Section {
     // The library's words that begin with what is typed, under the
     // field while it has the keys: a click, Tab or Enter on the one
     // Up and Down are on takes it.
-    if root.keyword-completions.length > 0 && keyword-field.has-focus: Rectangle {
+    if root.keyword-completions.length > 0 && keyword-field.has-focus: keyword-list := Rectangle {
+        // The list is in the section's column, so in the panel it can
+        // open past the view's foot, as it does under the last section
+        // of the Develop tab. The panel brings the field and the list
+        // into view, and does nothing when they are in view already.
+        // The pane beside the grid is not the panel's to scroll. As a
+        // section opened by its header (`Section`), the list is followed
+        // as it opens, grows, or shrinks, until its layout settles or
+        // the user scrolls: a move of the panel alone is no reveal, so
+        // the wheel is not pulled back.
+        property <bool> chased: false;
+        property <length> chased-y: self.chased ? self.absolute-position.y : 0px;
+        changed chased-y => { self.show(); }
+        property <int> let-go: Folds.let-go;
+        changed let-go => { self.chased = false; }
+        function follow() {
+            if (!root.one-of-panel) { return; }
+            self.chased = true;
+            // Not laid out yet: its height, when it comes, follows.
+            if (self.height > 0px) {
+                Folds.reveal-first = true;
+                self.show();
+            }
+        }
+        function show() {
+            if (!self.chased || self.height <= 0px) { return; }
+            Folds.reveal-y = keyword-field.absolute-position.y;
+            Folds.reveal-height = self.absolute-position.y + self.height - keyword-field.absolute-position.y;
+            Folds.reveal += 1;
+        }
+        init => { self.follow(); }
+        changed height => { self.follow(); }
+        // Past the layout's settling, with room for a slow frame.
+        Timer {
+            interval: 400ms;
+            running: keyword-list.chased;
+            triggered => { keyword-list.chased = false; }
+        }
         border-radius: Theme.radius-sm;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -305,7 +342,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.sublocation;
         shown: root.frame-texts.sublocation;
         mixed: root.frame-texts-mixed.sublocation;
-        accessible-label: @tr("Sublocation");
+        name: @tr("Sublocation");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(2, t); }
         focus-keys => { root.focus-keys(); }
@@ -318,7 +355,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.city;
         shown: root.frame-texts.city;
         mixed: root.frame-texts-mixed.city;
-        accessible-label: @tr("City");
+        name: @tr("City");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(3, t); }
         focus-keys => { root.focus-keys(); }
@@ -331,7 +368,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.state;
         shown: root.frame-texts.state;
         mixed: root.frame-texts-mixed.state;
-        accessible-label: @tr("State/Province");
+        name: @tr("State/Province");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(4, t); }
         focus-keys => { root.focus-keys(); }
@@ -344,7 +381,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.country;
         shown: root.frame-texts.country;
         mixed: root.frame-texts-mixed.country;
-        accessible-label: @tr("Country");
+        name: @tr("Country");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(5, t); }
         focus-keys => { root.focus-keys(); }

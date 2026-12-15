@@ -15,6 +15,9 @@ export component ModelSheet inherits Rectangle {
     in property <string> fetch-no: @tr("Not now");
     in property <bool> fetch-no-default: false;
     callback fetch-answered(bool);
+    /// A page to read about what is offered; none with no address.
+    in property <string> fetch-link;
+    callback fetch-link-opened(string);
 
     background: #000000a0;
     TouchArea { clicked => { root.fetch-answered(false); } }
@@ -44,7 +47,19 @@ export component ModelSheet inherits Rectangle {
                 color: Theme.text-secondary;
                 wrap: word-wrap;
             }
-            Text {
+            if root.fetch-link != "": link := Text {
+                accessible-role: button;
+                accessible-label: self.text;
+                accessible-action-default => { root.fetch-link-opened(root.fetch-link); }
+                text: root.fetch-link;
+                font-size: Theme.font-sm;
+                color: link-area.has-hover ? Theme.text : Theme.accent-text;
+                link-area := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.fetch-link-opened(root.fetch-link); }
+                }
+            }
+            if root.fetch-note != "": Text {
                 text: root.fetch-note;
                 font-size: Theme.font-sm;
                 color: Theme.text-secondary;

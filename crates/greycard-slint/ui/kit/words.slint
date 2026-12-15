@@ -1,0 +1,362 @@
+import { Theme } from "../theme.slint";
+import { Fact, TextRun } from "../structs.slint";
+
+// A sentence that Rust marked names in (`panel::name_mark`), read
+// three ways: as the runs a `NamedLine` draws, as the words before a
+// path the sentence ends in, and as that path.
+export global Names {
+    pure callback runs(string) -> [TextRun];
+    pure callback words(string) -> string;
+    pure callback path(string) -> string;
+}
+
+// A section's heading within a sheet or a settings category.
+export component Heading inherits VerticalLayout {
+    in property <string> text;
+    padding-bottom: 2px;
+    words := Text {
+        // In capitals, whatever case it is given in.
+        text: root.text.to-uppercase();
+        font-size: Theme.font-md;
+        font-weight: Theme.weight-medium;
+        color: Theme.text-secondary;
+    }
+}
+
+// The break before a heading within a sheet or a settings category: room, a rule, room.
+export component Rule inherits VerticalLayout {
+    padding-top: Theme.space-2;
+    Rectangle { height: 1px; background: Theme.border; }
+}
+
+// A warning on a sheet, on a plate of its own so it stands clear of
+// the rows around it: what is wrong in red, and under it, when there
+// is something to do about it, what to do.
+export component Notice inherits Rectangle {
+    in property <string> text;
+    in property <string> more;
+    height: words.preferred-height;
+    border-radius: Theme.radius-md;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.warn-red.with-alpha(0.5);
+    words := VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-1;
+        Text {
+            text: root.text;
+            wrap: word-wrap;
+            height: self.preferred-height;
+            font-size: Theme.font-sm;
+            color: Theme.warn-red;
+        }
+        if root.more != "": Text {
+            text: root.more;
+            wrap: word-wrap;
+            height: self.preferred-height;
+            font-size: Theme.font-sm;
+            color: Theme.text-secondary;
+        }
+    }
+}
+
+// A folder's or a file's path, set in the path face so it stands apart
+// from the words around it; cut at its end with an ellipsis when it is
+// longer than the line's room.
+export component PathText inherits Text {
+    font-family: Theme.path-font;
+    font-size: Theme.font-xs;
+    color: Theme.text-secondary;
+    overflow: elide;
+    vertical-alignment: center;
+}
+
+// What a naming pattern makes of one file, shown rather than said: the
+// name the file has, and under it, after an arrow, the folder it goes
+// to and the name it is given, in the paths' face on one plate. The
+// new name is the news and has the text's own color; the folder is
+// dimmed and gives way first, cut at its front so the folders the
+// pattern made still show. As tall with nothing to show as with two
+// names, so what is under it does not move as a pattern is typed.
+export component NamePreview inherits Rectangle {
+    in property <string> from;
+    in property <string> folder;
+    in property <string> name;
+    /// The new name in the warning's color: not the one asked for.
+    in property <bool> warn;
+    /// Why nothing can be named, in place of the names.
+    in property <string> problem;
+    /// A note below the names, when part of the example is not yet known.
+    in property <string> note;
+    /// The whole of it in words, for a screen reader.
+    in property <string> said;
+
+    property <length> pad: Theme.space-3;
+    /// The arrow's room before the two names.
+    property <length> gutter: 22px;
+    property <length> line: 16px;
+    property <length> second: Theme.space-2 + root.line + 2px;
+    property <length> rows: root.second + root.line + Theme.space-2;
+    property <bool> named: root.problem == "" && root.name != "";
+    /// What the two names have of the plate's width.
+    property <length> room: max(0px, root.width - 2 * root.pad - root.gutter);
+    property <length> name-width: min(new-name.preferred-width, root.room);
+    property <length> folder-room: root.room - root.name-width;
+    property <bool> cut: folder-text.preferred-width > root.folder-room;
+    /// A cut folder keeps whole letters: the face gives each the same
+    /// width, a third of the three dots'.
+    property <length> cell: dots.preferred-width / 3;
+    property <length> kept: root.cell > 0 ? floor(max(0px, root.folder-room - dots.preferred-width) / root.cell) * root.cell : 0px;
+    /// The folder's room in the line: all of it, what is kept of it
+    /// after the dots, or none when not three letters of it would show.
+    property <length> folder-width: root.folder == "" ? 0px
+        : !root.cut ? folder-text.preferred-width
+        : root.kept >= 3 * root.cell ? dots.preferred-width + root.kept : 0px;
+
+    height: root.problem != "" ? max(root.rows, problem-text.preferred-height + 2 * Theme.space-2)
+        : root.rows + (root.note == "" ? 0px : note-text.preferred-height + Theme.space-2);
+    border-radius: Theme.radius-md;
+    // No ground of its own, as the figures: only read.
+    background: transparent;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: text;
+    accessible-label: root.problem != "" ? root.problem : root.said;
+
+    Text {
+        accessible-role: none;
+        visible: root.named;
+        x: root.pad + root.gutter;
+        y: Theme.space-2;
+        width: root.room;
+        height: root.line;
+        text: root.from;
+        font-family: Theme.path-font;
+        font-size: Theme.font-xs;
+        color: Theme.text-secondary;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    // From the old name's foot round to the new one: the arrow's
+    // shaft is five eighths down the picture, set on the line's middle.
+    Image {
+        visible: root.named;
+        source: @image-url("../icons/corner-down-right.svg");
+        colorize: Theme.text-muted;
+        width: 14px;
+        height: 14px;
+        x: root.pad;
+        y: root.second + root.line / 2 - self.height * 0.625;
+    }
+    dots := Text {
+        accessible-role: none;
+        visible: root.named && root.cut && root.folder-width > 0;
+        x: root.pad + root.gutter;
+        y: root.second;
+        height: root.line;
+        text: "...";
+        font-family: Theme.path-font;
+        font-size: Theme.font-xs;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+    // The folder, its end against the new name: cut, it loses its
+    // front to the plate's edge and the dots stand there.
+    Rectangle {
+        visible: root.named && root.folder-width > 0;
+        x: root.pad + root.gutter + (root.cut ? dots.preferred-width : 0px);
+        y: root.second;
+        width: root.cut ? root.kept : root.folder-width;
+        height: root.line;
+        clip: true;
+        folder-text := Text {
+            accessible-role: none;
+            x: parent.width - self.width;
+            width: self.preferred-width;
+            height: parent.height;
+            text: root.folder;
+            font-family: Theme.path-font;
+            font-size: Theme.font-xs;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+    new-name := Text {
+        accessible-role: none;
+        visible: root.named;
+        x: root.pad + root.gutter + root.folder-width;
+        y: root.second;
+        width: root.name-width;
+        height: root.line;
+        text: root.name;
+        font-family: Theme.path-font;
+        font-size: Theme.font-xs;
+        color: root.warn ? Theme.warn-yellow : Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    problem-text := Text {
+        accessible-role: none;
+        visible: root.problem != "";
+        x: root.pad;
+        y: Theme.space-2;
+        width: max(0px, root.width - 2 * root.pad);
+        height: root.height - 2 * Theme.space-2;
+        text: root.problem;
+        wrap: word-wrap;
+        font-size: Theme.font-xs;
+        color: Theme.warn-yellow;
+        vertical-alignment: center;
+    }
+    note-text := Text {
+        accessible-role: none;
+        visible: root.named && root.note != "";
+        x: root.pad;
+        y: root.rows;
+        width: max(0px, root.width - 2 * root.pad);
+        height: self.preferred-height;
+        text: root.note;
+        wrap: word-wrap;
+        font-size: Theme.font-xs;
+        color: Theme.warn-yellow;
+    }
+}
+
+// What a job holds or would do, as figures side by side on one plate:
+// each a value and its name after it, a rule between one and the next. The
+// sheets that count frames, sidecars and megabytes say them here, the
+// same way each. On one line while every figure's words fit its share
+// of it; where a sheet has too many to say for that, on two, a rule
+// between, so no name is cut short.
+export component Tally inherits Rectangle {
+    in property <[Fact]> facts;
+    // How many a line holds: all of them, or half when the widest, at
+    // its own width and with its rule, is more than an equal share.
+    property <int> per-row: (measure.preferred-width + 1px) * root.facts.length > root.width ? Math.ceil(root.facts.length / 2) : root.facts.length;
+    property <int> rows: root.per-row < root.facts.length ? 2 : 1;
+    // The same width each, however long its words.
+    property <length> cell-width: root.width / max(1, root.per-row);
+    property <length> row-height: measure.preferred-height / max(1, root.facts.length);
+    height: root.rows * root.row-height + (root.rows - 1) * 1px;
+    border-radius: Theme.radius-md;
+    // No ground of its own: the fields' dark ground is for what is
+    // typed into or chosen, and these are only read.
+    background: transparent;
+    border-width: 1px;
+    border-color: Theme.border;
+    // The figures at their own widths, one under the other and not
+    // drawn: as wide as the widest, as tall as all of them.
+    Rectangle {
+        visible: false;
+        measure := VerticalLayout {
+            for fact in root.facts: HorizontalLayout {
+                padding: Theme.space-3;
+                padding-top: Theme.space-2;
+                padding-bottom: Theme.space-2;
+                spacing: Theme.space-1;
+                Text {
+                    accessible-role: none;
+                    text: fact.value;
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-medium;
+                }
+                if fact.label != "": Text {
+                    accessible-role: none;
+                    text: fact.label;
+                    font-size: Theme.font-xs;
+                }
+            }
+        }
+    }
+    for fact[i] in root.facts: HorizontalLayout {
+        x: Math.mod(i, root.per-row) * root.cell-width;
+        y: Math.floor(i / root.per-row) * (root.row-height + 1px);
+        width: root.cell-width;
+        height: root.row-height;
+        if Math.mod(i, root.per-row) > 0: Rectangle { width: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: Theme.space-3;
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-1;
+            alignment: start;
+            figure := Text {
+                text: fact.value;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+                color: fact.warn ? Theme.warn-red : fact.quiet ? Theme.text-secondary : Theme.text;
+                vertical-alignment: bottom;
+            }
+            // The name on the value's baseline: both sit on the
+            // cell's foot, and the smaller face is lifted by what
+            // its shorter descent leaves under it.
+            if fact.label != "": VerticalLayout {
+                alignment: end;
+                padding-bottom: (Theme.font-md - Theme.font-xs) * 0.24;
+                figure-name := Text {
+                    text: fact.label;
+                    font-size: Theme.font-xs;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    if root.rows > 1: Rectangle {
+        y: root.row-height;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// A line of words with a file's name in it: the words as a title's or
+// a sentence's, each name in the paths' face on a plate of its own,
+// with the same room inside the plate on every side and the same room
+// before it as after. One line; it does not wrap.
+export component NamedLine inherits HorizontalLayout {
+    in property <string> text;
+    in property <length> font-size: Theme.font-lg;
+    in property <int> font-weight: Theme.weight-medium;
+    in property <brush> color: Theme.text;
+    /// The size a name is set in: a path's, smaller, where the line holds one.
+    in property <length> name-size: root.font-size * 0.85;
+    property <[TextRun]> runs: Names.runs(root.text);
+    alignment: start;
+    for run in root.runs: HorizontalLayout {
+        padding-left: run.gap ? root.font-size * 0.3 : 0px;
+        if !run.name: Text {
+            // Said by whatever holds the line, whole.
+            accessible-role: none;
+            text: run.text;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            color: root.color;
+            vertical-alignment: center;
+        }
+        if run.name: Rectangle {
+            border-radius: Theme.radius-sm;
+            // No ground of its own, as the figures: only read.
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border;
+            // The plate as wide as the name and its room, no wider:
+            // the name centred, so what the face keeps beside its last
+            // letter is shared by both sides.
+            width: name.preferred-width + 12px;
+            name := Text {
+                accessible-role: none;
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                text: run.text;
+                font-family: Theme.path-font;
+                font-size: root.name-size;
+                color: root.color;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            // Room over the name and under it.
+            min-height: name.preferred-height + 6px;
+        }
+    }
+}

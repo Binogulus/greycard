@@ -873,3 +873,47 @@ fn an_open_forgets_what_the_window_showed() {
     worker.stop_all(std::time::Duration::from_secs(60));
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// The before and after view's promise, on the develop's side: the
+/// Original's develop aside of an edit is that edit's own develop,
+/// settled, to the byte. Where the edit changes nothing, the two
+/// pictures it puts side by side are one picture.
+#[test]
+fn an_aside_is_the_edits_own_develop_to_the_byte() {
+    for (name, edit) in [
+        ("the frame's own", twenty()),
+        ("with clarity", clarity(0.4)),
+    ] {
+        let Some(rig) = Rig::new(Some(FIT), "Cam", false) else {
+            skipped("an aside to the byte");
+            return;
+        };
+        rig.worker.send(develop(&edit, 2));
+        let first = rig.next();
+        let settled = match first.developed() {
+            Some((2, true, _)) => rig.next(),
+            Some((2, false, _)) => first,
+            _ => panic!("{name}: {first:?}"),
+        };
+        assert_eq!(settled.developed(), Some((2, false, 20)), "{name}");
+        let edits = rig.rows(&settled);
+        rig.worker.send(Job::DevelopAside {
+            edit: edit.clone(),
+            generation: 3,
+            turn: 0,
+            of: None,
+        });
+        let aside = rig.next();
+        assert_eq!(aside.developed().map(|d| d.0), Some(3), "{name}");
+        let asides = rig.rows(&aside);
+        assert_eq!(edits.len(), asides.len(), "{name}");
+        let differ = edits
+            .chunks(8)
+            .zip(asides.chunks(8))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "{name}: {differ} of {} pixels differ", W * H);
+        rig.quiet();
+        rig.end();
+    }
+}

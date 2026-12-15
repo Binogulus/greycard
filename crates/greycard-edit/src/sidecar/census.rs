@@ -253,6 +253,7 @@ fn census() -> Vec<(&'static str, &'static str)> {
             state,
             country,
             time_shift,
+            gps,
         }
     ));
     all.extend(fields!(
@@ -270,6 +271,7 @@ fn census() -> Vec<(&'static str, &'static str)> {
             country,
             turn,
             time_shift,
+            gps,
         }
     ));
     all.extend(fields!(
@@ -308,6 +310,9 @@ fn census() -> Vec<(&'static str, &'static str)> {
             Purple,
         }
     ));
+    // `GpsEdit::Set` serializes as `{ "lat": ..., "lon": ... }`.
+    all.push(("GpsEdit", "lat"));
+    all.push(("GpsEdit", "lon"));
     all
 }
 
@@ -460,6 +465,26 @@ const LATER: &[(&str, &str, Since)] = &[
         "place",
         Since::Dropped("the packet's location is taken once more"),
     ),
+    (
+        "Meta",
+        "gps",
+        Since::Dropped("fork-only non-destructive GPS override"),
+    ),
+    (
+        "Times",
+        "gps",
+        Since::Dropped("fork-only non-destructive GPS override timestamp"),
+    ),
+    (
+        "GpsEdit",
+        "lat",
+        Since::Dropped("fork-only non-destructive GPS override latitude"),
+    ),
+    (
+        "GpsEdit",
+        "lon",
+        Since::Dropped("fork-only non-destructive GPS override longitude"),
+    ),
 ];
 
 /// Every field and variant outside the states is schema 10's or has its
@@ -529,6 +554,7 @@ fn full() -> Value {
         "country",
         "turn",
         "time_shift",
+        "gps",
     ] {
         meta_at.insert(k.into(), set(100));
     }
@@ -556,7 +582,8 @@ fn full() -> Value {
         "sources": {"k": [0.1, 0.2]},
         "meta": {"rating": 3, "flag": "pick", "label": "red", "keywords": ["k"],
                  "title": "T", "caption": "C", "sublocation": "Bryggen", "city": "Bergen",
-                 "state": "Vestland", "country": "Norway", "time_shift": 60},
+                 "state": "Vestland", "country": "Norway", "time_shift": 60,
+                 "gps": {"lat": 60.39, "lon": 5.32}},
         "meta_at": meta_at,
         "turn": 1,
         "xmp": {"file": "a.xmp", "len": 3, "hash": "h", "place": true},

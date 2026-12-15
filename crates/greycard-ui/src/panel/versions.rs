@@ -13,6 +13,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::panel::browser::{file_name, open_row, row_of, show_badges, show_thumb, thumb_turns};
 use crate::panel::edit::{read_edit, save_edit};
+use crate::panel::plate::Said;
 use crate::sidecars::write_file;
 use crate::versions::Key;
 use crate::worker::Worker;
@@ -356,8 +357,8 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, cells: &[usize]) {
     let title = match keys.len() {
         1 => tr!(
             "Delete the version {name} of {file}?",
-            name = st.version_name(*first).unwrap_or_default(),
-            file = file_name(st.path_of(*first))
+            name = super::name_mark(st.version_name(*first).unwrap_or_default()),
+            file = super::name_mark(file_name(st.path_of(*first)))
         ),
         n => tr!("Delete {n} version?" | "Delete {n} versions?" % n),
     };
@@ -368,7 +369,9 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, cells: &[usize]) {
     };
     app.set_delete_title(title.into());
     app.set_delete_text(text.into());
-    app.set_delete_note(tr!("Its edit, history and snapshots go with it.").into());
+    app.set_delete_facts(super::tally(Vec::new()));
+    app.set_delete_place("".into());
+    app.set_delete_note(tr!("Also deletes edit, history, and snapshots.").into());
     app.set_delete_archive("".into());
     app.set_delete_trash(true);
     app.set_delete_permanent(false);
@@ -438,13 +441,17 @@ pub(crate) fn answered(st: &mut State, app: &App, worker: &Worker, answer: i32) 
     if crate::versions::settle(st, app, worker) {
         app.set_rows_held(true);
     }
+    // Nothing deleted is the only trace of every version refused:
+    // it stays.
     let said = match gone.as_slice() {
-        [] => tr!("nothing deleted"),
-        [one] => tr!("deleted the version {name}", name = one),
-        many => tr!("deleted {n} version" | "deleted {n} versions" % many.len()),
+        [] => Said::Stays(tr!("nothing deleted")),
+        [one] => Said::Done(tr!("deleted the version {name}", name = one)),
+        many => Said::Done(tr!(
+            "deleted {n} version" | "deleted {n} versions" % many.len()
+        )),
     };
-    tracing::info!("versions: {said}");
-    app.set_status(said.into());
+    tracing::info!("versions: {}", said.text());
+    crate::panel::plate::say(st, app, said);
 }
 
 /// The most cells compare shows at once, the compare grid's most.
@@ -566,13 +573,13 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, path: &Path, was: Option<us
     let changed = was.unwrap_or(cull.compare) != up;
     cull.compare = up;
     cull.anchor = first;
+    cull.keep_pair(app, None);
     cull.note = note;
     cull.versions_of = (up > 1).then(|| path.to_path_buf());
     cull.stack_of = None;
     cull.set = (up > 1).then_some(set);
     cull.status.clear();
     app.set_compare(up as i32);
-    app.set_compare_text(up.to_string().into());
     if changed {
         // The tiles are another size: fitted afresh.
         st.develop.zoom = 0.0;
@@ -626,6 +633,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 if st.sheets.deleting.is_some() {
                     app.set_status(tr!("a delete is still under way").into());
+                    return;
+                }
+                if st.sheets.moving.is_some() {
+                    app.set_status(tr!("a move is still under way").into());
                     return;
                 }
                 let Some(c) = cell_for(&st, true) else {

@@ -1,0 +1,32 @@
+# cargo-nextest's settings (https://nexte.st), for `cargo nextest run`.
+# Nothing here changes `cargo test`, which runs the same tests without
+# it.
+#
+# nextest runs each test in a process of its own, as many at once as
+# there are cores, across every test binary together; `cargo test` runs
+# the binaries in turn and leaves cores idle in the small ones and in
+# the long tail of a large one. No test needed a group or a limit to
+# pass that way (docs/notes/843-the-ci-tests-under-nextest.md): the locks
+# the tests hold guard a process's own statics, the scratch directories
+# carry the process id, and every GPU test already makes a device of
+# its own.
+#
+# It does not run doctests. The workspace has none; `cargo test --doc`
+# in CI keeps that true.
+
+[profile.default]
+# A test past a minute is named while it runs, and nothing is stopped.
+slow-timeout = "60s"
+
+# CI's: `cargo nextest run --profile ci`.
+[profile.ci]
+# Every failure in the one run, not the first alone: a run is long, and
+# a second failure found on the next push costs another one.
+fail-fast = false
+# A failure's output where it happened and again at the end, under the
+# thousands of lines between.
+failure-output = "immediate-final"
+# A hung test is stopped at thirty minutes, with its name, where it
+# would have held the runner to the job's own timeout and named nothing.
+# The slowest test on a runner takes a few minutes.
+slow-timeout = { period = "60s", terminate-after = 30 }

@@ -18,7 +18,8 @@
 //! choose: its JPEG is rendered one way, the camera's own, so it is
 //! named by no style and only its EXIF color space is read
 //! ([`hasselblad`]). A Leica M11's own DNG is read for its film style
-//! ([`leica`]). Any other TIFF raw of those
+//! ([`leica`]), and a Ricoh GR's DNG for its Image Control
+//! ([`ricoh`]). Any other TIFF raw of those
 //! makers (a Canon CR2, or a DNG, whose preview is its converter's
 //! rendering rather than the camera's) is recognized and named, with
 //! no style.
@@ -27,9 +28,8 @@
 //! as on, marked `known: false`, so a frame is never called fixed on a
 //! guess. What the reader does not see yet: the per-style tweaks that
 //! change the rendering without adapting to the scene, Canon's
-//! Contrast, Saturation and Color tone for the style, Fujifilm's Color
-//! (saturation) beside a film simulation, Color Chrome Effect, Color
-//! Chrome FX Blue and Clarity, a Nikon Picture Control's fixed
+//! Contrast, Saturation and Color tone for the style, Fujifilm's
+//! Clarity, a Nikon Picture Control's fixed
 //! sharpening, contrast, brightness, saturation and hue steps, Sony's
 //! contrast, saturation, sharpness and Creative Look fade, shadows and
 //! highlights, a Panasonic Photo Style's contrast, saturation and
@@ -53,10 +53,15 @@
 //! does not list, follows `lib/Image/ExifTool/Panasonic.pm`
 //! (FilterEffect), and Olympus's Tone Level and Stacked Image tags,
 //! which exiv2 does not name, follow `lib/Image/ExifTool/Olympus.pm`
-//! (ToneLevel, StackedImage), copyright Phil Harvey, distributed under
+//! (ToneLevel, StackedImage), and a Ricoh GR's maker note, which
+//! exiv2 does not read in a DNG, follows `lib/Image/ExifTool/Pentax.pm`
+//! (ImageTone, DynamicRangeExpansion, ShadowCorrection, LensCorr,
+//! ColorInfo) and `lib/Image/ExifTool/MakerNotes.pm`
+//! (MakerNoteRicohPentax), copyright Phil Harvey, distributed under
 //! the same terms as Perl (the GPL or the Artistic License); each was
-//! checked on the bytes of real files. Leica's film style tag is named
-//! by neither, and is ours. The reading code is ours.
+//! checked on the bytes of real files. Leica's film style tag and the
+//! GR's Image Control parameters (0x0247) are named by neither, and
+//! are ours. The reading code is ours.
 //!
 //! A setting on that renders in place of the style (a scene mode, a
 //! picture effect, an in-camera HDR) takes the frame out of its
@@ -96,6 +101,11 @@ pub enum Maker {
     Hasselblad,
     /// Leica, whose Make is "Leica Camera AG" ([`leica`]).
     Leica,
+    /// Ricoh, whose Make is "RICOH IMAGING COMPANY, LTD." ([`ricoh`]).
+    /// The Pentax bodies Ricoh made carry the same Make; only a GR is
+    /// read, and [`CameraStyle::read`] returns `None` for the others,
+    /// as for a maker not read.
+    Ricoh,
     /// Any other maker. [`CameraStyle::read`] returns `None` for one.
     Other,
 }
@@ -122,6 +132,8 @@ impl Maker {
             Maker::Hasselblad
         } else if make.starts_with("leica") {
             Maker::Leica
+        } else if make.starts_with("ricoh") {
+            Maker::Ricoh
         } else {
             Maker::Other
         }
@@ -141,6 +153,7 @@ impl Maker {
             Maker::OmDigital => "OM Digital Solutions",
             Maker::Hasselblad => "Hasselblad",
             Maker::Leica => "Leica",
+            Maker::Ricoh => "Ricoh",
             Maker::Other => "Other",
         }
     }
@@ -163,6 +176,25 @@ pub enum AdaptiveKind {
     Replaces,
 }
 
+/// How far, or to what, a setting that is on was set, where the
+/// reader says: what `greycard info` prints after its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdaptiveValue {
+    /// A step off the style's default: Contrast +4.
+    Step(i32),
+    /// A named level: Auto, Low.
+    Level(&'static str),
+}
+
+impl std::fmt::Display for AdaptiveValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AdaptiveValue::Step(v) => write!(f, "{v:+}"),
+            AdaptiveValue::Level(l) => f.write_str(l),
+        }
+    }
+}
+
 /// One of the maker's scene-adaptive settings and whether it was on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Adaptive {
@@ -173,6 +205,8 @@ pub struct Adaptive {
     /// no group.
     pub known: bool,
     pub kind: AdaptiveKind,
+    /// What it was set to, where the reader says; `None` for most.
+    pub value: Option<AdaptiveValue>,
 }
 
 impl Adaptive {
@@ -182,6 +216,7 @@ impl Adaptive {
             on,
             known: true,
             kind: AdaptiveKind::Tone,
+            value: None,
         }
     }
 
@@ -191,6 +226,15 @@ impl Adaptive {
             on: true,
             known: false,
             kind: AdaptiveKind::Tone,
+            value: None,
+        }
+    }
+
+    /// A tone setting on at `value`.
+    fn set(name: &'static str, value: AdaptiveValue) -> Adaptive {
+        Adaptive {
+            value: Some(value),
+            ..Adaptive::known(name, true)
         }
     }
 
@@ -235,6 +279,13 @@ pub struct CameraStyle {
     pub adaptive: Vec<Adaptive>,
     /// The camera's own vignetting correction, where the file says.
     pub peripheral_correction: Option<bool>,
+    /// Deterministic non-neutral settings on top of a fixed style when
+    /// dynamic range is at 100% (Fujifilm's Color, Color Chrome Effect,
+    /// Color Chrome FX Blue, Highlight Tone, and Shadow Tone): formatted
+    /// in canonical order for naming a recipe group, `None` for neutral
+    /// frames, frames with DR > 100% or D-Range Priority, unknown tag
+    /// values, and other makers.
+    pub recipe: Option<String>,
 }
 
 impl CameraStyle {
@@ -246,14 +297,17 @@ impl CameraStyle {
             base: None,
             adaptive: Vec::new(),
             peripheral_correction: None,
+            recipe: None,
         }
     }
 
     /// The rendering settings of the raw at `path`. `None` for a TIFF
-    /// raw whose maker is not one of [`Maker`]'s named ones, and for a
-    /// file that is neither a CR3, a RAF nor TIFF-based. An error is a
-    /// file that could not be read, a CR3, RAF, NEF, ARW, RW2, ORF, or
-    /// M11 DNG whose boxes or maker note are damaged, or a file that
+    /// raw whose maker is not one of [`Maker`]'s named ones or is a Ricoh
+    /// that is not a GR, and for a file that is neither a CR3, a RAF nor
+    /// TIFF-based (a Canon CRW among them). An error is a
+    /// file that could not be read, a CR3, RAF, NEF, ARW, RW2, ORF, M11
+    /// DNG, or Ricoh GR DNG whose boxes or maker note are damaged, or a
+    /// file that
     /// begins like a TIFF (`II`/`MM`) and is not a valid one.
     pub fn read(path: &Path) -> Result<Option<CameraStyle>> {
         guarded(
@@ -266,6 +320,49 @@ impl CameraStyle {
     /// can be fitted.
     pub fn is_fixed(&self) -> bool {
         self.group_key().is_some() && self.adaptive.iter().all(|a| !a.on)
+    }
+
+    /// One line of what was read, as `greycard info` prints it: the
+    /// group and "(fixed)" for a frame the match fits on; else the
+    /// maker and style, "not fixed" (of its group) or "no group", and
+    /// why: each setting on, with its value where the reader has one,
+    /// and each not read. The camera's vignetting correction follows
+    /// where the file says.
+    pub fn summary(&self) -> String {
+        let head = match (&self.style, self.style_fixed) {
+            (Some(style), _) => format!("{} {style}", self.maker.name()),
+            (None, true) => self.maker.name().to_string(),
+            (None, false) => format!("{}, no style", self.maker.name()),
+        };
+        let mut out = if self.is_fixed() {
+            format!("{head} (fixed)")
+        } else {
+            let mut why = Vec::new();
+            if self.style.is_some() && !self.style_fixed {
+                why.push("style not fixed".to_string());
+            }
+            for a in self.adaptive.iter().filter(|a| a.on) {
+                why.push(match (a.known, a.value) {
+                    (false, _) => format!("{} not read", a.name),
+                    (true, Some(v)) => format!("{} {v}", a.name),
+                    (true, None) => a.name.to_string(),
+                });
+            }
+            let verdict = match self.group_key() {
+                Some(_) => "not fixed",
+                None => "no group",
+            };
+            match why.is_empty() {
+                true if self.style.is_none() && !self.style_fixed => head,
+                true => format!("{head}, {verdict}"),
+                false => format!("{head}, {verdict}: {}", why.join(", ")),
+            }
+        };
+        if let Some(on) = self.peripheral_correction {
+            let on = if on { "on" } else { "off" };
+            out.push_str(&format!("; peripheral correction {on}"));
+        }
+        out
     }
 
     /// The name frames are grouped under for a fit, the maker and the
@@ -305,6 +402,11 @@ pub(crate) fn read_stream(mut file: impl Read + Seek) -> Result<Option<CameraSty
     if head.starts_with(RAF_MAGIC) {
         return fujifilm_raf(file).map(Some);
     }
+    // A Canon CRW is a CIFF heap behind an `II` head, no TIFF: a maker
+    // not read, never a damaged one.
+    if head.get(6..14) == Some(&b"HEAPCCDR"[..]) {
+        return Ok(None);
+    }
     if head.starts_with(b"II") || head.starts_with(b"MM") {
         let mut tiff = Tiff::new(file)?;
         let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
@@ -322,6 +424,11 @@ pub(crate) fn read_stream(mut file: impl Read + Seek) -> Result<Option<CameraSty
             },
             // Before the DNG's arm too: an M11's DNG is the camera's own.
             Maker::Leica => leica(&mut tiff, &ifd0, endian)?,
+            // And a GR's: it writes no other raw.
+            Maker::Ricoh => match ricoh(&mut tiff, &ifd0, endian)? {
+                Some(style) => style,
+                None => return Ok(None),
+            },
             // A DNG's preview is its converter's rendering, not the
             // camera's, so it has no style to fit even where the
             // maker note came along.
@@ -361,38 +468,190 @@ pub(crate) fn merge_tag_stream(file: impl Read + Seek) -> Result<Option<crate::m
 }
 
 /// Whether a DNG carries its own render (`RawFrame::own_render`), read
-/// from its IFDs with no value read: a gain table map
-/// (`ProfileGainTableMap2` on IFD 0, or `ProfileGainTableMap` on IFD 0
-/// or a SubIFD) and IFD 0's `ProfileToneCurve`, and no merge tag of
+/// from its IFDs with no gain read, by the rule the decode's frame
+/// follows ([`crate::raw::offers_own_render`]) on the tags where the
+/// decoder reads them: `ProfileGainTableMap2` on IFD 0, or
+/// `ProfileGainTableMap` on the raw image's IFD (the first of IFD 0
+/// and its SubIFDs that is a full image, `NewSubFileType` 0, with a
+/// compression rawler reads, as rawler finds it: IFD 0 in a linear
+/// DNG, a SubIFD in an iPhone's); `DNGPrivateData` on IFD 0 that is a
+/// merge tag of ours; and a `BaselineExposure` under a `Software` of
 /// ours. False for a file that is not TIFF-based.
 pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
-    const TONE_CURVE: u16 = 50940;
     const GAIN_TABLE: u16 = 52525;
     const GAIN_TABLE_2: u16 = 52544;
     const SUB_IFDS: u16 = 330;
+    const SOFTWARE: u16 = 305;
+    const BASELINE_EXPOSURE: u16 = 50730;
     let mut tiff = Tiff::new(file)?;
     let head = tiff.read_at(0, 2.min(tiff.len))?;
     if head != b"II" && head != b"MM" {
         return Ok(false);
     }
     let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
-    if find(&ifd0, TONE_CURVE).is_none() || find(&ifd0, TAG_DNG_PRIVATE_DATA).is_some() {
-        return Ok(false);
-    }
-    if find(&ifd0, GAIN_TABLE_2).is_some() || find(&ifd0, GAIN_TABLE).is_some() {
-        return Ok(true);
-    }
-    let subs = find(&ifd0, SUB_IFDS)
-        .and_then(|f| tiff.ints(&f))
-        .unwrap_or_default();
-    for at in subs.into_iter().take(8) {
-        if let Ok(ifd) = tiff.ifd(at as u64, 0, endian)
-            && find(&ifd, GAIN_TABLE).is_some()
-        {
-            return Ok(true);
+    let merged = find(&ifd0, TAG_DNG_PRIVATE_DATA)
+        .filter(|f| matches!(f.typ, 1 | 7))
+        .and_then(|f| tiff.bytes(&f))
+        .and_then(|b| crate::merge::Tag::parse(&b))
+        .is_some();
+    let ours = find(&ifd0, BASELINE_EXPOSURE).is_some()
+        && find(&ifd0, SOFTWARE)
+            .and_then(|f| tiff.ascii(&f))
+            .is_some_and(|s| crate::raw::is_ours(&s));
+    let raw_image = |tiff: &mut Tiff<_>, ifd: &[Field]| {
+        let compression = find(ifd, 259).and_then(|f| tiff.int(&f));
+        let subfile = find(ifd, 254).and_then(|f| tiff.int(&f)).unwrap_or(0);
+        subfile == 0 && matches!(compression, Some(1 | 7 | 8 | 0x884c | 52546))
+    };
+    let mut map = find(&ifd0, GAIN_TABLE_2).is_some();
+    if !map {
+        let mut ifds = vec![ifd0.clone()];
+        let subs = find(&ifd0, SUB_IFDS)
+            .and_then(|f| tiff.ints(&f))
+            .unwrap_or_default();
+        for at in subs.into_iter().take(8) {
+            if let Ok(ifd) = tiff.ifd(at as u64, 0, endian) {
+                ifds.push(ifd);
+            }
+        }
+        if let Some(raw) = ifds.iter().find(|ifd| raw_image(&mut tiff, ifd)) {
+            map = find(raw, GAIN_TABLE).is_some();
         }
     }
-    Ok(false)
+    Ok(crate::raw::offers_own_render(map, ours, merged))
+}
+
+/// A gain table map's tag as one IFD holds it ([`IfdFacts`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapFacts {
+    /// Its count of bytes.
+    pub bytes: u32,
+    /// Points down, across, and of brightness, and the count of gains;
+    /// or why it would not read.
+    pub read: std::result::Result<(u32, u32, u32, usize), String>,
+}
+
+/// The tags of one IFD of a DNG that decide its own render, read from
+/// the file with no decode: what `greycard info` prints.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IfdFacts {
+    /// Where it is: "IFD 0", "IFD 1", "IFD 0 SubIFD 2".
+    pub name: String,
+    pub new_subfile_type: Option<i64>,
+    pub photometric: Option<i64>,
+    pub size: Option<(i64, i64)>,
+    pub baseline_exposure: Option<f64>,
+    pub baseline_exposure_offset: Option<f64>,
+    pub default_black_render: Option<i64>,
+    /// `ProfileGainTableMap` (52525, 0xCD2D).
+    pub gain_table: Option<MapFacts>,
+    /// `ProfileGainTableMap2` (52544, 0xCD40).
+    pub gain_table_2: Option<MapFacts>,
+    /// `ProfileToneCurve`'s count of points.
+    pub tone_curve_points: Option<u32>,
+    /// `OpcodeList1` to `3`: each list's opcode ids, in order.
+    pub opcode_lists: [Option<Vec<u32>>; 3],
+    /// `DNGPrivateData`'s count of bytes, and whether it is a merge tag
+    /// of ours.
+    pub private_data: Option<(u32, bool)>,
+}
+
+/// Every IFD of a TIFF-based file that [`IfdFacts`] reads: IFD 0 and
+/// its chain, and each one's SubIFDs, eight at most of each.
+pub fn dng_facts_stream(file: impl Read + Seek) -> Result<Vec<IfdFacts>> {
+    const MAX_READ: u64 = 256 << 20;
+    let mut tiff = Tiff::new(file)?;
+    let header = tiff.read_at(0, 8).map_err(|_| note_error("not a TIFF"))?;
+    let endian = match &header[..2] {
+        b"II" => Endian::Little,
+        b"MM" => Endian::Big,
+        _ => return Err(note_error("not a TIFF")),
+    };
+    let big = endian == Endian::Big;
+    let whole = |tiff: &mut Tiff<_>, f: &Field| -> Option<Vec<u8>> {
+        let size = type_size(f.typ)?.checked_mul(f.count as u64)?;
+        (size <= MAX_READ).then(|| tiff.read_at(f.at, size).ok())?
+    };
+    let srational = |tiff: &mut Tiff<_>, f: &Field| -> Option<f64> {
+        let b = tiff.read_at(f.at, 8).ok()?;
+        let (n, d) = (
+            u32_of(endian, &b[0..4]) as i32,
+            u32_of(endian, &b[4..8]) as i32,
+        );
+        (d != 0).then(|| f64::from(n) / f64::from(d))
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut todo: Vec<(String, u64)> = Vec::new();
+    let mut next = u32_of(endian, &header[4..8]) as u64;
+    for i in 0..8 {
+        if next == 0 || !seen.insert(next) {
+            break;
+        }
+        todo.push((format!("IFD {i}"), next));
+        let n = u16_of(endian, &tiff.read_at(next, 2)?) as u64;
+        next = u32_of(endian, &tiff.read_at(next + 2 + 12 * n, 4)?) as u64;
+    }
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < todo.len() {
+        let (name, at) = todo[k].clone();
+        k += 1;
+        let ifd = tiff.ifd(at, 0, endian)?;
+        let mut facts = IfdFacts {
+            name: name.clone(),
+            ..IfdFacts::default()
+        };
+        let int = |tiff: &mut Tiff<_>, tag| find(&ifd, tag).and_then(|f| tiff.int(&f));
+        facts.new_subfile_type = int(&mut tiff, 254);
+        facts.photometric = int(&mut tiff, 262);
+        facts.size = int(&mut tiff, 256).zip(int(&mut tiff, 257));
+        facts.default_black_render = int(&mut tiff, 51110);
+        facts.baseline_exposure = find(&ifd, 50730).and_then(|f| srational(&mut tiff, &f));
+        facts.baseline_exposure_offset = find(&ifd, 51109).and_then(|f| srational(&mut tiff, &f));
+        for (tag, second) in [(52525u16, false), (52544, true)] {
+            let Some(f) = find(&ifd, tag) else { continue };
+            let read = match whole(&mut tiff, &f) {
+                Some(b) => crate::gain_table::GainTableMap::parse(&b, big, second)
+                    .map(|m| (m.points_v, m.points_h, m.points_n, m.gains.len())),
+                None => Err("its bytes would not read".into()),
+            };
+            let map = Some(MapFacts {
+                bytes: f.count,
+                read,
+            });
+            if second {
+                facts.gain_table_2 = map;
+            } else {
+                facts.gain_table = map;
+            }
+        }
+        facts.tone_curve_points = find(&ifd, 50940).map(|f| f.count / 2);
+        facts.private_data = find(&ifd, TAG_DNG_PRIVATE_DATA).map(|f| {
+            let merge = matches!(f.typ, 1 | 7)
+                && tiff
+                    .bytes(&f)
+                    .and_then(|b| crate::merge::Tag::parse(&b))
+                    .is_some();
+            (f.count, merge)
+        });
+        for (i, tag) in [51008u16, 51009, 51022].into_iter().enumerate() {
+            facts.opcode_lists[i] = find(&ifd, tag).and_then(|f| whole(&mut tiff, &f)).map(|b| {
+                crate::opcodes::parse_list(&b)
+                    .iter()
+                    .map(|o| o.id)
+                    .collect()
+            });
+        }
+        if let Some(subs) = find(&ifd, 330).and_then(|f| tiff.ints(&f)) {
+            for (j, s) in subs.into_iter().take(8).enumerate() {
+                if s > 0 && seen.insert(s as u64) {
+                    todo.push((format!("{name} SubIFD {j}"), s as u64));
+                }
+            }
+        }
+        out.push(facts);
+    }
+    Ok(out)
 }
 
 fn read_merge_tag(file: impl Read + Seek) -> Result<Option<crate::merge::Tag>> {
@@ -566,6 +825,472 @@ fn leica<R: Read + Seek>(
         style.style_fixed = fixed;
     }
     Ok(style)
+}
+
+// Ricoh. A GR III, GR IIIx, GR III HDF, or GR IV writes a DNG of its
+// own, and its preview is the camera's rendering in its Image Control.
+// Its maker note is Pentax's: "RICOH\0", the byte order, and an IFD
+// whose offsets count from the header's start (ExifTool's
+// MakerNoteRicohPentax, `lib/Image/ExifTool/MakerNotes.pm`), or a
+// Pentax body's "PENTAX \0" and the byte order before the same IFD.
+// The DNG may keep it in IFD0's DNGPrivateData, as a Pentax DNG does,
+// or as the Exif IFD's MakerNote; both are looked for, in that order.
+// rawler reads neither header in a DNG, so the note is read here.
+//
+// The tags are Pentax's, after ExifTool (credited in the module's
+// header): ImageTone (0x004f), whose values from 256 up name the GR's
+// Image Control; DynamicRangeExpansion (0x0069), the GR's Highlight
+// Correction; ShadowCorrection (0x0079); LensCorr (0x007d), whose third
+// byte is the peripheral illumination correction; and ColorInfo
+// (0x0222), whose bytes 16 and 17 are the white balance shift. The
+// Image Control's parameters (0x0247), which neither ExifTool nor exiv2
+// names, are ours.
+//
+// Each was settled on a GR III HDF's frames (firmware 2.00) shot with
+// one setting moved at a time: Standard, Positive Film, and Negative
+// Film's codes; Highlight Correction's bytes, the first whether the
+// camera applied it and the second the setting (0 Off, 1 On, 2 Auto);
+// Shadow Correction's two bytes, (0, 0) Off, (1, 1) Low, (1, 2) Medium,
+// (1, 3) High, (2, 4) Auto; the peripheral correction; and 0x0247 as 22
+// signed 16-bit words in the note's byte order, nine of them the
+// parameters [`RICOH_PARAMS`] names at their menu's -4 to +4 and 0 at
+// the style's default, two that read 0x8000 (does not apply) on those
+// three styles, and the rest the same on every frame.
+//
+// A GR IIIx HDF's frames, one per Image Control in the menu's order,
+// twice, confirm all twelve codes. Vivid and Retro write 0x0247 in the
+// layout above, their parameters in range; the four monotone styles,
+// Bleach Bypass, HDR Tone, and Cross Processing write another we do not
+// read, so they are named and never fixed ([`ricoh_style_name`]). No
+// frame of that set was at a style's defaults, so that each parameter
+// reads 0 at Vivid's and Retro's default is taken from the other three
+// styles, not seen. Retro holds a value in word 8, which reads 0x8000
+// on the other color styles; what it sets is not known, so it is named
+// by its word, and any value but 0 or 0x8000 keeps the frame from
+// fixed. `greycard info` with
+// `GREYCARD_STYLE_DEBUG=1` prints the bytes all of this is read from
+// ([`style_debug_path`]).
+
+/// The models read: every GR from the GR III on. A GR II and older
+/// write another maker note, and Ricoh's Pentax bodies are not read.
+const RICOH_MODEL_PREFIX: &str = "RICOH GR";
+/// The most bytes of a maker note read: a GR III's is tens of KB.
+const RICOH_NOTE_MAX: u64 = 1 << 20;
+const RICOH_IMAGE_CONTROL: u16 = 0x004f;
+const RICOH_HIGHLIGHT_CORRECTION: u16 = 0x0069;
+const RICOH_SHADOW_CORRECTION: u16 = 0x0079;
+const RICOH_LENS_CORR: u16 = 0x007d;
+const RICOH_LENS_CORR_PERIPHERAL: usize = 2;
+const RICOH_COLOR_INFO: u16 = 0x0222;
+const RICOH_WB_SHIFT_AB: usize = 16;
+const RICOH_WB_SHIFT_GM: usize = 17;
+const RICOH_IMAGE_CONTROL_PARAMS: u16 = 0x0247;
+/// Tags printed beside those read, for a layout to be checked: the
+/// Pentax tags that hold a style's parameters on its other bodies
+/// (Saturation, Contrast, Sharpness, Hue, High/Low Key, Contrast
+/// Highlight and Shadow, Fine Sharpness, the monochrome Filter Effect
+/// and Toning, Cross Process, Bleach Bypass Toning, HDR, Clarity).
+const RICOH_DEBUG_ALSO: [u16; 15] = [
+    0x001f, 0x0020, 0x0021, 0x0067, 0x006c, 0x006d, 0x006e, 0x006f, 0x0070, 0x0073, 0x0074, 0x007b,
+    0x007f, 0x0085, 0x0096,
+];
+
+/// The Image Control's parameters (0x0247): each one's word, its name
+/// as the camera's menu gives it, and whether it may read 0x8000 (does
+/// not apply). Words 7 and 8 read 0x8000 on Standard, Positive Film,
+/// Negative Film, and Vivid; Retro holds a value in word 8. What either
+/// sets is not known, so each is named by its word, and a value in it
+/// keeps the frame from fixed as any parameter's does. In any other
+/// word 0x8000 has not been seen, and is not read.
+const RICOH_PARAMS: [(usize, &str, bool); 11] = [
+    (0, "Saturation", false),
+    (1, "Hue", false),
+    (2, "High/Low Key", false),
+    (3, "Contrast", false),
+    (4, "Contrast (Highlight)", false),
+    (5, "Contrast (Shadow)", false),
+    (6, "Sharpness", false),
+    (7, "Image Control word 7", true),
+    (8, "Image Control word 8", true),
+    (9, "Shading", false),
+    (10, "Clarity", false),
+];
+/// A parameter's word when it does not apply to the style.
+const RICOH_PARAM_NONE: i64 = -0x8000;
+/// The farthest a parameter moves, either way.
+const RICOH_PARAM_MAX: i64 = 4;
+/// Words 11 to 21 of 0x0247, the same on every frame seen whatever was
+/// set: one that differs is something we do not read (a monotone
+/// style's Grain, perhaps), so the parameters are not known.
+const RICOH_PARAMS_REST: [i64; 11] = [-1, -1, -1, -1, -1, -1, 8, 0, 8, 0, -1];
+/// The words of 0x0247.
+const RICOH_PARAM_WORDS: usize = RICOH_PARAMS.len() + RICOH_PARAMS_REST.len();
+
+/// An Image Control code as the camera's menu names it, and whether we
+/// take it as rendering every frame the same way. Every code is
+/// confirmed on a GR's own files. Those whose parameters we read are:
+/// Standard (256), Vivid (257), Positive Film (262), Retro (264), and
+/// Negative Film (267). The others write their parameters in a layout
+/// we do not read, so they are not fixed and form no group: the four
+/// monotone styles, Bleach Bypass, and Cross Processing. HDR Tone is
+/// never fixed either: it maps each scene's tones its own way. A Custom slot writes its base style's
+/// code and parameters, so its frames group with the base's. `None` for
+/// a code we have no name for.
+fn ricoh_style_name(code: i64) -> Option<(&'static str, bool)> {
+    Some(match code {
+        256 => ("Standard", true),
+        257 => ("Vivid", true),
+        258 => ("Monotone", false),
+        259 => ("Soft Monotone", false),
+        260 => ("Hard Monotone", false),
+        261 => ("Hi-Contrast B&W", false),
+        262 => ("Positive Film", true),
+        263 => ("Bleach Bypass", false),
+        264 => ("Retro", true),
+        265 => ("HDR Tone", false),
+        266 => ("Cross Processing", false),
+        267 => ("Negative Film", true),
+        _ => return None,
+    })
+}
+
+/// A GR's maker note, read whole into memory.
+struct RicohNote {
+    /// Where it was: "DNGPrivateData" or "MakerNote".
+    source: &'static str,
+    /// The header: "RICOH" or "PENTAX".
+    head: &'static str,
+    bytes: Vec<u8>,
+    endian: Endian,
+    /// Where the IFD begins in `bytes`; its offsets count from 0.
+    ifd_at: u64,
+}
+
+/// The header of a Ricoh or Pentax maker note: its name, byte order,
+/// and where its IFD begins.
+fn ricoh_note_head(b: &[u8]) -> Option<(&'static str, Endian, u64)> {
+    let order = |o: Option<&[u8]>| match o? {
+        b"II" => Some(Endian::Little),
+        b"MM" => Some(Endian::Big),
+        _ => None,
+    };
+    if b.starts_with(b"RICOH\0") {
+        return Some(("RICOH", order(b.get(6..8))?, 8));
+    }
+    if b.starts_with(b"PENTAX \0") {
+        return Some(("PENTAX", order(b.get(8..10))?, 10));
+    }
+    None
+}
+
+/// The first of IFD0's DNGPrivateData and the Exif MakerNote that holds
+/// a Ricoh or Pentax maker note, as much of it as [`RICOH_NOTE_MAX`].
+fn ricoh_note<R: Read + Seek>(
+    tiff: &mut Tiff<R>,
+    ifd0: &[Field],
+    endian: Endian,
+) -> Result<Option<RicohNote>> {
+    for source in ["DNGPrivateData", "MakerNote"] {
+        let field = match source {
+            "DNGPrivateData" => find(ifd0, TAG_DNG_PRIVATE_DATA),
+            _ => maker_note(tiff, ifd0, endian)?,
+        };
+        let Some(f) = field.filter(|f| matches!(f.typ, 1 | 7)) else {
+            continue;
+        };
+        let len = (f.count as u64)
+            .min(RICOH_NOTE_MAX)
+            .min(tiff.len.saturating_sub(f.at));
+        let Ok(head) = tiff.read_at(f.at, len.min(10)) else {
+            continue;
+        };
+        let Some((name, note_endian, ifd_at)) = ricoh_note_head(&head) else {
+            continue;
+        };
+        return Ok(Some(RicohNote {
+            source,
+            head: name,
+            bytes: tiff.read_at(f.at, len)?,
+            endian: note_endian,
+            ifd_at,
+        }));
+    }
+    Ok(None)
+}
+
+/// A 16-bit value: a SHORT's first, or the first two bytes of a BYTE or
+/// UNDEFINED value in the note's byte order.
+fn ricoh_u16<R: Read + Seek>(note: &mut Tiff<R>, f: &Field) -> Option<i64> {
+    match f.typ {
+        3 => note.int(f),
+        1 | 7 if f.count >= 2 => note.bytes(f).map(|b| i64::from(u16_of(f.endian, &b))),
+        _ => None,
+    }
+}
+
+/// A value's bytes as signed 16-bit words in the note's byte order,
+/// whether it is typed UNDEFINED, as the GR writes 0x0247, or SHORT.
+fn ricoh_words<R: Read + Seek>(note: &mut Tiff<R>, f: &Field) -> Option<Vec<i64>> {
+    let b = note.bytes(f)?;
+    Some(match f.typ {
+        1 | 3 | 6 | 7 | 8 => b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i64::from(u16_of(f.endian, c) as i16))
+            .collect(),
+        _ => return None,
+    })
+}
+
+/// A GR's style ([`ricoh_from_note`]); `None`, as for a maker not read,
+/// for any other body of Ricoh's make (the Pentax ones). The maker and
+/// no style for a DNG a converter wrote, one that names the raw it was
+/// made from or keeps Adobe's private data, and for a GR's DNG with no
+/// maker note we read.
+fn ricoh<R: Read + Seek>(
+    tiff: &mut Tiff<R>,
+    ifd0: &[Field],
+    endian: Endian,
+) -> Result<Option<CameraStyle>> {
+    let model = find(ifd0, TAG_MODEL).and_then(|f| tiff.ascii(&f));
+    if !model.is_some_and(|m| m.to_ascii_uppercase().starts_with(RICOH_MODEL_PREFIX)) {
+        return Ok(None);
+    }
+    let mut style = CameraStyle::bare(Maker::Ricoh);
+    let adobe = find(ifd0, TAG_DNG_PRIVATE_DATA)
+        .filter(|f| matches!(f.typ, 1 | 7) && f.count >= 6)
+        .and_then(|f| tiff.read_at(f.at, 6).ok())
+        .is_some_and(|b| b == b"Adobe\0");
+    if adobe
+        || find(ifd0, TAG_DNG_VERSION).is_none()
+        || find(ifd0, TAG_ORIGINAL_RAW_FILE_NAME).is_some()
+    {
+        return Ok(Some(style));
+    }
+    let Some(note) = ricoh_note(tiff, ifd0, endian)? else {
+        return Ok(Some(style));
+    };
+    let mut note_tiff = Tiff::new(Cursor::new(note.bytes))?;
+    let ifd = note_tiff.ifd(note.ifd_at, 0, note.endian)?;
+    ricoh_from_note(&mut note_tiff, &ifd, &mut style);
+    Ok(Some(style))
+}
+
+/// A GR's style from its maker note's bytes alone, header and all, as
+/// [`ricoh`] reads it from the DNG: `None` for bytes that do not begin
+/// as a Ricoh or Pentax note. For the fuzzer, which reaches the note's
+/// reading here without building a DNG around it.
+pub fn ricoh_style_of_note(note: &[u8]) -> Result<Option<CameraStyle>> {
+    let Some((_, endian, ifd_at)) = ricoh_note_head(note) else {
+        return Ok(None);
+    };
+    let mut style = CameraStyle::bare(Maker::Ricoh);
+    let mut note_tiff = Tiff::new(Cursor::new(note))?;
+    let ifd = note_tiff.ifd(ifd_at, 0, endian)?;
+    ricoh_from_note(&mut note_tiff, &ifd, &mut style);
+    Ok(Some(style))
+}
+
+/// [`CameraStyle::read`] on bytes in memory, unguarded: for the fuzzer.
+pub fn camera_style_bytes(bytes: &[u8]) -> Result<Option<CameraStyle>> {
+    read_stream(Cursor::new(bytes))
+}
+
+/// The Image Control and what bends it, from a GR's maker note IFD.
+/// The style is fixed only with its parameters at their defaults, the
+/// white balance unshifted, and Highlight and Shadow Correction off;
+/// each moved is a tone setting on, which keeps the frame in its
+/// style's group, not fixed. A tag missing or a value we cannot name is
+/// a setting not known, and the frame is of no group. A code we have no
+/// name for is `Unknown (code)`, not fixed.
+fn ricoh_from_note<R: Read + Seek>(note: &mut Tiff<R>, ifd: &[Field], style: &mut CameraStyle) {
+    if let Some(code) = find(ifd, RICOH_IMAGE_CONTROL).and_then(|f| ricoh_u16(note, &f)) {
+        match ricoh_style_name(code) {
+            Some((name, fixed)) => {
+                style.style = Some(name.to_string());
+                style.style_fixed = fixed;
+            }
+            None => style.style = Some(format!("Unknown ({code})")),
+        }
+    }
+    let ints = |note: &mut Tiff<R>, tag| find(ifd, tag).and_then(|f| note.ints(&f));
+
+    const HC: &str = "Highlight Correction";
+    style
+        .adaptive
+        .push(match ints(note, RICOH_HIGHLIGHT_CORRECTION) {
+            // Off; and Auto the camera did not apply, which renders as
+            // Off does, as Fujifilm's DR Auto that chose 100% is taken.
+            Some(v) if v.starts_with(&[0, 0]) || v.starts_with(&[0, 2]) => {
+                Adaptive::known(HC, false)
+            }
+            Some(v) if v.starts_with(&[1, 1]) => Adaptive::set(HC, AdaptiveValue::Level("On")),
+            Some(v) if v.starts_with(&[1, 2]) => Adaptive::set(HC, AdaptiveValue::Level("Auto")),
+            _ => Adaptive::unknown(HC),
+        });
+
+    const SC: &str = "Shadow Correction";
+    let level = |l| Adaptive::set(SC, AdaptiveValue::Level(l));
+    style
+        .adaptive
+        .push(match ints(note, RICOH_SHADOW_CORRECTION).as_deref() {
+            Some([0, 0, ..]) => Adaptive::known(SC, false),
+            Some([2, 4, ..]) => level("Auto"),
+            Some([1, 1, ..]) => level("Low"),
+            Some([1, 2, ..]) => level("Medium"),
+            Some([1, 3, ..]) => level("High"),
+            _ => Adaptive::unknown(SC),
+        });
+
+    let words = find(ifd, RICOH_IMAGE_CONTROL_PARAMS).and_then(|f| ricoh_words(note, &f));
+    match words {
+        Some(w)
+            if w.len() >= RICOH_PARAM_WORDS
+                && w[RICOH_PARAMS.len()..RICOH_PARAM_WORDS] == RICOH_PARAMS_REST =>
+        {
+            for (i, name, may_not_apply) in RICOH_PARAMS {
+                match w[i] {
+                    0 => {}
+                    RICOH_PARAM_NONE if may_not_apply => {}
+                    v if v.abs() <= RICOH_PARAM_MAX => {
+                        let step = AdaptiveValue::Step(v as i32);
+                        style.adaptive.push(Adaptive::set(name, step));
+                    }
+                    _ => style.adaptive.push(Adaptive::unknown(name)),
+                }
+            }
+        }
+        _ => style
+            .adaptive
+            .push(Adaptive::unknown("Image Control parameters")),
+    }
+
+    let color = find(ifd, RICOH_COLOR_INFO)
+        .filter(|f| matches!(f.typ, 1 | 6 | 7))
+        .and_then(|f| note.bytes(&f))
+        .filter(|b| b.len() > RICOH_WB_SHIFT_GM);
+    match color {
+        Some(b) => {
+            for (at, name) in [
+                (RICOH_WB_SHIFT_AB, "White Balance Shift A-B"),
+                (RICOH_WB_SHIFT_GM, "White Balance Shift G-M"),
+            ] {
+                let v = b[at] as i8;
+                if v != 0 {
+                    let step = AdaptiveValue::Step(i32::from(v));
+                    style.adaptive.push(Adaptive::set(name, step));
+                }
+            }
+        }
+        None => style
+            .adaptive
+            .push(Adaptive::unknown("White Balance Shift")),
+    }
+
+    style.peripheral_correction = match ints(note, RICOH_LENS_CORR) {
+        Some(v) => match v.get(RICOH_LENS_CORR_PERIPHERAL) {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        },
+        None => None,
+    };
+}
+
+/// The lines `greycard info` prints under `GREYCARD_STYLE_DEBUG=1` for a
+/// GR's DNG: where its maker note was and the bytes of each tag the
+/// reader takes or may, then every entry of the note in short. Empty
+/// for a file that is not a GR's; an error is said in a line.
+pub fn style_debug_path(path: &Path) -> Vec<String> {
+    let read = guarded(
+        || half_copy_at(path),
+        || style_debug_stream(BufReader::new(File::open(path)?)),
+    );
+    match read {
+        Ok(lines) => lines,
+        Err(e) => vec![format!("style debug   unreadable ({e})")],
+    }
+}
+
+/// [`style_debug_path`] on any seekable source.
+pub fn style_debug_stream(file: impl Read + Seek) -> Result<Vec<String>> {
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|v| format!("{v:02x}")).collect()
+    }
+    let mut tiff = Tiff::new(file)?;
+    let head = tiff.read_at(0, 2.min(tiff.len))?;
+    if head != b"II" && head != b"MM" {
+        return Ok(Vec::new());
+    }
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    let make = find(&ifd0, TAG_MAKE).and_then(|f| tiff.ascii(&f));
+    if Maker::from_make(make.as_deref().unwrap_or_default()) != Maker::Ricoh {
+        return Ok(Vec::new());
+    }
+    let model = find(&ifd0, TAG_MODEL)
+        .and_then(|f| tiff.ascii(&f))
+        .unwrap_or_default();
+    let Some(note) = ricoh_note(&mut tiff, &ifd0, endian)? else {
+        let private = find(&ifd0, TAG_DNG_PRIVATE_DATA)
+            .and_then(|f| tiff.read_at(f.at, (f.count as u64).min(16)).ok());
+        return Ok(vec![format!(
+            "style debug   {model}: no Ricoh or Pentax maker note; DNGPrivateData {}",
+            private.map_or("absent".into(), |b| hex(&b)),
+        )]);
+    };
+    let len = note.bytes.len();
+    let mut nt = Tiff::new(Cursor::new(note.bytes))?;
+    let ifd = nt.ifd(note.ifd_at, 0, note.endian)?;
+    let order = if note.endian == Endian::Little {
+        "II"
+    } else {
+        "MM"
+    };
+    let mut read = format!(
+        "style debug   {model}: {} {} {order}, {len} bytes, {} entries;",
+        note.source,
+        note.head,
+        ifd.len()
+    );
+    let value = |nt: &mut Tiff<_>, f: &Field, max: u64| -> String {
+        let size = type_size(f.typ).map_or(0, |s| s.saturating_mul(f.count as u64));
+        let b = nt.read_at(f.at, size.min(max)).ok();
+        b.map_or("out of the note".into(), |b| hex(&b))
+    };
+    let read_tags = [
+        RICOH_IMAGE_CONTROL,
+        RICOH_IMAGE_CONTROL_PARAMS,
+        RICOH_COLOR_INFO,
+        RICOH_HIGHLIGHT_CORRECTION,
+        RICOH_SHADOW_CORRECTION,
+        RICOH_LENS_CORR,
+    ];
+    for (i, tag) in read_tags.into_iter().chain(RICOH_DEBUG_ALSO).enumerate() {
+        if i == read_tags.len() {
+            read.push_str(" also");
+        }
+        match find(&ifd, tag) {
+            Some(f) => read.push_str(&format!(
+                " {tag:04x} t{} n{} {}",
+                f.typ,
+                f.count,
+                value(&mut nt, &f, 64)
+            )),
+            None => read.push_str(&format!(" {tag:04x} absent")),
+        }
+    }
+    let mut all = String::from("style tags   ");
+    for f in &ifd {
+        all.push_str(&format!(
+            " {:04x}:{}:{}={}",
+            f.tag,
+            f.typ,
+            f.count,
+            value(&mut nt, f, 16)
+        ));
+    }
+    Ok(vec![read, all])
 }
 
 /// The Exif IFD's maker note entry, if the file has both.
@@ -1066,6 +1791,8 @@ fn canon_from_note(note: &impl TiffReader) -> CameraStyle {
 
 const FUJI_SHADOW_TONE: u16 = 0x1040;
 const FUJI_HIGHLIGHT_TONE: u16 = 0x1041;
+const FUJI_COLOR_CHROME_EFFECT: u16 = 0x1048;
+const FUJI_COLOR_CHROME_FX_BLUE: u16 = 0x104e;
 const FUJI_COLOR: u16 = 0x1003;
 const FUJI_FILM_MODE: u16 = 0x1401;
 const FUJI_DYNAMIC_RANGE_SETTING: u16 = 0x1402;
@@ -1244,6 +1971,85 @@ pub fn exposure_lift_path(path: &Path) -> Option<f32> {
         log::debug!("{}: the dynamic range's lift: {e}", path.display());
         None
     })
+}
+
+/// `FocalLengthIn35mmFormat` (`0xA405`), in millimeters.
+const TAG_FOCAL_LENGTH_IN_35MM: u16 = 0xa405;
+
+/// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`,
+/// `0xA405`) from `path`'s EXIF IFD, guarded against a file on a
+/// vanishing volume: `None` when the tag is missing, zero ("unknown"
+/// in EXIF), or the file cannot be read or is not one whose EXIF this
+/// reader walks.
+pub fn focal_length_35mm_path(path: &Path) -> Option<u16> {
+    let read = guarded(
+        || half_copy_at(path),
+        || focal_length_35mm_stream(&mut BufReader::new(File::open(path)?)),
+    );
+    read.unwrap_or_else(|e| {
+        log::debug!("{}: 35 mm focal length: {e}", path.display());
+        None
+    })
+}
+
+/// [`focal_length_35mm_path`] on any seekable source, unguarded.
+pub(crate) fn focal_length_35mm_stream(mut file: impl Read + Seek) -> Result<Option<u16>> {
+    let mut head = [0u8; 16];
+    let n = read_up_to(&mut file, &mut head)?;
+    let head = &head[..n];
+    file.seek(SeekFrom::Start(0))?;
+
+    if head.len() >= 12 && &head[4..8] == b"ftyp" && &head[8..12] == b"crx " {
+        let filebox = FileBox::parse(&mut file).map_err(boxes_error)?;
+        let Some(desc) = filebox.moov.cr3desc else {
+            return Ok(None);
+        };
+        return Ok(desc
+            .cmt2
+            .tiff
+            .get_entry(TAG_FOCAL_LENGTH_IN_35MM)
+            .map(|e| e.force_u16(0))
+            .filter(|&v| v > 0));
+    }
+    if head.starts_with(RAF_MAGIC) {
+        let jpeg = raf_jpeg_head(file)?;
+        let Some(exif) = jpeg_exif(&jpeg) else {
+            return Ok(None);
+        };
+        return tiff_focal_length_35mm(std::io::Cursor::new(exif));
+    }
+    if head.starts_with(&[0xff, 0xd8]) {
+        let len = file.seek(SeekFrom::End(0))?;
+        file.seek(SeekFrom::Start(0))?;
+        let jpeg = jpeg_head(&mut file, 0, len)?;
+        let Some(exif) = jpeg_exif(&jpeg) else {
+            return Ok(None);
+        };
+        return tiff_focal_length_35mm(std::io::Cursor::new(exif));
+    }
+    if head.starts_with(b"II") || head.starts_with(b"MM") {
+        return tiff_focal_length_35mm(file);
+    }
+    Ok(None)
+}
+
+fn tiff_focal_length_35mm(file: impl Read + Seek) -> Result<Option<u16>> {
+    let mut tiff = Tiff::new(file)?;
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    let Some(at) = find(&ifd0, TAG_EXIF_IFD)
+        .and_then(|f| tiff.int(&f))
+        .and_then(|v| u64::try_from(v).ok())
+    else {
+        return Ok(None);
+    };
+    let exif = tiff.ifd(at, 0, endian)?;
+    let Some(field) = find(&exif, TAG_FOCAL_LENGTH_IN_35MM) else {
+        return Ok(None);
+    };
+    Ok(tiff
+        .int(&field)
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&v| v > 0))
 }
 
 /// The RAF heads [`exposure_lift_path`] opened, on any thread, for the
@@ -1465,6 +2271,77 @@ pub(super) fn jpeg_exif(jpeg: &[u8]) -> Option<&[u8]> {
     None
 }
 
+/// Fujifilm `Color` (`0x1003`) saturation label on a color simulation
+/// (after exiv2's table); `None` for `0` (normal) or an unrecognized code.
+fn fujifilm_color_label(code: i64) -> Option<&'static str> {
+    Some(match code {
+        0x0080 => "+1",
+        0x0100 => "+2",
+        0x00c0 => "+3",
+        0x00e0 => "+4",
+        0x0180 => "-1",
+        0x0400 => "-2",
+        0x04c0 => "-3",
+        0x04e0 => "-4",
+        _ => return None,
+    })
+}
+
+/// Fujifilm `ColorChromeEffect` (`0x1048`) / `ColorChromeFXBlue` (`0x104e`)
+/// level label; `None` for `0` (Off) or an unrecognized code.
+fn fujifilm_chrome_label(code: i64) -> Option<&'static str> {
+    Some(match code {
+        32 => "Weak",
+        64 => "Strong",
+        _ => return None,
+    })
+}
+
+/// Fujifilm signed `HighlightTone` (`0x1041`) / `ShadowTone` (`0x1040`)
+/// label (steps of 8 = 0.5, negated: `-16` is `+1`, `8` is `-0.5`);
+/// `None` for `0` or an out-of-range / non-half-step value.
+fn fujifilm_tone_label(raw: i64) -> Option<String> {
+    if raw == 0 || raw % 8 != 0 || raw.abs() > 64 {
+        return None;
+    }
+    let halves = -raw / 8;
+    if halves % 2 == 0 {
+        Some(format!("{:+}", halves / 2))
+    } else {
+        let sign = if halves > 0 { '+' } else { '-' };
+        Some(format!("{sign}{}.5", halves.abs() / 2))
+    }
+}
+
+/// Canonical Fujifilm recipe suffix for a DR100 frame with deterministic
+/// non-neutral tweaks; `None` when neutral or any nonzero value is unknown.
+fn fujifilm_recipe(
+    is_color_sim: bool,
+    color: Option<i64>,
+    chrome: Option<i64>,
+    chrome_blue: Option<i64>,
+    highlight: Option<i64>,
+    shadow: Option<i64>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if is_color_sim && let Some(code) = color.filter(|&v| v != 0) {
+        parts.push(format!("Color {}", fujifilm_color_label(code)?));
+    }
+    if let Some(code) = chrome.filter(|&v| v != 0) {
+        parts.push(format!("Chrome {}", fujifilm_chrome_label(code)?));
+    }
+    if let Some(code) = chrome_blue.filter(|&v| v != 0) {
+        parts.push(format!("Chrome Blue {}", fujifilm_chrome_label(code)?));
+    }
+    if let Some(raw) = highlight.filter(|&v| v != 0) {
+        parts.push(format!("Highlight {}", fujifilm_tone_label(raw)?));
+    }
+    if let Some(raw) = shadow.filter(|&v| v != 0) {
+        parts.push(format!("Shadow {}", fujifilm_tone_label(raw)?));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// The settings in a Fujifilm maker note, `FUJIFILM` header and all.
 fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     let mut style = CameraStyle::bare(Maker::Fujifilm);
@@ -1473,6 +2350,7 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     };
     let get = |tag: u16| ifd.get_entry(tag).and_then(|e| int_first(&e.value));
 
+    let is_color_sim = get(FUJI_FILM_MODE).is_some();
     if let Some(code) = get(FUJI_FILM_MODE) {
         match fujifilm_film_name(code) {
             Some(name) => {
@@ -1495,6 +2373,7 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     // falls back to the Dynamic Range tags, as before.
     const DR: &str = "Dynamic Range";
     const DRP: &str = "D-Range Priority";
+    let mut dr_is_100 = false;
     if let Some((level, _)) = fujifilm_dr_priority(get) {
         if style.style_fixed
             && let Some(name) = style.style.take()
@@ -1513,7 +2392,7 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
         let setting = get(FUJI_DYNAMIC_RANGE_SETTING);
         let development = get(FUJI_DEVELOPMENT_DYNAMIC_RANGE);
         let auto = get(FUJI_AUTO_DYNAMIC_RANGE);
-        style.adaptive.push(match (setting, development, auto) {
+        let dr = match (setting, development, auto) {
             (Some(0), _, Some(100)) => Adaptive::known(DR, false),
             (Some(0), _, _) => Adaptive::known(DR, true),
             (Some(1) | None, Some(100), _) => Adaptive::known(DR, false),
@@ -1521,32 +2400,57 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
             (Some(256), _, _) => Adaptive::known(DR, false),
             (Some(512 | 513), _, _) => Adaptive::known(DR, true),
             _ => Adaptive::unknown(DR),
-        });
-
-        // D-Range Priority: 0 Auto, 1 Fixed (Weak or Strong), both a tone
-        // compression on top of the simulation. The GFX 100S II, which has
-        // the setting, leaves the tag out with it off, and older bodies
-        // never write it, so absence is taken as off. We come here with
-        // it on only for a level we do not know.
-        style.adaptive.push(match get(FUJI_D_RANGE_PRIORITY) {
+        };
+        let drp = match get(FUJI_D_RANGE_PRIORITY) {
             None => Adaptive::known(DRP, false),
             Some(0 | 1) => Adaptive::known(DRP, true),
             Some(_) => Adaptive::unknown(DRP),
-        });
+        };
+        dr_is_100 = !dr.on && !drp.on;
+        style.adaptive.push(dr);
+        style.adaptive.push(drp);
     }
 
-    // Signed, in steps of 16; nonzero is a tone tweak on top of the
-    // simulation.
+    // Signed, in steps of 16 (or 8 on half-step bodies); nonzero is a
+    // tone tweak on top of the simulation.
     let tone = |tag| {
         ifd.get_entry(tag)
             .and_then(|e| i32_at(&e.value, 0))
             .filter(|&v| v != 0)
     };
-    if tone(FUJI_HIGHLIGHT_TONE).is_some() {
+    let hl = tone(FUJI_HIGHLIGHT_TONE);
+    let sh = tone(FUJI_SHADOW_TONE);
+    if hl.is_some() {
         style.adaptive.push(Adaptive::known("Highlight Tone", true));
     }
-    if tone(FUJI_SHADOW_TONE).is_some() {
+    if sh.is_some() {
         style.adaptive.push(Adaptive::known("Shadow Tone", true));
+    }
+
+    // Color (0x1003) names the monochrome simulation when FilmMode is
+    // absent, and saturation (0 normal, nonzero tweaked) when FilmMode
+    // is present. Color Chrome Effect (0x1048) and Color Chrome FX Blue
+    // (0x104e) are 0 Off, 32 Weak, 64 Strong (absent on older bodies);
+    // any nonzero value alters the simulation's colors.
+    let color = get(FUJI_COLOR);
+    let chrome = get(FUJI_COLOR_CHROME_EFFECT);
+    let chrome_blue = get(FUJI_COLOR_CHROME_FX_BLUE);
+    if is_color_sim && color.is_some_and(|v| v != 0) {
+        style.adaptive.push(Adaptive::known("Color", true));
+    }
+    if chrome.is_some_and(|v| v != 0) {
+        style
+            .adaptive
+            .push(Adaptive::known("Color Chrome Effect", true));
+    }
+    if chrome_blue.is_some_and(|v| v != 0) {
+        style
+            .adaptive
+            .push(Adaptive::known("Color Chrome FX Blue", true));
+    }
+
+    if dr_is_100 && style.group_key().is_some() {
+        style.recipe = fujifilm_recipe(is_color_sim, color, chrome, chrome_blue, hl, sh);
     }
 
     Ok(style)
@@ -2457,9 +3361,11 @@ pub(super) const OLYMPUS_CROP_HEIGHT: u16 = 0x0615;
 pub(super) const OLYMPUS_ASPECT_FRAME: u16 = 0x1113;
 
 /// The camera's frame of the raw read from `file`, in sensor samples:
-/// `None` for a maker whose frame is not read, a DNG (whose converter
-/// has said what it kept), a note that does not say, a frame that is
-/// the whole valid area, and one that does not lie inside it.
+/// `None` for a maker whose frame is not read, a note that does not
+/// say, a frame that is the whole valid area, and one that does not lie
+/// inside it. A DNG's is the frame its transparency mask asks for
+/// (`transparency::dng_frame`: a merged panorama's), none for one
+/// without a mask.
 pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFrame>> {
     // From the start, wherever a reader before this one left it.
     file.seek(SeekFrom::Start(0))?;
@@ -2471,7 +3377,7 @@ pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFr
     let mut tiff = Tiff::new(file)?;
     let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
     if find(&ifd0, TAG_DNG_VERSION).is_some() {
-        return Ok(None);
+        return Ok(super::transparency::dng_frame(&mut tiff, &ifd0, endian));
     }
     let make = find(&ifd0, TAG_MAKE)
         .and_then(|f| tiff.ascii(&f))
@@ -2528,6 +3434,22 @@ pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFr
             orientation,
         }),
     )
+}
+
+/// Whether the raw read from `file` is a DNG another program merged
+/// from several frames (`transparency::dng_merged`); false for every
+/// other file.
+pub(crate) fn merged_stream(mut file: impl Read + Seek) -> Result<bool> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut head = [0u8; 2];
+    if read_up_to(&mut file, &mut head)? < 2 || !(head == *b"II" || head == *b"MM") {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut tiff = Tiff::new(file)?;
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    Ok(find(&ifd0, TAG_DNG_VERSION).is_some()
+        && super::transparency::dng_merged(&mut tiff, &ifd0, endian))
 }
 
 // The sensor behind a merged frame. A High Res Shot is a frame the
@@ -2774,31 +3696,97 @@ pub(crate) mod tests {
         out
     }
 
-    /// A file carries its own render with IFD 0's tone curve and a gain
-    /// table map: the second tag on IFD 0, or the first on IFD 0 or a
-    /// SubIFD, as an iPhone keeps it. Not with the curve or a map alone,
-    /// and not for a merge of ours, which says so in its private data.
+    /// A file carries its own render with a gain table map where the
+    /// decoder reads it: the second tag on IFD 0, or the first on the
+    /// raw image's IFD, a SubIFD as an iPhone keeps it or IFD 0 as a
+    /// Galaxy's linear DNG does, its preview the SubIFD; with IFD 0's
+    /// tone curve or without one. Not with the curve alone, not with the
+    /// first tag on a preview, and not for a file of ours: a merge, which
+    /// says so in its private data, or one whose `Software` is ours
+    /// with a `BaselineExposure`. A maker's own private data is no bar.
     #[test]
-    fn a_dng_with_a_map_and_a_curve_offers_its_own_render() {
+    fn a_dng_with_a_map_offers_its_own_render() {
         let curve = (50940, 11, 4, vec![0; 16]);
         let map2 = (52544, UNDEFINED, 4, vec![0; 4]);
         let map1 = (52525, UNDEFINED, 4, vec![0; 4]);
-        let ours = (TAG_DNG_PRIVATE_DATA, 1, 4, vec![0; 4]);
+        let full = (254, LONG, 1, 0u32.to_le_bytes().to_vec());
+        let preview = (254, LONG, 1, 1u32.to_le_bytes().to_vec());
+        let flat = (259, SHORT, 1, 1u16.to_le_bytes().to_vec());
+        let jpeg = (259, SHORT, 1, 7u16.to_le_bytes().to_vec());
+        let ycbcr = (262, SHORT, 1, 6u16.to_le_bytes().to_vec());
+        let linear = (262, SHORT, 1, 34892u16.to_le_bytes().to_vec());
+        let baseline = (50730, 10, 1, [300i32, 100].map(i32::to_le_bytes).concat());
+        let merge = crate::merge::Tag {
+            kind: "hdr".into(),
+            frames: vec!["a.CR3".into()],
+            ..Default::default()
+        }
+        .to_bytes();
+        let merged = (TAG_DNG_PRIVATE_DATA, 1, merge.len() as u32, merge);
+        let makers = (TAG_DNG_PRIVATE_DATA, 1, 8, b"Samsung\0".to_vec());
+        let software = |s: &str| {
+            let b = format!("{s}\0").into_bytes();
+            (305, 2, b.len() as u32, b)
+        };
         let own = |bytes: Vec<u8>| own_render_stream(Cursor::new(bytes)).unwrap();
-        assert!(own(tiff(&[curve.clone(), map2.clone()])));
-        assert!(own(tiff(&[curve.clone(), map1.clone()])));
-        assert!(!own(tiff(std::slice::from_ref(&curve))));
-        assert!(!own(tiff(std::slice::from_ref(&map2))));
-        assert!(!own(tiff(&[curve.clone(), map2, ours])));
-        // The first tag on the raw image's SubIFD, after IFD 0.
-        let with_sub = |at: u32| vec![curve.clone(), (330, LONG, 1, at.to_le_bytes().to_vec())];
-        let len = ifd_bytes(8, &with_sub(0)).len();
-        let at = 8 + len;
-        let mut file = b"II*\0".to_vec();
-        file.extend_from_slice(&8u32.to_le_bytes());
-        file.extend(ifd_bytes(8, &with_sub(at as u32)));
-        file.extend(ifd_bytes(at, &[map1]));
-        assert!(own(file));
+        let raw0 = |more: &[(u16, u16, u32, Vec<u8>)]| {
+            let mut e = vec![full.clone(), flat.clone(), linear.clone()];
+            e.extend_from_slice(more);
+            tiff(&e)
+        };
+        assert!(own(raw0(&[curve.clone(), map2.clone()])));
+        assert!(own(raw0(&[curve.clone(), map1.clone()])));
+        assert!(!own(raw0(std::slice::from_ref(&curve))));
+        assert!(own(raw0(std::slice::from_ref(&map2))));
+        assert!(own(raw0(&[map1.clone(), baseline.clone(), makers.clone()])));
+        assert!(!own(raw0(&[curve.clone(), map2.clone(), merged.clone()])));
+        assert!(!own(raw0(&[map2.clone(), merged])));
+        assert!(!own(raw0(&[
+            map2.clone(),
+            baseline.clone(),
+            software("greycard 0.14.0")
+        ])));
+        assert!(own(raw0(&[
+            map2.clone(),
+            baseline.clone(),
+            software("Some Phone")
+        ])));
+        // IFD 0 and one SubIFD after it, `sub` given its offset.
+        let with_sub = |ifd0: Vec<(u16, u16, u32, Vec<u8>)>, sub: &[(u16, u16, u32, Vec<u8>)]| {
+            let entries = |at: u32| {
+                let mut e = ifd0.clone();
+                e.push((330, LONG, 1, at.to_le_bytes().to_vec()));
+                e
+            };
+            let at = 8 + ifd_bytes(8, &entries(0)).len();
+            let mut file = b"II*\0".to_vec();
+            file.extend_from_slice(&8u32.to_le_bytes());
+            file.extend(ifd_bytes(8, &entries(at as u32)));
+            file.extend(ifd_bytes(at, sub));
+            file
+        };
+        // An iPhone's: a preview in IFD 0, the raw and its map a SubIFD.
+        let iphone = with_sub(
+            vec![preview.clone(), jpeg.clone(), ycbcr.clone(), curve.clone()],
+            &[full.clone(), flat.clone(), map1.clone()],
+        );
+        assert!(own(iphone));
+        // A Galaxy's: the raw and its map in IFD 0 with its baseline, a
+        // same-size preview the SubIFD.
+        let galaxy = with_sub(
+            vec![
+                full.clone(),
+                flat.clone(),
+                linear.clone(),
+                map1.clone(),
+                baseline.clone(),
+            ],
+            &[preview.clone(), jpeg.clone(), ycbcr.clone()],
+        );
+        assert!(own(galaxy));
+        // The first tag on a preview is not the raw's.
+        let on_preview = with_sub(vec![preview, jpeg, ycbcr, map1], &[full, flat, linear]);
+        assert!(!own(on_preview));
         assert!(!own(b"not a raw at all".to_vec()));
     }
 
@@ -3318,6 +4306,163 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fujifilm_color_and_chrome_effects_mark_not_fixed() {
+        // Color = 0, Color Chrome Effect = 0, Color Chrome FX Blue = 0
+        // (or absent on older bodies) leave a color simulation fixed.
+        let neutral = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0),
+            slong(FUJI_COLOR_CHROME_EFFECT, 0),
+            slong(FUJI_COLOR_CHROME_FX_BLUE, 0),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+        ]);
+        assert!(neutral.is_fixed());
+        assert_eq!(neutral.group_key().as_deref(), Some("Fujifilm Astia"));
+
+        // Nonzero Color on a color simulation (verified across X-Pro1,
+        // X-Pro2, and X-H2: +1, +2, +3, -3) marks it not fixed while
+        // keeping its group key.
+        for code in [0x80, 0x100, 0xc0, 0x400] {
+            let s = fuji(&[
+                short(FUJI_FILM_MODE, 0x120),
+                short(FUJI_COLOR, code),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+            ]);
+            assert!(!s.is_fixed(), "color={code:#x}");
+            assert_eq!(s.group_key().as_deref(), Some("Fujifilm Astia"));
+            assert!(s.adaptive.contains(&Adaptive::known("Color", true)));
+        }
+
+        // Color Chrome Effect (Weak=32, Strong=64, or unknown nonzero)
+        // and Color Chrome FX Blue mark not fixed while keeping the group.
+        for (tag, name) in [
+            (FUJI_COLOR_CHROME_EFFECT, "Color Chrome Effect"),
+            (FUJI_COLOR_CHROME_FX_BLUE, "Color Chrome FX Blue"),
+        ] {
+            for val in [32, 64, 96] {
+                let s = fuji(&[
+                    short(FUJI_FILM_MODE, 0xb00),
+                    slong(tag, val),
+                    short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+                ]);
+                assert!(!s.is_fixed(), "{name}={val}");
+                assert_eq!(s.group_key().as_deref(), Some("Fujifilm Reala Ace"));
+                assert!(s.adaptive.contains(&Adaptive::known(name, true)));
+            }
+        }
+
+        // D-Range Priority frames with Color or Color Chrome on are not
+        // fixed either, keeping their D-Range Priority group key.
+        let drp = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_COLOR_CHROME_EFFECT, 32),
+            short(FUJI_D_RANGE_PRIORITY, 1),
+            short(FUJI_D_RANGE_PRIORITY_FIXED, 1),
+        ]);
+        assert!(!drp.is_fixed());
+        assert_eq!(
+            drp.group_key().as_deref(),
+            Some("Fujifilm Astia D-Range Priority Weak")
+        );
+        assert_eq!(drp.recipe, None);
+    }
+
+    #[test]
+    fn fujifilm_recipe_formats_known_dr100_tweaks() {
+        // Neutral DR100 has no recipe.
+        let neutral = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0),
+            slong(FUJI_COLOR_CHROME_EFFECT, 0),
+            slong(FUJI_COLOR_CHROME_FX_BLUE, 0),
+            slong(FUJI_HIGHLIGHT_TONE, 0),
+            slong(FUJI_SHADOW_TONE, 0),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+            short(FUJI_AUTO_DYNAMIC_RANGE, 100),
+        ]);
+        assert!(neutral.is_fixed());
+        assert_eq!(neutral.recipe, None);
+
+        // Full X-H2 everyday recipe at DR100.
+        let xh2 = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_COLOR_CHROME_EFFECT, 32),
+            slong(FUJI_COLOR_CHROME_FX_BLUE, 32),
+            slong(FUJI_HIGHLIGHT_TONE, 8),
+            slong(FUJI_SHADOW_TONE, 8),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+            short(FUJI_AUTO_DYNAMIC_RANGE, 100),
+        ]);
+        assert!(!xh2.is_fixed());
+        assert_eq!(
+            xh2.recipe.as_deref(),
+            Some("Color +2, Chrome Weak, Chrome Blue Weak, Highlight -0.5, Shadow -0.5")
+        );
+
+        // X-Pro2 recipe (no Color Chrome tags) at Manual DR100.
+        let xpro2 = fuji(&[
+            short(FUJI_FILM_MODE, 0x200),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_HIGHLIGHT_TONE, 16),
+            slong(FUJI_SHADOW_TONE, -16),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+        ]);
+        assert_eq!(
+            xpro2.recipe.as_deref(),
+            Some("Color +2, Highlight -1, Shadow +1")
+        );
+
+        // Negative Color codes match exiv2/ExifTool (-2 = 0x400, -3 = 0x4c0,
+        // -4 = 0x4e0), while older bodies' plain Low (0x200) gets no recipe.
+        for (code, expected) in [
+            (0x0180, Some("Color -1")),
+            (0x0400, Some("Color -2")),
+            (0x04c0, Some("Color -3")),
+            (0x04e0, Some("Color -4")),
+            (0x0200, None),
+        ] {
+            let s = fuji(&[
+                short(FUJI_FILM_MODE, 0x120),
+                short(FUJI_COLOR, code),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+            ]);
+            assert!(!s.is_fixed(), "color={code:#x}");
+            assert_eq!(s.recipe.as_deref(), expected, "color={code:#x}");
+        }
+
+        // Monochrome with Highlight/Shadow tweaks ignores Color (it names Acros).
+        let mono = fuji(&[
+            short(FUJI_COLOR, 0x501),
+            slong(FUJI_HIGHLIGHT_TONE, -16),
+            slong(FUJI_SHADOW_TONE, 16),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+        ]);
+        assert_eq!(mono.recipe.as_deref(), Some("Highlight +1, Shadow -1"));
+
+        // DR > 100% never gets a recipe.
+        let dr200 = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_HIGHLIGHT_TONE, 8),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 200),
+        ]);
+        assert_eq!(dr200.recipe, None);
+
+        // Unknown nonzero code fails safe to None.
+        let unknown = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x999),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+        ]);
+        assert!(!unknown.is_fixed());
+        assert_eq!(unknown.recipe, None);
+    }
+
+    #[test]
     fn fujifilm_monochrome_comes_from_color() {
         let s = fuji(&[
             short(FUJI_COLOR, 0x501),
@@ -3730,6 +4875,17 @@ pub(crate) mod tests {
         assert_eq!(CameraStyle::read(&path).unwrap(), None);
     }
 
+    /// A Canon CRW begins `II` as a TIFF does but is a CIFF heap: no
+    /// style, and no error the index would warn of on every one.
+    #[test]
+    fn a_crw_has_no_style_and_no_error() {
+        let mut crw = b"II\x1a\0\0\0HEAPCCDR\x01\0\x02\0".to_vec();
+        crw.resize(64, 0);
+        assert_eq!(read_stream(Cursor::new(&crw)).unwrap(), None);
+        // A head too short to say is read as before.
+        assert!(read_stream(Cursor::new(b"II\x1a\0\0\0HEAP")).is_err());
+    }
+
     #[test]
     fn makers_from_make_strings() {
         assert_eq!(Maker::from_make("Canon"), Maker::Canon);
@@ -3746,7 +4902,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             Maker::from_make("RICOH IMAGING COMPANY, LTD."),
-            Maker::Other
+            Maker::Ricoh
         );
         assert_eq!(Maker::from_make("Hasselblad"), Maker::Hasselblad);
         assert_eq!(Maker::from_make("Leica Camera AG"), Maker::Leica);
@@ -5834,5 +6990,734 @@ pub(crate) mod tests {
         b.extend(u64s(0));
         b.extend(text);
         b
+    }
+
+    #[test]
+    fn focal_length_35mm_is_read_from_tiff_jpeg_and_raf() {
+        let with_exif = |entries: &[(u16, u16, u32, Vec<u8>)]| {
+            let exif = tiff(entries);
+            // Put the Exif IFD's entries at offset `8 + 2 + 12 + 4 = 26`.
+            let ifd0 = tiff(&[long(TAG_EXIF_IFD, 26)]);
+            let mut out = ifd0;
+            // Copy Exif IFD starting from its entry count (skip the 8-byte TIFF header).
+            let exif_count = u16::from_le_bytes([exif[8], exif[9]]) as usize;
+            let exif_len = 2 + exif_count * 12 + 4;
+            out.extend_from_slice(&exif[8..8 + exif_len]);
+            out
+        };
+
+        let read = |bytes: &[u8]| focal_length_35mm_stream(std::io::Cursor::new(bytes)).unwrap();
+
+        // TIFF with FocalLengthIn35mmFormat = 70.
+        let tiff_70 = with_exif(&[short(TAG_FOCAL_LENGTH_IN_35MM, 70)]);
+        assert_eq!(read(&tiff_70), Some(70));
+
+        // Zero means unknown in EXIF and is omitted.
+        let tiff_0 = with_exif(&[short(TAG_FOCAL_LENGTH_IN_35MM, 0)]);
+        assert_eq!(read(&tiff_0), None);
+
+        // Missing tag.
+        let tiff_none = with_exif(&[short(0x9000, 1)]);
+        assert_eq!(read(&tiff_none), None);
+
+        // JPEG APP1 Exif\0\0 wrapping the same TIFF.
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        let seg_len = (2 + 6 + tiff_70.len()) as u16;
+        jpeg.extend_from_slice(&seg_len.to_be_bytes());
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&tiff_70);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        assert_eq!(read(&jpeg), Some(70));
+
+        // Fujifilm RAF embedding that JPEG.
+        let mut raf = vec![0u8; 92];
+        raf[..16].copy_from_slice(RAF_MAGIC);
+        raf[84..88].copy_from_slice(&92u32.to_be_bytes());
+        raf[88..92].copy_from_slice(&(jpeg.len() as u32).to_be_bytes());
+        raf.extend_from_slice(&jpeg);
+        assert_eq!(read(&raf), Some(70));
+
+        // Non-EXIF bytes.
+        assert_eq!(read(b"\x89PNG\r\n\x1a\n"), None);
+    }
+
+    // Ricoh GR. The byte patterns are a GR III HDF's, as its notes hold
+    // them; no file's bytes beyond these values.
+
+    /// 0x0247 as a GR writes it for a color style at its defaults: nine
+    /// parameters at 0, two words of 0x8000, and the eleven that never
+    /// change.
+    fn gr_words() -> [i16; 22] {
+        let mut w = [0i16; 22];
+        w[7] = i16::MIN;
+        w[8] = i16::MIN;
+        for (i, &v) in RICOH_PARAMS_REST.iter().enumerate() {
+            w[11 + i] = v as i16;
+        }
+        w
+    }
+
+    /// The parameters with each `(word, value)` set, as UNDEFINED.
+    fn gr_params(sets: &[(usize, i16)]) -> Option<(u16, u32, Vec<u8>)> {
+        let mut w = gr_words();
+        for &(i, v) in sets {
+            w[i] = v;
+        }
+        let b: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
+        Some((UNDEFINED, b.len() as u32, b))
+    }
+
+    /// A GR's maker note entries in their plain state: Standard (or
+    /// `code`), every parameter at its default, the white balance
+    /// unshifted, both corrections off, and the peripheral correction on.
+    fn gr_entries(code: u16) -> Vec<(u16, u16, u32, Vec<u8>)> {
+        let mut color = vec![0u8; 18];
+        color[0] = 0x7b;
+        color[1] = 0x20;
+        let params = gr_params(&[]).unwrap();
+        vec![
+            shorts(RICOH_IMAGE_CONTROL, &[code]),
+            (RICOH_HIGHLIGHT_CORRECTION, UNDEFINED, 4, vec![0, 0, 0, 0]),
+            (RICOH_SHADOW_CORRECTION, BYTE, 2, vec![0, 0]),
+            (RICOH_LENS_CORR, BYTE, 4, vec![0, 0, 1, 0]),
+            (RICOH_COLOR_INFO, UNDEFINED, 18, color),
+            (RICOH_IMAGE_CONTROL_PARAMS, params.0, params.1, params.2),
+            (0x0005, LONG, 1, 7u32.to_le_bytes().to_vec()),
+        ]
+    }
+
+    /// `entries` with `tag`'s value replaced, or dropped for `None`.
+    fn gr_with(
+        mut entries: Vec<(u16, u16, u32, Vec<u8>)>,
+        tag: u16,
+        value: Option<(u16, u32, Vec<u8>)>,
+    ) -> Vec<(u16, u16, u32, Vec<u8>)> {
+        entries.retain(|e| e.0 != tag);
+        if let Some((typ, count, bytes)) = value {
+            entries.push((tag, typ, count, bytes));
+        }
+        entries
+    }
+
+    /// A Ricoh-style maker note: "RICOH\0II" and an IFD whose offsets
+    /// count from the header.
+    fn gr_note(entries: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
+        [&b"RICOH\0II"[..], &ifd_bytes(8, entries)].concat()
+    }
+
+    /// A GR DNG of `model` with `note` in IFD0's DNGPrivateData and
+    /// `more` beside it.
+    fn gr_dng(model: &str, note: Vec<u8>, more: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
+        let mut entries = vec![
+            ascii(TAG_MAKE, "RICOH IMAGING COMPANY, LTD."),
+            ascii(TAG_MODEL, model),
+            (TAG_DNG_VERSION, BYTE, 4, vec![1, 4, 0, 0]),
+            (TAG_DNG_PRIVATE_DATA, BYTE, note.len() as u32, note),
+        ];
+        entries.extend_from_slice(more);
+        tiff(&entries)
+    }
+
+    fn gr_style(entries: &[(u16, u16, u32, Vec<u8>)]) -> CameraStyle {
+        read_bytes(gr_dng("RICOH GR III", gr_note(entries), &[]))
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Each Image Control code is named. The five whose parameters we
+    /// read group under "Ricoh" and the name, fixed in their plain state;
+    /// the others, whose parameters we do not read, and HDR Tone, which
+    /// maps each scene its own way, are not fixed and of no group.
+    #[test]
+    fn a_gr_names_its_image_control() {
+        let names = [
+            "Standard",
+            "Vivid",
+            "Monotone",
+            "Soft Monotone",
+            "Hard Monotone",
+            "Hi-Contrast B&W",
+            "Positive Film",
+            "Bleach Bypass",
+            "Retro",
+            "HDR Tone",
+            "Cross Processing",
+            "Negative Film",
+        ];
+        for (i, name) in names.into_iter().enumerate() {
+            let s = gr_style(&gr_entries(256 + i as u16));
+            assert_eq!((s.maker, s.style.as_deref()), (Maker::Ricoh, Some(name)));
+            assert_eq!(s.peripheral_correction, Some(true), "{name}");
+            if !matches!(
+                name,
+                "Standard" | "Vivid" | "Positive Film" | "Retro" | "Negative Film"
+            ) {
+                assert_eq!(s.group_key(), None, "{name}");
+                assert_eq!(
+                    s.summary(),
+                    format!("Ricoh {name}, no group: style not fixed; peripheral correction on")
+                );
+            } else {
+                assert!(s.is_fixed(), "{name}: {s:?}");
+                assert_eq!(s.group_key(), Some(format!("Ricoh {name}")));
+                assert_eq!(
+                    s.summary(),
+                    format!("Ricoh {name} (fixed); peripheral correction on")
+                );
+            }
+        }
+    }
+
+    /// A code we have no name for, or a Pentax body's tone, is no style
+    /// we would guess at: `Unknown`, of no group. A style tag of a type
+    /// not read, or missing, is no style.
+    #[test]
+    fn a_gr_code_not_named_is_no_group() {
+        for code in [0u16, 7, 255, 268, 0x8000, 0xffff] {
+            let s = gr_style(&gr_entries(code));
+            assert_eq!(s.style, Some(format!("Unknown ({code})")));
+            assert_eq!(s.group_key(), None, "{code}");
+            assert!(!s.is_fixed());
+        }
+        let as_long = gr_with(
+            gr_entries(256),
+            RICOH_IMAGE_CONTROL,
+            Some((LONG, 1, 256u32.to_le_bytes().to_vec())),
+        );
+        let as_byte = gr_with(
+            gr_entries(256),
+            RICOH_IMAGE_CONTROL,
+            Some((BYTE, 1, vec![6])),
+        );
+        let gone = gr_with(gr_entries(256), RICOH_IMAGE_CONTROL, None);
+        for entries in [as_long, as_byte, gone] {
+            let s = gr_style(&entries);
+            assert_eq!((s.style.as_deref(), s.group_key()), (None, None));
+            assert!(
+                s.summary().starts_with("Ricoh, no style"),
+                "{}",
+                s.summary()
+            );
+        }
+        // Two bytes in the note's order are the same code as a SHORT.
+        let undefined = gr_with(
+            gr_entries(256),
+            RICOH_IMAGE_CONTROL,
+            Some((UNDEFINED, 2, 262u16.to_le_bytes().to_vec())),
+        );
+        assert_eq!(gr_style(&undefined).style.as_deref(), Some("Positive Film"));
+    }
+
+    /// Each parameter moved to either end keeps the frame in its style's
+    /// group, not fixed, and reads as that parameter alone: a negative
+    /// word does not spill into the next.
+    #[test]
+    fn a_gr_parameter_reads_alone_at_either_end() {
+        for (i, name, _) in RICOH_PARAMS {
+            for step in [-4i16, -1, 4] {
+                let entries = gr_with(
+                    gr_entries(256),
+                    RICOH_IMAGE_CONTROL_PARAMS,
+                    gr_params(&[(i, step)]),
+                );
+                let s = gr_style(&entries);
+                assert!(s.group_key().is_some() && !s.is_fixed(), "{name} {step}");
+                let on: Vec<_> = s.adaptive.iter().filter(|a| a.on).collect();
+                assert_eq!(on.len(), 1, "{name} {step}: {on:?}");
+                assert_eq!(
+                    (on[0].name, on[0].value),
+                    (name, Some(AdaptiveValue::Step(step.into())))
+                );
+            }
+        }
+        let s = gr_style(&gr_with(
+            gr_entries(256),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            gr_params(&[(4, -4)]),
+        ));
+        assert_eq!(
+            s.summary(),
+            "Ricoh Standard, not fixed: Contrast (Highlight) -4; peripheral correction on"
+        );
+    }
+
+    /// The custom slots' patterns: Negative Film with Saturation +2,
+    /// Contrast +3, Contrast (Highlight) -4, Contrast (Shadow) -1, and
+    /// Sharpness +1; Positive Film with High/Low Key -1, Contrast +3,
+    /// Contrast (Highlight) -1, and Contrast (Shadow) -2. Each groups
+    /// with its base style, not fixed.
+    #[test]
+    fn a_gr_custom_slot_groups_with_its_base() {
+        let negative = gr_params(&[(0, 2), (3, 3), (4, -4), (5, -1), (6, 1)]);
+        let s = gr_style(&gr_with(
+            gr_entries(267),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            negative,
+        ));
+        assert_eq!(s.group_key().as_deref(), Some("Ricoh Negative Film"));
+        assert_eq!(
+            s.summary(),
+            "Ricoh Negative Film, not fixed: Saturation +2, Contrast +3, \
+             Contrast (Highlight) -4, Contrast (Shadow) -1, Sharpness +1; \
+             peripheral correction on"
+        );
+        let positive = gr_params(&[(2, -1), (3, 3), (4, -1), (5, -2)]);
+        let s = gr_style(&gr_with(
+            gr_entries(262),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            positive,
+        ));
+        assert_eq!(
+            s.summary(),
+            "Ricoh Positive Film, not fixed: High/Low Key -1, Contrast +3, \
+             Contrast (Highlight) -1, Contrast (Shadow) -2; peripheral correction on"
+        );
+    }
+
+    /// A word past the range, a word of the eleven that never change
+    /// changed, or the tag too short or of a type not read, is a
+    /// parameter not known: no group. 0x8000 is a parameter that does
+    /// not apply, and leaves the frame fixed.
+    #[test]
+    fn a_gr_parameter_word_out_of_pattern_is_not_known() {
+        // 0x8000 where it was seen, words 7 and 8, does not apply;
+        // anywhere else it is not read.
+        let s = gr_style(&gr_with(
+            gr_entries(256),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            gr_params(&[(7, i16::MIN), (8, i16::MIN)]),
+        ));
+        assert!(s.is_fixed(), "{s:?}");
+        for (i, name, may_not_apply) in RICOH_PARAMS {
+            if may_not_apply {
+                continue;
+            }
+            let s = gr_style(&gr_with(
+                gr_entries(256),
+                RICOH_IMAGE_CONTROL_PARAMS,
+                gr_params(&[(i, i16::MIN)]),
+            ));
+            let want = format!("no group: {name} not read");
+            assert!(s.summary().contains(&want), "{}", s.summary());
+        }
+        let s = gr_style(&gr_with(
+            gr_entries(262),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            gr_params(&[(7, 0), (8, 2)]),
+        ));
+        let line = s.summary();
+        assert!(
+            line.contains("not fixed: Image Control word 8 +2"),
+            "{line}"
+        );
+        let s = gr_style(&gr_with(
+            gr_entries(256),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            gr_params(&[(3, 5)]),
+        ));
+        assert!(
+            s.summary().contains("no group: Contrast not read"),
+            "{}",
+            s.summary()
+        );
+        for i in 11..22 {
+            let s = gr_style(&gr_with(
+                gr_entries(256),
+                RICOH_IMAGE_CONTROL_PARAMS,
+                gr_params(&[(i, 3)]),
+            ));
+            assert!(
+                s.summary()
+                    .contains("no group: Image Control parameters not read"),
+                "{i}: {}",
+                s.summary()
+            );
+        }
+        let short = gr_params(&[]).map(|(t, _, b)| (t, 42, b[..42].to_vec()));
+        for v in [short, Some((LONG, 11, vec![0; 44])), None] {
+            let s = gr_style(&gr_with(gr_entries(256), RICOH_IMAGE_CONTROL_PARAMS, v));
+            assert_eq!(s.group_key(), None);
+        }
+    }
+
+    /// Vivid and Retro, whose parameters a GR IIIx HDF writes in the
+    /// layout we read, are fixed at zeros and not fixed with any word
+    /// moved, Retro's word 8 too (what it sets is not known), or with
+    /// either correction on or the white balance shifted. The styles
+    /// whose layout we do not read are never fixed, at zeros or in their
+    /// own layout.
+    #[test]
+    fn a_gr_vivid_or_retro_is_fixed_only_at_zeros() {
+        for (code, name) in [(257u16, "Vivid"), (264, "Retro")] {
+            let group = Some(format!("Ricoh {name}"));
+            let s = gr_style(&gr_entries(code));
+            assert!(s.is_fixed(), "{name}: {s:?}");
+            assert_eq!(s.group_key(), group);
+            for (i, word, _) in RICOH_PARAMS {
+                for step in [-4i16, 1, 4] {
+                    let s = gr_style(&gr_with(
+                        gr_entries(code),
+                        RICOH_IMAGE_CONTROL_PARAMS,
+                        gr_params(&[(i, step)]),
+                    ));
+                    assert!(!s.is_fixed(), "{name} {word} {step}");
+                    assert_eq!(s.group_key(), group, "{name} {word} {step}");
+                }
+            }
+            // Word 8 at 0, as a style it applies to may set it, reads as
+            // 0x8000 does; out of range, it is not read.
+            let zero = gr_params(&[(8, 0)]);
+            let s = gr_style(&gr_with(gr_entries(code), RICOH_IMAGE_CONTROL_PARAMS, zero));
+            assert!(s.is_fixed(), "{name}: {s:?}");
+            let wide = gr_params(&[(8, 5)]);
+            let s = gr_style(&gr_with(gr_entries(code), RICOH_IMAGE_CONTROL_PARAMS, wide));
+            assert_eq!(s.group_key(), None, "{name}");
+            let mut shifted = gr_entries(code);
+            for e in &mut shifted {
+                if e.0 == RICOH_COLOR_INFO {
+                    e.3[RICOH_WB_SHIFT_AB] = (-7i8) as u8;
+                }
+            }
+            let shadow = gr_with(
+                gr_entries(code),
+                RICOH_SHADOW_CORRECTION,
+                Some((BYTE, 2, vec![2, 4])),
+            );
+            let highlight = gr_with(
+                gr_entries(code),
+                RICOH_HIGHLIGHT_CORRECTION,
+                Some((UNDEFINED, 4, vec![1, 2, 0, 0])),
+            );
+            for entries in [shifted, shadow, highlight] {
+                let s = gr_style(&entries);
+                assert!(!s.is_fixed(), "{name}: {}", s.summary());
+                assert_eq!(s.group_key(), group, "{name}");
+            }
+        }
+        // Retro as a GR IIIx HDF wrote it with the owner's settings.
+        let retro = gr_params(&[(2, 2), (3, -3), (6, -3), (8, 1), (9, -3)]);
+        let s = gr_style(&gr_with(gr_entries(264), RICOH_IMAGE_CONTROL_PARAMS, retro));
+        assert_eq!(
+            s.summary(),
+            "Ricoh Retro, not fixed: High/Low Key +2, Contrast -3, Sharpness -3, \
+             Image Control word 8 +1, Shading -3; peripheral correction on"
+        );
+        // The unread layout: a word of the eleven that never change
+        // changed, as no frame of the layout we read has.
+        for code in [258u16, 259, 260, 261, 263, 265, 266] {
+            for params in [gr_params(&[]), gr_params(&[(11, 3)])] {
+                let s = gr_style(&gr_with(
+                    gr_entries(code),
+                    RICOH_IMAGE_CONTROL_PARAMS,
+                    params,
+                ));
+                assert!(!s.is_fixed(), "{code}");
+                assert_eq!(s.group_key(), None, "{code}");
+            }
+        }
+    }
+
+    /// Highlight and Shadow Correction as the GR writes them, and the
+    /// white balance shift; a value we cannot name is not known, and
+    /// leaves no group.
+    #[test]
+    fn a_gr_reads_its_corrections_and_white_balance_shift() {
+        let hc = |b: Vec<u8>| {
+            let n = b.len() as u32;
+            gr_style(&gr_with(
+                gr_entries(256),
+                RICOH_HIGHLIGHT_CORRECTION,
+                Some((UNDEFINED, n, b)),
+            ))
+        };
+        assert!(hc(vec![0, 0, 0, 0]).is_fixed());
+        // Auto that the camera did not apply.
+        assert!(hc(vec![0, 2, 0, 0]).is_fixed());
+        let on = hc(vec![1, 1, 0, 0]).summary();
+        assert!(on.contains("not fixed: Highlight Correction On;"), "{on}");
+        let auto = hc(vec![1, 2, 0, 0]).summary();
+        assert!(
+            auto.contains("not fixed: Highlight Correction Auto;"),
+            "{auto}"
+        );
+        for b in [
+            vec![0, 1, 0, 0],
+            vec![1, 0, 0, 0],
+            vec![2, 0, 0, 0],
+            vec![1],
+            vec![0],
+        ] {
+            let s = hc(b.clone());
+            assert!(
+                s.summary()
+                    .contains("no group: Highlight Correction not read"),
+                "{b:?}"
+            );
+        }
+
+        let sc = |b: Vec<u8>| {
+            let n = b.len() as u32;
+            gr_style(&gr_with(
+                gr_entries(256),
+                RICOH_SHADOW_CORRECTION,
+                Some((BYTE, n, b)),
+            ))
+        };
+        assert!(sc(vec![0, 0]).is_fixed());
+        for (b, level) in [
+            (vec![1, 1], "Low"),
+            (vec![1, 2], "Medium"),
+            (vec![1, 3], "High"),
+            (vec![2, 4], "Auto"),
+        ] {
+            let s = sc(b.clone());
+            assert!(s.group_key().is_some(), "{b:?}");
+            let want = format!("not fixed: Shadow Correction {level};");
+            assert!(s.summary().contains(&want), "{b:?}: {}", s.summary());
+        }
+        for b in [
+            vec![0],
+            vec![1],
+            vec![2],
+            vec![1, 9],
+            vec![1, 0],
+            vec![0, 1],
+        ] {
+            assert_eq!(sc(b.clone()).group_key(), None, "{b:?}");
+        }
+
+        let mut shifted = vec![0u8; 18];
+        shifted[RICOH_WB_SHIFT_AB] = 0xff;
+        shifted[RICOH_WB_SHIFT_GM] = 0x02;
+        let s = gr_style(&gr_with(
+            gr_entries(256),
+            RICOH_COLOR_INFO,
+            Some((UNDEFINED, 18, shifted)),
+        ));
+        assert_eq!(s.group_key().as_deref(), Some("Ricoh Standard"));
+        assert!(
+            s.summary()
+                .contains("not fixed: White Balance Shift A-B -1, White Balance Shift G-M +2;")
+        );
+
+        let lens = |b: Vec<u8>| {
+            let n = b.len() as u32;
+            gr_style(&gr_with(
+                gr_entries(256),
+                RICOH_LENS_CORR,
+                Some((BYTE, n, b)),
+            ))
+        };
+        assert_eq!(lens(vec![0, 0, 0, 0]).peripheral_correction, Some(false));
+        assert_eq!(lens(vec![0, 0]).peripheral_correction, None);
+        assert_eq!(lens(vec![0, 0, 5]).peripheral_correction, None);
+        assert_eq!(
+            lens(vec![0, 0, 0, 0]).summary(),
+            "Ricoh Standard (fixed); peripheral correction off"
+        );
+    }
+
+    /// A tag the reader expects and cannot find, or finds too short, is
+    /// a setting not known: no group, never fixed.
+    #[test]
+    fn a_gr_tag_missing_is_not_known() {
+        for (tag, short) in [
+            (RICOH_HIGHLIGHT_CORRECTION, None),
+            (RICOH_SHADOW_CORRECTION, None),
+            (RICOH_IMAGE_CONTROL_PARAMS, None),
+            (RICOH_COLOR_INFO, Some((UNDEFINED, 17, vec![0; 17]))),
+            (RICOH_COLOR_INFO, None),
+        ] {
+            let gone = gr_style(&gr_with(gr_entries(256), tag, None));
+            assert_eq!(gone.group_key(), None, "{tag:04x}");
+            assert!(gone.summary().contains("not read"), "{}", gone.summary());
+            if let Some(v) = short {
+                let s = gr_style(&gr_with(gr_entries(256), tag, Some(v)));
+                assert_eq!(s.group_key(), None, "{tag:04x}");
+            }
+        }
+        // The lens's correction missing says nothing either way.
+        let s = gr_style(&gr_with(gr_entries(256), RICOH_LENS_CORR, None));
+        assert_eq!((s.is_fixed(), s.peripheral_correction), (true, None));
+        assert_eq!(s.summary(), "Ricoh Standard (fixed)");
+    }
+
+    /// The note is found as the Exif IFD's MakerNote too, with Pentax's
+    /// header, and big-endian; a GR IIIx and a GR IV are read as the
+    /// GR III is.
+    #[test]
+    fn a_gr_note_is_found_where_the_dng_keeps_it() {
+        let entries = gr_entries(262);
+        for model in ["RICOH GR IIIx", "RICOH GR IV", "RICOH GR III HDF"] {
+            let s = read_bytes(gr_dng(model, gr_note(&entries), &[]))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                s.group_key().as_deref(),
+                Some("Ricoh Positive Film"),
+                "{model}"
+            );
+        }
+        let pentax = [&b"PENTAX \0II"[..], &ifd_bytes(10, &entries)].concat();
+        let s = read_bytes(gr_dng("RICOH GR III", pentax, &[]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.group_key().as_deref(), Some("Ricoh Positive Film"));
+
+        let big: Vec<_> = entries
+            .iter()
+            .map(|(tag, typ, count, b)| {
+                let b = match *typ {
+                    SHORT => b.chunks(2).flat_map(|c| [c[1], c[0]]).collect(),
+                    LONG => b.chunks(4).flat_map(|c| [c[3], c[2], c[1], c[0]]).collect(),
+                    _ if *tag == RICOH_IMAGE_CONTROL_PARAMS => {
+                        b.chunks(2).flat_map(|c| [c[1], c[0]]).collect()
+                    }
+                    _ => b.clone(),
+                };
+                (*tag, *typ, *count, b)
+            })
+            .collect();
+        let note = [&b"RICOH\0MM"[..], &ifd_bytes_in(8, &big, true)].concat();
+        let s = read_bytes(gr_dng("RICOH GR III", note, &[]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.group_key().as_deref(), Some("Ricoh Positive Film"));
+        assert!(s.is_fixed(), "{s:?}");
+
+        // In the Exif IFD instead, with other private data in IFD0.
+        let note = gr_note(&entries);
+        let first = |at: u32| {
+            ifd_bytes(
+                8,
+                &[
+                    ascii(TAG_MAKE, "RICOH IMAGING COMPANY, LTD."),
+                    ascii(TAG_MODEL, "RICOH GR III"),
+                    (TAG_DNG_VERSION, BYTE, 4, vec![1, 4, 0, 0]),
+                    (TAG_DNG_PRIVATE_DATA, BYTE, 8, b"Other\0\0\0".to_vec()),
+                    long(TAG_EXIF_IFD, at),
+                ],
+            )
+        };
+        let exif_at = 8 + first(0).len();
+        let mut file = b"II*\0".to_vec();
+        file.extend_from_slice(&8u32.to_le_bytes());
+        file.extend(first(exif_at as u32));
+        file.extend(ifd_bytes(
+            exif_at,
+            &[(TAG_MAKER_NOTE, UNDEFINED, note.len() as u32, note)],
+        ));
+        let s = read_bytes(file.clone()).unwrap().unwrap();
+        assert_eq!(s.group_key().as_deref(), Some("Ricoh Positive Film"));
+        let lines = style_debug_stream(Cursor::new(file)).unwrap();
+        assert!(lines[0].contains("MakerNote RICOH II"), "{}", lines[0]);
+    }
+
+    /// A Pentax body of Ricoh's make is not read, as before; a GR's DNG
+    /// a converter wrote, or one with no note we read, is the maker and
+    /// no style.
+    #[test]
+    fn a_gr_dng_not_the_cameras_own_has_no_style() {
+        let note = gr_note(&gr_entries(256));
+        assert_eq!(
+            read_bytes(gr_dng("PENTAX K-1", note.clone(), &[])).unwrap(),
+            None
+        );
+        assert_eq!(
+            read_bytes(gr_dng("GR II", note.clone(), &[])).unwrap(),
+            None
+        );
+        let bare = |file: Vec<u8>| {
+            let s = read_bytes(file).unwrap().unwrap();
+            assert_eq!(
+                (s.maker, s.style.as_deref(), s.group_key()),
+                (Maker::Ricoh, None, None)
+            );
+            assert_eq!(s.summary(), "Ricoh, no style");
+        };
+        bare(gr_dng(
+            "RICOH GR III",
+            note.clone(),
+            &[ascii(TAG_ORIGINAL_RAW_FILE_NAME, "R0001.DNG")],
+        ));
+        bare(gr_dng("RICOH GR III", b"Adobe\0MakN".to_vec(), &[]));
+        // No DNG version: not a GR's own DNG.
+        bare(tiff(&[
+            ascii(TAG_MAKE, "RICOH IMAGING COMPANY, LTD."),
+            ascii(TAG_MODEL, "RICOH GR III"),
+            (TAG_DNG_PRIVATE_DATA, BYTE, note.len() as u32, note.clone()),
+        ]));
+        bare(gr_dng("RICOH GR III", b"Ricoh\0\0\0\0\0".to_vec(), &[]));
+        bare(gr_dng("RICOH GR III", b"RICOH\0XX\0\0".to_vec(), &[]));
+    }
+
+    /// The debug lines name where the note was and give each tag's type,
+    /// count, and bytes, and every entry in short; nothing for a file
+    /// not a GR's.
+    #[test]
+    fn a_gr_debug_line_gives_the_bytes_read() {
+        let entries = gr_with(
+            gr_entries(262),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            gr_params(&[(3, -1)]),
+        );
+        let file = gr_dng("RICOH GR III", gr_note(&entries), &[]);
+        let lines = style_debug_stream(Cursor::new(file)).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("style debug   RICOH GR III: DNGPrivateData RICOH II"));
+        assert!(lines[0].contains(" 004f t3 n1 0601"), "{}", lines[0]);
+        assert!(
+            lines[0].contains(" 0247 t7 n44 000000000000ffff0000000000000080008000000000ffff"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains(" 0079 t1 n2 0000"));
+        assert!(lines[0].contains(" also 001f absent"));
+        assert!(lines[1].contains(" 0005:4:1=07000000"), "{}", lines[1]);
+        let other = tiff(&[ascii(TAG_MAKE, "Canon")]);
+        assert!(style_debug_stream(Cursor::new(other)).unwrap().is_empty());
+        let none = gr_dng("RICOH GR III", b"Adobe\0MakN".to_vec(), &[]);
+        let lines = style_debug_stream(Cursor::new(none)).unwrap();
+        assert!(lines[0].contains("no Ricoh or Pentax maker note; DNGPrivateData 41646f6265"));
+    }
+
+    /// A GR's DNG cut short anywhere, or with any byte of its note
+    /// changed, reads or fails; it never panics, and its debug lines
+    /// neither.
+    #[test]
+    fn a_damaged_gr_dng_never_panics() {
+        let file = gr_dng("RICOH GR III", gr_note(&gr_entries(262)), &[]);
+        for n in 0..file.len() {
+            let _ = read_bytes(file[..n].to_vec());
+            let _ = style_debug_stream(Cursor::new(&file[..n]));
+        }
+        let note_at = file.windows(8).position(|w| w == b"RICOH\0II").unwrap();
+        for i in note_at..file.len() {
+            for v in [0x00, 0x7f, 0x80, 0xff] {
+                let mut bad = file.clone();
+                bad[i] = v;
+                let _ = read_bytes(bad.clone());
+                let _ = style_debug_stream(Cursor::new(bad));
+            }
+        }
+    }
+
+    /// The fuzzer's ways in read what the DNG's reading does: the note's
+    /// bytes alone give the style the whole file gives, and bytes not a
+    /// note give none.
+    #[test]
+    fn a_gr_note_read_alone_reads_as_in_its_dng() {
+        let entries = gr_with(
+            gr_entries(267),
+            RICOH_IMAGE_CONTROL_PARAMS,
+            gr_params(&[(0, 2)]),
+        );
+        let note = gr_note(&entries);
+        let file = gr_dng("RICOH GR III", note.clone(), &[]);
+        let whole = camera_style_bytes(&file).unwrap().unwrap();
+        assert_eq!(ricoh_style_of_note(&note).unwrap(), Some(whole.clone()));
+        assert_eq!(whole.group_key().as_deref(), Some("Ricoh Negative Film"));
+        assert_eq!(ricoh_style_of_note(b"Nikon\0\x02").unwrap(), None);
+        assert!(ricoh_style_of_note(b"RICOH\0II\xff\xff").is_err());
     }
 }

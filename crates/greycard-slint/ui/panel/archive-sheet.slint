@@ -3,15 +3,18 @@
 // shown and editable and the rejects folder's checkbox. How far a copy
 // has got is said on the window's job card (`job-card.slint`).
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton, Toggle } from "../controls.slint";
+import { PanelButton, Toggle, Tally, TextField } from "../controls.slint";
+import { Fact } from "../structs.slint";
 
 export component ArchiveSheet inherits Rectangle {
     in property <string> title;
     /// What would be copied, what is there already and what is left,
     /// a line each.
     in property <string> text;
+    /// The plan in figures: frames, size, sidecars, skipped.
+    in property <[Fact]> facts;
     /// The frames left out and why, named; empty for none.
     in property <string> named;
     /// The folder the frames go to, as typed.
@@ -66,7 +69,10 @@ export component ArchiveSheet inherits Rectangle {
                     color: Theme.text;
                     wrap: word-wrap;
                 }
-                Text {
+                if root.facts.length > 0: Tally {
+                    facts: root.facts;
+                }
+                if root.text != "": Text {
                     text: root.text;
                     font-size: Theme.font-sm;
                     color: Theme.text-secondary;
@@ -74,6 +80,8 @@ export component ArchiveSheet inherits Rectangle {
                 }
                 if root.named != "": Text {
                     text: root.named;
+                    // Mostly file names: the paths' face.
+                    font-family: Theme.path-font;
                     font-size: Theme.font-xs;
                     color: Theme.text-muted;
                     wrap: word-wrap;
@@ -84,8 +92,8 @@ export component ArchiveSheet inherits Rectangle {
                     font-size: Theme.font-xs;
                     color: Theme.text-secondary;
                 }
-                LineEdit {
-                    accessible-label: to-folder-words.text;
+                TextField {
+                    name: to-folder-words.text;
                     text <=> root.dest;
                     accepted(t) => { root.look-again(); }
                 }

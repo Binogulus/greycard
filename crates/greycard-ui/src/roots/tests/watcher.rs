@@ -557,7 +557,7 @@ fn a_network_mount_below_a_local_root_is_not_watched_but_polled() {
                 vec![(nas.clone(), "cifs".to_string())]
             );
             let poll = st.views.library.poll.as_ref().expect("the mount is polled");
-            assert_eq!(poll.roots, std::slice::from_ref(&nas));
+            assert_eq!(poll.roots(), std::slice::from_ref(&nas));
             assert!(st.views.library.said_remote.contains(&nas));
         }
     }
@@ -621,11 +621,91 @@ fn an_automount_below_a_root_is_mounted_on_purpose_and_classified() {
             vec![(share.clone(), "nfs4".to_string())]
         );
         let poll = st.views.library.poll.as_ref().expect("the share is polled");
-        assert_eq!(poll.roots, std::slice::from_ref(&share));
+        assert_eq!(poll.roots(), std::slice::from_ref(&share));
     }
     REMOTE_UNDER.with(|r| r.borrow_mut().clear());
     AFTER_LOOK.with(|l| l.borrow_mut().clear());
     NOT_ANSWERING.with(|n| n.borrow_mut().clear());
+    leave(&state, &dir);
+}
+
+/// A root offline when the watcher is built (a share away at launch) is
+/// on the timer, which looks at it each tick and passes over it once it
+/// answers: the first cut left it off, and no tick, nor turning the timer
+/// off and on, ever looked at it again in the session. Taken out, it goes
+/// off the timer at once.
+#[test]
+fn a_root_offline_at_the_build_is_on_the_timer() {
+    let dir = scratch("offline-polled");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let (app, state, worker) = watched_window(&dir, &[a.clone(), b.clone()]);
+    NOT_ANSWERING.with(|n| n.borrow_mut().push(b.clone()));
+    state.borrow_mut().views.library.poll_every = Some(Duration::from_secs(600));
+    watch(&mut state.borrow_mut(), &app);
+    let plan = builds().into_iter().next().unwrap();
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    {
+        let st = state.borrow();
+        assert!(st.views.library.offline.contains(&b));
+        assert_eq!(watched(&st), vec![a.clone()]);
+        let poll = st
+            .views
+            .library
+            .poll
+            .as_ref()
+            .expect("the root away is polled");
+        assert_eq!(poll.roots(), std::slice::from_ref(&b));
+    }
+    // The timer turned off and on, as the settings do: still on it.
+    restart_poll(&mut state.borrow_mut());
+    assert_eq!(
+        state
+            .borrow()
+            .views
+            .library
+            .poll
+            .as_ref()
+            .map(|p| p.roots()),
+        Some(vec![b.clone()])
+    );
+    remove(&state, &app, &worker, &b);
+    assert!(state.borrow().views.library.poll.is_none());
+    builds();
+    NOT_ANSWERING.with(|n| n.borrow_mut().clear());
+    leave(&state, &dir);
+}
+
+/// A pass landing over a root offline has the watcher built again, so a
+/// share back is on the timer as a share and a disk back is watched.
+#[test]
+fn a_pass_over_a_root_offline_has_the_watcher_built_again() {
+    let dir = scratch("offline-back");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let (app, state, _worker) = watched_window(&dir, &[a.clone(), b.clone()]);
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    state.borrow_mut().views.library.offline = [b.clone()].into();
+    crate::library::told(
+        &app,
+        crate::library::Told::Background {
+            path: b.clone(),
+            launch: false,
+            report: greycard_library::Report::default(),
+            seconds: 0.0,
+            error: None,
+        },
+    );
+    assert!(state.borrow().views.library.offline.is_empty());
+    let plan = builds()
+        .into_iter()
+        .next()
+        .expect("the watcher built again");
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    assert_eq!(watched(&state.borrow()), vec![a, b]);
+    crate::STATE.with(|s| *s.borrow_mut() = None);
     leave(&state, &dir);
 }
 
@@ -643,7 +723,7 @@ fn the_timer_passes_over_the_network_roots_that_answer() {
     let away: HashSet<PathBuf> = [b.clone()].into();
     let asked = RefCell::new(Vec::new());
     let n = poll(
-        &[a.clone(), b.clone()],
+        || vec![a.clone(), b.clone()],
         wait,
         |_| away.clone(),
         &|changes| asked.borrow_mut().push(changes),
@@ -657,7 +737,7 @@ fn the_timer_passes_over_the_network_roots_that_answer() {
     // All of them away: nothing asked.
     let mut once = true;
     let n = poll(
-        std::slice::from_ref(&b),
+        || vec![b.clone()],
         || std::mem::replace(&mut once, false),
         |_| away.clone(),
         &|_| panic!("nothing to pass over"),
@@ -689,18 +769,22 @@ fn the_timer_asks_and_stops_when_dropped() {
 }
 
 /// A watcher asked for again for a root back after its disk went keeps
-/// the network roots' timer running, rather than starting it over; a
-/// watcher asked for as the roots change starts it over.
+/// the network roots' timer running, rather than starting it over, even
+/// as the roots it passes over change with a disk come back (`c`, away at
+/// the first build, on the timer until then); a watcher asked for as the
+/// roots change starts it over.
 #[test]
 fn a_root_back_keeps_the_network_roots_timer() {
     if WATCH_REMOTE {
         return;
     }
     let dir = scratch("back-keeps-poll");
-    let (a, b) = (dir.join("a"), dir.join("b"));
-    std::fs::create_dir_all(&a).unwrap();
-    std::fs::create_dir_all(&b).unwrap();
-    let (app, state, _worker) = watched_window(&dir, &[a.clone(), b.clone()]);
+    let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
+    for d in [&a, &b, &c] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let (app, state, _worker) = watched_window(&dir, &[a.clone(), b.clone(), c.clone()]);
+    NOT_ANSWERING.with(|n| n.borrow_mut().push(c.clone()));
     on(&b, Some("nfs4"));
     state.borrow_mut().views.library.poll_every = Some(Duration::from_secs(600));
     watch(&mut state.borrow_mut(), &app);
@@ -717,10 +801,26 @@ fn a_root_back_keeps_the_network_roots_timer() {
             .expect("the share is polled")
     };
     let first = started(&state);
+    let polled = |state: &Rc<Shared>| {
+        state
+            .borrow()
+            .views
+            .library
+            .poll
+            .as_ref()
+            .map(|p| p.roots())
+    };
+    assert_eq!(polled(&state), Some(vec![b.clone(), c.clone()]));
+    NOT_ANSWERING.with(|n| n.borrow_mut().clear());
     crate::roots::watch_again(&mut state.borrow_mut(), &app);
     let plan = builds().into_iter().next().unwrap();
     assert!(build_in_place(&mut state.borrow_mut(), plan));
     assert_eq!(started(&state), first, "kept");
+    assert_eq!(
+        polled(&state),
+        Some(vec![b.clone()]),
+        "the disk back off it"
+    );
     watch(&mut state.borrow_mut(), &app);
     let plan = builds().into_iter().next().unwrap();
     assert!(build_in_place(&mut state.borrow_mut(), plan));
@@ -931,6 +1031,86 @@ fn an_import_under_a_root_with_no_watcher_has_its_frames_indexed() {
         "the main folder opened"
     );
     assert_eq!((under("next"), under("last")), (2, 1), "stayed");
+    leave_indexed(state, worker, &dir);
+}
+
+/// A folder added that a root covers already (the root itself, or a
+/// folder under it) has its subtree walked now, as the launch pass walks
+/// a root: a frame written there unseen is indexed, one gone is marked
+/// missing. The roots stay as they were, and the status line says it is
+/// in the library. Under a root offline, nothing is walked.
+#[test]
+fn a_folder_added_under_a_root_is_walked_again() {
+    let dir = scratch("added-again");
+    let root = dir.join("photos");
+    let day = root.join("day");
+    std::fs::create_dir_all(&day).unwrap();
+    frames(&day, &["a.tif", "b.tif"]);
+    on(&root, None);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    // No watcher over it: what changes now is seen by no one.
+    builds();
+    assert_eq!(state.borrow().views.library.counts, [2]);
+    write_frame(&day.join("c.tif"), &R5, 31);
+    write_frame(&day.join("d.tif"), &R6, 32);
+    std::fs::remove_file(day.join("a.tif")).unwrap();
+    // Offline, nothing.
+    state
+        .borrow_mut()
+        .views
+        .library
+        .offline
+        .insert(root.clone());
+    add(&state, &app, &worker, &day);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    recount(&mut state.borrow_mut());
+    assert_eq!(state.borrow().views.library.counts, [2], "offline");
+    state.borrow_mut().views.library.offline.clear();
+    add(&state, &app, &worker, &day);
+    assert!(
+        app.get_status().starts_with("already in the library"),
+        "{}",
+        app.get_status()
+    );
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    recount(&mut state.borrow_mut());
+    assert_eq!(state.borrow().views.library.counts, [3]);
+    assert_eq!(
+        state.borrow().views.library.roots.list(),
+        std::slice::from_ref(&root)
+    );
+    assert!(builds().is_empty(), "the roots did not change");
+    leave_indexed(state, worker, &dir);
+}
+
+/// A root taken out and added back is walked at once, whole: a frame
+/// written while it was out is indexed.
+#[test]
+fn a_root_taken_out_and_added_back_is_walked_at_once() {
+    let dir = scratch("out-and-back");
+    let root = dir.join("photos");
+    std::fs::create_dir_all(root.join("day")).unwrap();
+    frames(&root.join("day"), &["a.tif"]);
+    on(&root, None);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    builds();
+    remove(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    builds();
+    write_frame(&root.join("day").join("b.tif"), &R6, 33);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    assert_eq!(state.borrow().views.library.counts, [2]);
     leave_indexed(state, worker, &dir);
 }
 

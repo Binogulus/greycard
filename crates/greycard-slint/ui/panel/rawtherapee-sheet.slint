@@ -9,7 +9,7 @@
 // off the sheet.
 
 import { Theme } from "../theme.slint";
-import { PanelButton, Toggle, ScrollPane } from "../controls.slint";
+import { PanelButton, Toggle, ScrollPane, Heading, Rule, Notice } from "../controls.slint";
 import { ReportLine } from "../structs.slint";
 
 // A line of the report: its word in a column, then what it says.
@@ -78,7 +78,7 @@ export component RawTherapeeSheet inherits Rectangle {
         TouchArea { }
         body := VerticalLayout {
             padding: Theme.space-5;
-            spacing: Theme.space-2;
+            spacing: Theme.space-3;
             // The head.
             Text {
                 text: root.rt-title;
@@ -90,23 +90,30 @@ export component RawTherapeeSheet inherits Rectangle {
             if root.rt-subtitle != "": Text {
                 text: root.rt-subtitle;
                 wrap: word-wrap;
-                font-size: Theme.font-xs;
+                font-size: Theme.font-sm;
                 color: Theme.text-secondary;
             }
-            if root.rt-note != "": Text {
+            if root.rt-note != "": Notice {
                 text: root.rt-note;
-                wrap: word-wrap;
-                font-size: Theme.font-sm;
-                color: Theme.warn-red;
             }
             // The totals: what a write would do, or what it did.
+            if root.rt-totals.length > 0: Heading {
+                // RawTherapee import sheet: the heading over what a write would do, or did
+                text: root.rt-step == 0 ? @tr("To write") : @tr("Written");
+            }
             VerticalLayout {
-                spacing: 2px;
+                padding-left: Theme.space-4;
+                spacing: Theme.space-1;
                 for l in root.rt-totals: RtLine {
                     label: l.label;
                     text: l.text;
                     size: Theme.font-sm;
                 }
+            }
+            if root.rt-lines.length > 0: Rule { }
+            if root.rt-lines.length > 0: Heading {
+                // RawTherapee import sheet: the heading over each frame's lines
+                text: @tr("Frames");
             }
             // The middle, which scrolls: each frame's lines.
             scroll := ScrollPane {
@@ -119,7 +126,8 @@ export component RawTherapeeSheet inherits Rectangle {
                     width: scroll.visible-width;
                     // Clear of the scroll bar's band.
                     padding-right: Theme.scrollbar-band;
-                    spacing: 2px;
+                    padding-left: Theme.space-4;
+                    spacing: Theme.space-1;
                     for l in root.rt-lines: RtLine {
                         label: l.label;
                         text: l.text;
@@ -130,6 +138,7 @@ export component RawTherapeeSheet inherits Rectangle {
             if root.rt-step == 0 && root.rt-held > 0: Toggle {
                 label: @tr("Write over the {n} frame developed or rated here already" | "Write over the {n} frames developed or rated here already" % root.rt-held);
                 enabled: !root.rt-busy;
+                destructive: true;
                 checked <=> root.rt-force;
                 toggled => { root.rt-force-toggled(); }
             }

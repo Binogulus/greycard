@@ -26,22 +26,44 @@ pub struct Frame<'a> {
 /// A small TIFF carrying real EXIF, as an export writes one:
 /// a picture the probe reads the way it reads any JPEG's.
 pub fn write_frame(path: &Path, frame: &Frame<'_>, seed: u16) {
+    write_frame_with_subseconds(path, frame, seed, None);
+}
+
+/// A frame with the fractional capture second the camera recorded.
+pub fn write_frame_with_subseconds(
+    path: &Path,
+    frame: &Frame<'_>,
+    seed: u16,
+    subseconds: Option<&str>,
+) {
     let (w, h) = (4u32, 3u32);
     let data: Vec<u16> = (0..w * h * 3)
         .map(|i| (i as u16).wrapping_mul(2654).wrapping_add(seed))
         .collect();
-    write_frame_of(path, frame, w, h, &data);
+    write_frame_of_with_subseconds(path, frame, w, h, &data, subseconds);
 }
 
 /// [`write_frame`] with pixels of the caller's: `w` by `h`, sixteen
 /// bits a channel, row by row.
 pub fn write_frame_of(path: &Path, frame: &Frame<'_>, w: u32, h: u32, data: &[u16]) {
+    write_frame_of_with_subseconds(path, frame, w, h, data, None);
+}
+
+fn write_frame_of_with_subseconds(
+    path: &Path,
+    frame: &Frame<'_>,
+    w: u32,
+    h: u32,
+    data: &[u16],
+    subseconds: Option<&str>,
+) {
     let metadata = RawMetadata {
         exif: RawExif {
             exposure_time: Some(Rational::new(frame.shutter.0, frame.shutter.1)),
             fnumber: Some(Rational::new(frame.aperture.0, frame.aperture.1)),
             iso_speed_ratings: Some(frame.iso),
             date_time_original: Some(frame.taken.into()),
+            sub_sec_time_original: subseconds.map(str::to_string),
             focal_length: Some(Rational::new(frame.focal.0, frame.focal.1)),
             lens_model: Some(frame.lens.into()),
             ..RawExif::default()
@@ -70,6 +92,7 @@ pub fn write_frame_of(path: &Path, frame: &Frame<'_>, w: u32, h: u32, data: &[u1
             output: None,
             edit: None,
             rights: &greycard_core::exif::NO_RIGHTS,
+            focal_length_35mm: None,
         }),
     )
     .unwrap();
@@ -132,7 +155,20 @@ pub fn write_mosaic_dng_of(
     model: &str,
     size: (usize, usize),
 ) {
-    write_dng(path, pattern, make, model, size, &Rated::default());
+    write_dng(path, pattern, make, model, size, &Rated::default(), None);
+}
+
+/// A synthetic raw with its capture time and fractional second.
+pub fn write_mosaic_dng_with_subseconds(path: &Path, taken: &str, subseconds: &str) {
+    write_dng(
+        path,
+        "RGGB",
+        "Synthetic",
+        "Mosaic",
+        (24, 18),
+        &Rated::default(),
+        Some((taken, subseconds)),
+    );
 }
 
 /// What a camera says of a frame's rating in a raw it writes: an XMP
@@ -156,11 +192,90 @@ pub fn camera_packet(rating: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The XMP packet Lightroom writes into a JPEG or a DNG when it saves
+/// its metadata to the file: `title`, `caption`, the keywords in
+/// `dc:subject`, `rating` stars, and the label `label` as Lightroom
+/// spells one, each left out when empty.
+pub fn words_packet(
+    title: &str,
+    caption: &str,
+    keywords: &[&str],
+    rating: u8,
+    label: &str,
+) -> Vec<u8> {
+    let alt = |tag: &str, text: &str| {
+        if text.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<{tag}><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt></{tag}>"
+            )
+        }
+    };
+    let subject = if keywords.is_empty() {
+        String::new()
+    } else {
+        let lis: String = keywords
+            .iter()
+            .map(|k| format!("<rdf:li>{k}</rdf:li>"))
+            .collect();
+        format!("<dc:subject><rdf:Bag>{lis}</rdf:Bag></dc:subject>")
+    };
+    let rated = if rating > 0 {
+        format!(" xmp:Rating=\"{rating}\"")
+    } else {
+        String::new()
+    };
+    let labeled = if label.is_empty() {
+        String::new()
+    } else {
+        format!(" xmp:Label=\"{label}\"")
+    };
+    format!(
+        "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?>\n<x:xmpmeta \
+         xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+         rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\"{rated}{labeled}>{}{}{subject}\
+         </rdf:Description></rdf:RDF></x:xmpmeta>\n{}<?xpacket end='w'?>",
+        alt("dc:title", title),
+        alt("dc:description", caption),
+        " ".repeat(256),
+    )
+    .into_bytes()
+}
+
+/// A small JPEG with `packet` in its XMP segment (APP1, Adobe's
+/// header), the first segment after its start, as Lightroom writes one;
+/// none with no packet.
+pub fn write_jpeg_with_packet(path: &Path, packet: Option<&[u8]>) {
+    let picture = image::RgbImage::from_fn(48, 32, |x, y| {
+        image::Rgb([(x * 5) as u8, (y * 7) as u8, ((x + y) * 3) as u8])
+    });
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(&picture)
+        .unwrap();
+    let mut file = jpeg[..2].to_vec();
+    if let Some(packet) = packet {
+        let header = b"http://ns.adobe.com/xap/1.0/\0";
+        file.extend([0xff, 0xe1]);
+        file.extend(((2 + header.len() + packet.len()) as u16).to_be_bytes());
+        file.extend(header);
+        file.extend(packet);
+    }
+    file.extend(&jpeg[2..]);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(path, file).unwrap();
+}
+
 /// A small synthetic mosaic DNG of `size` samples, as
 /// [`write_mosaic_dng_of`] writes one, carrying `rated`: a raw whose
 /// camera rated it, every byte of it made up here.
 pub fn write_rated_dng(path: &Path, size: (usize, usize), rated: &Rated<'_>) {
-    write_dng(path, "RGGB", "Canon", "Canon EOS R5", size, rated);
+    write_dng(path, "RGGB", "Canon", "Canon EOS R5", size, rated, None);
 }
 
 /// The head of a CR3 made up here, as far as its samples' box and a few
@@ -196,6 +311,7 @@ fn write_dng(
     model: &str,
     (w, h): (usize, usize),
     rated: &Rated<'_>,
+    capture: Option<(&str, &str)>,
 ) {
     use rawler::RawImage;
     use rawler::cfa::{CFA, PlaneColor};
@@ -238,6 +354,12 @@ fn write_dng(
     .unwrap();
     main.finalize().unwrap();
     dng.load_base_tags(&raw).unwrap();
+    if let Some((taken, subseconds)) = capture {
+        dng.exif_ifd_mut()
+            .add_tag(rawler::tags::ExifTag::DateTimeOriginal, taken);
+        dng.exif_ifd_mut()
+            .add_tag(rawler::tags::ExifTag::SubSecTimeOriginal, subseconds);
+    }
     if let Some(packet) = rated.packet {
         dng.xpacket(packet).unwrap();
     }

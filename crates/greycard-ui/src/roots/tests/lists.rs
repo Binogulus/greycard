@@ -1165,6 +1165,399 @@ fn a_root_that_does_not_answer_costs_one_look_and_no_more_waits() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Let the looks `stuck_in_one_folder` holds go: the test is done.
+static FOLDER_LET_GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct LetFolderGo;
+
+impl Drop for LetFolderGo {
+    fn drop(&mut self) {
+        FOLDER_LET_GO.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A folder's look on a share whose `/nas/stuck` never answers (until
+/// the test is done), and whose other folders answer at once.
+fn stuck_in_one_folder(path: &Path) -> bool {
+    if path.starts_with("/nas/stuck") {
+        while !FOLDER_LET_GO.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    true
+}
+
+/// Issue 615: a list's read looks at its folders together, so a folder
+/// that never answers holds the read one wait, and those beside it
+/// answer; asked of again and again it costs no wait and no thread more
+/// while its look is out. Its share's folders after it are not looked
+/// at, another mount's are, and a budget run out looks at nothing more.
+/// What is kept of the looks stays the size of the view.
+#[test]
+fn a_folder_that_never_answers_holds_a_read_one_wait_and_one_thread() {
+    let _go = LetFolderGo;
+    let checks = Checks::with(
+        stuck_in_one_folder,
+        Duration::from_secs(60),
+        Instant::now,
+        |p| {
+            if p.starts_with("/local") {
+                PathBuf::from("/local")
+            } else {
+                PathBuf::from("/nas")
+            }
+        },
+    );
+    let stuck = PathBuf::from("/nas/stuck");
+    let days: Vec<PathBuf> = (0..3)
+        .map(|i| PathBuf::from(format!("/nas/day{i}")))
+        .collect();
+    let mut paths = days.clone();
+    paths.push(stuck.clone());
+    let wait = Duration::from_secs(1);
+    let budget = Duration::from_secs(30);
+    let started = Instant::now();
+    let got = checks::answers_in(&checks, &paths, wait, budget);
+    assert!(started.elapsed() < 4 * wait, "one wait");
+    assert_eq!(got[&stuck], None);
+    assert!(days.iter().all(|d| got[d] == Some(true)), "{got:?}");
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4);
+    for _ in 0..5 {
+        let started = Instant::now();
+        let got = checks::answers_in(&checks, std::slice::from_ref(&stuck), wait, budget);
+        assert!(started.elapsed() < wait, "no wait while its look is out");
+        assert_eq!(got[&stuck], None);
+    }
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4, "no thread more");
+    // Forty folders behind it on its share, then a local disk's: its
+    // batch looked at, its share's after that not, the disk's still.
+    let local: Vec<PathBuf> = (0..3)
+        .map(|i| PathBuf::from(format!("/local/day{i}")))
+        .collect();
+    let many: Vec<PathBuf> = std::iter::once(stuck.clone())
+        .chain((0..40).map(|i| PathBuf::from(format!("/nas/more{i}"))))
+        .chain(local.iter().cloned())
+        .collect();
+    let started = Instant::now();
+    let got = checks::answers_in(&checks, &many, wait, budget);
+    assert!(started.elapsed() < 4 * wait, "one wait");
+    assert_eq!(got.len(), 44);
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4 + 15 + 3);
+    assert_eq!(got.values().filter(|a| a.is_none()).count(), 1 + 25);
+    assert!(
+        (15..40).all(|i| got[&PathBuf::from(format!("/nas/more{i}"))].is_none()),
+        "the share's later folders are not looked at"
+    );
+    assert!(local.iter().all(|d| got[d] == Some(true)), "{got:?}");
+    // No budget left: nothing looked at.
+    let got = checks::answers_in(&checks, &days, wait, Duration::ZERO);
+    assert!(got.values().all(Option::is_none));
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4 + 15 + 3);
+    // What is kept: the look still out, and the mounts of the folders
+    // the view still holds.
+    checks.forget_answered(&HashSet::from([local[0].clone()]));
+    assert_eq!(checks.kept(), (1, 2));
+}
+
+/// Whether the share of `stuck_while_away` is back, and when to let its
+/// stuck looks go (the test is done, [`Release`]).
+static BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lets every look `stuck_while_away` holds go when dropped: the test is
+/// over, passed or failed.
+struct Release;
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        DONE.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A root's look on a share: one made while it is away never comes back
+/// (until the test is done), as a stat on macOS's SMB may not; one made
+/// once it is back answers.
+fn stuck_while_away(_: &Path) -> bool {
+    if BACK.load(Ordering::SeqCst) {
+        return true;
+    }
+    while !DONE.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// The test's clock: a moment, stepped by the test.
+static STEPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static EPOCH: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+
+fn stepped_clock() -> Instant {
+    *EPOCH + Duration::from_secs(STEPPED.load(Ordering::SeqCst))
+}
+
+/// A look stuck for good does not keep its root offline: once out a
+/// minute it is left behind and a fresh look made, one a mount at each
+/// step, each step twice the last while the looks left behind are still
+/// out, however many of the mount's folders are asked of; the share
+/// back, the next fresh look finds it.
+#[test]
+fn a_look_stuck_for_good_is_left_behind_and_the_root_found_back() {
+    let _release = Release;
+    let _ = stepped_clock();
+    let checks = Checks::with(
+        stuck_while_away,
+        Duration::from_secs(60),
+        stepped_clock,
+        |_| PathBuf::from("/away"),
+    );
+    let (share, day) = (
+        PathBuf::from("/away/share"),
+        PathBuf::from("/away/share/day"),
+    );
+    let at = |secs: u64| {
+        STEPPED.store(secs, Ordering::SeqCst);
+        for p in [&share, &day] {
+            assert!(
+                checks
+                    .offline(std::slice::from_ref(p), Duration::ZERO)
+                    .contains(p)
+            );
+        }
+        checks.started.load(Ordering::Relaxed)
+    };
+    assert_eq!(at(0), 2, "a first look each");
+    assert_eq!(at(59), 2, "not out a minute yet");
+    assert_eq!(at(60), 3, "one fresh look for the mount, not one a folder");
+    assert_eq!(at(179), 3, "the next step is two minutes on");
+    assert_eq!(at(180), 4);
+    assert_eq!(at(419), 4, "and the next four");
+    BACK.store(true, Ordering::SeqCst);
+    STEPPED.store(420, Ordering::SeqCst);
+    // The share's turn: a fresh look, made once it is back, answers.
+    checks.offline(std::slice::from_ref(&share), Duration::ZERO);
+    assert_eq!(checks.started.load(Ordering::Relaxed), 5);
+    let got = checks.answers(std::slice::from_ref(&share), Duration::from_secs(20));
+    assert_eq!(got.get(&share), Some(&Some(true)));
+}
+
+/// A share for the ladder tests: each test its own, as they run side by
+/// side. `quick` answers at once, `true` (a root answering from the
+/// client's cache) or alternately `false` and `true` (a share flapping);
+/// every other path hangs until the test is done, or answers once `back`.
+struct Share {
+    done: std::sync::atomic::AtomicBool,
+    back: std::sync::atomic::AtomicBool,
+    stepped: std::sync::atomic::AtomicU64,
+    flips: AtomicUsize,
+}
+
+impl Share {
+    const fn new() -> Share {
+        Share {
+            done: std::sync::atomic::AtomicBool::new(false),
+            back: std::sync::atomic::AtomicBool::new(false),
+            stepped: std::sync::atomic::AtomicU64::new(0),
+            flips: AtomicUsize::new(0),
+        }
+    }
+
+    /// A look at `path` on this share, `quick` the path that answers at
+    /// once, flapping when `flaps`.
+    fn look(&self, path: &Path, quick: &str, flaps: bool) -> bool {
+        if path.ends_with(quick) {
+            return !flaps || self.flips.fetch_add(1, Ordering::SeqCst) % 2 == 1;
+        }
+        if self.back.load(Ordering::SeqCst) {
+            return true;
+        }
+        while !self.done.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    fn at(&self, epoch: Instant) -> Instant {
+        epoch + Duration::from_secs(self.stepped.load(Ordering::SeqCst))
+    }
+}
+
+/// Lets a share's hanging looks go when dropped, the test passed or not.
+struct Done(&'static Share);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::SeqCst);
+    }
+}
+
+static LADDER_EPOCH: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+static CACHED: Share = Share::new();
+static FLAPPING: Share = Share::new();
+static AHEAD: Share = Share::new();
+static AT_MOUNT: Share = Share::new();
+
+fn cached_look(p: &Path) -> bool {
+    CACHED.look(p, "photos", false)
+}
+fn cached_clock() -> Instant {
+    CACHED.at(*LADDER_EPOCH)
+}
+fn flapping_look(p: &Path) -> bool {
+    FLAPPING.look(p, "flap", true)
+}
+fn flapping_clock() -> Instant {
+    FLAPPING.at(*LADDER_EPOCH)
+}
+fn ahead_look(p: &Path) -> bool {
+    AHEAD.look(p, "no path answers at once", false)
+}
+fn ahead_clock() -> Instant {
+    AHEAD.at(*LADDER_EPOCH)
+}
+fn at_mount_look(p: &Path) -> bool {
+    AT_MOUNT.look(p, "no path answers at once", false)
+}
+fn at_mount_clock() -> Instant {
+    AT_MOUNT.at(*LADDER_EPOCH)
+}
+
+/// The threads started by the time of each tick in `ticks`, each tick
+/// reading `quick` to its answer (when there is one) and every path of
+/// `hung` with no wait.
+fn ladder_ticks(
+    checks: &Checks,
+    share: &Share,
+    quick: Option<&PathBuf>,
+    hung: &[PathBuf],
+    ticks: &[u64],
+) -> Vec<usize> {
+    let _ = *LADDER_EPOCH;
+    ticks
+        .iter()
+        .map(|secs| {
+            share.stepped.store(*secs, Ordering::SeqCst);
+            if let Some(q) = quick {
+                let got = checks.answers(std::slice::from_ref(q), Duration::from_secs(20));
+                assert!(got.get(q).is_some_and(Option::is_some), "{q:?} answers");
+            }
+            for p in hung {
+                checks.offline(std::slice::from_ref(p), Duration::ZERO);
+            }
+            checks.started.load(Ordering::Relaxed)
+        })
+        .collect()
+}
+
+/// The ticks the ladder tests read at: about each step of a ladder, a
+/// minute, two, four, and eight.
+const LADDER_TICKS: [u64; 9] = [0, 59, 60, 179, 180, 419, 420, 899, 900];
+
+fn on_one_mount(_: &Path) -> PathBuf {
+    PathBuf::from("/nas")
+}
+
+fn deeper() -> Vec<PathBuf> {
+    ["a", "b", "c"]
+        .iter()
+        .map(|f| PathBuf::from("/nas/photos/2024").join(f))
+        .collect()
+}
+
+/// A library root that answers every tick (from the client's cache, as
+/// macOS's SMB can) while three folders deeper on its share hang: the
+/// folders' fresh looks keep to their ladder's doubling, one at each step;
+/// the root's answers start nothing for them.
+#[test]
+fn a_root_answering_from_cache_does_not_hurry_its_shares_hung_folders() {
+    let _done = Done(&CACHED);
+    let checks = Checks::with(
+        cached_look,
+        Duration::from_secs(60),
+        cached_clock,
+        on_one_mount,
+    );
+    let root = PathBuf::from("/nas/photos");
+    checks.set_roots(std::slice::from_ref(&root));
+    let started = ladder_ticks(&checks, &CACHED, Some(&root), &deeper(), &LADDER_TICKS);
+    // A look of the root's each tick; the folders' three first looks,
+    // then one fresh look at 60, 180, 420, and 900.
+    assert_eq!(started, [4, 5, 7, 8, 10, 11, 13, 14, 16]);
+}
+
+/// A folder on a share flapping, answering `false` and `true` by turns:
+/// the other folders' fresh looks keep to their ladder's doubling.
+#[test]
+fn a_share_flapping_on_one_folder_does_not_hurry_the_others() {
+    let _done = Done(&FLAPPING);
+    let checks = Checks::with(
+        flapping_look,
+        Duration::from_secs(60),
+        flapping_clock,
+        on_one_mount,
+    );
+    let flap = PathBuf::from("/nas/flap");
+    let started = ladder_ticks(&checks, &FLAPPING, Some(&flap), &deeper(), &LADDER_TICKS);
+    assert_eq!(started, [4, 5, 7, 8, 10, 11, 13, 14, 16]);
+}
+
+/// A library root and three other folders on one share, every look
+/// hanging: the root's fresh looks go by a ladder of its own, not taking
+/// turns with the folders; the share back, the root is found by its own
+/// ladder's next look.
+#[test]
+fn a_root_goes_ahead_of_its_shares_folders_and_is_found_back_by_its_own_ladder() {
+    let _done = Done(&AHEAD);
+    let checks = Checks::with(
+        ahead_look,
+        Duration::from_secs(60),
+        ahead_clock,
+        on_one_mount,
+    );
+    let root = PathBuf::from("/nas/photos");
+    checks.set_roots(std::slice::from_ref(&root));
+    let mut all = vec![root.clone()];
+    all.extend(deeper());
+    let started = ladder_ticks(&checks, &AHEAD, None, &all, &[0, 60, 179, 180]);
+    // The root's own turn at 60 and 180, beside the folders' one.
+    assert_eq!(started, [4, 6, 6, 8]);
+    AHEAD.back.store(true, Ordering::SeqCst);
+    let started = ladder_ticks(
+        &checks,
+        &AHEAD,
+        None,
+        std::slice::from_ref(&root),
+        &[419, 420],
+    );
+    assert_eq!(started, [8, 9], "the root's next turn, four minutes on");
+    let got = checks.answers(std::slice::from_ref(&root), Duration::from_secs(20));
+    assert_eq!(got.get(&root), Some(&Some(true)), "found back");
+}
+
+/// A library root at its share's mount point itself (`/Volumes/NAS`),
+/// every look hanging with the folders under it: its ladder is its own
+/// still, not the one the mount's folders share, so it does not take
+/// turns with them.
+#[test]
+fn a_root_at_its_shares_mount_point_keeps_a_ladder_of_its_own() {
+    let _done = Done(&AT_MOUNT);
+    let checks = Checks::with(
+        at_mount_look,
+        Duration::from_secs(60),
+        at_mount_clock,
+        on_one_mount,
+    );
+    let root = PathBuf::from("/nas");
+    checks.set_roots(std::slice::from_ref(&root));
+    let mut all = vec![root.clone()];
+    all.extend(deeper());
+    let started = ladder_ticks(&checks, &AT_MOUNT, None, &all, &[0, 60, 179, 180]);
+    assert_eq!(
+        started,
+        [4, 6, 6, 8],
+        "the root's own turn beside the folders'"
+    );
+}
+
 /// A root's look that answers late, as a local root's `read_dir` does
 /// on a machine loaded with a catalog import and its thumbnails.
 fn slow(_: &Path) -> bool {

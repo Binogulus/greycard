@@ -104,6 +104,9 @@ pub(crate) struct Tree {
     /// The folder's own folders may have changed: read again at the
     /// next `want`.
     loose_stale: bool,
+    /// Temporary root previewed in FOLDERS while a frame drag hovers over
+    /// another root row (spring-loaded folder tree).
+    spring_root: Option<PathBuf>,
 }
 
 /// The tree of `root`'s folders from the index's counts of the frames
@@ -291,6 +294,9 @@ pub(crate) fn view_for(root: &Path, folder: &Path, deep: bool) -> View {
 /// itself marked. None for all the roots, files from several folders,
 /// or a folder under no root.
 pub(crate) fn shown_for(st: &State) -> Option<(&Path, &Path)> {
+    if let Some(root) = st.views.tree.spring_root.as_deref() {
+        return Some((root, root));
+    }
     match &st.views.view {
         View::Branch { root, folder, .. } => Some((root, folder)),
         View::Roots(Some(r)) => Some((r, r)),
@@ -300,6 +306,30 @@ pub(crate) fn shown_for(st: &State) -> Option<(&Path, &Path)> {
             let root = st.views.library.roots.root_of(dir)?;
             Some((root, dir))
         }
+    }
+}
+
+/// Temporarily preview `root`'s folder tree in FOLDERS while a frame
+/// drag rests over that root row (spring-loaded folder tree).
+pub(crate) fn spring_root(st: &mut State, app: &App, root: &Path) {
+    if root.as_os_str().is_empty() {
+        return;
+    }
+    if st.views.tree.spring_root.as_deref() == Some(root) {
+        return;
+    }
+    st.views.tree.spring_root = Some(root.to_path_buf());
+    app.set_collapsed_folders(false);
+    want(st, app);
+    show(st, app);
+}
+
+/// End any spring-loaded root preview in FOLDERS, restoring the tree
+/// for the currently open view.
+pub(crate) fn clear_spring_root(st: &mut State, app: &App) {
+    if st.views.tree.spring_root.take().is_some() {
+        want(st, app);
+        show(st, app);
     }
 }
 
@@ -313,16 +343,17 @@ fn loose_for(st: &State) -> Option<&Path> {
     st.views.library.roots.root_of(dir).is_none().then_some(dir)
 }
 
-/// The folders in `dir`, as tiles have them: each that is not hidden
-/// and not a link and has frames directly in it, by name as the tree
-/// sorts them, counted by those frames. What is further down is not
-/// walked, since the folder may be on a share; a folder with frames
-/// only further down has no tile, since Open folder would find nothing
-/// in it to open. Off the window's thread.
+/// The folders in `dir`, as tiles have them: each that is not hidden,
+/// not another program's package, and not a link, and has frames
+/// directly in it, by name as the tree sorts them, counted by those
+/// frames. What is further down is not walked, since the folder may be
+/// on a share; a folder with frames only further down has no tile,
+/// since Open folder would find nothing in it to open. Off the window's
+/// thread.
 fn loose_nodes(dir: &Path, apart: bool) -> std::io::Result<Vec<Node>> {
     let mut nodes: Vec<((String, OsString), Node)> = Vec::new();
     for entry in std::fs::read_dir(dir)?.flatten() {
-        if entry.file_name().to_string_lossy().starts_with('.')
+        if greycard_core::decode::is_passed_over(Path::new(&entry.file_name()))
             || !entry.file_type().is_ok_and(|t| t.is_dir())
         {
             continue;
@@ -834,9 +865,14 @@ fn bring_into_view(st: &State, app: &App, open: Option<&Path>) {
 }
 
 /// The folder of the row shown at `row`.
-fn row_folder(st: &State, row: i32) -> Option<PathBuf> {
+pub(crate) fn row_folder(st: &State, row: i32) -> Option<PathBuf> {
     let row = usize::try_from(row).ok()?;
     st.views.tree.shown.borrow().get(row).cloned()
+}
+
+#[cfg(test)]
+pub(crate) fn push_row_for_test(st: &State, dir: PathBuf) {
+    st.views.tree.shown.borrow_mut().push(dir);
 }
 
 /// The folder of the grid's tile at `tile`.

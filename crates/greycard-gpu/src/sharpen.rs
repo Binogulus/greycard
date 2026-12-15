@@ -314,7 +314,7 @@ fn patch_fits(half: u32, patch: u32) -> bool {
 /// overlaps at most 2x2 blocks for [`mark_block`]) that fits workgroup memory,
 /// then shrinks it evenly across the required patch count to minimize wasted
 /// edge overhang.
-fn patch_for(half: u32, full: u32) -> u32 {
+pub(crate) fn patch_for(half: u32, full: u32) -> u32 {
     let widest = (1..=reference::BLOCK as u32)
         .rev()
         .find(|&p| patch_fits(half, p))
@@ -330,7 +330,7 @@ fn patch_for(half: u32, full: u32) -> u32 {
 /// sums (`taps_along`, `taps_down`) so Naga does not emit per-iteration loop
 /// guards. Each addition is wrapped in `pinned(...)` so fast-math compilers
 /// preserve exact loop summation order while still fusing multiply-adds.
-fn iterate_source(half: u32, patch: u32) -> String {
+pub(crate) fn iterate_source(half: u32, patch: u32) -> String {
     let sum = |term: &dyn Fn(u32) -> String| {
         let mut lines = String::new();
         lines.push_str(&format!("    var acc = w.k[0] * mem[{}];\n", term(0)));
@@ -981,7 +981,9 @@ impl Context {
                 image.height
             )));
         }
-        let plane = delta.then(|| self.delta_texture(image.width, image.height));
+        let plane = delta
+            .then(|| self.delta_texture(image.width, image.height))
+            .transpose()?;
         let stats = self.scoped("sharpening", || {
             self.sharpen_into(
                 image,
@@ -1031,7 +1033,7 @@ impl Context {
                 image.height
             )));
         }
-        let delta = self.delta_texture(image.width, image.height);
+        let delta = self.delta_texture(image.width, image.height)?;
         let stats = self.scoped("sharpening", || {
             self.sharpen_into(
                 image,
@@ -1053,8 +1055,29 @@ impl Context {
         ))
     }
 
-    /// A plane for the delta, `width` by `height`, to read back.
-    fn delta_texture(&self, width: u32, height: u32) -> wgpu::Texture {
+    /// A plane for the delta, `width` by `height`, to read back: made in
+    /// a scope, so a card with no room for it says so as an error rather
+    /// than through the device's uncaptured handler.
+    fn delta_texture(&self, width: u32, height: u32) -> Result<wgpu::Texture> {
+        self.scoped("making the sharpen's delta", || {
+            Ok(self.delta_texture_unscoped(width, height))
+        })
+    }
+
+    /// Make the sharpen's delta ask a texture past the device's side,
+    /// which the device refuses: for a test that every way to it is in
+    /// a scope.
+    #[doc(hidden)]
+    pub fn refuse_sharpen_delta(&self, refuse: bool) {
+        self.delta_refused.store(refuse, Ordering::Relaxed);
+    }
+
+    fn delta_texture_unscoped(&self, width: u32, height: u32) -> wgpu::Texture {
+        let width = if self.delta_refused.load(Ordering::Relaxed) {
+            self.device.limits().max_texture_dimension_2d + 1
+        } else {
+            width
+        };
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sharpen delta"),
             size: wgpu::Extent3d {
@@ -1184,7 +1207,9 @@ impl Context {
         apply: bool,
         with_delta: bool,
     ) -> Result<(Option<Image>, SharpenStats, Option<Vec<f32>>)> {
-        let delta = with_delta.then(|| self.delta_texture(image.width, image.height));
+        let delta = with_delta
+            .then(|| self.delta_texture(image.width, image.height))
+            .transpose()?;
         let also = Also {
             apply,
             delta: delta.as_ref(),
@@ -1293,7 +1318,7 @@ impl Context {
         let uploaded = self.upload(image)?;
         let guide = guide.map(|g| self.upload(g)).transpose()?;
         let (w, h) = (uploaded.width, uploaded.height);
-        let delta = with_delta.then(|| self.delta_texture(w, h));
+        let delta = with_delta.then(|| self.delta_texture(w, h)).transpose()?;
         let (rgb, mask, stats) = self.sharpen_full(
             &uploaded,
             guide.as_ref(),

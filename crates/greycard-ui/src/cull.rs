@@ -31,6 +31,7 @@ pub use crate::rejects::{
 };
 
 pub mod lightbox;
+pub mod scope;
 
 /// [`move_rejects_as`] as the shoot's own folder has it, for the tests:
 /// an orphaned sidecar written over, and the camera's JPEG beside a raw
@@ -397,6 +398,32 @@ pub fn nearest_row(shown: &[usize], file: usize) -> Option<usize> {
     Some(at.min(shown.len() - 1))
 }
 
+/// The row nearest `cell` in `shown`, the one after it first, that is
+/// not `kept`'s: what stands beside a kept frame when the frame that
+/// did is gone from the list. None when there is no other.
+pub fn nearest_beside(shown: &[usize], cell: usize, kept: usize) -> Option<usize> {
+    let at = shown.partition_point(|&f| f < cell);
+    (at..shown.len())
+        .chain((0..at).rev())
+        .find(|&r| shown[r] != kept)
+}
+
+/// The row a step of `by` from row `from` lands on with `kept` standing
+/// on the left of the compare: the row it would be, or one further the
+/// same way where that is `kept`'s. The row it started from when there
+/// is none further.
+pub fn step_beside(shown: &[usize], from: usize, by: i64, kept: usize) -> usize {
+    let last = shown.len() as i64 - 1;
+    let at = (from as i64 + by).clamp(0, last.max(0));
+    let is_kept = |r: i64| shown.get(r as usize) == Some(&kept);
+    let further = at + by.signum();
+    match (is_kept(at), (0..=last).contains(&further)) {
+        (false, _) => at as usize,
+        (true, true) => further as usize,
+        (true, false) => from,
+    }
+}
+
 /// The tile at a point of the view, physical pixels.
 pub fn tile_at(width: u32, height: u32, n: usize, x: f32, y: f32) -> Option<usize> {
     tile_rects(width, height, n)
@@ -424,6 +451,35 @@ pub fn anchor_for(anchor: usize, current: usize, n: usize, count: usize) -> usiz
     } else {
         anchor
     }
+}
+
+/// The rows a compare of `n` shows with `kept` pinned in its first
+/// tile: the pinned one's row, then a run of `n - 1` of the other rows
+/// that holds `beside`, placed among those others from `anchor` as
+/// `anchor_for` places a run. With the anchor it was placed from, to be
+/// kept for the next step. A frame not shown has no tile.
+pub fn pinned_rows(
+    shown: &[usize],
+    kept: usize,
+    beside: usize,
+    n: usize,
+    anchor: usize,
+) -> (Vec<usize>, usize) {
+    let others: Vec<usize> = (0..shown.len()).filter(|&r| shown[r] != kept).collect();
+    let at = others.iter().position(|&r| shown[r] == beside).unwrap_or(0);
+    let run = n.saturating_sub(1).max(1);
+    let anchor = anchor_for(anchor, at, run, others.len());
+    let rows = shown
+        .binary_search(&kept)
+        .ok()
+        .into_iter()
+        .chain(
+            compare_rows(anchor, run, others.len())
+                .into_iter()
+                .map(|i| others[i]),
+        )
+        .collect();
+    (rows, anchor)
 }
 
 /// The rows a compare set shows, from its anchor.

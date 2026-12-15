@@ -377,6 +377,7 @@ fn add_checked(
                 )
                 .into(),
             );
+            rescan(&st, &root, &asked);
             if then_open {
                 drop(st);
                 // The root itself chosen is its own view.
@@ -401,6 +402,9 @@ fn add_checked(
     };
     tracing::info!("library: added {}", new.display());
     watch_then_walk(&mut st, app, vec![new.clone()]);
+    if st.views.index.is_some() {
+        crate::jobs::index_root_begun(&mut st, app, &new);
+    }
     recount(&mut st);
     show(&st, app);
     let refresh = matches!(st.views.view, View::Roots(None));
@@ -409,6 +413,25 @@ fn add_checked(
         open_view(state, app, worker, View::Roots(Some(new)));
     } else if refresh {
         refresh_view(state, app, worker);
+    }
+}
+
+/// A folder added that `root` covers already (the root itself, or a
+/// folder under it): its subtree walked now, as the launch pass walks a
+/// root, the user's way to have the index look at it again. Nothing
+/// while the root is offline; the indexer skips it when a walk covering
+/// it is waiting or has landed since.
+fn rescan(st: &State, root: &Path, dir: &Path) {
+    if st.views.library.offline.contains(root) {
+        tracing::info!(
+            "library: {} added again, under {}, which is offline; not walked",
+            dir.display(),
+            root.display()
+        );
+        return;
+    }
+    if let Some(indexer) = &st.views.index {
+        indexer.asker().rescan(vec![dir.to_path_buf()]);
     }
 }
 
@@ -498,6 +521,7 @@ fn remove_listed(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, dir: &Path)
     if let Some(indexer) = &st.views.index {
         indexer.forget_pending_under(dir.to_path_buf());
     }
+    crate::jobs::index_root_dropped(&mut st, app, dir);
     // The watcher there is kept until the one on the rest is ready, so
     // the other roots are not left unwatched while it is built (on a
     // large tree, many seconds). The timer is started again at once

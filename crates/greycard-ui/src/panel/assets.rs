@@ -42,7 +42,9 @@ pub(crate) fn offer_lenses_once(st: &mut State, app: &App) {
 
 /// The first line of the lens profiles' unprompted offer.
 pub(crate) fn lenses_why() -> String {
-    tr!("No lens profiles installed; lenses aren't corrected.")
+    tr!(
+        "Lens profiles correct distortion, dark corners, and color fringes. None are installed yet."
+    )
 }
 
 /// Open the download sheet for the lens database: `unprompted` when
@@ -51,10 +53,12 @@ pub(crate) fn offer_lenses(st: &mut State, app: &App, unprompted: bool) {
     st.sheets.fetch = Some(Fetch::Lenses);
     app.set_fetch_title(tr!("Download the lens profiles?").into());
     let details = tr!(
-        "The lensfun database, about {size} KB from {host}.
+        "The lensfun database: about {size} KB from {host}.
 License: {license} ({url}).
 Kept in {kept_in}.",
         size = greycard_lens::store::APPROX_BYTES / 1000,
+        // Where the download comes from, by its host; the link under
+        // it is the database's own page.
         host = greycard_lens::store::SOURCES[0]
             .split('/')
             .nth(2)
@@ -77,12 +81,23 @@ Kept in {kept_in}.",
     app.set_fetch_text(text.into());
     app.set_fetch_note(
         if unprompted {
-            tr!("Their own license. Not now won't ask again; it's also in LENS.")
+            tr!("You can also download them later, in the Lens section.")
         } else {
-            tr!("Their own license.")
+            String::new()
         }
         .into(),
     );
+    // Unasked, declining is for good, and the button says so.
+    app.set_fetch_no(
+        if unprompted {
+            tr!("Don't ask again")
+        } else {
+            tr!("Not now")
+        }
+        .into(),
+    );
+    // The database's own site, to read about it before saying yes.
+    app.set_fetch_link(greycard_lens::store::HOME.into());
     app.set_fetch_open(true);
 }
 
@@ -167,6 +182,8 @@ pub(crate) fn offered(
         .into(),
     );
     app.set_fetch_title(tr!("Download {name}?", name = model.name).into());
+    app.set_fetch_no(tr!("Not now").into());
+    app.set_fetch_link("".into());
     app.set_fetch_text(
         tr!(
             "{size} MB from {host}.
@@ -276,6 +293,8 @@ pub(crate) fn offer_runtime(
     };
     st.sheets.fetch = Some(Fetch::Runtime(why, next));
     app.set_fetch_title(runtime_title().into());
+    app.set_fetch_no(tr!("Not now").into());
+    app.set_fetch_link("".into());
     let reason = why.reason();
     let mut chars = reason.chars();
     let reason = chars
@@ -458,7 +477,8 @@ pub(crate) enum Report {
         title: String,
         refusals: Vec<String>,
         lines: Vec<String>,
-        note: String,
+        /// Presets that came in part: each, and what was left out.
+        part: Vec<(String, String)>,
     },
 }
 
@@ -544,13 +564,11 @@ pub(crate) fn refusal_words(file: &str, e: &greycard_edit_io::preset::ImportErro
 
 /// What an import's report says, and where.
 pub(crate) fn import_report(brought: &[Brought]) -> Report {
+    // On the status line: one line, the settings left out named in it.
     let line = |name: &str, carried: &str, passed: &[String]| {
         let mut line = format!("{name} ({carried})");
         if !passed.is_empty() {
-            line.push_str(&tr!(
-                "; no place here for {names}",
-                names = passed.join(", ")
-            ));
+            line.push_str(&tr!("; not supported: {names}", names = passed.join(", ")));
         }
         line
     };
@@ -568,9 +586,12 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
         }
     }
     let mut refusals = Vec::new();
+    // On the sheet the presets that came in whole stand first, then
+    // each that came in part with what of it was left out, a bullet a
+    // setting.
     let mut lines = Vec::new();
+    let mut part = Vec::new();
     let mut names = Vec::new();
-    let mut passed_any = false;
     for b in brought {
         match b {
             Brought::In {
@@ -578,9 +599,15 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
                 carried,
                 passed,
             } => {
-                lines.push(line(name, carried, passed));
+                let preset = format!("{name} ({carried})");
+                if passed.is_empty() {
+                    lines.push(preset);
+                } else {
+                    let left: Vec<String> =
+                        passed.iter().map(|p| format!("\u{2022} {p}")).collect();
+                    part.push((preset, left.join("\n")));
+                }
                 names.push(name.as_str());
-                passed_any |= !passed.is_empty();
             }
             Brought::Refused(why) => refusals.push(why.clone()),
         }
@@ -595,19 +622,11 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
             done = names.len()
         ),
     };
-    let note = if passed_any {
-        tr!(
-            "What had no place here is named as Lightroom names it; set it by hand where a \
-             picture wants it."
-        )
-    } else {
-        String::new()
-    };
     Report::Sheet {
         title,
         refusals,
         lines,
-        note,
+        part,
     }
 }
 
@@ -619,7 +638,7 @@ pub(crate) fn show_import_report(app: &App, report: Report) {
             title,
             refusals,
             lines,
-            note,
+            part,
         } => {
             let model = |v: Vec<String>| {
                 ModelRc::new(VecModel::from(
@@ -639,7 +658,14 @@ pub(crate) fn show_import_report(app: &App, report: Report) {
             app.set_preset_report_title(title.into());
             app.set_preset_report_refusals(model(refusals));
             app.set_preset_report_lines(model(lines));
-            app.set_preset_report_note(note.into());
+            app.set_preset_report_part(ModelRc::new(VecModel::from(
+                part.into_iter()
+                    .map(|(text, left)| crate::PartLine {
+                        text: text.into(),
+                        left: left.into(),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
             app.set_preset_report_open(true);
         }
     }
@@ -1406,8 +1432,8 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
             (0, _) if pending => String::new(),
             (0, _) => match greycard_edit_io::profiles::store_dir() {
                 Some(dir) => tr!(
-                    "No profiles yet: put DCP files in {folder}.",
-                    folder = dir.display()
+                    "No profiles yet. Put DCP files in this folder: {folder}",
+                    folder = super::name_mark(dir.display())
                 ),
                 None => tr!("No profile directory on this machine."),
             },
@@ -1935,8 +1961,8 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
         Some(entry) => entry.described(),
         None if st.develop.looks.is_empty() => match greycard_edit_io::looks::store_dir() {
             Some(dir) => tr!(
-                "No looks yet. Add .cube or HaldCLUT .png files to {folder}.",
-                folder = dir.display()
+                "No looks yet. Add .cube or HaldCLUT .png files to this folder: {folder}",
+                folder = super::name_mark(dir.display())
             ),
             None => tr!("No look directory on this machine."),
         },
@@ -2063,6 +2089,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // The model sheet answered.
     {
         let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
+        app.on_fetch_link_opened(|url| {
+            if let Err(e) = crate::web::open_url(&url) {
+                tracing::warn!("the page {url} was not opened: {e}");
+            }
+        });
         app.on_fetch_answered(move |yes| {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -2072,13 +2103,26 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(fetch) = st.sheets.fetch.take() else {
                 return;
             };
+            // The save held back while a shape just added waited
+            // (`edit::schedule_save`) is due once any sheet is answered.
+            let waited = st.develop.fresh_learned.is_some();
+            // That shape, where this answer is about its own model:
+            // declined, it goes again. Another download's answer leaves
+            // it waiting on its own.
+            let mut fresh = match fetch {
+                Fetch::Model(model) | Fetch::Runtime(_, AfterRuntime::Model(model, _)) => {
+                    crate::panel::mask::take_fresh_for(&mut st, model)
+                }
+                _ => None,
+            };
+            let mut dropped = false;
             // Answered either way, the lens offer has had its say.
             if fetch == Fetch::Lenses {
                 st.sheets.lenses_wanted = false;
             }
             match (fetch, yes) {
                 (Fetch::Model(model) | Fetch::Edge(model), true) => {
-                    crate::panel::models::sheet_fetch(&mut st, model);
+                    crate::panel::models::sheet_fetch(&mut st, &app, model);
                 }
                 (Fetch::Every, yes) => crate::panel::models::answered(&mut st, &app, yes),
                 (Fetch::Edge(_), false) => {
@@ -2114,13 +2158,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     st.sheets.declined.push(model.id);
                     let lost = if model.id == greycard_ai::SUBJECT_WEBGPU.id {
                         // The masks waiting on it turn to the original,
-                        // which the next frame offers.
+                        // which the next frame offers; a shape just
+                        // added waits on that answer.
+                        st.develop.fresh_learned = fresh.take();
                         app.window().request_redraw();
                         tr!("without the GPU model the original Subject model is offered")
                     } else if model.id == greycard_ai::FILL.id {
                         tr!("without the model a fill is left as it was")
                     } else if greycard_ai::tier_of(model).is_some() {
                         tr!("without the model the engine's own denoise stands in")
+                    } else if crate::panel::mask::drop_fresh(&mut st, &app, fresh.take(), false) {
+                        dropped = true;
+                        tr!("without the model the shape is not added")
                     } else {
                         tr!("without the model the shape masks nothing")
                     };
@@ -2145,7 +2194,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         worker.send(Job::FetchRuntime { runtime });
                     }
                 }
-                (Fetch::Runtime(why, next), false) => runtime_declined(&mut st, &app, why, next),
+                (Fetch::Runtime(why, next), false) => {
+                    let for_model = matches!(next, AfterRuntime::Model(..));
+                    runtime_declined(&mut st, &app, why, next);
+                    if for_model {
+                        dropped = crate::panel::mask::drop_fresh(&mut st, &app, fresh.take(), true);
+                    }
+                }
                 (Fetch::Lenses, true) => {
                     st.sheets.fetching = true;
                     worker.send(Job::FetchLenses);
@@ -2167,6 +2222,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // A fetch of every model held while the sheet was up goes
             // on, once nothing else is coming.
             crate::panel::models::pump(&mut st, &app);
+            if waited {
+                crate::panel::edit::schedule_save(&mut st, app.as_weak());
+            }
+            drop(st);
+            if dropped {
+                app.invoke_view_changed();
+            }
         });
     }
     // The CAMERA PROFILE section opened: the directory walked again on
@@ -2575,14 +2637,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                             .iter()
                             .any(|m| m.eq_ignore_ascii_case(name))
                     });
-                    app.set_status(
-                        if restorable {
-                            tr!("{name} removed; Settings can restore it", name = name)
-                        } else {
-                            tr!("{name} removed", name = name)
-                        }
-                        .into(),
-                    );
+                    // The way back is said until replaced.
+                    if restorable {
+                        let said = tr!("{name} removed; Settings can restore it", name = name);
+                        app.set_status(said.into());
+                    } else {
+                        let said = tr!("{name} removed", name = name);
+                        crate::panel::plate::say_done(&mut st, &app, said);
+                    }
                 }
                 Some(Err(e)) => {
                     tracing::warn!("preset {}: not removed: {e}", entry.preset.name);
@@ -2611,11 +2673,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .map(|s| s.restore_shipped())
             {
                 Some(Ok(names)) if names.is_empty() => {
-                    app.set_status(tr!("every default preset is in the list").into());
+                    let said = tr!("every default preset is in the list");
+                    crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 Some(Ok(names)) => {
                     tracing::info!("presets restored: {}", names.join(", "));
-                    app.set_status(tr!("restored {names}", names = names.join(", ")).into());
+                    let said = tr!("restored {names}", names = names.join(", "));
+                    crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 Some(Err(e)) => {
                     tracing::warn!("presets: not restored: {e}");
@@ -2667,7 +2731,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         let mut st = state.borrow_mut();
                         match chosen {
                             Ok(paths) if paths.is_empty() => {
-                                app.set_status(tr!("import canceled").into());
+                                crate::panel::plate::say_done(
+                                    &mut st,
+                                    &app,
+                                    tr!("import canceled"),
+                                );
                             }
                             Ok(paths) => import_presets(&mut st, &app, &paths),
                             Err(e) => {

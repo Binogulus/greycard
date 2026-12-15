@@ -102,6 +102,13 @@ pub enum Source {
     /// A raw's develop, and its body's baseline.
     Scene(Baseline),
     Display,
+    /// A film's print (the engine's film stage, `greycard-film`): a
+    /// picture rendered for a display as [`Source::Display`] is, but
+    /// with the Exposure spent already, on the negative, so the finish
+    /// puts none on it again ([`Source::baseline`] cancels it). The
+    /// film takes the display curve's place: no curve, no AgX, no
+    /// profile tone curve, and no look table.
+    Film,
 }
 
 impl Default for Source {
@@ -238,18 +245,27 @@ impl Source {
                 ..b
             }),
             Source::Display => Source::Display,
+            Source::Film => Source::Film,
         }
     }
 
     /// Stops the exposure slider's zero stands for under `light` (the
     /// picture's): the zero an older edit was made against where it
     /// keeps one, else the body's, and a merge's headroom on top;
-    /// nothing for a picture.
+    /// nothing for a picture; for a film's print the Exposure's
+    /// negative, which the film spent on the negative, so the two sum to
+    /// no gain.
     pub fn baseline(self, light: &Light) -> f32 {
         match self {
             Source::Scene(b) => self.white_baseline(light) + b.headroom(),
             Source::Display => 0.0,
+            Source::Film => -light.exposure,
         }
+    }
+
+    /// Whether this is a film's print ([`Source::Film`]).
+    pub fn is_film(self) -> bool {
+        matches!(self, Source::Film)
     }
 
     /// The baseline the display white follows: [`Source::baseline`]
@@ -258,7 +274,7 @@ impl Source {
     fn white_baseline(self, light: &Light) -> f32 {
         match self {
             Source::Scene(b) => light.baseline.unwrap_or(b.stops()) + b.lift(),
-            Source::Display => 0.0,
+            Source::Display | Source::Film => 0.0,
         }
     }
 
@@ -276,7 +292,7 @@ impl Source {
             Source::Scene(b) => {
                 greycard_edit::baseline::adobe_lift(self.white_baseline(light), b.dng())
             }
-            Source::Display => 0.0,
+            Source::Display | Source::Film => 0.0,
         }
     }
 
@@ -285,7 +301,7 @@ impl Source {
     pub fn headroom(self) -> f32 {
         match self {
             Source::Scene(b) => b.headroom(),
-            Source::Display => 0.0,
+            Source::Display | Source::Film => 0.0,
         }
     }
 
@@ -315,7 +331,7 @@ impl Source {
     #[inline]
     pub(crate) fn curve_at(self, c: [f32; 3], how: DisplayCurve, white: &White) -> [f32; 3] {
         match (self, how) {
-            (Source::Display, _) => c.map(|x| x.clamp(0.0, 1.0)),
+            (Source::Display | Source::Film, _) => c.map(|x| x.clamp(0.0, 1.0)),
             (Source::Scene(_), DisplayCurve::Channels) => {
                 let c = crate::gamut::floor(c, white.white);
                 c.map(|x| tone_at(x, white.stops, white.white, white.gain))
@@ -386,7 +402,7 @@ impl Baked {
             display_curve: edit.display_curve,
             output_sharpen: edit.output_sharpen,
             vignette_shown: edit.vignette.on_display(),
-            grain: edit.grain.acting(),
+            grain: picture_grain(edit, source).acting(),
             ..Self::of(&edit.look())
         }
     }
@@ -1605,12 +1621,28 @@ fn wrap360(v: f32) -> f32 {
     v - 360.0 * (v / 360.0).floor()
 }
 
-/// Every pixel's own Oklab L, a, and b.
+/// The largest magnitude of a sample the means read: far past any light
+/// the develop lets in ([`greycard_core::image::SAMPLE_LIMIT`]). The
+/// shader's `TAP_LIMIT`.
+pub const TAP_LIMIT: f32 = 1e30;
+
+/// Every pixel's own Oklab L, a, and b; NaN for a pixel the means leave
+/// out, one with a channel that is no number or past [`TAP_LIMIT`]. The
+/// shader's `texel_kept` tests the texel before the preview's white
+/// balance, which this picture has in it, so the two leave out the same
+/// NaNs and infinities, and a finite sample differs only within a
+/// white balance's gain of the limit, far past any light.
 fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
     image
         .data
         .par_chunks(3)
-        .map(|px| oklab([px[0], px[1], px[2]]))
+        .map(|px| {
+            if px.iter().all(|v| v.abs() <= TAP_LIMIT) {
+                oklab([px[0], px[1], px[2]])
+            } else {
+                [f32::NAN; 3]
+            }
+        })
         .collect()
 }
 
@@ -1653,6 +1685,12 @@ fn wide_lab(lab: &[[f32; 3]], local: &[[f32; 2]], w: usize, h: usize, reach: f32
                     for dx in &offsets {
                         let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
                         let t = lab[sy * w + sx];
+                        // A tap that is no number counts for nothing,
+                        // or the mean about every pixel it reaches is
+                        // none (the shader's `wide_lab_in`).
+                        if !t.iter().all(|v| v.is_finite()) {
+                            continue;
+                        }
                         let (da, db) = (t[1] - m[0], t[2] - m[1]);
                         let wt = (k * (da * da + db * db)).exp();
                         for c in 0..3 {
@@ -1713,9 +1751,50 @@ fn box_ab(ab: &[[f32; 3]], w: usize, h: usize, reach: f32) -> Vec<[f32; 2]> {
                 acc[1] += k * rows[sy * w + x][1];
             }
             *o = [acc[0] / n, acc[1] / n];
+            // A tap that is no number would make the whole box none,
+            // a square of the picture as wide as the mean; worked out
+            // again without it, as the shader's `local_ab_in` leaves
+            // it out. Only where the box came out so: a picture of
+            // numbers takes the sums above alone.
+            if !(o[0].is_finite() && o[1].is_finite()) {
+                *o = box_ab_finite(ab, w, h, x, y, r, &weights);
+            }
         }
     });
     out
+}
+
+/// [`box_ab`]'s mean about `(x, y)` over the taps whose a and b are
+/// both numbers, by the share of the weight they hold: zero where none
+/// is. Taps in rows, then columns, as the shader sums them.
+fn box_ab_finite(
+    ab: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    x: usize,
+    y: usize,
+    r: isize,
+    weights: &[f32],
+) -> [f32; 2] {
+    let (mut acc, mut total) = ([0.0f32; 2], 0.0f32);
+    for (dy, ky) in (-r..=r).zip(weights) {
+        let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+        for (dx, kx) in (-r..=r).zip(weights) {
+            let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+            let t = ab[sy * w + sx];
+            let k = ky * kx;
+            if k > 0.0 && t[1].is_finite() && t[2].is_finite() {
+                acc[0] += k * t[1];
+                acc[1] += k * t[2];
+                total += k;
+            }
+        }
+    }
+    if total > 0.0 {
+        [acc[0] / total, acc[1] / total]
+    } else {
+        [0.0; 2]
+    }
 }
 
 /// The color curves on one pixel: to Oklab, a and b shifted by what
@@ -2053,6 +2132,15 @@ const SCENE_WHITE_STOPS: f32 = 2.47;
 /// of the pole, 0.99 at the GFX 100S II's 0.52.
 const WHITES_RANGE: (f32, f32) = (-3.5, 2.0);
 
+/// How far short of the pole the whites is held, in stops, whatever
+/// the display white: what a body at a baseline of zero would have
+/// at the slider's top. A frame's own white ([`White::at`]) is never
+/// that near, so there the hold is [`WHITES_RANGE`]'s alone; a
+/// profile curve's ([`White::under`]) is where that curve reaches
+/// one, which can be under the slider's top, and there this holds
+/// the exponent to the one a whites this short of the pole gives.
+const WHITES_POLE_GAP: f32 = SCENE_WHITE_STOPS - WHITES_RANGE.1;
+
 /// Where the white point pivots, in stops over mid grey as [`shape`]
 /// reads a region, held: the foot of the frame's span
 /// ([`highlights_span`]): the frame's median where the span is its own,
@@ -2101,7 +2189,9 @@ fn whites_pivot(span: [f32; 2]) -> f32 {
 /// shifts are, so a color keeps its hue and its channel ratios.
 ///
 /// The whites it is given is held to [`WHITES_RANGE`] first, because
-/// the value that reaches it is not the slider's.
+/// the value that reaches it is not the slider's, and up only to
+/// [`WHITES_POLE_GAP`] short of the pole, because the display white is
+/// not always the frame's.
 ///
 /// Display white is `white_stops` over mid grey: the frame's
 /// ([`White`]).
@@ -2115,8 +2205,12 @@ fn white_point(c: [f32; 3], whites: f32, pivot: f32, white_stops: f32) -> [f32; 
     if u <= 0.0 {
         return c;
     }
-    let w = whites.clamp(WHITES_RANGE.0, WHITES_RANGE.1);
     let reach = white_stops - pivot;
+    let top = (reach - WHITES_POLE_GAP).clamp(0.0, WHITES_RANGE.1);
+    // `max` and `min`, not `clamp`: `top` is never under the floor, and
+    // a NaN in it, from a NaN white or pivot, holds the whites at the floor alone
+    // where `clamp` would panic.
+    let w = whites.max(WHITES_RANGE.0).min(top);
     let p = reach / (reach - w);
     let p = 1.0 + (p - 1.0) * smoothstep(0.0, 1.0, u);
     let gain = 2f32.powf(u * (p - 1.0));
@@ -2399,7 +2493,7 @@ impl White {
     pub fn of(source: Source, light: &Light) -> White {
         match source {
             Source::Scene(_) => White::at(source.white_baseline(light)),
-            Source::Display => White::default_white(),
+            Source::Display | Source::Film => White::default_white(),
         }
     }
 }
@@ -2479,6 +2573,26 @@ pub fn masks_act_on_grain(picture: f32, locals: &[Local]) -> bool {
                 l.baked.grain > 0.0
             }
     })
+}
+
+/// The picture's own grain under `source`: switched off on a film's
+/// print whose film lays its own grain on ([`Source::Film`],
+/// `Edit::film`'s Grain), which stands in for ours (§878); else the
+/// edit's. A mask's Grain is its own and stays.
+pub fn picture_grain(edit: &Edit, source: Source) -> Grain {
+    film_grain(edit.grain, source, edit.film.grain)
+}
+
+/// [`picture_grain`] of `grain`, the film's Grain switch `film_grain`.
+pub fn film_grain(grain: Grain, source: Source, film_grain: bool) -> Grain {
+    if source.is_film() && film_grain {
+        Grain {
+            enabled: false,
+            ..grain
+        }
+    } else {
+        grain
+    }
 }
 
 /// The grain the frame's one field is drawn at and the picture's acting
@@ -2661,6 +2775,10 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     to_out: &[[f32; 3]; 3],
     encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
+    // The shader reads MAX_LOCALS masks at most: the plan and each
+    // pixel's amounts take the same, or the CPU and the GPU would
+    // diverge past sixteen.
+    let locals = &locals[..locals.len().min(MAX_LOCALS)];
     // The mean the mixer and the black and white read a hue from,
     // only when one of them acts, and the black and white's wider one
     // only when it does.
@@ -3127,6 +3245,15 @@ mod tests {
                     finish_pixel([v; 3], &plain, &[], &m)
                 );
             }
+            // A film's print takes no profile curve either.
+            let print = Baked::global(&edit, Source::Film);
+            assert!(
+                print
+                    .clone()
+                    .with_profile_tone(Some(tone.clone()))
+                    .profile_curve()
+                    .is_none()
+            );
             // A picture keeps its clip.
             let picture = Baked::global(&edit, Source::Display);
             assert_eq!(
@@ -4121,6 +4248,32 @@ mod tests {
         assert_eq!(gfx.baseline(&kept), BASELINE_EXPOSURE);
         assert_eq!(Source::SCENE.baseline(&plain), BASELINE_EXPOSURE);
         assert_eq!(Source::Display.baseline(&kept), 0.0);
+        // A film's print spent the Exposure on its negative: it renders
+        // at any Exposure as a picture does at none, never under AgX.
+        let m = crate::export::Space::Srgb.matrix();
+        let mut bright = Edit::default();
+        bright.light.exposure = 1.5;
+        bright.display_curve = DisplayCurve::Agx;
+        let print = Baked::global(&bright, Source::Film);
+        assert_eq!(Source::Film.baseline(&bright.light), -1.5);
+        assert!(!print.agx_railed() && !Source::Film.is_scene());
+        // The film's grain stands in for ours on its print while its
+        // switch is on; off, or on a scene, ours is the edit's.
+        let mut grainy = Edit::default();
+        grainy.grain.amount = 0.5;
+        assert!(grainy.film.grain && grainy.grain.acting() > 0.0);
+        assert_eq!(picture_grain(&grainy, Source::Film).acting(), 0.0);
+        assert_eq!(Baked::global(&grainy, Source::Film).grain, 0.0);
+        assert_eq!(picture_grain(&grainy, Source::SCENE), grainy.grain);
+        grainy.film.grain = false;
+        assert_eq!(picture_grain(&grainy, Source::Film), grainy.grain);
+        let picture = Baked::global(&Edit::default(), Source::Display);
+        for px in [[0.0; 3], [0.2, 0.1, 0.05], [0.5; 3], [0.9, 0.95, 1.0]] {
+            assert_eq!(
+                finish_pixel(px, &print, &[], &m),
+                finish_pixel(px, &picture, &[], &m)
+            );
+        }
 
         let m = crate::export::Space::Srgb.matrix();
         // Under the shoulder at either baseline: under mid grey once
@@ -5193,6 +5346,69 @@ mod tests {
         // under grey moves the pole further out and lifts the floor's
         // exponent, so the pivot's hold keeps them so.
         assert!(WHITES_PIVOT.1 <= 0.0);
+    }
+
+    #[test]
+    fn a_profile_curves_white_holds_the_whites_pole_off_too() {
+        // Under a camera profile's curve the white the Whites aim at is
+        // where that curve reaches one (`White::under`), which for a
+        // curve that gets there early is near the slider's top, or
+        // under it. The pivot here is grey, so the reach is the white:
+        // at the earliest curve below, 2.11 stops once placed, a
+        // blended plus two had an exponent of 2.11 / 0.11, about 20,
+        // and a pixel ten stops over grey overflowed to an infinity
+        // and, through the matrix into ProPhoto, a NaN (#640). Held
+        // 0.47 short of the pole, it is 2.11 / 0.47 there, about 4.5,
+        // and never over 2.47 / 0.47, about 5.3, whatever the white.
+        // The shader holds the gap as a number of its own.
+        assert!((WHITES_POLE_GAP - 0.47).abs() < 1e-6, "{WHITES_POLE_GAP}");
+        let m = crate::export::Space::Srgb.matrix();
+        let bright = Baked {
+            source: Source::SCENE,
+            ..Baked::of(&Look {
+                light: Light {
+                    exposure: 2.0,
+                    tone: Tone {
+                        whites: 1.0,
+                        ..Tone::default()
+                    },
+                    ..Light::default()
+                },
+                ..Look::default()
+            })
+        };
+        // Curves that reach one from 0.6 of their input to the end: a
+        // white 1.74 to 2.47 stops over grey as the curve reads, 2.11
+        // to 2.84 once placed for this source (`with_profile_tone`),
+        // which reads the picture 0.37 stops lower and so puts the
+        // white 0.37 stops higher.
+        for at in [0.6f32, 0.7, 0.72, 0.75, 0.8, 0.85, 0.9, 1.0] {
+            let points: &[[f32; 2]] = if at < 1.0 {
+                &[[0.0, 0.0], [at, 1.0], [1.0, 1.0]]
+            } else {
+                &[[0.0, 0.0], [1.0, 1.0]]
+            };
+            let curve = Arc::new(
+                greycard_core::tone_curve::ToneCurve::new(points).expect("a rising curve"),
+            );
+            let tone = ProfileTone::new(curve, None);
+            let global = bright.clone().with_profile_tone(Some(tone));
+            let mut last = -1.0f32;
+            for i in 0..=1400 {
+                let stops = -4.0 + i as f32 * 0.01;
+                let v = finish_pixel(grey_at(stops), &global, &[(&bright, 1.0)], &m)[1];
+                assert!(v.is_finite(), "white at {at}: {stops} stops gave {v}");
+                assert!(
+                    (0.0..=1.0).contains(&v),
+                    "white at {at}: {stops} stops gave {v}"
+                );
+                assert!(
+                    v + 1e-6 >= last,
+                    "white at {at}: turns back at {stops} stops"
+                );
+                last = v;
+            }
+        }
     }
 
     /// A picture of one luminance everywhere, `stops` over mid grey.
@@ -6707,6 +6923,69 @@ mod tests {
             }
         }
         assert!((corner[0] - tally[0]).abs() < 1e-6 && (corner[1] - tally[1]).abs() < 1e-6);
+    }
+
+    /// A pixel that is no number, or an infinity, leaves no square: the
+    /// means about its neighbors are of the taps that are numbers, at
+    /// full size and reduced, and the black and white's wide mean too.
+    #[test]
+    fn a_pixel_that_is_no_number_leaves_no_square_in_the_means() {
+        let a = [0.5, 0.2, 0.1];
+        let b = [0.1, 0.3, 0.5];
+        let (la, lb) = (oklab(a), oklab(b));
+        let (w, h) = (11usize, 9usize);
+        let mut data = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                data.extend_from_slice(if (x + y) % 2 == 0 { &a } else { &b });
+            }
+        }
+        let mut image = WorkingImage {
+            width: w,
+            height: h,
+            data,
+        };
+        // A NaN at (5, 4), a `b` pixel, and an infinity at (1, 1).
+        image.data[(4 * w + 5) * 3..(4 * w + 5) * 3 + 3].fill(f32::NAN);
+        image.data[(w + 1) * 3] = f32::INFINITY;
+        let local = local_ab(&image);
+        for (i, ab) in local.iter().enumerate() {
+            assert!(ab[0].is_finite() && ab[1].is_finite(), "{i}: {ab:?}");
+        }
+        // Beside the NaN: the 5x5 about (6, 4) is 13 of `a` and 12 of
+        // `b`, the NaN one of the `b`s.
+        let ab = local[4 * w + 6];
+        let want = [
+            (13.0 * la[1] + 11.0 * lb[1]) / 24.0,
+            (13.0 * la[2] + 11.0 * lb[2]) / 24.0,
+        ];
+        assert!(
+            (ab[0] - want[0]).abs() < 1e-6 && (ab[1] - want[1]).abs() < 1e-6,
+            "{ab:?} {want:?}"
+        );
+        for reach in [0.5, 0.7] {
+            for ab in local_ab_at(&image, reach) {
+                assert!(ab[0].is_finite() && ab[1].is_finite(), "{reach}: {ab:?}");
+            }
+        }
+        let wide = wide_lab_at(&image, &local, 1.0);
+        for (i, lab) in wide.iter().enumerate() {
+            let own = i == 4 * w + 5 || i == w + 1;
+            assert!(own || lab.iter().all(|v| v.is_finite()), "{i}: {lab:?}");
+        }
+        // A pixel past any light, finite, is left out as a NaN is.
+        let mut huge = image.clone();
+        let mut nan = image.clone();
+        huge.data[(7 * w + 8) * 3] = 1e35;
+        nan.data[(7 * w + 8) * 3] = f32::NAN;
+        assert_eq!(local_ab(&huge), local_ab(&nan));
+        // A box of nothing but NaN is a mean of nothing, zero.
+        let blank = WorkingImage {
+            width: 3,
+            height: 3,
+            data: vec![f32::NAN; 27],
+        };
+        assert!(local_ab(&blank).iter().all(|ab| *ab == [0.0, 0.0]));
     }
 
     #[test]

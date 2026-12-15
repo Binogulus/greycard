@@ -107,7 +107,9 @@ pub(crate) fn open_loaded(
         cull.clear_failures();
         cull.anchor = 0;
         // A versions compare is of the last list's cells: not this one's.
+        // Nor is the frame kept.
         cull.leave_versions(app);
+        cull.keep_pair(app, None);
     }
     // Another folder's files, and the pictures kept are keyed by the
     // last one's numbering.
@@ -122,6 +124,8 @@ pub(crate) fn open_loaded(
     st.views.picked.clear();
     // The requests for the old list's sidecars are dropped with it.
     crate::rows::list_replaced(&mut st, app);
+    // The narrowed counts held are the old list's, never this one's.
+    st.views.narrowed.get_mut().opened();
     let count = files.len();
     let mut sidecars = Vec::with_capacity(count);
     let mut from_row = Vec::with_capacity(count);
@@ -375,6 +379,17 @@ pub(crate) fn current_moved(st: &mut State) {
     // A zoom noted from a stand-in is for the frame it stood in for
     // (`viewport::frame_on_show`).
     st.develop.stood_view = None;
+    // A view carried with the zoom kept between frames is for the frame
+    // it was carried to (`viewport::leaving`).
+    let open = st.current.and_then(|c| st.key_of(c));
+    if st
+        .develop
+        .arriving
+        .as_ref()
+        .is_some_and(|a| Some(&a.frame) != open.as_ref())
+    {
+        st.develop.arriving = None;
+    }
     if st.develop.open_sent.as_ref().map(|(_, frame)| frame)
         != crate::panel::edit::develop_of(st).as_ref()
     {
@@ -396,10 +411,10 @@ pub(crate) fn current_moved(st: &mut State) {
 pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, extend: bool) {
     // The window's rows are the browser's list, which the
     // filter may have shortened; the file is what is opened.
-    let Some(&i) = usize::try_from(row)
+    let row = usize::try_from(row)
         .ok()
-        .and_then(|r| st.views.shown.get(r))
-    else {
+        .map(|r| crate::panel::cull::row_to_open(st, r));
+    let Some((row, i)) = row.and_then(|r| Some((r as i32, *st.views.shown.get(r)?))) else {
         return;
     };
     if st.current != Some(i) {
@@ -415,7 +430,7 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
         enter_cull(st, app, compare);
     }
     // The last run's Cull drawn developed: the frame opens as in
-    // Develop, under the CULLING section.
+    // Develop, beside VIEW and METADATA.
     if std::mem::take(&mut st.launch.developed_at_start) {
         crate::panel::cull::enter_developed(st, app);
     }
@@ -437,6 +452,9 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
 fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
     // A look previewed from the list was the last frame's.
     crate::panel::look_preview::end(st, app);
+    // The zoom kept between frames: the view left, noted before the
+    // frame changes.
+    crate::panel::viewport::leaving(st, app, i);
     // Leaving the frame before: its panel saved, as an open saves it,
     // unless it was itself a pick whose panel was never its own.
     if st.culling.cull.is_none()
@@ -526,6 +544,11 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
 pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     let row = row_of(st, i).map_or(-1, |r| r as i32);
     crate::panel::merge::left(app);
+    // A slider held as the frame changes was the last frame's.
+    crate::panel::edit::hold_dropped(app);
+    // So was a turn by a drag outside the crop: the next move must
+    // not set the last frame's angle on this one.
+    crate::panel::crop::turn_dropped(st, app);
     // A look previewed from the list was the last frame's.
     crate::panel::look_preview::end(st, app);
     // So was a history row's.
@@ -576,6 +599,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // stands in until its develop lands; a file chosen from
     // the strip opens fitted either way. A pick whose sidecar was on
     // its way had no panel of its own to keep.
+    // The zoom kept between frames, with the Settings switch: the view
+    // left noted before the picture is held.
+    crate::panel::viewport::leaving(st, app, i);
     if let Some(c) = st.current
         && st.views.pick_pending.as_deref() != st.path_at(c).map(PathBuf::as_path)
     {
@@ -757,6 +783,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     app.set_busy(true);
     show_history(st, app);
     worker.send(open_job(st, i, edit));
+    crate::panel::beside::let_picture_go(st, app);
     // The frames the arrow keys reach from here and beyond, deeper the
     // way the strip is being walked, for the worker to make their bases
     // while it waits on the user.
@@ -786,6 +813,7 @@ pub(crate) fn open_job(st: &mut State, i: usize, edit: Edit) -> Job {
     // Whatever the Original kept of the frame before goes, its texture
     // with it: culling's switches open by here too.
     crate::panel::original::forget(st);
+    crate::panel::beside::left_frame(st);
     let path = st.path_of(i).clone();
     let file = st.file_of(i);
     crate::panel::mask::learned_for(st, &path);

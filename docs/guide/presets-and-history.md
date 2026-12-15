@@ -6,10 +6,18 @@ to give one edit to many frames at once.
 
 ## The navigator
 
-**NAVIGATOR** shows the whole frame. When you are zoomed in, a
-rectangle marks the part in view. Click or drag in it to move the view.
-The section's heading shows the zoom. It stays at the top of the left
+**NAVIGATOR** shows the whole frame, in Develop and in Cull. When you
+are zoomed in, a rectangle marks the part in view. Click or drag in it
+to move the view, and double-click to go back to fit (or fill). At fit or
+fill, a click zooms to your own zoom about that spot. While a raw
+develops, it shows the camera's preview, as the view does. While you
+crop, it shows the picture cut to the crop as you drag, and a click
+lands where it falls inside the crop. It stays at the top of the left
 pane, in sight however far the lists under it scroll.
+
+The row under its heading holds the zooms: **FIT** or **FILL**,
+**100%**, and your own zoom, with the one the view is at lit. See
+[Moving around the picture](develop.md#moving-around-the-picture).
 
 ## Presets
 
@@ -177,10 +185,43 @@ film preset you removed, open **Settings...** and press **Restore**
 under **PRESETS**. It puts back only the missing built-in presets and
 leaves yours alone.
 
+### The preset file
+
 Presets are kept as `.gcp` files in a `greycard/presets` folder under
 your configuration folder (`~/.config` on Linux, `~/Library/Application
 Support` on a Mac, `%APPDATA%` on Windows). Copy that folder to take
 them to another machine.
+
+Each preset file is plain JSON, one preset per file. You can open it in a
+text editor; keep a copy before changing it by hand. For example, this
+shortened preset carries only the exposure slider:
+
+```json
+{
+  "version": 10,
+  "name": "Lift exposure",
+  "sections": [],
+  "parts": ["light.exposure"],
+  "edit": {
+    "version": 10,
+    "light": { "exposure": 0.5 }
+  }
+}
+```
+
+`version` identifies the edit schema, `name` is the name shown in the
+list, and `edit` holds the settings. `sections` names the whole
+sections to apply; `parts`, when present, names individual controls.
+Here `parts` selects exposure, so the other Light sliders are left
+alone. A whole `light` section would apply its other settings too.
+`masks`, when present, says whether carried masks replace the frame's
+or join them; without it they replace them.
+
+The JSON can be read outside greycard, but its settings describe
+greycard's own controls, not a universal preset format. Other editors'
+controls work differently and need a translation. The
+[preset format reference](preset-format.md) describes the fields,
+including local adjustments and masks.
 
 A preset that carries single sliders, or whose masks are added to a
 frame's, needs greycard 0.6 or later. An older version reads it as its
@@ -217,6 +258,11 @@ The bottom row, "Original", is the edit the frame started with. On a
 version, the section's head names the version, and the history is
 that version's own.
 
+A step is recorded once the controls have rested for a moment. A
+drag of a slider is one step however long you hold it still along the
+way: nothing is recorded while you hold it, and the step comes a
+moment after you let it go.
+
 Each step is named for what it did:
 
 | A step from | Reads like |
@@ -244,12 +290,25 @@ balance on".
   A rating, flag, or label you gave this frame after the last step is
   undone first, and so is one that hid a frame and moved you to this
   one, as long as you have not left it since. Marks on other frames
-  are left for Cull and the library. Out of Cull
+  are left for Library. Out of Library's Loupe
   the **Undo** and **Redo** buttons step the edit alone.
 - **\\** (backslash) shows the frame as it was, its Original, under the
   edit's crop and at the same zoom, and the status line says
   "Original". Press it again, or press any other key or change
   anything, to see the edit.
+- **Y** shows the Original beside the edit: the Original on the left,
+  labeled "Original" as \\ labels it, and the edit on the right, at the
+  same zoom and the same place: the wheel, Space, Z, and a drag in
+  either half move both. Y and \\ share one Original a frame: the first
+  to need it makes it, as \\ does, the bar running meanwhile, and the
+  other shows it at once. The edit stays live, so you can
+  move a slider and compare as you go. **Shift+Y** switches between
+  side by side and one picture split by a line, the Original left of
+  it, which you drag across; the status line then says "Original".
+  The view stays on as you go from frame to
+  frame. Press Y or \\ to leave it; it also goes off when you crop,
+  place or paint a mask, retouch, pick with a dropper, or leave
+  Develop.
 - **Reset to Original**, in the section's head while the edit is not
   the Original, puts the edit back there as one step, "Reset to
   Original", which Ctrl+Z takes back. It is there with the section

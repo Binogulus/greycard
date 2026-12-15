@@ -1976,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-ai"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "ash",
  "dirs 7.0.0",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-bench"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-cli"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2040,10 +2040,13 @@ dependencies = [
 
 [[package]]
 name = "greycard-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "flate2",
+ "half",
  "image",
+ "jxl-oxide",
+ "libc",
  "libloading 0.9.1",
  "libm",
  "log",
@@ -2063,13 +2066,12 @@ dependencies = [
 
 [[package]]
 name = "greycard-edit"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
  "gethostname",
  "greycard-core",
- "libc",
  "log",
  "rawcolor",
  "serde",
@@ -2080,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-edit-io"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
@@ -2094,7 +2096,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-engine"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2106,6 +2108,7 @@ dependencies = [
  "greycard-core",
  "greycard-edit",
  "greycard-edit-io",
+ "greycard-film",
  "greycard-gpu",
  "greycard-lens",
  "greycard-library",
@@ -2122,12 +2125,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "greycard-film"
+version = "0.14.1"
+dependencies = [
+ "dirs 7.0.0",
+ "greycard-core",
+ "half",
+ "image",
+ "libm",
+ "log",
+ "rawcolor",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "greycard-gpu"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "bytemuck",
  "greycard-core",
+ "greycard-film",
  "half",
  "log",
  "naga",
@@ -2139,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-i18n-probe"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "i-slint-backend-testing",
  "slint",
@@ -2148,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-lens"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "bzip2",
  "dirs 7.0.0",
@@ -2162,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-library"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2184,16 +2206,17 @@ dependencies = [
 
 [[package]]
 name = "greycard-match"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "greycard-core",
+ "rayon",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "greycard-render"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2212,7 +2235,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-slint"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "slint",
  "slint-build",
@@ -2220,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-ui"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2279,11 +2302,11 @@ dependencies = [
 
 [[package]]
 name = "greycard-version"
-version = "0.14.0"
+version = "0.14.1"
 
 [[package]]
 name = "greycard-viewport"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4474,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "ort-dylib"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "find-msvc-tools",
@@ -4909,7 +4932,7 @@ checksum = "1839c82df8c23135a69c027587efada55602a7311af4b5849313062f831630ca"
 [[package]]
 name = "rawler"
 version = "0.8.0"
-source = "git+https://github.com/jessolmstead/dnglab?rev=2d76ad5664d628bb3af8249aad90ae406360a0da#2d76ad5664d628bb3af8249aad90ae406360a0da"
+source = "git+https://github.com/jessolmstead/dnglab?rev=227dbe575328bcd6dcca7990e2c38657b869734d#227dbe575328bcd6dcca7990e2c38657b869734d"
 dependencies = [
  "backtrace",
  "bitstream-io",

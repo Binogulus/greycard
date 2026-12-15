@@ -131,7 +131,7 @@ Built, as of 0.14.0:
   LCP profiles, and a DNG's own corrections read. Every operation has
   a CPU reference and a test.
 - **Editing.** Exposure, tone, curves, a color mixer, grading, black
-  and white, a live white balance on a JPEG or TIFF too, texture, clarity, structure, dehaze, grain, vignette, and
+  and white, a live white balance on a JPEG or TIFF too, texture, clarity, structure, dehaze, grain, bloom, halation, diffusion, vignette, and
   an Auto for the tones. Crop, rotation, an auto level, guided perspective.
   Heal, clone, learned fill, and a generative remove that puts the
   frame's grain back. Scopes.
@@ -158,8 +158,8 @@ Built, as of 0.14.0:
   profiles offered when a folder opens. Keywords and a title typed in
   the window, a capture time shifted for a second body, a sort order
   for the grid, and a camera's JPEG beside its raw kept as one frame.
-- **Culling.** Two views, Library and Loupe, the Loupe in Cull or
-  Develop; strip, grid, and lightbox, each frame shown as edited.
+- **Culling.** In Library's Loupe and Compare beside its grid, under
+  one toolbar; strip, grid, and lightbox, each frame shown as edited.
   From the camera's JPEG, embedded or beside the raw, or a local
   preview when the drive is offline. Compare, versions side by side, stacks, a rejects folder
   with a way back, delete to the trash.

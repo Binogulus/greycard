@@ -5,7 +5,8 @@
 // or a click outside closes it, and nothing of it is kept.
 
 import { Theme } from "../theme.slint";
-import { PanelButton, ScrollPane } from "../controls.slint";
+import { PanelButton, ScrollPane, Heading, Rule, Notice } from "../controls.slint";
+import { PartLine } from "../structs.slint";
 
 export component PresetReportSheet inherits Rectangle {
     in-out property <bool> report-open;
@@ -13,8 +14,10 @@ export component PresetReportSheet inherits Rectangle {
     /// The files that did not come in, a sentence each.
     in property <[string]> report-refusals;
     /// What came in, a preset a line, and what each passed over.
+    /// The presets that came in whole, one a line.
     in property <[string]> report-lines;
-    in property <string> report-note;
+    /// Those that came in without some of their settings, after them.
+    in property <[PartLine]> report-part;
 
     background: #000000a0;
     TouchArea { clicked => { root.report-open = false; } }
@@ -60,26 +63,55 @@ export component PresetReportSheet inherits Rectangle {
                         width: scroll.visible-width;
                         // Clear of the scroll bar's band.
                         padding-right: Theme.scrollbar-band;
-                        spacing: Theme.space-1;
-                        for line in root.report-refusals: Text {
+                        spacing: Theme.space-2;
+                        for line in root.report-refusals: Notice {
                             text: line;
-                            font-size: Theme.font-sm;
-                            color: Theme.warn-red;
-                            wrap: word-wrap;
                         }
-                        for line in root.report-lines: Text {
-                            text: line;
-                            font-size: Theme.font-sm;
-                            color: Theme.text;
-                            wrap: word-wrap;
+                        if root.report-lines.length > 0: Heading {
+                            // Preset import report: the heading over the presets that came in
+                            text: @tr("Imported");
+                        }
+                        for line in root.report-lines: HorizontalLayout {
+                            // Under its heading, in from it as a settings section's rows.
+                            padding-left: Theme.space-4;
+                            Text {
+                                text: line;
+                                font-size: Theme.font-sm;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
+                        }
+                        if root.report-lines.length > 0 && root.report-part.length > 0: Rule { }
+                        if root.report-part.length > 0: Heading {
+                            // Preset import report: the heading over presets imported in part
+                            text: @tr("Imported in part");
+                        }
+                        for part in root.report-part: VerticalLayout {
+                            padding-left: Theme.space-4;
+                            spacing: Theme.space-1;
+                            Text {
+                                text: part.text;
+                                font-size: Theme.font-sm;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
+                            Text {
+                                // Preset import report: over a preset's left-out settings
+                                text: @tr("Left out, not supported:");
+                                font-size: Theme.font-xs;
+                                color: Theme.text-secondary;
+                            }
+                            Text {
+                                text: part.left;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                                height: self.preferred-height;
+                            }
                         }
                     }
-                }
-                if root.report-note != "": Text {
-                    text: root.report-note;
-                    font-size: Theme.font-xs;
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
                 }
                 Rectangle { height: Theme.space-2; }
                 HorizontalLayout {

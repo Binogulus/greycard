@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::SortMenu;
 use greycard_edit::Placement;
 use slint::Model;
@@ -759,76 +760,156 @@ fn the_start_row_takes_a_chosen_folder_or_the_last() {
     crate::testing::remove_scratch(state, &dir);
 }
 
-/// Start in's view: the Loupe until the Library is clicked, which
-/// the row then shows; a word the settings do not know is the
-/// Loupe.
+/// Move on after a rating, flag or label is the Settings sheet's,
+/// under CULLING on its Library tab: a click on it turns culling's
+/// Move on on and keeps it, and again off.
 #[test]
-fn the_start_view_row_takes_the_loupe_or_the_library() {
+fn the_move_on_switch_is_in_the_settings_sheet() {
     let app = crate::testing::window(0);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
-    app.set_settings_category("Interface".into());
-    app.invoke_settings_asked();
-    let row = "SettingsSheet::start-view-row";
-    assert_eq!(crate::testing::segments_shown(&app, row), 0);
     app.set_settings_category("Library".into());
-    assert_eq!(app.get_start_view(), "Loupe");
-    // The row's two.
-    assert_eq!(crate::testing::segments_shown(&app, row), 2);
-    app.set_start_view("Library".into());
-    app.invoke_start_view_changed();
-    assert_eq!(app.get_start_view(), "Library");
-    app.set_start_view("Grid".into());
-    app.invoke_start_view_changed();
-    assert_eq!(app.get_start_view(), "Loupe");
-    drop(state);
+    app.invoke_settings_asked();
+    crate::testing::settle(&app);
+    const ID: &str = "SettingsSheet::move-on-toggle";
+    assert_eq!(crate::testing::count_id(&app, ID), 1);
+    assert!(!app.get_cull_move_on());
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(app.get_cull_move_on());
+    assert!(state.borrow().culling.cull_move_on);
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(!state.borrow().culling.cull_move_on);
 }
 
-/// The filter bar's switch: off, the bar is gone from the grid's
-/// header and from culling's section, and the filter set still
+/// Move on in the right panel's VIEW, in the Loupe and in Compare, is
+/// the Settings sheet's switch: one setting, which either flips and
+/// both show, kept as it is flipped and read back at the next start.
+#[test]
+fn the_move_on_switch_in_view_is_the_settings_one() {
+    use i_slint_backend_testing::ElementHandle;
+    const VIEW: &str = "ViewSection::move-on-toggle";
+    const SHEET: &str = "SettingsSheet::move-on-toggle";
+    let on = |app: &App, id: &str| {
+        ElementHandle::find_by_element_id(app, id)
+            .next()
+            .unwrap_or_else(|| panic!("no {id}"))
+            .accessible_checked()
+    };
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    app.invoke_select(0);
+    crate::testing::open_loupe(&app);
+    assert_eq!(crate::testing::count_id(&app, VIEW), 1, "in the Loupe");
+    assert_eq!(on(&app, VIEW), Some(false));
+
+    // Flipped in VIEW: the setting, and the sheet's switch with it.
+    crate::testing::click_switch_by_id(&app, VIEW);
+    assert!(app.get_cull_move_on());
+    assert!(state.borrow().culling.cull_move_on);
+    assert_eq!(on(&app, VIEW), Some(true));
+    app.set_settings_category("Library".into());
+    app.invoke_settings_asked();
+    crate::testing::settle(&app);
+    assert_eq!(on(&app, SHEET), Some(true), "the sheet shows VIEW's flip");
+
+    // Flipped in the sheet: VIEW shows it.
+    crate::testing::click_switch_by_id(&app, SHEET);
+    assert!(!state.borrow().culling.cull_move_on);
+    app.set_settings_open(false);
+    crate::testing::settle(&app);
+    assert_eq!(on(&app, VIEW), Some(false), "VIEW shows the sheet's flip");
+
+    // In Compare too.
+    crate::testing::press(&app, "c");
+    crate::testing::settle(&app);
+    assert!(app.get_compare() > 1, "Compare");
+    assert_eq!(crate::testing::count_id(&app, VIEW), 1, "in Compare");
+    crate::testing::click_switch_by_id(&app, VIEW);
+    assert!(state.borrow().culling.cull_move_on);
+
+    // Kept as it is flipped, as `prefs::keep` writes it, and read back
+    // into the next window as the start reads it.
+    let path = scratch("move-on").join("settings.toml");
+    let flipped = state.borrow().culling.cull_move_on;
+    settings::Settings::change_at(&path, |s| s.cull_move_on = flipped);
+    let read = settings::Settings::load_from(&path);
+    assert!(read.cull_move_on);
+    let next = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&next, crate::testing::folder(4));
+    state.borrow_mut().culling.cull_move_on = read.cull_move_on;
+    next.set_cull_move_on(read.cull_move_on);
+    next.invoke_select(0);
+    crate::testing::open_loupe(&next);
+    assert_eq!(on(&next, VIEW), Some(true), "read back in VIEW");
+    next.set_settings_category("Library".into());
+    next.invoke_settings_asked();
+    crate::testing::settle(&next);
+    assert_eq!(on(&next, SHEET), Some(true), "and in the sheet");
+}
+
+/// The filter bar's switch: off, the bar is gone from Library's
+/// toolbar over the grid and over the Loupe, and the filter set still
 /// holds; on, it is back in both.
 #[test]
 fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
     let app = crate::testing::window(3);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
-    app.set_filter_on(true);
+    app.global::<FilterState>().set_on(true);
     const TIP: &str = "the test's own tip";
     const SORT: &str = "SortButton::root";
     app.set_sort_menu(SortMenu {
         tip: TIP.into(),
         ..Default::default()
     });
-    // "Save..." is the grid's bar's alone; the Sort button is the
-    // bar's, and the header's top row's while the bar is away.
+    // The saved filters are the filter bar's, gone with it; the Sort
+    // button stays on the toolbar's header row either way.
     app.set_grid_open(true);
-    let grid_on = crate::testing::count_id(&app, "FilterBar::save-button");
+    let grid_on = crate::testing::count_id(&app, "FilterPresets::preset-drop");
     assert_eq!(grid_on, 1);
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (bar_sort, _) = crate::testing::by_id(&app, SORT);
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
-    assert_eq!(crate::testing::count_id(&app, "FilterBar::save-button"), 0);
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        0
+    );
     assert_eq!(crate::testing::count_id(&app, SORT), 1, "Sort stays");
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (row_sort, _) = crate::testing::by_id(&app, SORT);
-    assert!(row_sort.y < bar_sort.y, "on the top row: {row_sort:?}");
-    assert!(app.get_filter_on(), "the filter still applies");
+    assert_eq!(
+        row_sort.y, bar_sort.y,
+        "stays on the header row: {row_sort:?}"
+    );
+    assert!(
+        app.global::<FilterState>().get_on(),
+        "the filter still applies"
+    );
     app.set_filter_bar(true);
     app.invoke_filter_bar_changed();
-    assert_eq!(crate::testing::count_id(&app, "FilterBar::save-button"), 1);
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        1
+    );
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
-    // Culling's section, with its "Show" over a stacked bar.
+    // The Loupe: the same toolbar over the photo, the same bar in it.
+    app.set_culling(true);
     app.set_grid_open(false);
-    app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
-    let cull_on = crate::testing::count_id(&app, "FilterBar::stars-caption");
-    assert!(cull_on >= 1, "the stacked bar's Stars");
+    assert!(app.get_library_bar_on());
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        1
+    );
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
     assert_eq!(
-        crate::testing::count_id(&app, "FilterBar::stars-caption"),
-        cull_on - 1
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        0
     );
-    assert!(app.get_filter_on(), "the filter still applies");
+    assert!(
+        app.global::<FilterState>().get_on(),
+        "the filter still applies"
+    );
     // The filter key, with no bar to send it to, opens nothing.
     app.invoke_filter_asked();
     assert!(!app.get_grid_open());
@@ -1755,33 +1836,33 @@ fn the_export_rows_are_the_export_sheets_own() {
     assert_eq!(kept().shared.export.format, "TIFF 8-bit");
     app.set_export_open(false);
     open_export(&app);
-    // ProPhoto and the grey spaces are the same choice, on a row of
-    // their own.
+    // ProPhoto and the grey spaces are the same choice, on its
+    // second row.
     let more = [crate::export::Space::ProPhotoRgb]
         .into_iter()
         .chain(crate::export::Space::GREY);
     for space in more {
-        click_row(&app, "more-space-row", space.name());
+        click_row(&app, "space-row", space.name());
         assert_eq!(kept().shared.export.space, space.name());
-        assert_eq!(row_shows(&app, "space-row"), "");
+        assert_eq!(row_shows(&app, "space-row"), space.name());
     }
     app.set_settings_open(false);
     app.set_export_open(true);
-    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "ProPhoto RGB");
+    crate::testing::click_segment(&app, "ExportSheet::space-row", "ProPhoto RGB");
     assert_eq!(kept().shared.export.space, "ProPhoto RGB");
     // Edit in hands a ProPhoto picture over as ProPhoto.
     let edit_in = crate::panel::edit_in::settings_for(&app);
     assert_eq!(edit_in.space, crate::export::Space::ProPhotoRgb);
-    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "Gray Gamma 2.2");
+    crate::testing::click_segment(&app, "ExportSheet::space-row", "Gray Gamma 2.2");
     assert_eq!(kept().shared.export.space, "Gray Gamma 2.2");
     // Edit in hands over color, which reads back as it was.
     let edit_in = crate::panel::edit_in::settings_for(&app);
     assert_eq!(edit_in.space, crate::export::Space::Srgb);
     crate::testing::click_segment(&app, "ExportSheet::space-row", "sRGB");
     assert_eq!(kept().shared.export.space, "sRGB");
-    // The keys reach a row that holds no current option: from the row
-    // above into the one below, along it, and back. An arrow on the way
-    // moves whatever else has the keys, and the color row's within it.
+    // The keys reach the choice's second row: along the first into it,
+    // along it, and back. An arrow on the way moves whatever else has
+    // the keys, and the color choice's within it.
     use crate::testing::press;
     use slint::platform::Key;
     let space = || app.get_export_space();
@@ -1795,7 +1876,14 @@ fn the_export_rows_are_the_export_sheets_own() {
     assert!(round("ProPhoto RGB"));
     press(&app, Key::RightArrow);
     assert_eq!(space(), "Gray Gamma 2.2");
-    assert!(round("sRGB"));
+    // The row's end: one more moves nothing, and Left goes back along
+    // both rows to the first.
+    press(&app, Key::RightArrow);
+    assert_eq!(space(), "Gray Gamma 2.2");
+    for _ in 0..5 {
+        press(&app, Key::LeftArrow);
+    }
+    assert_eq!(space(), "sRGB");
 }
 
 /// The sheet's text field `id`: clicked into, emptied, `text`
@@ -2140,4 +2228,74 @@ fn the_wheel_switch_off_only_scrolls() {
     app.invoke_wheel_resizes_changed();
     wheel(&app, -60.0, true);
     assert_eq!(app.get_grid_cell(), cell);
+}
+
+/// Hide panel arrows until hovered: a panel's arrow is quiet, the
+/// panel shown or put away by any key, as all three are after Tab,
+/// and still shows under the pointer; flipping the switch changes the
+/// arrow at once.
+#[test]
+fn the_panels_arrows_go_quiet_under_the_switch() {
+    use crate::testing::{press, settle};
+    use slint::platform::{Key, WindowEvent};
+    crate::testing::drawing_backend();
+    let (app, _state, _worker) = develop_window();
+    // Whether the left panel's arrow is drawn (the right sidebar has
+    // none): any pixel of its box unlike the canvas just right of it.
+    let drawn = |app: &App, hover: bool| {
+        settle(app);
+        let arrow = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            app,
+            &crate::i18n::text("Left panel"),
+        )
+        .next()
+        .expect("the left panel's arrow");
+        let (at, size) = (arrow.absolute_position(), arrow.size());
+        if hover {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(
+                    at.x + size.width / 2.0,
+                    at.y + size.height / 2.0,
+                ),
+            });
+        }
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        let scale = app.window().scale_factor();
+        let px = |v: f32| (v * scale).round() as usize;
+        let width = shot.width() as usize;
+        let pixel = |x: usize, y: usize| shot.as_slice()[y * width + x];
+        let ground = pixel(px(at.x + size.width) + 4, px(at.y + size.height / 2.0));
+        (px(at.y)..px(at.y + size.height))
+            .any(|y| (px(at.x)..px(at.x + size.width)).any(|x| pixel(x, y) != ground))
+    };
+    let flip = |app: &App, on: bool| {
+        app.set_quiet_arrows(on);
+        app.invoke_quiet_arrows_changed();
+    };
+    assert!(!app.get_quiet_arrows(), "off by default");
+    assert!(drawn(&app, false), "off: a showing panel's arrow");
+    flip(&app, true);
+    assert!(!drawn(&app, false), "on: a showing panel's arrow quiet");
+    assert!(drawn(&app, true), "and found under the pointer");
+    flip(&app, false);
+    press(&app, Key::F7);
+    assert!(app.get_left_hidden());
+    assert!(drawn(&app, false), "off: the arrow stays");
+    flip(&app, true);
+    assert!(!drawn(&app, false), "on: quiet at once");
+    assert!(drawn(&app, true), "and found under the pointer");
+    // Tab with the panel away and back: quiet throughout.
+    press(&app, Key::Tab);
+    assert!(!drawn(&app, false), "all away");
+    press(&app, Key::Tab);
+    assert!(app.get_left_hidden(), "F7's panel stays away");
+    assert!(!drawn(&app, false), "still away by hand");
+    // Shown again, still quiet.
+    press(&app, Key::F7);
+    assert!(!app.get_left_hidden());
+    assert!(!drawn(&app, false), "shown again, still quiet");
+    // Off with the panel away: back at once.
+    press(&app, Key::F7);
+    flip(&app, false);
+    assert!(drawn(&app, false), "off again: the arrow back");
 }

@@ -1,7 +1,7 @@
 //! The focus stack: every frame read twice, once to place it and once
 //! to blend it, merged band by band from whichever frame holds each
 //! sharpest (the core's `stack_camera_from`), and written as a linear
-//! DNG beside the first frame, `<first> stack.dng`.
+//! DNG beside the first frame, `<first>-stack.dng`.
 //!
 //! The placing reads take a short develop ([`register_settings`]): the
 //! registration fits log luminance, and a fast demosaic with no CA
@@ -66,7 +66,7 @@ use crate::stages::{CaFitRef, MergeCa, MergeInput};
 use crate::walk::Models;
 
 /// What goes after the first frame's name.
-pub const SUFFIX: &str = " stack";
+pub const SUFFIX: &str = "-stack";
 
 /// What a stack is asked. The default is what the window asks: the
 /// middle frame, the core's selectivity and residual, the CA fitted
@@ -114,6 +114,9 @@ pub struct Options {
     /// first merge heard a placed frame at its clip; with none heard,
     /// a stack too short for the prior is read once.
     pub spill: Option<bool>,
+    /// Whether the report keeps the blend's weights (the core's
+    /// `stack::Options::keep_weights`): a diagnostic, off by default.
+    pub keep_weights: bool,
 }
 
 impl Default for Options {
@@ -132,6 +135,7 @@ impl Default for Options {
             placed: None,
             reconstruct: true,
             spill: Some(true),
+            keep_weights: false,
         }
     }
 }
@@ -207,7 +211,7 @@ pub fn room(frames: usize, pixels: usize, memory: Option<u64>, learned: bool) ->
     Ok(())
 }
 
-/// `<first frame> stack.dng`, beside the first frame.
+/// `<first frame>-stack.dng`, beside the first frame.
 pub fn default_output(first: &Path) -> PathBuf {
     let stem = first
         .file_stem()
@@ -519,6 +523,7 @@ pub fn frames(
         selectivity: options.selectivity,
         max_residual: options.max_residual,
         spill: options.spill.is_some(),
+        keep_weights: options.keep_weights,
         ..Default::default()
     };
     let clipped = options.spill.unwrap_or(false);
@@ -777,7 +782,7 @@ pub fn stack(
         write_dng(&mut writer, &stacked, options.uncompressed)?;
         use std::io::Write as _;
         writer.flush()?;
-        writer.get_ref().sync_all()?;
+        greycard_core::fs::sync_file(writer.get_ref(), &part, true)?;
         Ok(())
     })();
     let out = reserved.out().to_path_buf();
@@ -1755,11 +1760,11 @@ mod tests {
     fn a_stack_is_numbered_and_never_written_over_a_frame() {
         let dir = scratch("names");
         let files = frames_of(&dir, 2, 40);
-        std::fs::write(dir.join("IMG_0 stack.dng"), b"there").unwrap();
+        std::fs::write(dir.join("IMG_0-stack.dng"), b"there").unwrap();
         let report = stacked(&files, &Options::default());
-        assert_eq!(report.out, dir.join("IMG_0 stack-1.dng"));
+        assert_eq!(report.out, dir.join("IMG_0-stack-1.dng"));
         assert_eq!(
-            std::fs::read(dir.join("IMG_0 stack.dng")).unwrap(),
+            std::fs::read(dir.join("IMG_0-stack.dng")).unwrap(),
             b"there"
         );
         let e = stack(
@@ -1830,7 +1835,7 @@ mod tests {
         .expect_err("refused");
         assert!(e.to_string().contains("close other programs"), "{e}");
         assert_eq!(*heard.borrow(), [Step::Frame { index: 1, of: 2 }]);
-        assert!(!dir.join("IMG_0 stack.dng").exists());
+        assert!(!dir.join("IMG_0-stack.dng").exists());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

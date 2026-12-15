@@ -19,6 +19,9 @@ pub const SOURCES: &[&str] = &[
     "https://wilson.bronger.org/lensfun-db/",
 ];
 
+/// The database's own site, to read about it.
+pub const HOME: &str = "https://lensfun.github.io";
+
 /// The database's license.
 pub const LICENSE: (&str, &str) = (
     "CC BY-SA 3.0",

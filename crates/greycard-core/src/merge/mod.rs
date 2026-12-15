@@ -1070,6 +1070,33 @@ pub mod testing {
             iso,
             model,
             focal,
+            (TAKEN, None),
+        );
+    }
+
+    /// The capture time every frame these write says unless told.
+    const TAKEN: &str = "2026:11:01 12:00:00";
+
+    /// [`write_dng`] taken at `taken` (EXIF's `YYYY:MM:DD HH:MM:SS`),
+    /// with `subseconds` as its fraction of a second when given.
+    pub fn write_dng_taken(
+        path: &Path,
+        samples: Vec<u16>,
+        (width, height): (usize, usize),
+        model: &str,
+        taken: &str,
+        subseconds: Option<&str>,
+    ) {
+        write_dng_of(
+            path,
+            "RGGB",
+            samples,
+            (width, height),
+            (1, 100),
+            100,
+            model,
+            None,
+            (taken, subseconds),
         );
     }
 
@@ -1119,10 +1146,12 @@ pub mod testing {
             100,
             model,
             None,
+            (TAKEN, None),
         );
     }
 
-    /// [`write_dng_shot`] of the mosaic `pattern` spells.
+    /// [`write_dng_shot`] of the mosaic `pattern` spells, taken when
+    /// `taken` says and in the fraction of a second it gives.
     #[allow(clippy::too_many_arguments)]
     fn write_dng_of(
         path: &Path,
@@ -1133,6 +1162,7 @@ pub mod testing {
         iso: u16,
         model: &str,
         focal: Option<u32>,
+        (taken, subseconds): (&str, Option<&str>),
     ) {
         let cfa = CFA::new(pattern);
         let mut camera = Camera::new();
@@ -1156,7 +1186,8 @@ pub mod testing {
                 exposure_time: Some(Rational::new(shutter.0, shutter.1)),
                 fnumber: Some(Rational::new(4, 1)),
                 iso_speed_ratings: Some(iso),
-                date_time_original: Some("2026:11:01 12:00:00".into()),
+                date_time_original: Some(taken.into()),
+                sub_sec_time_original: subseconds.map(str::to_string),
                 lens_model: Some("Synthetic 35mm".into()),
                 focal_length: focal.map(|f| Rational::new(f, 1)),
                 ..Exif::default()

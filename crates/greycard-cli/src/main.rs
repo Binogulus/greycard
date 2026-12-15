@@ -195,6 +195,12 @@ enum Command {
         #[arg(long, value_name = "WHAT", default_value = "increment",
               value_parser = common::on_exists_named)]
         on_exists: OnExists,
+        /// Write the blend's weights into this folder, a diagnostic: at
+        /// each pyramid level the frame with the largest weight at each
+        /// pixel (a 16-bit index and a colored view) and its share of
+        /// the weight, and each frame's share in weights.csv
+        #[arg(long, value_name = "DIR")]
+        dump_weights: Option<PathBuf>,
     },
     /// Merge frames into one: a tripod bracket into a frame of its
     /// whole range (`hdr`), or a panorama's frames into one wide
@@ -210,7 +216,8 @@ enum Command {
     /// the editor's export sheet and presets. Exits 0 when every frame
     /// was written as its edit asks; 2 when some went without
     /// something the edit names that this machine has not got (a look,
-    /// a learned model), each named; 1 when a frame was not written
+    /// a learned model), or --all --version-name left some of a
+    /// folder's frames out, each named; 1 when a frame was not written
     Export(export::ExportArgs),
 }
 
@@ -287,6 +294,7 @@ fn run() -> Result<u8> {
             max_residual,
             uncompressed,
             on_exists,
+            dump_weights,
         } => stack::stack_files(
             &files,
             output.as_deref(),
@@ -295,6 +303,7 @@ fn run() -> Result<u8> {
             max_residual,
             uncompressed,
             on_exists,
+            dump_weights.as_deref(),
         ),
         Command::Presets {
             files,

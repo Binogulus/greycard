@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::mask::Pos;
-use greycard_core::develop::retouch::{self, Region};
+use greycard_core::develop::retouch::{self, Region, Replacement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -837,11 +837,12 @@ impl Retouch {
     /// their sources (those without one are left as they are), the
     /// fills from `fill`, which is given the patch, its region and the
     /// picture as it is by then, and answers with the region's window
-    /// in the picture's own values, or nothing to leave it.
-    pub fn apply_with(
+    /// in the picture's own values, kept in whatever it is kept in
+    /// ([`Replacement`]), or nothing to leave it.
+    pub fn apply_with<R: Replacement>(
         &self,
         image: &mut greycard_core::image::WorkingImage,
-        mut fill: impl FnMut(&Patch, &Region, &greycard_core::image::WorkingImage) -> Option<Vec<f32>>,
+        mut fill: impl FnMut(&Patch, &Region, &greycard_core::image::WorkingImage) -> Option<R>,
     ) {
         if !self.enabled {
             return;
@@ -864,7 +865,7 @@ impl Retouch {
                 }
                 None => {
                     if let Some(replacement) = fill(patch, &region, image) {
-                        retouch::apply_replacement(image, &region, &replacement, patch.opacity);
+                        replacement.blend(image, &region, patch.opacity);
                     }
                 }
             }
@@ -873,7 +874,7 @@ impl Retouch {
 
     /// Apply the sourced patches; fills are left as they are.
     pub fn apply(&self, image: &mut greycard_core::image::WorkingImage) {
-        self.apply_with(image, |_, _, _| None);
+        self.apply_with(image, |_, _, _| None::<Vec<f32>>);
     }
 
     /// Choose a source for every patch without one, from `image`;
@@ -1132,7 +1133,7 @@ mod tests {
         r.apply_with(&mut image, |p, region, _| {
             asked += 1;
             assert_eq!(p.id, 3);
-            Some(vec![0.9; region.width * region.height * 3])
+            Some(vec![0.9f32; region.width * region.height * 3])
         });
         assert_eq!(asked, 1);
         let center = (20 * 40 + 20) * 3;
@@ -1438,6 +1439,99 @@ mod tests {
                 t.elapsed(),
                 r.width,
                 r.height
+            );
+        }
+    }
+
+    /// The retouch step's parts on a 45 MP frame, each the best of three:
+    /// the frame's copy, a patch's region, its source chosen, and it
+    /// applied by Heal and by Clone.
+    #[test]
+    #[ignore = "a measurement, run with --release --ignored --nocapture"]
+    fn the_retouch_step_timed() {
+        use std::time::{Duration, Instant};
+        let (w, h) = (8256usize, 5504usize);
+        let mut image = greycard_core::image::WorkingImage {
+            width: w,
+            height: h,
+            data: (0..(w * h) as u32)
+                .flat_map(|i| {
+                    let v = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;
+                    [v, v * 0.9, v * 0.8]
+                })
+                .collect(),
+        };
+        let best = |f: &mut dyn FnMut()| -> Duration {
+            (0..3)
+                .map(|_| {
+                    let t = Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let copy = best(&mut || {
+            std::hint::black_box(image.clone());
+        });
+        eprintln!("frame copy {w}x{h}: {copy:?}");
+        let diagonal = |n: usize, from: Pos, to: Pos| -> Vec<Pos> {
+            (0..n)
+                .map(|k| {
+                    let t = k as f32 / (n - 1).max(1) as f32;
+                    [
+                        from[0] + (to[0] - from[0]) * t,
+                        from[1] + (to[1] - from[1]) * t,
+                    ]
+                })
+                .collect()
+        };
+        let cases = [
+            ("spot r 0.02", vec![[0.5, 0.35]], 0.02),
+            ("spot r 0.1", vec![[0.5, 0.35]], 0.1),
+            (
+                "stroke r 0.01, 40 points, 30% across",
+                diagonal(40, [0.3, 0.2], [0.6, 0.4]),
+                0.01,
+            ),
+            (
+                "thin stroke r 0.004, 200 points, corner to corner",
+                diagonal(200, [0.03, 0.03], [0.97, 0.63]),
+                0.004,
+            ),
+        ];
+        for (name, points, radius) in cases {
+            let patch = Patch {
+                id: 1,
+                method: Method::Heal,
+                points,
+                radius,
+                ..Default::default()
+            };
+            let region = best(&mut || {
+                std::hint::black_box(patch.region_now(w, h));
+            });
+            let r = patch.region_now(w, h).unwrap();
+            let ring = r.ring.iter().filter(|&&v| v > 0.0).count();
+            forget_regions();
+            let one = Retouch {
+                enabled: true,
+                patches: vec![patch.clone()],
+            };
+            let mut chosen = Vec::new();
+            let choose = best(&mut || chosen = one.choose_sources(&image));
+            let sourced = one.with_sources(&chosen);
+            let heal = best(&mut || sourced.apply(&mut image));
+            let mut cloned = sourced.clone();
+            cloned.patches[0].method = Method::Clone;
+            let clone = best(&mut || cloned.apply(&mut image));
+            eprintln!(
+                "{name}: window {}x{} ({:.1} MP, ring {:.1} MP) | region {region:?} | \
+                 choose source {choose:?} | heal {heal:?} | clone {clone:?}",
+                r.width,
+                r.height,
+                (r.width * r.height) as f64 / 1e6,
+                ring as f64 / 1e6,
             );
         }
     }

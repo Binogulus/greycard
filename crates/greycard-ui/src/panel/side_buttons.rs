@@ -17,9 +17,15 @@
 //! The same hook keeps the window's `menu-up` with Slint's own popups
 //! before each event goes on (`menu_up`), so a menu opened while a text
 //! box had the focus holds the step here and every surface's press.
-//! It also tells the stall watch (`stall`) what it hears. The hook is
+//! It also tells the stall watch (`stall`) what it hears, and ends a
+//! develop slider's hold after the left button's release or as the
+//! window loses the focus (`edit::hold_ends`), whichever slider is left
+//! to hear it. The hook is
 //! installed by `window_events`, which holds the window's frames while
 //! it is minimized as well.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use slint::ComponentHandle;
 use slint::winit_030::EventResult;
@@ -34,6 +40,9 @@ pub(crate) struct SideButtons {
     held: [bool; 2],
     taken: [bool; 2],
     shift: bool,
+    /// The left button was let go, and a slider's hold is still to end
+    /// with it unless the slider has ended it.
+    released: Rc<Cell<bool>>,
 }
 
 impl SideButtons {
@@ -43,6 +52,11 @@ impl SideButtons {
     pub(crate) fn event(&mut self, app: &App, event: &WindowEvent) -> EventResult {
         menu_up(app);
         heard(event);
+        // Before a press that comes ahead of the timer takes a hold of
+        // its own.
+        if self.released.take() {
+            crate::panel::edit::hold_ends(app);
+        }
         match event {
             WindowEvent::ModifiersChanged(m) => {
                 self.shift = m.state().shift_key();
@@ -52,13 +66,27 @@ impl SideButtons {
             // release that does come still goes with its press.
             WindowEvent::Focused(false) => {
                 self.held = [false; 2];
+                crate::panel::edit::hold_ends(app);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 // Not ours, but the section drags': a left release ends
                 // any that no header in hand will end (app.slint,
                 // `section-release-seen`). It goes on to Slint as ever.
+                // So does a develop slider's hold, whose slider may have
+                // gone with a sheet or a tab before it heard the release;
+                // but once the release has gone on: Slint keeps the last
+                // moves back until it, and they are still the drag's.
                 if *button == MouseButton::Left && *state == ElementState::Released {
                     app.invoke_section_release_seen();
+                    self.released.set(true);
+                    let (released, app) = (self.released.clone(), app.as_weak());
+                    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                        if released.take()
+                            && let Some(app) = app.upgrade()
+                        {
+                            crate::panel::edit::hold_ends(&app);
+                        }
+                    });
                 }
                 let i = match button {
                     MouseButton::Back => 0,
@@ -333,6 +361,11 @@ mod tests {
         };
         let mut b = SideButtons::default();
         app.set_culling(true);
+        app.set_panel_tab("Cull".into());
+        // Library's right panel, which starts closed: opened once the
+        // workspace has swapped its folds in.
+        settle();
+        app.set_right_hidden(false);
         app.invoke_select(1);
         settle();
         let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");
@@ -340,6 +373,9 @@ mod tests {
         settle();
         assert_eq!(typing.get_boxes(), 1, "the box has the focus");
         app.set_help_menu_shown(true);
+        // The menu is shown from a timer a moment on.
+        settle();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
         settle();
         assert_eq!(popups(), 1, "the help menu");
         assert_eq!(typing.get_boxes(), 0, "the menu took the box's focus");

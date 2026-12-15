@@ -230,18 +230,28 @@ impl Report {
                 out.line("wrote", format!("collections: {collections}"));
             }
             let not_carried: usize = w.crops_not_carried.values().sum();
+            let mut crops = Vec::new();
             if w.crops + not_carried > 0 {
-                let mut crops = format!("crops: {} carried", grouped(w.crops));
+                let mut carried = format!("{} carried", grouped(w.crops));
                 if w.crops_drawn_in > 0 {
-                    crops.push_str(&format!(
+                    carried.push_str(&format!(
                         ", {} drawn in to stay on the turned picture",
                         grouped(w.crops_drawn_in)
                     ));
                 }
-                if not_carried > 0 {
-                    crops.push_str(&format!("; not: {}", counted(&w.crops_not_carried)));
-                }
-                out.line("wrote", crops);
+                crops.push(carried);
+            }
+            if w.crops_past_edge > 0 {
+                crops.push(super::past_edge_line(
+                    w.crops_past_edge,
+                    &grouped(w.crops_past_edge),
+                ));
+            }
+            if not_carried > 0 {
+                crops.push(format!("not: {}", counted(&w.crops_not_carried)));
+            }
+            if !crops.is_empty() {
+                out.line("wrote", format!("crops: {}", crops.join("; ")));
             }
             let unread: usize = w.orientations_unread.values().sum();
             if w.turned + w.flips + unread > 0 {

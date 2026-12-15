@@ -378,6 +378,7 @@ impl Imported {
                 g.crop = old.crop;
                 g.aspect = old.aspect;
                 g.portrait = old.portrait;
+                g.past_edge = old.past_edge;
             }
             edit.geometry = g;
         }

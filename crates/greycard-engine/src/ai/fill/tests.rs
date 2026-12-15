@@ -1,5 +1,70 @@
 use super::*;
 
+/// A kept fill is served shared at the half precision it is kept at,
+/// and blended from there: the picture is the one its values rounded
+/// to half and widened to f32 first gave, to the bit, when made, when
+/// served from memory, and when read back from disk.
+#[test]
+fn a_kept_fill_blends_to_the_bit_as_widened() {
+    let dir = crate::testing::scratch_dir("fill-at-half");
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    ai.providers = vec![Provider::Cpu];
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    let (w, h) = (200usize, 100usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..(w * h * 3) as u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 8) as f32 / (1u32 << 24) as f32)
+            .collect(),
+    };
+    // A soft edge, so the blend's weights are not all one.
+    let patch = Patch {
+        id: 5,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.5, 0.5]],
+        radius: 0.08,
+        feather: 0.5,
+        opacity: 0.8,
+        ..Default::default()
+    };
+    let region = patch.region(w, h).unwrap();
+    let retouch = Retouch {
+        enabled: true,
+        patches: vec![patch.clone()],
+    };
+    // Not a half: 0.3 is kept as 0.2998...
+    let made = 0.3f32;
+    let widened = half::f16::from_f32(made).to_f32();
+    assert_ne!(widened, made);
+    let mut want = image.clone();
+    greycard_core::develop::retouch::apply_replacement(
+        &mut want,
+        &region,
+        &vec![widened; region.width * region.height * 3],
+        patch.opacity,
+    );
+    let bits = |im: &WorkingImage| im.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let develop = |ai: &mut Ai| {
+        let mut picture = image.clone();
+        retouch.apply_with(&mut picture, |p, r, b| {
+            Some(FillValues::from(ai.fill(p, r, b).expect("a fill").0))
+        });
+        picture
+    };
+    ai.fill_by_test = Some(made);
+    assert_eq!(bits(&develop(&mut ai)), bits(&want), "made");
+    // From here none is made: what is served is kept.
+    ai.fill_by_test = None;
+    assert_eq!(bits(&develop(&mut ai)), bits(&want), "from memory");
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    assert_eq!(bits(&develop(&mut ai)), bits(&want), "from disk");
+    // Served twice, it is the one kept, not a copy of it.
+    let (one, _) = ai.fill(&patch, &region, &image).expect("kept");
+    let (two, _) = ai.fill(&patch, &region, &image).expect("kept");
+    assert!(Arc::ptr_eq(&one, &two));
+}
+
 /// Each choice runs where what it needs is here, and says why not
 /// otherwise; a patch drawn asks for the sticky choice and falls to
 /// the other remove, then to LaMa; the default is Fast only on
@@ -84,9 +149,10 @@ fn the_fill_choices_run_where_their_models_are() {
     assert_eq!(unknown.default_choice(false), Best);
 }
 
-/// The remove makes a Fill drawn for it when its window fits and
-/// it can run; a bigger window is LaMa's; where it cannot run, the
-/// patch is left as it was; a patch drawn for LaMa stays LaMa's.
+/// The remove makes a Fill drawn for it when it can run, its window
+/// taken down however large, but a long thin stroke past four times its
+/// side is LaMa's; where it cannot run, the patch is left as it was; a
+/// patch drawn for LaMa stays LaMa's.
 #[test]
 fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
     let window = |width, height| Window {
@@ -97,8 +163,10 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
     };
     let gpu = [Provider::WebGpu, Provider::Cpu];
     let cpu = [Provider::Cpu];
+    // A wide hole's depth, which LaMa would see far coarser than its own.
+    const WIDE: f32 = 1000.0;
     let engine = |marked, have, providers: &[Provider], w| {
-        engine_for(marked, have, providers, w).map_err(|e| match e {
+        engine_for(marked, have, providers, w, WIDE).map_err(|e| match e {
             NoFill::Missing(m) => m.id,
             NoFill::NoGpu => "no GPU",
             NoFill::Failed(why) => panic!("{why}"),
@@ -124,22 +192,49 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
         engine(true, true, &gpu, window(4096, 300)),
         Ok(Engine::Remove)
     );
+    // Past four times, still the remove's, taken down further (the
+    // owner's 102 MP frame, and most of a 150 MP one).
     assert_eq!(
         engine(true, true, &gpu, window(5000, 5000)),
-        Ok(Engine::Lama)
+        Ok(Engine::Remove)
     );
     assert_eq!(
-        engine(true, true, &gpu, window(300, 4097)),
-        Ok(Engine::Lama)
+        engine(true, true, &gpu, window(6928, 4856)),
+        Ok(Engine::Remove)
     );
+    assert_eq!(
+        engine(true, true, &gpu, window(15000, 10000)),
+        Ok(Engine::Remove)
+    );
+    // A thin stroke there is LaMa's, as is one LaMa would see more
+    // than four times finer; up to four times it is the remove's.
+    let thin = |w| engine_for(true, true, &gpu, w, 15.0).ok();
+    assert_eq!(thin(window(300, 4097)), Some(Engine::Lama));
+    assert_eq!(thin(window(8064, 96)), Some(Engine::Lama));
+    assert_eq!(thin(window(4096, 96)), Some(Engine::Remove));
     assert_eq!(engine(true, true, &cpu, window(2000, 2000)), Err("no GPU"));
     assert_eq!(engine(true, true, &cpu, window(500, 500)), Err("no GPU"));
     assert_eq!(engine(true, false, &cpu, window(500, 500)), Err("no GPU"));
     assert_eq!(engine(true, false, &gpu, window(500, 500)), Err(REMOVE.id));
     assert_eq!(
+        engine_for(true, false, &cpu, window(5000, 500), 15.0).ok(),
+        Some(Engine::Lama)
+    );
+    // Past four times, where the remove cannot run, LaMa's as it was
+    // before the remove took such windows; up to four times, left.
+    assert_eq!(
         engine(true, false, &cpu, window(5000, 500)),
         Ok(Engine::Lama)
     );
+    assert_eq!(
+        engine(true, true, &cpu, window(5000, 500)),
+        Ok(Engine::Lama)
+    );
+    assert_eq!(
+        engine(true, false, &gpu, window(5000, 500)),
+        Ok(Engine::Lama)
+    );
+    assert_eq!(engine(true, false, &gpu, window(4096, 500)), Err(REMOVE.id));
     for providers in [&gpu[..], &cpu[..]] {
         assert_eq!(
             engine(false, true, providers, window(500, 500)),
@@ -531,4 +626,203 @@ fn a_fill_is_never_made_here_only_for_what_stays() {
     assert!(!never_for("bad input", false, Some(&none)));
     let has = (true, "the card".to_string());
     assert!(!never_for(&refusal, false, Some(&has)), "a card with f16");
+}
+
+/// A window's crop key is worked out once under a crop, and again
+/// under the next: one kept under a crop is never served under
+/// another, nor under none.
+#[test]
+fn a_windows_crop_key_follows_the_crop() {
+    use greycard_edit::Geometry;
+    use greycard_edit::geometry::Crop;
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
+    let (w, h) = (400usize, 300usize);
+    let window = Window {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 90,
+    };
+    let crop = |x: f32| {
+        let g = Geometry {
+            crop: Some(Crop {
+                x,
+                y: 0.0,
+                w: 1.0 - x,
+                h: 1.0,
+            }),
+            ..Geometry::default()
+        };
+        crate::shown::Shown::of(&g, w as f32, h as f32, None).expect("a crop")
+    };
+    assert_eq!(ai.hidden_key(window, (w, h)), None);
+    for x in [0.1, 0.2, 0.1] {
+        let shown = crop(x);
+        ai.set_shown(Some(shown));
+        let want = crate::shown::fingerprint(shown.hidden(window, (w, h)).as_deref());
+        assert!(want.is_some(), "the crop cuts the window");
+        assert_eq!(ai.hidden_key(window, (w, h)), want, "at {x}");
+        assert_eq!(ai.hidden_key(window, (w, h)), want, "kept, at {x}");
+    }
+    ai.set_shown(None);
+    assert_eq!(ai.hidden_key(window, (w, h)), None);
+}
+
+/// A develop's retouch step on a 45 MP frame with every Fill already
+/// made and kept in memory, each part the best of three: the whole
+/// step as the walk runs it, the frame's copy, the count of fills
+/// ahead, and for each patch its window's print, the crop's key, the
+/// kept fill served, its copy, and its blend into the frame. With no
+/// crop and with one near the frame's edge.
+#[test]
+#[ignore = "a measurement, run with --release --ignored --nocapture"]
+fn the_kept_fills_timed() {
+    use greycard_edit::Geometry;
+    use greycard_edit::geometry::Crop;
+    use std::hint::black_box;
+    use std::time::{Duration, Instant};
+    let (w, h) = (8256usize, 5504usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..(w * h) as u32)
+            .flat_map(|i| {
+                let v = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;
+                [v, v * 0.9, v * 0.8]
+            })
+            .collect(),
+    };
+    let best = |f: &mut dyn FnMut()| -> Duration {
+        (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let diagonal = |n: usize, from: [f32; 2], to: [f32; 2]| -> Vec<[f32; 2]> {
+        (0..n)
+            .map(|k| {
+                let t = k as f32 / (n - 1).max(1) as f32;
+                [
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t,
+                ]
+            })
+            .collect()
+    };
+    let fill = |id: u64, points: Vec<[f32; 2]>, radius: f32| Patch {
+        id,
+        method: greycard_edit::retouch::Method::Fill,
+        points,
+        radius,
+        ..Default::default()
+    };
+    let retouch = Retouch {
+        enabled: true,
+        patches: vec![
+            fill(1, vec![[0.5, 0.35]], 0.02),
+            fill(2, vec![[0.25, 0.3]], 0.1),
+            fill(3, diagonal(40, [0.3, 0.2], [0.6, 0.4]), 0.01),
+            fill(4, diagonal(200, [0.03, 0.03], [0.97, 0.63]), 0.004),
+        ],
+    };
+    let crops = [
+        ("no crop", None),
+        (
+            "a crop 2% in from each edge",
+            crate::shown::Shown::of(
+                &Geometry {
+                    crop: Some(Crop {
+                        x: 0.02,
+                        y: 0.02,
+                        w: 0.96,
+                        h: 0.96,
+                    }),
+                    ..Geometry::default()
+                },
+                w as f32,
+                h as f32,
+                None,
+            ),
+        ),
+    ];
+    let copy = best(&mut || {
+        black_box(image.clone());
+    });
+    eprintln!("{w}x{h}: frame copy {copy:?}");
+    for (crop, shown) in crops {
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
+        ai.fill_by_test = Some(0.25);
+        ai.set_shown(shown);
+        let mut made = image.clone();
+        retouch.apply_with(&mut made, |p, r, b| ai.fill(p, r, b).ok().map(|(d, _)| d));
+        // From here a fill not served from memory fails: no stand-in,
+        // and no model to make one.
+        ai.fill_by_test = None;
+        let step = best(&mut || {
+            let mut picture = image.clone();
+            ai.fills_unmade(&retouch, &picture);
+            retouch.apply_with(&mut picture, |p, r, b| {
+                Some(ai.fill(p, r, b).expect("kept").0)
+            });
+            black_box(picture);
+        });
+        let ahead = best(&mut || {
+            black_box(ai.fills_unmade(&retouch, &image));
+        });
+        eprintln!("{crop}: whole step {step:?} | fills ahead counted {ahead:?}");
+        // Each patch on the picture as it is when its turn comes.
+        let mut picture = image.clone();
+        for p in &retouch.patches {
+            let region = p.region(w, h).expect("on the frame");
+            let (window, _) = ai.window_of(p, &region, &picture);
+            let print = best(&mut || {
+                black_box(window_print(&picture, &region, window));
+            });
+            let key = best(&mut || {
+                black_box(ai.hidden_key(window, (w, h)));
+            });
+            let served = best(&mut || {
+                black_box(ai.fill(p, &region, &picture).expect("kept"));
+            });
+            let data = ai.fill(p, &region, &picture).expect("kept").0;
+            let cloned = best(&mut || {
+                black_box(data.clone());
+            });
+            let mut scratch = picture.clone();
+            let blend = best(&mut || {
+                greycard_core::develop::retouch::apply_replacement(
+                    &mut scratch,
+                    &region,
+                    &data,
+                    p.opacity,
+                );
+            });
+            greycard_core::develop::retouch::apply_replacement(
+                &mut picture,
+                &region,
+                &data,
+                p.opacity,
+            );
+            eprintln!(
+                "  {}: window {}x{} ({:.1} MP), region {}x{} ({:.1} MP), crop hides {} | \
+                 print {print:?} | crop key {key:?} | served {served:?} | copy {cloned:?} | blend {blend:?}",
+                p.name(),
+                window.width,
+                window.height,
+                (window.width * window.height) as f64 / 1e6,
+                region.width,
+                region.height,
+                (region.width * region.height) as f64 / 1e6,
+                if ai.hidden_key(window, (w, h)).is_some() {
+                    "some"
+                } else {
+                    "none"
+                },
+            );
+        }
+    }
 }

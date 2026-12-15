@@ -1,0 +1,168 @@
+import { Theme } from "../theme.slint";
+
+// The frame's Original beside its edit (Y), side by side: its picture
+// at the viewport's own size, drawn by the window at the viewport's
+// zoom and pan, so a drag, a click, or the wheel here moves both as it
+// would on the edit.
+
+export component BesidePane inherits Rectangle {
+    in property <image> source;
+    in property <brush> canvas;
+    // A name being typed somewhere: the pointer crossing the picture
+    // leaves the keys where they are, as over the viewport.
+    in property <bool> typing;
+    // The pane's word: the backslash's for the Original.
+    in property <string> label;
+    // The label's plate, as the viewport's status line has it.
+    in property <color> plate-ground;
+    in property <bool> plate-hidden;
+    callback pan(length, length);
+    callback zoom(float, length, length);
+    callback wheel-pan(length, length);
+    callback toggle-zoom(length, length);
+    callback focus-keys();
+    // The frame menu, as the viewport opens it: on the right button, or
+    // Control's click where the setting asks.
+    in property <bool> ctrl-click-menu;
+    pure callback menu-shown() -> bool;
+    callback frame-menu(length, length);
+    // The middle button's press, move, and release, in the pane's own
+    // coordinates, which are the viewport's: its pan, and its click's
+    // zoom to 200%.
+    callback middle(PointerEvent, length, length);
+
+    clip: true;
+    background: root.canvas;
+    // At the render's own pixels from the top left, as the viewport's
+    // picture sits in it: drawn at the viewport's size, and the row can
+    // leave the pane a pixel narrower than the viewport, where filling
+    // it would resample the Original; the pixel past it is clipped.
+    picture := Image {
+        x: 0;
+        y: 0;
+        width: root.source.width * 1phx;
+        height: root.source.height * 1phx;
+        image-fit: fill;
+        source: root.source;
+    }
+    TouchArea {
+        property <length> last-x;
+        property <length> last-y;
+        property <length> down-x;
+        property <length> down-y;
+        property <bool> dragged;
+        // The left button's press, which alone pans: another button's
+        // drag does nothing here.
+        property <bool> held;
+        property <duration> pan-at: -1s;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        changed has-hover => {
+            if (self.has-hover && !root.typing) { root.focus-keys(); }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.cancel) {
+                self.held = false;
+                root.middle(e, self.mouse-x, self.mouse-y);
+                return;
+            }
+            if (e.button == PointerEventButton.middle || e.kind == PointerEventKind.move) {
+                root.middle(e, self.mouse-x, self.mouse-y);
+                return;
+            }
+            // The menu, as over the edit: a press that closes one is no
+            // click; the right button, or Control's click, opens it.
+            if (e.kind == PointerEventKind.down && root.menu-shown()) {
+                self.held = false;
+                return;
+            }
+            if (e.kind == PointerEventKind.down
+                    && (e.button == PointerEventButton.right
+                        || (root.ctrl-click-menu && e.button == PointerEventButton.left && e.modifiers.meta))) {
+                self.held = false;
+                root.frame-menu(self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y);
+                return;
+            }
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                self.held = true;
+                root.focus-keys();
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+                self.down-x = self.mouse-x;
+                self.down-y = self.mouse-y;
+                self.dragged = false;
+            } else if (e.kind == PointerEventKind.up) {
+                // A click that did not drag zooms in here, or back
+                // out, as on the edit.
+                if (self.held && !self.dragged) {
+                    root.toggle-zoom(self.mouse-x, self.mouse-y);
+                }
+                self.held = false;
+            }
+        }
+        moved => {
+            if (self.pressed && self.held) {
+                if (abs(self.mouse-x - self.down-x) > 4px || abs(self.mouse-y - self.down-y) > 4px) {
+                    self.dragged = true;
+                }
+                if (self.dragged) {
+                    root.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+                }
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+            }
+        }
+        // As the viewport's wheel: Ctrl or a wheel's whole click zooms
+        // about the pointer, anything else pans.
+        scroll-event(e) => {
+            if (e.modifiers.control) {
+                root.zoom(pow(1.25, e.delta-y / 60px), self.mouse-x, self.mouse-y);
+                return accept;
+            }
+            if (e.delta-x == 0 && e.delta-y != 0
+                    && mod(abs(e.delta-y) / 1px, 60) == 0
+                    && animation-tick() - self.pan-at > 250ms) {
+                root.zoom(e.delta-y > 0 ? 1.25 : 0.8, self.mouse-x, self.mouse-y);
+                return accept;
+            }
+            if (abs(e.delta-x) + abs(e.delta-y) >= 20px) {
+                self.pan-at = animation-tick();
+            }
+            root.wheel-pan(e.delta-x, e.delta-y);
+            return accept;
+        }
+    }
+    // A pinch on a Mac's trackpad zooms about the pointer, as over the
+    // edit.
+    ScaleRotateGestureHandler {
+        property <float> last-scale: 1;
+        started => { self.last-scale = 1; }
+        updated => {
+            if (self.scale > 0 && self.last-scale > 0) {
+                root.zoom(self.scale / self.last-scale, self.center.x, self.center.y);
+            }
+            self.last-scale = self.scale;
+        }
+    }
+    // Bottom left, on the plate the viewport's status line sits on: the
+    // half's name. The pane shows once the Original is in hand; while it
+    // is on its way the edit's status line says so, as the backslash's.
+    plate := Rectangle {
+        visible: !root.plate-hidden;
+        x: Theme.space-3;
+        y: parent.height - self.height - Theme.space-3;
+        width: label.width + 2 * Theme.space-3;
+        height: 24px;
+        border-radius: Theme.radius-md;
+        background: root.plate-ground;
+        label := Text {
+            text: root.label;
+            color: Theme.over-text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            x: Theme.space-3;
+            height: 100%;
+        }
+    }
+}

@@ -7,13 +7,18 @@
 // the sheet takes every key.
 
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, Tally, PathText } from "../controls.slint";
+import { Fact, PathLine } from "../structs.slint";
 import { DangerButton } from "delete-sheet.slint";
 
 export component ArchiveRejectsSheet inherits Rectangle {
     in property <string> title;
     /// The rejects here with their copies there, a line each.
     in property <string> text;
+    /// The look in figures: rejects, copies, size.
+    in property <[Fact]> facts;
+    /// The copies found: each reject's name and its copy's path.
+    in property <[PathLine]> copies;
     /// The rejects with no copy found, not known, or unreadable.
     in property <string> named;
     /// What each button does, and the trash or permanent wording.
@@ -66,19 +71,37 @@ export component ArchiveRejectsSheet inherits Rectangle {
                     color: Theme.text;
                     wrap: word-wrap;
                 }
-                Text {
+                if root.facts.length > 0: Tally {
+                    facts: root.facts;
+                }
+                if root.text != "": Text {
                     text: root.text;
                     font-size: Theme.font-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
+                if root.copies.length > 0: VerticalLayout {
+                    spacing: Theme.space-1;
+                    for copy in root.copies: VerticalLayout {
+                        if copy.name != "": PathText {
+                            text: copy.name;
+                            color: Theme.text;
+                        }
+                        PathText {
+                            text: copy.path;
+                        }
+                    }
+                }
                 if root.named != "": Text {
                     text: root.named;
+                    // Mostly file names: the paths' face.
+                    font-family: Theme.path-font;
                     font-size: Theme.font-xs;
                     color: Theme.text-muted;
                     wrap: word-wrap;
                 }
-                Text {
+                // What Move and Delete do, said only when one is offered.
+                if root.move-text != "" || root.trash-text != "" || root.permanent-text != "": Text {
                     text: root.note;
                     font-size: Theme.font-xs;
                     color: Theme.text-muted;

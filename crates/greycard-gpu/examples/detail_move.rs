@@ -103,7 +103,9 @@ fn main() -> anyhow::Result<()> {
     let uploaded = ctx.upload(&image)?;
     wait()?;
     println!("upload {:.3} s", t.elapsed().as_secs_f64());
-    let out = ctx.viewport_texture(w as u32, h as u32);
+    let out = ctx
+        .viewport_texture(w as u32, h as u32)
+        .expect("a viewport texture");
 
     let mut rows: Vec<(&str, Vec<f64>)> = Vec::new();
     let mut time = |name: &'static str, f: &mut dyn FnMut() -> anyhow::Result<()>| {

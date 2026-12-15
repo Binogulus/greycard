@@ -68,6 +68,10 @@ pub type Key = (u64, usize);
 
 pub use crate::stages::prompted;
 
+/// Each window's crop key by the window and the picture's size
+/// ([`Ai::hidden_key`]).
+type HiddenKeys = HashMap<(Window, (usize, usize)), Option<u64>>;
+
 /// The long side of the preview the models see.
 const PREVIEW: u32 = 2048;
 
@@ -110,6 +114,20 @@ pub struct Ai {
     /// fitted to it, and the shelf's bases let go for it. None outside a
     /// round of the window's fills.
     fill_room: Option<crate::memory::Beside>,
+    /// What the system could give without swapping as a round of the
+    /// window's fills began ([`Ai::set_fill_available`]): on unified
+    /// memory off Apple's hardware no removal is fitted past it, read
+    /// at each round, never held from the remove's load.
+    fill_available: Option<u64>,
+    /// The worker's other models (a set's, the masks' of frames not
+    /// open, a person's looked for), lent for a round of the window's
+    /// fills ([`Ai::lend_others`]): idle on the worker's thread while it
+    /// runs, so what keeps ONNX Runtime's context alive is read and let
+    /// go across them.
+    lent: Vec<Option<Ai>>,
+    /// Holders of WebGPU sessions on other threads, behind their own
+    /// locks ([`Elsewhere`]): the thumbnails' reducer.
+    elsewhere: Vec<std::sync::Arc<dyn Elsewhere>>,
     /// Lets the oldest bases of the shelf of frames left go, for so many
     /// bytes at least: how many went and their bytes. The worker's, for
     /// a round of the window's fills.
@@ -145,6 +163,11 @@ pub struct Ai {
     /// reach a Fill's window, as the last walk's retouch had it
     /// ([`Ai::set_shown`]).
     shown: Option<crate::shown::Shown>,
+    /// [`Ai::hidden_key`] of each window and picture size asked under
+    /// [`Ai::shown`], let go when the crop changes: working one out
+    /// reads every pixel of the window against the outline, and a
+    /// develop asks for each Fill's several times.
+    hidden_keys: std::sync::Mutex<HiddenKeys>,
     /// Each fill refused for the card's memory, by patch id, with the
     /// patch, its window, the card's free memory then, the need, why,
     /// and whether the rest was greycard's own ([`Holder::Editor`]): neither
@@ -162,6 +185,18 @@ pub struct Ai {
     /// again and runs at 512 where 1024 is still short
     /// ([`Ai::room_for_remove`]).
     due_at_512: HashMap<u64, (Patch, Window)>,
+    /// Removals past four times the remove's side ([`fill::past_four`])
+    /// LaMa makes in this process, by patch id, with the patch and its
+    /// window: the remove failed on it, or the card was short of it when
+    /// asked. Made by LaMa, as before the remove took such windows, and
+    /// not asked of the remove again until the file is opened again.
+    lama_past_four: HashMap<u64, (Patch, Window)>,
+    /// LaMa's fills read from disk for removals past four times the
+    /// remove's side, which the remove now makes here
+    /// ([`Ai::fill_from_disk`]): shown while it makes them
+    /// ([`Ai::stand_in`]), and served where the card is short of it
+    /// when asked, so nothing is made again for it.
+    superseded: HashMap<(u64, u32), FillMade>,
     /// Whether a removal at 1024 short of the card runs at 512 at once
     /// ([`Ai::set_fill_fallback`]).
     fill_fallback: bool,
@@ -219,6 +254,25 @@ pub struct Ai {
     /// The last depth map made or read, by its key ([`Ai::depth_map`]):
     /// one for every Depth shape on the frame.
     depth: Option<depth::KeptDepth>,
+    /// The model's answer last made or read, in half floats, and its
+    /// disparity, by the map's key ([`Ai::depth_answer_cached`]): what a
+    /// develop stage that reads the depth is given. Under 2 MB at the
+    /// model's 504 px, beside a frame's hundreds. With it, whether it is
+    /// on disk: a Depth mask's run holds it unwritten until a develop
+    /// asks for it.
+    depth_answer: Option<(depth::KeptAnswer, bool)>,
+    /// A develop's depth whose making failed, by its key, and why: not
+    /// made again for the open frame until the key moves
+    /// ([`Ai::develop_depth_missing`]), so the window's rounds end.
+    /// With whether it was the card's room, twice in one round: that
+    /// one goes when a later give-back frees the card
+    /// ([`Ai::depth_card_freed`]).
+    depth_failed: Option<(Print, String, bool)>,
+    /// The AF area of a file at a turn, as fractions of its develop's
+    /// frame, read from its head once (`depth::af_area`) against a map
+    /// of the shape whose aspect's bits it holds: what a lens blur's
+    /// Auto focus is found at.
+    depth_af: Option<(PathBuf, u8, u32, Option<[f32; 4]>)>,
     /// The depth model's session, held for an export set alone
     /// ([`Ai::set_patience`]); the window's runs let it go.
     depth_session: Option<greycard_ai::Depth>,
@@ -245,10 +299,14 @@ pub struct Ai {
     /// the model's own scale, near 0 and far 1: for a test of when the
     /// map is made and what reads it.
     #[cfg(any(test, feature = "testing"))]
-    pub depth_by_test: Option<fn(&Rgb8) -> greycard_ai::Mask>,
+    pub depth_by_test: Option<fn(&Rgb8) -> greycard_ai::depth::Raw>,
     /// How many times the depth model, or the test's stand-in, ran.
     #[cfg(any(test, feature = "testing"))]
     depth_runs: usize,
+    /// How many of the stand-in's next runs are refused for the card's
+    /// room: for a test.
+    #[cfg(any(test, feature = "testing"))]
+    pub depth_short_by_test: usize,
     /// The retouched picture's kept work while the base's is in the
     /// fields, and the other way round while a shape is made again.
     other_side: Side,
@@ -280,6 +338,10 @@ pub struct Ai {
     /// fails as a model that will not load fails, not remembered.
     #[cfg(any(test, feature = "testing"))]
     pub fill_by_test: Option<f32>,
+    /// Whether the adapter's shaders take 16-bit floats, as a test has
+    /// it, in place of the adapter's answer; `None` asks the adapter.
+    #[cfg(any(test, feature = "testing"))]
+    pub f16_by_test: Option<bool>,
     /// The card's free memory as a test has it, in bytes, in place of
     /// the backend's answer; `None` leaves it not known.
     #[cfg(any(test, feature = "testing"))]
@@ -395,9 +457,13 @@ pub struct Ai {
     /// A patient walk was refused a run for the card's memory, no
     /// fallback taking it ([`Ai::short_failed`]).
     short_failed: bool,
-    /// The tiling the learned denoiser last loaded ran at, by tier
-    /// ([`Ai::denoiser_tiling`]).
-    denoiser_tiling: Option<(&'static str, greycard_ai::denoise::Tiling)>,
+    /// The tiling the learned denoiser last loaded ran at, and what on,
+    /// by tier ([`Ai::denoiser_tiling`]).
+    denoiser_tiling: Option<(
+        &'static str,
+        greycard_ai::denoise::Tiling,
+        greycard_ai::denoise::Runs,
+    )>,
 }
 
 /// A raster made again on the retouched picture: the shape, the print
@@ -464,6 +530,9 @@ impl Ai {
             remove: None,
             fills_queued: false,
             fill_room: None,
+            fill_available: None,
+            lent: Vec::new(),
+            elsewhere: Vec::new(),
             shelf_let_go: None,
             removes_ran: false,
             denoiser: None,
@@ -471,9 +540,12 @@ impl Ai {
             failed: HashMap::new(),
             windows: HashMap::new(),
             shown: None,
+            hidden_keys: Default::default(),
             refused: HashMap::new(),
             short_at_1024: HashMap::new(),
             due_at_512: HashMap::new(),
+            lama_past_four: HashMap::new(),
+            superseded: HashMap::new(),
             fill_fallback: false,
             preview: None,
             own_curve: None,
@@ -494,6 +566,9 @@ impl Ai {
             fell_back: std::collections::HashSet::new(),
             salt: None,
             depth: None,
+            depth_answer: None,
+            depth_failed: None,
+            depth_af: None,
             depth_session: None,
             depth_lenses: None,
             depth_kept: false,
@@ -507,6 +582,8 @@ impl Ai {
             depth_by_test: None,
             #[cfg(any(test, feature = "testing"))]
             depth_runs: 0,
+            #[cfg(any(test, feature = "testing"))]
+            depth_short_by_test: 0,
             other_side: Side::default(),
             awaiting_fp16: None,
             disk: true,
@@ -519,6 +596,8 @@ impl Ai {
             scene_runs: 0,
             #[cfg(any(test, feature = "testing"))]
             fill_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            f16_by_test: None,
             #[cfg(any(test, feature = "testing"))]
             free_memory_by_test: None,
             #[cfg(any(test, feature = "testing"))]
@@ -661,15 +740,20 @@ impl Ai {
         self.given.clear();
         self.fell_back.clear();
         self.depth = None;
+        self.depth_answer = None;
+        self.depth_failed = None;
         self.depth_given = None;
         self.other_side = Side::default();
         self.fills.clear();
         self.failed.clear();
         self.windows.clear();
         self.shown = None;
+        self.hidden_keys_kept().clear();
         self.refused.clear();
         self.short_at_1024.clear();
         self.due_at_512.clear();
+        self.lama_past_four.clear();
+        self.superseded.clear();
         self.preview = None;
         self.own_curve = None;
         self.embedding = None;

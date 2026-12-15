@@ -184,6 +184,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         copyright,
         title,
         caption,
+        keywords,
         sublocation,
         city,
         state,
@@ -191,6 +192,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         rating,
         label,
         gps,
+        position,
     } = r;
     h.text(what, "");
     for (name, v) in [
@@ -210,8 +212,23 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         }
     }
     h.num("rating", rating.map_or(u64::MAX, u64::from));
+    // Only when there are any, so a frame with none keeps the
+    // fingerprint it had before exports carried keywords.
+    if !keywords.is_empty() {
+        h.num("keywords", keywords.len() as u64);
+        for k in keywords {
+            h.text("keyword", k);
+        }
+    }
+    // Only when there is one, as the keywords.
+    if let Some(p) = position {
+        h.num("latitude", p.latitude().to_bits());
+        h.num("longitude", p.longitude().to_bits());
+        h.num("altitude", p.altitude().map_or(u64::MAX, f64::to_bits));
+    }
+    // Only when overridden, so an untouched frame keeps upstream's fingerprint.
     match gps {
-        greycard_core::gps::GpsOverride::Keep => h.text("gps", "\0keep"),
+        greycard_core::gps::GpsOverride::Keep => {}
         greycard_core::gps::GpsOverride::Removed => h.text("gps", "\0removed"),
         greycard_core::gps::GpsOverride::Set(c) => {
             h.num("gps.lat", c.lat().to_bits());
@@ -282,6 +299,7 @@ mod tests {
             turn: 0,
             time_shift: 0,
             said: Box::new(said_of(meta)),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: source.with_extension("jpg"),
@@ -320,12 +338,44 @@ mod tests {
         let mut titled = meta.clone();
         titled.set_title("Dusk");
         assert_ne!(of(&s, &frame(&source, &titled)), base, "the title");
+        let mut tagged = meta.clone();
+        tagged.set_keywords(vec!["harbor".into()]);
+        assert_ne!(of(&s, &frame(&source, &tagged)), base, "the keywords");
         let rejected = Meta {
             flag: Flag::Reject,
             ..meta.clone()
         };
         assert_eq!(said_of(&rejected), said_of(&meta), "a reject is not said");
         assert_eq!(of(&s, &frame(&source, &rejected)), base, "nor printed");
+        // A sidecar's position, and a move of it.
+        let placed = |lat: f64| Frame {
+            said: Box::new(
+                said_of(&meta).with_position(greycard_core::exif::Position::new(lat, 5.0, None)),
+            ),
+            ..frame(&source, &meta)
+        };
+        let at = of(&s, &placed(60.0));
+        assert_ne!(at, base, "the position");
+        assert_ne!(of(&s, &placed(60.0001)), at, "a move of it");
+        // Read beside the source by the frame itself, as the worker
+        // reads it before the fingerprint: printed the same.
+        std::fs::write(
+            greycard_edit_io::xmp::long_path(&source),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+   exif:GPSLatitude="60,0N" exif:GPSLongitude="5,0E"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let mut asks = Frame {
+            read_position: true,
+            ..frame(&source, &meta)
+        };
+        assert_eq!(of(&s, &asks), base, "not read until taken");
+        asks.take_position();
+        assert_eq!(of(&s, &asks), at, "the position beside it, printed");
+        let mut not = frame(&source, &meta);
+        not.take_position();
+        assert_eq!(of(&s, &not), base, "a frame that does not ask");
         crate::testing::remove_dir_retry(&dir);
     }
 

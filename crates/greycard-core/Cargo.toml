@@ -17,6 +17,8 @@ rawler.workspace = true
 image.workspace = true
 rawcolor.workspace = true
 rayon.workspace = true
+# Half floats for the lens blur's kept planes.
+half.workspace = true
 thiserror.workspace = true
 # erf for the learned highlight fill's exact GELU; std has none.
 libm.workspace = true
@@ -27,6 +29,12 @@ weezl.workspace = true
 # A TIFF's directory read before its decode, to refuse a header whose
 # file cannot hold the frame it claims.
 tiff.workspace = true
+# A DNG's transparency mask: Deflate's strips, JPEG XL's tiles (the
+# same decoder rawler reads the raw image's with), and the crop the
+# file's own XMP packet keeps for it.
+flate2.workspace = true
+jxl-oxide.workspace = true
+roxmltree.workspace = true
 
 # A HEIF read by the Mac's own decoder, ImageIO (`picture/imageio.rs`),
 # so nothing of ours carries an HEVC decoder: Core Foundation's types,
@@ -44,13 +52,14 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 libloading = "0.9"
 
+# The errors a flush is refused with, and the plain `fsync` that
+# stands in for Apple's full one on a volume without it (`fs.rs`).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
-# Deflate TIFF strips built in the tests.
-flate2.workspace = true
 # The layering test reads `cargo metadata`'s JSON.
 serde_json.workspace = true
-# The XMP packets parsed back, as a strict reader would.
-roxmltree.workspace = true
 
 [features]
 # Nikon High Efficiency (HE and HE*) raws, through rawler's JPEG XS

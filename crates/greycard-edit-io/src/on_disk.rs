@@ -98,18 +98,30 @@ pub fn load_sidecar_said(
     load_sidecar_stars(f, sidecars, fresh, shape, lift, CameraStars::Read)
 }
 
-/// Where a read of a raw with no `.gcd` takes the stars its camera
-/// wrote ([`xmp::camera_under`]): laid into the sidecar as it is
-/// loaded, as read, so no reader ever holds one whose stars are still
-/// to come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a read of a frame with no `.gcd` takes what its file says
+/// inside it ([`xmp::inside_under`]: the stars its camera wrote, the
+/// words another program wrote into its packet): laid into the sidecar
+/// as it is loaded, as read, so no reader ever holds one whose stars or
+/// words are still to come.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CameraStars {
-    /// From the raw's head, once, at the load. A raw that will not read
-    /// (a share away) loads with none, and the next load reads again.
+    /// From the file's head, once, at the load. A file that will not
+    /// read (a share away) loads with none, and the next load reads
+    /// again.
     Read,
     /// As a reader that knows them has them (the index's row), with no
-    /// raw read.
-    Given(Option<u8>),
+    /// file read.
+    Given(xmp::Inside),
+}
+
+impl CameraStars {
+    /// Given: these stars, and no words.
+    pub fn stars(stars: Option<u8>) -> Self {
+        CameraStars::Given(xmp::Inside {
+            stars,
+            ..xmp::Inside::default()
+        })
+    }
 }
 
 /// [`load_sidecar_said`] with the camera's stars taken as `stars`
@@ -123,7 +135,7 @@ pub fn load_sidecar_stars(
     stars: CameraStars,
 ) -> (Sidecar, Option<Trouble>) {
     match sidecars {
-        Some(placement) => load(f, Some(placement), fresh, true, shape, lift, stars),
+        Some(placement) => load(f, Some(placement), fresh, true, shape, lift, stars, true),
         None => {
             let mut sidecar = fresh_sidecar(f, fresh);
             lift_unrecorded(f, &mut sidecar, lift);
@@ -195,6 +207,21 @@ pub fn camera_stars_of(f: &Path) -> Option<u8> {
     camera_stars_read(f).flatten()
 }
 
+/// What the file at `f` says inside it ([`xmp::Inside`]), read from its
+/// head: nothing for a file that keeps no packet where one is looked
+/// for; none at all when it could not be read (a share away, no
+/// permission), which says nothing of it: said in the log. Off the
+/// window's thread.
+pub fn inside_read(f: &Path) -> Option<xmp::Inside> {
+    match greycard_core::decode::camera_rating_read(f) {
+        Ok(found) => Some(xmp::inside(&found)),
+        Err(e) => {
+            log::warn!("{}: what it says inside not read: {e}", f.display());
+            None
+        }
+    }
+}
+
 /// [`camera_stars_of`], none when the raw could not be read at all (a
 /// share away, no permission), which says nothing of its stars: said
 /// in the log.
@@ -217,6 +244,17 @@ pub fn camera_stars_on_first(f: &Path, sidecar: &mut Sidecar) {
     if sidecar.meta.rating == 0
         && greycard_core::decode::is_raw_path(f)
         && Sidecar::find(f).is_none()
+    {
+        camera_stars_on_new(f, sidecar);
+    }
+}
+
+/// [`camera_stars_on_first`] for a writer that has looked for the
+/// frame's `.gcd` itself and found none: the look is two stats, a round
+/// trip each over a share, and its answer is the writer's already.
+pub fn camera_stars_on_new(f: &Path, sidecar: &mut Sidecar) {
+    if sidecar.meta.rating == 0
+        && greycard_core::decode::is_raw_path(f)
         && let Some(Some(stars)) = camera_stars_read(f)
     {
         sidecar.rating_as_read(stars);
@@ -349,7 +387,7 @@ pub fn read_sidecar_fresh(
     shape: FrameShape,
     lift: Lift,
 ) -> (Sidecar, Option<Trouble>) {
-    load(f, None, fresh, true, shape, lift, CameraStars::Read)
+    load(f, None, fresh, true, shape, lift, CameraStars::Read, true)
 }
 
 /// [`read_sidecar_fresh`] for a reader that takes only the edit (a
@@ -360,7 +398,16 @@ pub fn read_edit_fresh(
     shape: FrameShape,
     lift: Lift,
 ) -> (Sidecar, Option<Trouble>) {
-    load(f, None, fresh, true, shape, lift, CameraStars::Given(None))
+    load(
+        f,
+        None,
+        fresh,
+        true,
+        shape,
+        lift,
+        CameraStars::stars(None),
+        true,
+    )
 }
 
 /// [`read_sidecar_said`] for a reader that only looks ahead (the
@@ -379,8 +426,34 @@ pub fn peek_sidecar(f: &Path, fresh: Fresh, lift: Lift) -> (Sidecar, Option<Trou
         false,
         frame_shape,
         lift,
-        CameraStars::Given(None),
+        CameraStars::stars(None),
+        true,
     )
+}
+
+/// The sidecar of the frame at `f` for a reader on the window's thread
+/// that takes only its words and records (an export of a frame the
+/// window has not read): the `.gcd`, a raw with none starting as
+/// `fresh` says, with what the XMP beside it says taken over its meta
+/// by the open's own rules ([`xmp::adopt`]), and the frame's own file
+/// never opened, so a share that is slow or gone costs the window no
+/// more than the sidecars beside the frame. Nothing measures the frame
+/// (a turn the XMP asks for is not taken, and a state that waits on the
+/// frame's shape waits), what the file says inside it (its camera's
+/// stars, the words in its packet) is as `inside` gives it, nothing is
+/// written, and nothing is said.
+pub fn read_words(f: &Path, fresh: Fresh, inside: xmp::Inside) -> Sidecar {
+    let (sidecar, _) = load(
+        f,
+        None,
+        fresh,
+        false,
+        |_, _| None,
+        Lift::Left,
+        CameraStars::Given(inside),
+        false,
+    );
+    sidecar
 }
 
 /// The sidecar read, and with `takes` a Lightroom develop beside it
@@ -391,7 +464,10 @@ pub fn peek_sidecar(f: &Path, fresh: Fresh, lift: Lift) -> (Sidecar, Option<Trou
 /// turn the XMP asks for, waits on it. `lift` is what the reader knows
 /// of the frame's capture lift, which every line with no state takes
 /// ([`lift_unrecorded`]); `stars` where the camera's stars come from
-/// ([`load_sidecar_stars`]).
+/// ([`load_sidecar_stars`]); `opens` whether the frame's own file may
+/// be opened for the camera's orientation a turn in the XMP is measured
+/// against.
+#[allow(clippy::too_many_arguments)]
 fn load(
     f: &Path,
     takes: Option<Placement>,
@@ -400,6 +476,7 @@ fn load(
     shape: FrameShape,
     lift: Lift,
     stars: CameraStars,
+    opens: bool,
 ) -> (Sidecar, Option<Trouble>) {
     let mut trouble = None;
     // A picture that is not a raw starts from its own default.
@@ -480,6 +557,9 @@ fn load(
         f,
         &mut sidecar,
         || {
+            if !opens {
+                return None;
+            }
             greycard_core::decode::orientation_path(f)
                 .inspect_err(|e| {
                     said(
@@ -494,16 +574,24 @@ fn load(
         |turn| shape(f, turn),
         say,
     );
-    // The camera's rating, for a raw with no `.gcd`: read from the
-    // pieces a metadata read kept, where one did, or from the raw's
-    // head; or as `stars` gives it.
-    if matches!(trouble, Some(Trouble::Missing)) && !took.rated {
-        match stars {
-            CameraStars::Read => {
-                xmp::camera_under(&mut sidecar, took, || camera_stars_read(f).flatten())
-            }
-            CameraStars::Given(given) => xmp::camera_under(&mut sidecar, took, || given),
+    // What the file says inside it, for a frame with no `.gcd`: its
+    // camera's rating, and the words in its packet where no XMP is
+    // beside it; read from the pieces a metadata read kept, where one
+    // did, or from the file's head; or as `stars` gives it.
+    // Over a `.gcd` with no XMP beside the frame, the packet's words
+    // fill only what the `.gcd` never said.
+    let inside = || match stars {
+        CameraStars::Read => inside_read(f),
+        CameraStars::Given(given) => Some(given),
+    };
+    match &trouble {
+        Some(Trouble::Missing) => xmp::inside_under(&mut sidecar, took, inside),
+        // Only a file that may hold words is read for them: a camera's
+        // raw keeps none, and its stars are the `.gcd`'s here.
+        None if greycard_core::decode::may_hold_words(f) => {
+            xmp::inside_over_ours(&mut sidecar, took, inside)
         }
+        None | Some(Trouble::Unreadable(_)) => {}
     }
     // A turn taken from somebody else's file turns the
     // picture under the user without their having pressed
@@ -1172,6 +1260,125 @@ mod tests {
         let (read, _) = read_sidecar_said(&raw, Lift::Read);
         assert_eq!(read.turn, 1);
         assert_eq!(headers(), was + 1, "no header read");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The packet Lightroom saves into a picture: a title, a caption,
+    /// two keywords, four stars, and a green label.
+    const THEIR_WORDS: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmp:Rating="4" xmp:Label="Green">
+   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Dusk</rdf:li></rdf:Alt></dc:title>
+   <dc:description><rdf:Alt><rdf:li xml:lang="x-default">From the quay</rdf:li></rdf:Alt></dc:description>
+   <dc:subject><rdf:Bag><rdf:li>sea</rdf:li><rdf:li>rocks</rdf:li></rdf:Bag></dc:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+    /// A JPEG's head made here: its start, its XMP segment holding
+    /// `packet`, and its scan with a few bytes; nothing a decoder would
+    /// show, and nothing a load of the sidecar asks it to.
+    fn jpeg_holding(packet: &[u8]) -> Vec<u8> {
+        let header = b"http://ns.adobe.com/xap/1.0/\0";
+        let mut file = vec![0xff, 0xd8, 0xff, 0xe1];
+        file.extend(((2 + header.len() + packet.len()) as u16).to_be_bytes());
+        file.extend(header);
+        file.extend(packet);
+        file.extend([0xff, 0xda, 0, 4, 1, 2, 0x55, 0x55, 0xff, 0xd9]);
+        file
+    }
+
+    /// A load of a JPEG with nothing beside it lays the words in its
+    /// packet, as read; an XMP beside it wins outright, its words alone;
+    /// a `.gcd` keeps what it says and its rating, the packet filling
+    /// only what it never said; a packet cut short gives nothing; and
+    /// a read on the window's thread lays what the row gives and opens
+    /// nothing.
+    #[test]
+    fn a_picture_s_own_words_are_laid_where_nothing_beside_says_any() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-words-inside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |f: &Path| {
+            let beside = Some(Placement::Beside);
+            load_sidecar_said(f, beside, Fresh::default(), |_, _| None, Lift::Left).0
+        };
+        let bare = dir.join("a.jpg");
+        std::fs::write(&bare, jpeg_holding(THEIR_WORDS.as_bytes())).unwrap();
+        let s = load(&bare);
+        assert_eq!(
+            (s.meta.title.as_str(), s.meta.caption.as_str()),
+            ("Dusk", "From the quay")
+        );
+        assert_eq!(s.meta.keywords, ["sea", "rocks"]);
+        assert_eq!(
+            (s.meta.rating, s.meta.label),
+            (4, greycard_edit::meta::Label::Green)
+        );
+        assert!(Sidecar::find(&bare).is_none(), "nothing written");
+
+        let beside = dir.join("b.jpg");
+        std::fs::write(&beside, jpeg_holding(THEIR_WORDS.as_bytes())).unwrap();
+        std::fs::write(
+            xmp::short_path(&beside),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:subject><rdf:Bag><rdf:li>harbor</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let s = load(&beside);
+        assert_eq!(s.meta.keywords, ["harbor"], "the XMP beside wins");
+        assert!(s.meta.title.is_empty() && s.meta.caption.is_empty());
+        assert_eq!(s.meta.label, greycard_edit::meta::Label::None);
+
+        let ours = dir.join("c.jpg");
+        std::fs::write(&ours, jpeg_holding(THEIR_WORDS.as_bytes())).unwrap();
+        let mut gcd = Sidecar::default();
+        gcd.meta.set_caption("Ours");
+        gcd.save(&ours).unwrap();
+        let before = std::fs::read(Sidecar::path_in(&ours, Placement::Beside)).unwrap();
+        let s = load(&ours);
+        assert_eq!(s.meta.caption, "Ours", "the .gcd's word stands");
+        assert_eq!(
+            s.meta.keywords,
+            ["sea", "rocks"],
+            "what it never said, filled"
+        );
+        assert_eq!(s.meta.title, "Dusk");
+        assert_eq!(s.meta.rating, 0, "the .gcd's rating, none included");
+        let after = std::fs::read(Sidecar::path_in(&ours, Placement::Beside)).unwrap();
+        assert_eq!(before, after, "nothing written");
+
+        let cut = dir.join("d.jpg");
+        let whole = jpeg_holding(THEIR_WORDS.as_bytes());
+        std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
+        assert!(
+            load(&cut).meta.is_empty(),
+            "a packet cut short gives nothing"
+        );
+
+        // The window's read for an export: what the row gives, the file
+        // never opened (a file that is not there is not missed).
+        let gone = dir.join("gone.jpg");
+        let given = xmp::inside(&greycard_core::decode::CameraRating {
+            packet: Some(THEIR_WORDS.as_bytes().to_vec()),
+            tag: None,
+        });
+        let s = read_words(&gone, Fresh::default(), given);
+        assert_eq!(s.meta.keywords, ["sea", "rocks"]);
+        assert_eq!(s.meta.title, "Dusk");
+        assert!(
+            read_words(&gone, Fresh::default(), Default::default())
+                .meta
+                .is_empty()
+        );
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }

@@ -1,9 +1,9 @@
 // The Crop tab's sections: the crop and its aspect, the rotation and
 // the level, the perspective and its guide.
 
-import { ComboBox, LineEdit } from "std-widgets.slint";
+
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Typing } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, PanelButton, IconChoice, TipArea, Typing, ButtonKeys, TextField } from "../controls.slint";
 
 export component CropSection inherits Section {
     in-out property <bool> crop-mode;
@@ -18,6 +18,9 @@ export component CropSection inherits Section {
     // these are empty until then.
     in-out property <[string]> aspect-labels;
     in-out property <[string]> aspect-keys;
+    /// Each entry's shape, its width over its height as landscape; 0
+    /// for one with none (Free, Original, Custom).
+    in property <[float]> aspect-shapes;
     // A name's place in the list, which the Rust side finds.
     pure callback aspect-index-of(string) -> int;
     // A custom ratio typed and accepted or left: the Rust side keeps
@@ -26,12 +29,18 @@ export component CropSection inherits Section {
     in-out property <bool> portrait;
     in property <bool> portrait-shown;
     in property <bool> portrait-live: true;
+    // The crop may reach past the picture's edge (`Geometry.past_edge`).
+    in-out property <bool> past-edge;
+    callback past-edge-toggled();
     // Draw in hand: the next drag on the picture, inside the crop
     // too, draws a fresh one (`Viewport.crop-draw-armed`).
     in-out property <bool> crop-draw-armed;
     // The guide drawn inside the crop, a view's and no part of the
     // edit (`Viewport.crop-overlay`); a choice is kept in the file.
     in-out property <string> crop-overlay;
+    /// The Guides list and the Aspect list opened from outside, for a capture.
+    in-out property <bool> guides-shown <=> overlay-box.shown;
+    in-out property <bool> aspects-shown <=> aspect-box.shown;
     callback crop-overlay-chosen();
     callback crop-toggled();
     // The Crop button: the window's, which R shares.
@@ -63,9 +72,7 @@ export component CropSection inherits Section {
             root.aspect-typing = false;
             root.geometry-settled();
         }
-        aspect-box.current-index = root.aspect-index-of(root.aspect-name);
     }
-    changed aspect-keys => { aspect-box.current-index = root.aspect-index-of(root.aspect-name); }
     // The guides by their names, which the settings file keeps, in
     // the order O steps through them (`panel::crop::overlay`).
     property <[string]> overlays: ["Thirds", "Golden ratio", "Golden spiral", "Diagonals", "Triangles", "None"];
@@ -73,7 +80,6 @@ export component CropSection inherits Section {
         return name == "Thirds" ? 0 : name == "Golden ratio" ? 1 : name == "Golden spiral" ? 2
             : name == "Diagonals" ? 3 : name == "Triangles" ? 4 : name == "None" ? 5 : -1;
     }
-    changed crop-overlay => { overlay-box.current-index = root.overlay-index(root.crop-overlay); }
     // A named ratio as it reads wide, and as it reads tall: the long
     // side first, then the short. Original, Custom, and the square have
     // no pair here, so they have no words in the tip.
@@ -87,8 +93,8 @@ export component CropSection inherits Section {
             : name == "7:5" ? "5:7" : name == "16:9" ? "9:16" : name == "16:10" ? "10:16"
             : name == "65:24" ? "24:65" : "";
     }
-    // The ratio the crop holds now, and the one the switch turns it
-    // into, as the Portrait row writes them.
+    // The ratio the crop holds now, and the one the other way up, as
+    // the orientation row's hover text writes them.
     property <string> shown-text: root.portrait-shown ? root.tall-text(root.aspect-name) : root.wide-text(root.aspect-name);
     property <string> flipped-text: root.portrait-shown ? root.wide-text(root.aspect-name) : root.tall-text(root.aspect-name);
 
@@ -106,9 +112,9 @@ export component CropSection inherits Section {
                 primary: root.crop-mode;
                 clicked => { root.crop-clicked(); }
             }
-            // A crop at the whole frame leaves nowhere outside it to
-            // start a drag, and a drag inside moves it: this one shot
-            // makes the next drag draw wherever it starts. As the Level
+            // A drag outside the crop turns the picture and one inside
+            // moves the crop: this one shot makes the next drag draw
+            // wherever it starts, as Alt does for a drag. As the Level
             // does, it brings crop mode with it.
             draw-button := PanelButton {
                 // Crop section: the button that starts a new crop drawn by hand
@@ -128,24 +134,115 @@ export component CropSection inherits Section {
         HorizontalLayout {
             spacing: Theme.space-2;
             aspect-words := Text { accessible-role: none; text: @tr("Aspect"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-            aspect-box := ComboBox {
-                accessible-label: aspect-words.text;
+            aspect-box := IconChoice {
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                name: aspect-words.text;
                 // Crop aspect choices
-                model: root.aspect-labels;
-                current-index: root.aspect-index-of(root.aspect-name);
+                options: root.aspect-keys;
+                labels: root.aspect-labels;
+                current: root.aspect-name;
                 selected(v) => {
-                    root.aspect-name = root.aspect-keys[self.current-index];
-                    root.geometry-changed();
+                    if (v != root.aspect-name) {
+                        root.aspect-name = v;
+                        root.geometry-changed();
+                    }
+                }
+            }
+            // The crop's way up, as a frame of its shape: a click
+            // stands it up or lays it down. It is the stored flag under
+            // a ratio, read against the plane under "Original" (see
+            // `portrait-shown`). Under Free and 1:1 nothing reads it,
+            // so the button is greyed and says why; otherwise the tip
+            // says what a click turns the ratio into.
+            portrait-toggle := Rectangle {
+                property <string> greyed: root.aspect-name == "1:1"
+                        // Crop section: the orientation button's hover text under 1:1
+                        ? @tr("A square is the same either way up.")
+                    : !root.portrait-live
+                        // Crop section: the orientation button's hover text under Free
+                        ? @tr("Pick a ratio to turn it upright.")
+                    : "";
+                property <string> turns: root.flipped-text == ""
+                        // Crop section: the orientation button's hover text, no ratio named
+                        ? @tr("Stands the crop up, or lays it down.")
+                    : root.portrait-shown
+                        // Crop section, upright now: tall ratio now, wide ratio after
+                        ? @tr("Lays {} down as {}.", root.shown-text, root.flipped-text)
+                        // Crop section, lying now: wide ratio now, tall ratio after
+                        : @tr("Stands {} up as {}.", root.shown-text, root.flipped-text);
+                property <bool> usable: self.greyed == "";
+                // The ratio as landscape: the list's, or 3:2 for an
+                // entry with no shape of its own (Free, Original, Custom).
+                property <float> wide: aspect-box.index >= 0 && aspect-box.index < root.aspect-shapes.length
+                    && root.aspect-shapes[aspect-box.index] > 0 ? root.aspect-shapes[aspect-box.index] : 1.5;
+                property <float> shape: root.portrait-live && root.portrait-shown ? 1 / self.wide : self.wide;
+                function flip() {
+                    if (self.usable) {
+                        root.portrait = !root.portrait;
+                        root.geometry-changed();
+                    }
+                }
+                width: 40px;
+                height: aspect-box.height;
+                horizontal-stretch: 0;
+                border-radius: Theme.radius-md;
+                border-width: flip-keys.has-focus ? 2px : 1px;
+                border-color: flip-keys.has-focus ? Theme.focus-ring : Theme.border;
+                background: flip-area.has-hover && self.usable ? Theme.hover : Theme.base;
+                opacity: self.usable ? 1 : 0.45;
+                accessible-role: button;
+                // Spoken by a screen reader: the Crop section's button
+                // that lays the crop down or stands it up
+                accessible-label: @tr("Orientation");
+                // Crop section: the crop laid down, or stood upright
+                accessible-value: root.portrait-shown ? @tr("crop orientation" => "Portrait") : @tr("crop orientation" => "Landscape");
+                accessible-description: self.usable ? self.turns : self.greyed;
+                accessible-enabled: self.usable;
+                accessible-action-default => {
+                    if (self.usable) { flip-keys.focus(); }
+                    self.flip();
+                }
+                Rectangle {
+                    width: max(5px, 18px * min(1, portrait-toggle.shape));
+                    height: max(5px, 18px / max(1, portrait-toggle.shape));
+                    border-radius: 1.5px;
+                    border-width: 1.5px;
+                    border-color: Theme.text;
+                    animate width, height { duration: 120ms; easing: ease-out; }
+                }
+                // The keys, as a Switch's: Tab or a click brings them
+                // here, Space or Return flips it, and any other key is
+                // the window's. Greyed while it held them, its own two
+                // are taken and do nothing. Under the pointer's area, as
+                // a Switch's is: over it, it would take the click.
+                flip-keys := FocusScope {
+                    enabled: portrait-toggle.usable;
+                    key-pressed(e) => {
+                        if (e.text == " " || e.text == Key.Return) {
+                            portrait-toggle.flip();
+                            return accept;
+                        }
+                        return ButtonKeys.pass(e) ? accept : reject;
+                    }
+                }
+                flip-area := TipArea {
+                    words: portrait-toggle.usable ? portrait-toggle.turns : portrait-toggle.greyed;
+                    mouse-cursor: portrait-toggle.usable ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => {
+                        if (portrait-toggle.usable) { flip-keys.focus(); }
+                        portrait-toggle.flip();
+                    }
                 }
             }
         }
         if root.aspect-name == "Custom": HorizontalLayout {
             spacing: Theme.space-2;
             Text { text: @tr("Custom"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-            custom-aspect-field := LineEdit {
+            custom-aspect-field := TextField {
                 text <=> root.aspect-custom;
                 placeholder-text: "W:H";
-                accessible-label: @tr("Custom aspect");
+                name: @tr("Custom aspect");
                 // Enter or Escape gives the keys back to the window.
                 accepted(t) => {
                     root.custom-accepted();
@@ -172,50 +269,19 @@ export component CropSection inherits Section {
                 }
             }
         }
-        // Shows whether the crop is tall, which is the stored flag but
-        // under "Original" on a tall plane (see `portrait-shown`). A
-        // click flips the flag, and so what is shown, either way. Under
-        // Free nothing reads the flag, so the switch is greyed and a
-        // click is nothing. The ratio it gives now is written at the
-        // row's right, and the tip says what a click turns it into.
-        Rectangle {
-            height: Theme.control-height;
-            portrait-toggle := Toggle {
-                // Crop section: the toggle that stands the aspect upright
-                label: @tr("Portrait");
-                tip: root.aspect-name == "1:1"
-                        // Crop section: the Portrait switch's hover text under 1:1
-                        ? @tr("A square is the same either way up.")
-                    : !root.portrait-live
-                        // Crop section: the Portrait switch's hover text under Free
-                        ? @tr("Pick a ratio to turn it upright.")
-                    : root.flipped-text == ""
-                        // Crop section: the Portrait switch's hover text, no ratio named
-                        ? @tr("Stands the crop up, or lays it down.")
-                    : root.portrait-shown
-                        // Crop section, Portrait on: tall ratio now, wide ratio after
-                        ? @tr("Lays {} down as {}.", root.shown-text, root.flipped-text)
-                        // Crop section, Portrait off: wide ratio now, tall ratio after
-                        : @tr("Stands {} up as {}.", root.shown-text, root.flipped-text);
-                checked: root.portrait-shown;
-                enabled: root.portrait-live;
-                follows: true;
-                toggled => {
-                    if (root.portrait-live) {
-                        root.portrait = !root.portrait;
-                        root.geometry-changed();
-                    }
-                }
-            }
-            Text {
-                accessible-role: none;
-                x: parent.width - self.width;
-                width: self.preferred-width;
-                height: 100%;
-                text: root.shown-text;
-                color: Theme.text-muted;
-                font-size: Theme.font-sm;
-                vertical-alignment: center;
+        // Where the crop may lie: held on the picture, or let out past
+        // it to the corners a turn or a perspective leaves empty, which
+        // the export writes black.
+        past-edge-toggle := Toggle {
+            // Crop section: the switch that lets the crop past the picture's edge
+            label: @tr("Past the edge");
+            // Crop section: the Past the edge switch's hover text
+            tip: @tr("Lets the crop reach past the picture after a turn or a perspective. What the picture does not cover is exported black.");
+            checked: root.past-edge;
+            follows: true;
+            toggled => {
+                root.past-edge = !root.past-edge;
+                root.past-edge-toggled();
             }
         }
         // The guide over the crop in crop mode: a view's, so the
@@ -231,15 +297,29 @@ export component CropSection inherits Section {
                 font-size: Theme.font-sm;
                 vertical-alignment: center;
             }
-            overlay-box := ComboBox {
-                accessible-label: overlay-words.text;
+            // Each guide's picture before its name, in the list and
+            // on the button.
+            overlay-box := IconChoice {
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                name: overlay-words.text;
+                options: root.overlays;
                 // Crop section: composition guides drawn over the crop
-                model: [@tr("Thirds"), @tr("Golden ratio"), @tr("Golden spiral"), @tr("Diagonals"),
+                labels: [@tr("Thirds"), @tr("Golden ratio"), @tr("Golden spiral"), @tr("Diagonals"),
                     @tr("Triangles"), @tr("crop guide" => "None")];
-                current-index: root.overlay-index(root.crop-overlay);
+                icons: [
+                    @image-url("../icons/guide-thirds.svg"),
+                    @image-url("../icons/guide-golden-ratio.svg"),
+                    @image-url("../icons/guide-golden-spiral.svg"),
+                    @image-url("../icons/guide-diagonals.svg"),
+                    @image-url("../icons/guide-triangles.svg")
+                ];
+                current: root.crop-overlay;
                 selected(v) => {
-                    root.crop-overlay = root.overlays[self.current-index];
-                    root.crop-overlay-chosen();
+                    if (v != root.crop-overlay) {
+                        root.crop-overlay = v;
+                        root.crop-overlay-chosen();
+                    }
                 }
             }
         }
@@ -247,7 +327,6 @@ export component CropSection inherits Section {
 }
 
 export component RotateSection inherits Section {
-    callback frame-turned(int);
     in-out property <bool> crop-mode;
     in-out property <bool> level-mode;
     in-out property <string> guide-mode;
@@ -350,32 +429,6 @@ export component RotateSection inherits Section {
                 if (!self.moving) { root.geometry-settled(); }
             }
         }
-        // The frame's own turn, under the edit's.
-        // The four above are a step in developing
-        // the picture; these two say the camera
-        // recorded the wrong way up, so they are
-        // no part of the edit.
-        HorizontalLayout {
-            spacing: Theme.space-2;
-            PanelButton {
-                text: @tr("Turn left");
-                icon: @image-url("../icons/rotate-ccw.svg");
-                words: @tr("Turn the frame left");
-                clicked => { root.frame-turned(-1); }
-            }
-            PanelButton {
-                text: @tr("Turn right");
-                icon: @image-url("../icons/rotate-cw.svg");
-                words: @tr("Turn the frame right");
-                clicked => { root.frame-turned(1); }
-            }
-        }
-        Text {
-            text: @tr("Not part of the edit.");
-            font-size: Theme.font-xs;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
     }
 }
 
@@ -413,7 +466,7 @@ export component PerspectiveSection inherits Section {
             verticals-button := PanelButton {
                 // Perspective section: the slider
                 text: @tr("Verticals");
-                icon: @image-url("../icons/ruler.svg");
+                icon: @image-url("../icons/guide-verticals.svg");
                 primary: root.guide-mode == "Vertical";
                 clicked => {
                     if (!root.crop-mode) { root.crop-mode = true; root.crop-toggled(); }
@@ -426,7 +479,7 @@ export component PerspectiveSection inherits Section {
             horizontals-button := PanelButton {
                 // Perspective section: the slider
                 text: @tr("Horizontals");
-                icon: @image-url("../icons/ruler.svg");
+                icon: @image-url("../icons/guide-horizontals.svg");
                 primary: root.guide-mode == "Horizontal";
                 clicked => {
                     if (!root.crop-mode) { root.crop-mode = true; root.crop-toggled(); }

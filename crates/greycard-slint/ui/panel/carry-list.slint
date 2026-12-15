@@ -129,8 +129,12 @@ export component CarryList inherits VerticalLayout {
     callback join-chosen(bool);
 
     property <length> pitch: 24px;
-    property <length> col-gap: Theme.space-4;
+    property <length> col-gap: Theme.space-3;
     property <length> indent: 22px;
+    // A section's card: the room it keeps inside its edge, and half
+    // the gap between one card and the next.
+    property <length> card-pad: Theme.space-2;
+    property <length> card-gap: 3px;
 
     spacing: Theme.space-2;
     HorizontalLayout {
@@ -152,17 +156,29 @@ export component CarryList inherits VerticalLayout {
         grid := Rectangle {
             property <length> inner: parent.width - Theme.scrollbar-band;
             property <length> col-w: (self.inner - root.col-gap) / 2;
-            property <length> part-w: (self.col-w - root.indent) / 2;
+            property <length> part-w: (self.col-w - 2 * root.card-pad - root.indent) / 2;
             width: parent.width;
             height: root.lines * root.pitch;
+            // Each section on a card of its own, behind its rows.
+            for row in root.rows: Rectangle {
+                visible: row.kind == 0 && row.span > 0;
+                x: row.col * (grid.col-w + root.col-gap);
+                y: row.line * root.pitch + root.card-gap;
+                width: grid.col-w;
+                height: max(0px, row.span * root.pitch - 2 * root.card-gap);
+                border-radius: Theme.radius-md;
+                background: Theme.base;
+                border-width: 1px;
+                border-color: Theme.border;
+            }
             for row[i] in root.rows: Rectangle {
-                x: row.col * (grid.col-w + root.col-gap)
+                x: row.col * (grid.col-w + root.col-gap) + root.card-pad
                     + (row.kind == 0 ? 0 : root.indent)
                     + (row.kind == 1 ? row.sub * grid.part-w : 0);
-                y: row.line * root.pitch;
-                width: row.kind == 0 ? grid.col-w
+                y: row.line * root.pitch + (row.card ? root.pitch / 2 : 0);
+                width: row.kind == 0 ? grid.col-w - 2 * root.card-pad
                     : row.kind == 1 ? grid.part-w - Theme.space-1
-                    : grid.col-w - root.indent;
+                    : grid.col-w - 2 * root.card-pad - root.indent;
                 height: root.pitch;
                 if row.kind != 2: check := Check {
                     accessible-id: row.key;

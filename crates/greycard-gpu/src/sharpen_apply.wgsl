@@ -65,9 +65,18 @@ fn sharpened_pixel(at: vec2<i32>) -> vec4<f32> {
     let px = pixel(at);
     let old = textureLoad(lum, at, 0).r;
     let now = textureLoad(sharpened, at, 0).r;
-    let factor = now / old;
+    // Pinned, so the factor is not reordered or fused into the
+    // products after it (`(px + k) * now / old`), as the reference's
+    // `scale` takes it. The division itself is still the backend's.
+    let factor = pinned(now / old);
     let mask = textureLoad(blend, at, 0).r;
     return vec4<f32>((px + p.pedestal) * factor - p.pedestal, mask);
+}
+
+// Optimization barrier against fast-math reordering and fusion
+// (`p.size.x >> 31` is always 0 at runtime).
+fn pinned(v: f32) -> f32 {
+    return bitcast<f32>(bitcast<u32>(v) ^ (p.size.x >> 31u));
 }
 
 @compute @workgroup_size(16, 16, 1)

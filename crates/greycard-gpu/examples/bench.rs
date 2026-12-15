@@ -93,7 +93,9 @@ fn main() -> anyhow::Result<()> {
     let t = Instant::now();
     let uploaded = ctx.upload(&image)?;
     println!("upload: {:.3} s", t.elapsed().as_secs_f64());
-    let out = ctx.viewport_texture(uploaded.width(), uploaded.height());
+    let out = ctx
+        .viewport_texture(uploaded.width(), uploaded.height())
+        .expect("a viewport texture");
     let mut gpu_stats = None;
     for run in 0..runs {
         let t = Instant::now();

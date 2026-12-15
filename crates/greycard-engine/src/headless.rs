@@ -55,6 +55,10 @@ pub struct Request {
     pub on_exists: Option<export::OnExists>,
     /// The version of each frame exported, by its name.
     pub version_name: Option<String>,
+    /// The filter a frame must pass to be in the set, written as in
+    /// the filter bar; only the terms a frame's sidecar answers
+    /// (`Term::is_meta`), since an export reads no index.
+    pub filter: Option<String>,
     /// What is laid over the frame opened's edit for this run alone.
     pub overrides: Overrides,
     /// Neither read nor write sidecars.
@@ -123,6 +127,13 @@ pub struct Plan {
     /// placed on it waits on a shape nothing can measure (§724). Each
     /// is a frame that failed, as one that will not decode is.
     pub waiting: Vec<(String, String)>,
+    /// The frames `--all` brought in that have no version of the name
+    /// `--version-name` gave, left out of the set. Not a failure: the
+    /// set is the frames that have it.
+    pub no_version: Vec<PathBuf>,
+    /// The frames left out of the set by `--filter`. Not a failure
+    /// either: leaving frames out is what the filter is for.
+    pub filtered: Vec<PathBuf>,
 }
 
 /// What came of a run.
@@ -133,6 +144,9 @@ pub struct Finished {
     /// read, a look not in the look directory, a learned model not
     /// downloaded or failing.
     pub left_out: usize,
+    /// The frames `--all` brought in and left out of the set for want
+    /// of the version `--version-name` names ([`Plan::no_version`]).
+    pub no_version: usize,
     /// The line the run ends on, for whoever ran it.
     pub line: String,
 }
@@ -141,7 +155,8 @@ pub struct Finished {
 /// `--on-exists skip` asks); a frame not written, or a run that could
 /// not begin; every frame written, but some without something their
 /// edit names that this machine has not got (a camera profile, a look,
-/// a learned model) or could not read or run.
+/// a learned model) or could not read or run, or some of a folder's
+/// frames left out without the version `--version-name` names.
 pub const WRITTEN: u8 = 0;
 pub const FAILED: u8 = 1;
 pub const LEFT_OUT: u8 = 2;
@@ -162,7 +177,7 @@ impl Finished {
     pub fn code(&self) -> u8 {
         if !self.succeeded() {
             FAILED
-        } else if self.left_out > 0 {
+        } else if self.left_out > 0 || self.no_version > 0 {
             LEFT_OUT
         } else {
             WRITTEN
@@ -181,6 +196,27 @@ pub fn plan(
     index: Option<PathBuf>,
 ) -> Result<Plan> {
     check_all(req)?;
+    let filter = req.filter.as_deref().map(sidecar_filter).transpose()?;
+    if filter.is_some() {
+        // The filter reads each frame's sidecar: with none read, every
+        // frame would fail it, and the run would blame the filter.
+        anyhow::ensure!(
+            !req.no_sidecars,
+            "--filter reads each frame's sidecar, and --no-sidecars reads none: drop one of them"
+        );
+        // A folder without `--all` opens one frame of it, so the
+        // filter would test that frame alone and not the folder.
+        anyhow::ensure!(
+            req.all || (!req.paths.is_empty() && req.paths.iter().all(|p| !p.is_dir())),
+            "--filter on a folder tests every frame of it: add --all"
+        );
+    }
+    // A version lives in the frame's sidecar: with none read, no frame
+    // would have it, and the run would blame the frames.
+    anyhow::ensure!(
+        req.version_name.is_none() || !req.no_sidecars,
+        "--version-name reads each frame's sidecar, and --no-sidecars reads none: drop one of them"
+    );
     let target = req.target.as_path();
     // The files, and which of them is the one opened: as the window
     // opens them, the file named, or a folder's last file when the
@@ -302,6 +338,19 @@ pub fn plan(
     let mut frames = Vec::with_capacity(rows.len());
     let mut sidecars = Vec::with_capacity(rows.len());
     let mut waiting = Vec::new();
+    let mut no_version = Vec::new();
+    let mut filtered = Vec::new();
+    // The frames of the paths named that are files, not folders: with
+    // `--all`, each is asked for by name, as without it. Taken through
+    // the same listing as the set, so a sidecar named stands for its
+    // frame, and compared as the disk has them, so `./shoot/b.dng`
+    // and `shoot/b.dng` are one file.
+    let mut named_alone = Vec::new();
+    for path in req.paths.iter().filter(|p| !p.is_dir()) {
+        for file in greycard_library::files::list_files(path, remembered.jpegs_apart)? {
+            named_alone.push(canonical(&file));
+        }
+    }
     for &i in &rows {
         let source = files[i].clone();
         let held = greycard_library::held::from_disk(
@@ -316,6 +365,32 @@ pub fn plan(
             Some(greycard_edit_io::on_disk::Trouble::Unreadable(_))
         );
         let mut sidecar = held.sidecar;
+        // `--filter` first, on the file's meta, which its versions
+        // share: a frame it leaves out is not asked about its version.
+        // A file named on its own is left out too, as the filter bar
+        // would hide it; only the count says so, since most of a
+        // shoot is usually left out.
+        // A sidecar that would not read has the meta of none, which is
+        // not the frame's: under a filter it would fail `flag:pick` and
+        // pass `flag!=reject` for the wrong reason, so it stops the run
+        // whichever way the filter would go, as for `--version-name`.
+        if filter.is_some() {
+            anyhow::ensure!(
+                !unreadable,
+                "{}: its sidecar can't be read, so it can't be filtered",
+                source.display()
+            );
+        }
+        if let Some(filter) = &filter
+            && !passes(filter, &source, &sidecar.meta)
+        {
+            tracing::info!(
+                "{}: left out by the filter",
+                greycard_edit_io::on_disk::file_name(&source)
+            );
+            filtered.push(source);
+            continue;
+        }
         // The version `--version-name` named, first by position when two
         // share the name; the file's own line without it. Found before
         // the preset goes on, so the preset lands on the line exported.
@@ -328,6 +403,27 @@ pub fn plan(
                     .filter(|v| v.name == *name)
                     .collect();
                 if matching.is_empty() {
+                    // A sidecar that would not read has no versions to
+                    // look in, which is not a frame without the
+                    // version: it stops the run, `--all` or not, rather
+                    // than leave out a frame that may well have it.
+                    anyhow::ensure!(
+                        !unreadable,
+                        "{}: its sidecar can't be read, so its version {name} can't be looked for",
+                        source.display()
+                    );
+                    // A frame `--all` brought in from a folder is left
+                    // out: the set is the frames that have the version.
+                    // A file named on its own was asked for, and stops
+                    // the run.
+                    if req.all && !named_alone.contains(&canonical(&source)) {
+                        eprintln!(
+                            "{}: no version named {name}, left out",
+                            greycard_edit_io::on_disk::file_name(&source)
+                        );
+                        no_version.push(source);
+                        continue;
+                    }
                     anyhow::bail!("{} has no version named {name}", source.display());
                 }
                 if matching.len() > 1 {
@@ -379,6 +475,19 @@ pub fn plan(
         let mut edit = edit.clone();
         // The line's own wait for its ISO.
         let raw = !greycard_core::picture::is_picture_path(&source);
+        // Which render the frame's edit asks for, on stderr so a run
+        // with no log shows it.
+        if raw {
+            eprintln!(
+                "{}: {}",
+                greycard_edit_io::on_disk::file_name(&source),
+                if edit.wants_own_render() {
+                    "own render"
+                } else {
+                    "ordinary develop"
+                }
+            );
+        }
         let seed = raw && greycard_edit_io::on_disk::line_never_developed(line);
 
         // The command line's temperature, exposure and curve, over the
@@ -395,12 +504,35 @@ pub fn plan(
             turn: sidecar.turn,
             time_shift: sidecar.meta.time_shift,
             said: Box::new(export::said_of(&sidecar.meta)),
+            // The position a geotagger put in the XMP, read by the
+            // worker as the sidecars are, or not at all.
+            read_position: write_sidecars,
             seed_blend: seed,
             ours: None,
             out: PathBuf::new(),
             moved_from: None,
         });
         sidecars.push(sidecar);
+    }
+    // Every frame left out, by the filter or for want of the version:
+    // nothing to export, and a script should see it, as when no file
+    // is there at all. A misspelled name or term lands here.
+    let left = filtered.len() + no_version.len();
+    if frames.is_empty() && waiting.is_empty() && left > 0 {
+        let by_filter = req.filter.as_deref().filter(|_| !filtered.is_empty());
+        let by_version = req
+            .version_name
+            .as_deref()
+            .filter(|_| !no_version.is_empty());
+        let what = match (by_filter, by_version) {
+            (Some(f), Some(n)) => {
+                format!("passes the filter '{f}' and has a version named {n}")
+            }
+            (Some(f), None) => format!("passes the filter '{f}'"),
+            (None, Some(n)) => format!("has a version named {n}"),
+            (None, None) => unreachable!("a frame was left out for one of the two"),
+        };
+        anyhow::bail!("none of the {} {what}", queue::frames(left));
     }
 
     let (folder, settings, preset_name) = if into_folder {
@@ -458,7 +590,44 @@ pub fn plan(
         xmp: req.xmp_sidecars || remembered.xmp_sidecars,
         index,
         waiting,
+        no_version,
+        filtered,
     })
+}
+
+/// `--filter`'s text as the filter bar reads it, every term one a
+/// frame's sidecar answers: one only the index can (`camera:`, `iso`,
+/// `date`, ...) is refused by name rather than passing every frame or
+/// none, since an export reads no index.
+fn sidecar_filter(text: &str) -> Result<greycard_library::Filter> {
+    let filter = greycard_library::Filter::parse(text)?;
+    for (term, token) in filter
+        .terms
+        .iter()
+        .zip(greycard_library::filter::tokens(text))
+    {
+        // `missing` is about the index's rows, and a frame an export
+        // lists is there: `on_meta` answers it, but it means nothing.
+        let missing = matches!(term, greycard_library::filter::Term::Missing(_));
+        anyhow::ensure!(
+            term.is_meta() && !missing,
+            "--filter: {token} needs the library's index, which an export does not read; an export filters on rating, flag, label, name, keyword, kind, and plain words"
+        );
+    }
+    Ok(filter)
+}
+
+/// Whether the frame at `path`, with the sidecar meta `meta`, passes
+/// every term of `filter` (each one `sidecar_filter` let through).
+fn passes(
+    filter: &greycard_library::Filter,
+    path: &Path,
+    meta: &greycard_edit::meta::Meta,
+) -> bool {
+    filter
+        .terms
+        .iter()
+        .all(|t| t.on_meta(path, meta) == Some(true))
 }
 
 /// The context a run's device stages run on, made by the
@@ -493,6 +662,7 @@ pub fn run(plan: Plan, lent: Lent) -> Finished {
                 ..Default::default()
             },
             left_out: 0,
+            no_version: plan.no_version.len(),
             line,
         };
     }
@@ -507,6 +677,7 @@ pub fn run(plan: Plan, lent: Lent) -> Finished {
                 ..Default::default()
             },
             left_out: 0,
+            no_version: plan.no_version.len(),
             line,
         };
     }
@@ -525,8 +696,16 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
         xmp,
         index,
         waiting,
+        no_version,
+        filtered,
     } = plan;
     tracing::info!("{}", lent_line(&lent));
+    // The version every frame of the set goes out under, for the last
+    // line's count of those left out without it.
+    let version = frames
+        .first()
+        .and_then(|f| f.version.as_ref())
+        .map(|v| v.name.clone());
     let total = frames.len();
     let single = folder.is_none().then(|| frames[0].out.clone());
     let set = Arc::new(queue::Set::new(total, folder, settings, on_exists).with_preset(preset));
@@ -552,6 +731,10 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
     // panicked on it fails, and the run says so with exit code 1.
     if let Ok(ctx) = lent {
         worker.set_context(ctx);
+    }
+    #[cfg(test)]
+    if let Some(store) = MODELS_BY_TEST.with(|m| m.borrow().clone()) {
+        worker.models_by_test(store);
     }
     worker.send(Job::ExportSet {
         set: set.clone(),
@@ -667,6 +850,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
                 ..Default::default()
             },
             left_out,
+            no_version: no_version.len(),
             line,
         };
     };
@@ -690,6 +874,18 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
         (_, Some(_)) => line.push_str(&format!(", without {MISSING} (see above)")),
         (n, None) => line.push_str(&format!(", {n} without {MISSING} (see above)")),
     }
+    if !filtered.is_empty() {
+        line.push_str(&format!(
+            ", {} left out by the filter",
+            queue::frames(filtered.len())
+        ));
+    }
+    if let (false, Some(name)) = (no_version.is_empty(), &version) {
+        line.push_str(&format!(
+            ", {} left out with no version named {name}",
+            queue::frames(no_version.len())
+        ));
+    }
     // A set's line has its Parts written empty already
     // (`queue::finished_line`); a frame's says them here.
     if single.is_some() {
@@ -702,8 +898,17 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
     Finished {
         tally,
         left_out,
+        no_version: no_version.len(),
         line,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The store a test's run on this thread gives its worker, in place
+    /// of the user's.
+    static MODELS_BY_TEST: std::cell::RefCell<Option<greycard_ai::Store>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// One frame's file: refused, before anything is read or written, when
@@ -726,6 +931,12 @@ fn check_file_target(target: &Path, files: &[PathBuf]) -> Result<()> {
         target.display()
     );
     Ok(())
+}
+
+/// `path` as the disk has it, for telling whether two paths are one
+/// file however each was spelled; as given when it cannot be read.
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// `--all` names a folder's every frame: an error, not a quiet export
@@ -1302,6 +1513,75 @@ mod tests {
         }
     }
 
+    /// A position a geotagger put in the frame's XMP reaches the
+    /// export's EXIF; with sidecars off it is not read, and under
+    /// Metadata None it stays behind with the rest.
+    #[test]
+    fn a_geotagged_sidecar_s_position_is_in_the_export() {
+        let scratch = Scratch::new("geotagged");
+        let source = scratch.0.join("frame.dng");
+        dng(&source, 96, 64);
+        std::fs::write(
+            greycard_edit_io::xmp::long_path(&source),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+   exif:GPSLatitude="60,23.478N" exif:GPSLongitude="5,19,19.56W"
+   exif:GPSAltitude="1234/10" exif:GPSAltitudeRef="0"/>
+ </rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let gps_of = |path: &Path| {
+            greycard_core::picture::decode_picture_path(path)
+                .unwrap()
+                .metadata
+                .exif
+                .gps
+        };
+        // Degrees from EXIF's three rationals, each made a number first.
+        let degrees = |dms: [f64; 3]| dms[0] + dms[1] / 60.0 + dms[2] / 3600.0;
+        let remembered = Shared::default();
+        let out = scratch.0.join("out.jpg");
+        let planned = plan(&to(&[&source], &out), &remembered, None, None).unwrap();
+        // The plan asks the worker to read it, and reads nothing itself.
+        assert!(planned.frames[0].read_position);
+        assert_eq!(planned.frames[0].said.position, None);
+        assert!(run(planned, lent()).succeeded());
+        let gps = gps_of(&out).expect("a GPS directory");
+        assert_eq!(gps.gps_latitude_ref.as_deref(), Some("N"));
+        assert_eq!(gps.gps_longitude_ref.as_deref(), Some("W"));
+        let [lat, lon] = [gps.gps_latitude, gps.gps_longitude]
+            .map(|c| degrees(c.unwrap().map(|r| f64::from(r.n) / f64::from(r.d))));
+        assert!((lat - (60.0 + 23.478 / 60.0)).abs() < 1e-6, "{lat}");
+        assert!(
+            (lon - (5.0 + 19.0 / 60.0 + 19.56 / 3600.0)).abs() < 1e-6,
+            "{lon}"
+        );
+        let alt = gps.gps_altitude.map(|r| f64::from(r.n) / f64::from(r.d));
+        assert_eq!((alt, gps.gps_altitude_ref), (Some(123.4), Some(0)));
+
+        let off = scratch.0.join("off.jpg");
+        let req = Request {
+            no_sidecars: true,
+            ..to(&[&source], &off)
+        };
+        assert!(run(plan(&req, &remembered, None, None).unwrap(), lent()).succeeded());
+        assert_eq!(gps_of(&off), None, "sidecars off");
+
+        let mut none = remembered.clone();
+        none.export.metadata = "None".into();
+        let bare = scratch.0.join("bare.jpg");
+        assert!(
+            run(
+                plan(&to(&[&source], &bare), &none, None, None).unwrap(),
+                lent()
+            )
+            .succeeded()
+        );
+        assert_eq!(gps_of(&bare), None, "Metadata None");
+        let bytes = std::fs::read(&bare).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == b"Exif"), "no EXIF at all");
+    }
+
     /// Under the sidecar's own edit the export is noted in the
     /// frame's history, as the window notes it; with sidecars off
     /// nothing is read or written beside the frame.
@@ -1478,6 +1758,238 @@ mod tests {
         );
         assert!(
             message.contains("frame.dng") && message.contains("Cool"),
+            "{message}"
+        );
+    }
+
+    /// `--all --version-name NAME`: the set is the folder's frames that
+    /// have the version, the rest left out and counted on the last
+    /// line, and the run exits 2; a file named on its own beside the
+    /// folder without it still stops the run, however its path is
+    /// spelled and by its sidecar too; so does a frame whose sidecar
+    /// can't be read, and a folder none of whose frames has it.
+    #[test]
+    fn all_with_a_version_named_leaves_out_the_frames_without_it() {
+        let scratch = Scratch::new("version-all");
+        let shoot = scratch.0.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let with = shoot.join("a.dng");
+        let without = shoot.join("b.dng");
+        dng(&with, 96, 64);
+        dng(&without, 96, 64);
+        let mut sidecar = Sidecar::default();
+        sidecar.new_version(None, Some("IG")).unwrap();
+        sidecar
+            .save_unchecked(&with, greycard_edit::Placement::Beside)
+            .unwrap();
+        let out = scratch.0.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let remembered = Shared::default();
+        let all = |paths: &[&Path], name: &str| Request {
+            all: true,
+            version_name: Some(name.into()),
+            ..to(paths, &out)
+        };
+
+        let planned = plan(&all(&[&shoot], "IG"), &remembered, None, None).unwrap();
+        assert_eq!(planned.frames.len(), 1);
+        assert_eq!(planned.frames[0].source, with);
+        assert_eq!(planned.no_version, vec![without.clone()]);
+        let finished = run(planned, lent());
+        assert_eq!(finished.code(), LEFT_OUT, "{}", finished.line);
+        assert!(
+            finished
+                .line
+                .contains("1 frame left out with no version named IG"),
+            "{}",
+            finished.line
+        );
+        assert!(out.join("a-IG.jpg").is_file());
+        assert!(!out.join("b-IG.jpg").exists());
+
+        // Named on its own beside the folder, the file was asked for:
+        // as listed, by a path through `..`, and by its sidecar.
+        let roundabout = shoot.join("..").join("shoot").join("b.dng");
+        let by_sidecar = shoot.join("b.dng.gcd");
+        Sidecar::default()
+            .save_unchecked(&without, greycard_edit::Placement::Beside)
+            .unwrap();
+        assert!(by_sidecar.is_file());
+        for named in [&without, &roundabout, &by_sidecar] {
+            let message = refused(&all(&[&shoot, named], "IG"), &remembered);
+            assert!(
+                message.contains("b.dng") && message.contains("no version named IG"),
+                "{}: {message}",
+                named.display()
+            );
+        }
+        std::fs::remove_file(&by_sidecar).unwrap();
+
+        // A sidecar that won't read is no frame without the version.
+        let broken = scratch.0.join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        let truncated = broken.join("c.dng");
+        dng(&truncated, 96, 64);
+        dng(&broken.join("d.dng"), 96, 64);
+        sidecar
+            .save_unchecked(&broken.join("d.dng"), greycard_edit::Placement::Beside)
+            .unwrap();
+        std::fs::write(broken.join("c.dng.gcd"), "{\"current\": {").unwrap();
+        let message = refused(&all(&[&broken], "IG"), &remembered);
+        assert!(
+            message.contains("c.dng") && message.contains("can't be read"),
+            "{message}"
+        );
+
+        let message = refused(&all(&[&shoot], "Cool"), &remembered);
+        assert!(
+            message.contains("none of the 2 frames") && message.contains("Cool"),
+            "{message}"
+        );
+    }
+
+    /// `--filter`: the set is the frames whose sidecar meta passes it,
+    /// the rest left out and counted, a file named on its own among
+    /// them; with `--version-name` the filter goes first and the
+    /// version is asked of what it keeps; a term only the index
+    /// answers is refused by name, and a filter nothing passes stops
+    /// the run.
+    #[test]
+    fn a_filter_keeps_the_frames_whose_meta_passes_it() {
+        use greycard_edit::meta::Flag;
+        let scratch = Scratch::new("filter");
+        let shoot = scratch.0.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let frame = |name: &str, flag: Flag, rating: u8, ig: bool| {
+            let path = shoot.join(name);
+            dng(&path, 96, 64);
+            let mut sidecar = Sidecar::default();
+            sidecar.meta.flag = flag;
+            sidecar.meta.rating = rating;
+            if ig {
+                sidecar.new_version(None, Some("IG")).unwrap();
+            }
+            sidecar
+                .save_unchecked(&path, greycard_edit::Placement::Beside)
+                .unwrap();
+            path
+        };
+        let pick_ig = frame("a.dng", Flag::Pick, 4, true);
+        let pick = frame("b.dng", Flag::Pick, 2, false);
+        let plain_ig = frame("c.dng", Flag::None, 5, true);
+        let out = scratch.0.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let remembered = Shared::default();
+        let filtered = |paths: &[&Path], all: bool, filter: &str, version: Option<&str>| Request {
+            all,
+            filter: Some(filter.into()),
+            version_name: version.map(Into::into),
+            ..to(paths, &out)
+        };
+        let sources = |p: &Plan| {
+            p.frames
+                .iter()
+                .map(|f| f.source.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let planned = plan(
+            &filtered(&[&shoot], true, "flag:pick", None),
+            &remembered,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(sources(&planned), vec![pick_ig.clone(), pick.clone()]);
+        assert_eq!(planned.filtered, vec![plain_ig.clone()]);
+        let finished = run(planned, lent());
+        assert_eq!(finished.code(), WRITTEN, "{}", finished.line);
+        assert!(
+            finished.line.contains("1 frame left out by the filter"),
+            "{}",
+            finished.line
+        );
+
+        // Two terms, both to pass, as in the filter bar.
+        let planned = plan(
+            &filtered(&[&shoot], true, "flag:pick rating>=3", None),
+            &remembered,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(sources(&planned), vec![pick_ig.clone()]);
+
+        // The filter first: c.dng has IG but is no pick, so it is the
+        // filter's; b.dng is a pick without IG, so it is the version's.
+        let planned = plan(
+            &filtered(&[&shoot], true, "flag:pick", Some("IG")),
+            &remembered,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(sources(&planned), vec![pick_ig.clone()]);
+        assert_eq!(planned.filtered, vec![plain_ig.clone()]);
+        assert_eq!(planned.no_version, vec![pick.clone()]);
+
+        // A file named on its own that the filter leaves out is left
+        // out, not a stop.
+        let planned = plan(
+            &filtered(&[&pick_ig, &plain_ig], false, "flag:pick", None),
+            &remembered,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(sources(&planned), vec![pick_ig.clone()]);
+
+        let message = refused(
+            &filtered(&[&shoot], true, "flag:pick camera:X100", None),
+            &remembered,
+        );
+        assert!(
+            message.contains("camera:X100") && message.contains("index"),
+            "{message}"
+        );
+        // A sidecar that won't read has no flag to test: it stops the
+        // run rather than drop what may be a pick.
+        let broken = scratch.0.join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        dng(&broken.join("d.dng"), 96, 64);
+        std::fs::write(broken.join("d.dng.gcd"), "{\"current\": {").unwrap();
+        // Whichever way the filter would go: a negative filter would
+        // pass it for the wrong reason.
+        for terms in ["flag:pick", "flag!=reject", "rating<3", "label:none"] {
+            let message = refused(&filtered(&[&broken], true, terms, None), &remembered);
+            assert!(
+                message.contains("d.dng") && message.contains("can't be read"),
+                "{terms}: {message}"
+            );
+        }
+
+        // What the filter can't answer here is refused before a frame
+        // is read: `missing`, sidecars not read, and a folder opened on
+        // one frame.
+        for terms in ["missing:yes", "missing:no"] {
+            let message = refused(&filtered(&[&shoot], true, terms, None), &remembered);
+            assert!(
+                message.contains(terms) && message.contains("index"),
+                "{message}"
+            );
+        }
+        let unread = Request {
+            no_sidecars: true,
+            ..filtered(&[&shoot], true, "flag:pick", None)
+        };
+        let message = refused(&unread, &remembered);
+        assert!(message.contains("--no-sidecars"), "{message}");
+        let message = refused(&filtered(&[&shoot], false, "flag:pick", None), &remembered);
+        assert!(message.contains("add --all"), "{message}");
+
+        let message = refused(&filtered(&[&shoot], true, "rating=1", None), &remembered);
+        assert!(
+            message.contains("none of the 3 frames passes the filter 'rating=1'"),
             "{message}"
         );
     }
@@ -2156,6 +2668,7 @@ mod tests {
         sidecar
             .meta
             .set_text(greycard_edit::meta::Text::City, "Bergen");
+        sidecar.meta.set_keywords(vec!["harbor".into()]);
         sidecar
             .save_unchecked(&source, greycard_edit::Placement::Beside)
             .unwrap();
@@ -2168,7 +2681,11 @@ mod tests {
         assert_eq!(planned.frames[0].time_shift, 300);
         // The frame's words ride with it, as its shift does.
         assert_eq!(planned.frames[0].said.city.as_deref(), Some("Bergen"));
+        assert_eq!(planned.frames[0].said.keywords, ["harbor"]);
         assert!(run(planned, lent()).succeeded());
+        let written = std::fs::read(&out).unwrap();
+        let li = b"<rdf:li>harbor</rdf:li>";
+        assert!(written.windows(li.len()).any(|w| w == li), "the keyword");
         let taken = |path: &Path| greycard_core::picture::probe_path(path).unwrap().taken;
         assert_eq!(taken(&out).as_deref(), Some("2024:08:24 15:37:39"));
         assert_eq!(taken(&source).as_deref(), Some("2024:08:24 15:32:39"));
@@ -2182,6 +2699,43 @@ mod tests {
             xmp.contains("<greycard:TimeShift>300</greycard:TimeShift>"),
             "{xmp}"
         );
+    }
+
+    /// A frame with no `.gcd` and an XMP another program wrote beside
+    /// it exports with the XMP's keywords as `dc:subject` and
+    /// `XPKeywords`, as an open of it shows them: the run reads the
+    /// sidecar as the window does (`held::from_disk`).
+    #[test]
+    fn a_frame_exports_the_keywords_of_the_xmp_beside_it() {
+        use greycard_library::fixture::{R5, write_frame};
+        let scratch = Scratch::new("their-xmp");
+        let source = scratch.0.join("frame.tif");
+        write_frame(&source, &R5, 1);
+        std::fs::write(
+            scratch.0.join("frame.xmp"),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+   <dc:subject><rdf:Bag><rdf:li>sea</rdf:li><rdf:li>rocks</rdf:li></rdf:Bag></dc:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#,
+        )
+        .unwrap();
+        let out = scratch.0.join("out.jpg");
+        let planned = plan(&to(&[&source], &out), &Shared::default(), None, None).unwrap();
+        assert_eq!(planned.frames[0].said.keywords, ["sea", "rocks"]);
+        assert!(run(planned, lent()).succeeded());
+        let written = std::fs::read(&out).unwrap();
+        for li in [&b"<rdf:li>sea</rdf:li>"[..], b"<rdf:li>rocks</rdf:li>"] {
+            assert!(written.windows(li.len()).any(|w| w == li), "the keyword");
+        }
+        let xp: Vec<u8> = "sea;rocks\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(written.windows(xp.len()).any(|w| w == xp), "XPKeywords");
     }
 
     /// `--xmp-sidecars`: the frame's `.xmp` is written with the sidecar
@@ -2316,10 +2870,17 @@ mod tests {
                 ..Default::default()
             },
             left_out,
+            no_version: 0,
             line: String::new(),
         };
         assert_eq!(finished(0, 0).code(), 0);
         assert_eq!(finished(0, 1).code(), 2);
+        // A folder's frames left out without the version.
+        let without = Finished {
+            no_version: 1,
+            ..finished(0, 0)
+        };
+        assert_eq!(without.code(), 2);
         assert_eq!(finished(1, 1).code(), 1);
         assert_eq!(finished(1, 0).code(), 1);
     }
@@ -2424,6 +2985,40 @@ mod tests {
         assert_eq!(finished.code(), LEFT_OUT, "{}", finished.line);
         assert!(finished.line.contains(MISSING), "{}", finished.line);
         assert_eq!(export(0.0, "b.png").code(), WRITTEN);
+    }
+
+    /// A stage that reads the frame's depth, on a machine without the
+    /// Depth model: the command line warns and carries on, the file
+    /// written without it and counted as left out, and nothing fetched.
+    #[test]
+    fn without_the_depth_model_the_command_line_writes_without_it() {
+        let scratch = Scratch::new("depth");
+        // A store of the test's own, empty: never the user's.
+        let models = scratch.0.join("models");
+        MODELS_BY_TEST.with(|m| *m.borrow_mut() = Some(greycard_ai::Store::at(&models)));
+        let source = scratch.0.join("frame.dng");
+        dng(&source, 96, 64);
+        let mut sidecar = Sidecar::default();
+        let mut e = sidecar.current().clone();
+        e.adjustments.push(greycard_edit::Adjustment {
+            id: 9,
+            name: crate::stages::DEPTH_PROBE.into(),
+            ..Default::default()
+        });
+        sidecar.record(e);
+        sidecar
+            .save_unchecked(&source, greycard_edit::Placement::Beside)
+            .unwrap();
+        let out = scratch.0.join("out.png");
+        let finished = run(
+            plan(&to(&[&source], &out), &Shared::default(), None, None).unwrap(),
+            lent(),
+        );
+        MODELS_BY_TEST.with(|m| *m.borrow_mut() = None);
+        assert!(out.is_file());
+        assert_eq!(finished.code(), LEFT_OUT, "{}", finished.line);
+        assert!(finished.line.contains(MISSING), "{}", finished.line);
+        assert!(!models.exists(), "nothing fetched");
     }
 
     /// `--preset` with `--version-name`: the preset goes on the version
@@ -2559,6 +3154,43 @@ mod tests {
                 "the mask's Sharpen changed nothing (global sharpen {global})"
             );
         }
+    }
+
+    /// A merged panorama's DNG, its transparency mask leaving filler at
+    /// its lower corners and along its bottom, exports framed to the
+    /// stitched area when no edit of ours crops it, nothing recorded for
+    /// it; an edit with a crop of its own keeps it, here the whole
+    /// frame, filler and all.
+    #[test]
+    fn a_panorama_with_a_mask_exports_its_stitched_area() {
+        use greycard_core::testing::panorama::{Panorama, panorama_dng};
+        let scratch = Scratch::new("pano-frame");
+        let source = scratch.0.join("PANO.dng");
+        std::fs::write(&source, panorama_dng(&Panorama::default())).unwrap();
+        let export = |name: &str, crop: Option<greycard_edit::geometry::Crop>| {
+            let out = scratch.0.join(name);
+            let req = Request {
+                no_sidecars: true,
+                ..to(&[&source], &out)
+            };
+            let mut plan = plan(&req, &Shared::default(), None, None).unwrap();
+            plan.frames
+                .iter_mut()
+                .for_each(|f| f.edit.geometry.crop = crop);
+            let finished = run(plan, Err("--cpu".into()));
+            assert!(finished.succeeded(), "{}", finished.line);
+            image::open(&out).unwrap().to_rgb16().dimensions()
+        };
+        // The mask is opaque over 4..60 by 0..34 of the 64 by 40.
+        assert_eq!(export("framed.tif", None), (56, 34));
+        let whole = greycard_edit::geometry::Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        assert_eq!(export("whole.tif", Some(whole)), (64, 40));
+        assert!(Sidecar::find(&source).is_none(), "nothing written for it");
     }
 
     /// [`a_mosaic_exports_alike_from_the_window_and_the_command_line`]'s

@@ -242,6 +242,7 @@ fn add(st: &mut State, app: &App, pending: &Pending, person: Option<Person>) -> 
     st.develop.target = Some(index);
     app.set_component(which as i32);
     show_edit(st, &st.develop.edit, app, st.develop.target);
+    crate::panel::mask::shape_landed(st, app);
     let status = before_run(&pending.part.route)
         .map(str::to_string)
         .unwrap_or_else(|| {
@@ -530,6 +531,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::mask::offer_again(&mut state.borrow_mut(), "Part");
             if chosen(&mut state.borrow_mut(), &app, label.as_str(), mode.as_str()) {
                 app.invoke_develop_changed();
             }
@@ -1296,13 +1298,13 @@ pub(crate) mod tests {
         let button = slint.split("parts-button := PanelButton {").nth(1).unwrap();
         assert!(button.contains("text: @tr(\"People\");"));
         assert!(button.contains("users-round.svg"));
-        let first = button.split("Menu {").nth(1).unwrap();
-        let (top, rest) = first.split_once("MenuSeparator").unwrap();
-        assert_eq!(top.matches("MenuItem").count(), 1, "{top}");
+        let first = button.split("PopMenu {").nth(1).unwrap();
+        let (top, rest) = first.split_once("PopLine").unwrap();
+        assert_eq!(top.matches("PopItem").count(), 1, "{top}");
         assert!(top.contains("add-part(\"Whole person\""));
-        let group = rest.split("MenuItem").nth(1).unwrap();
+        let group = rest.split("PopItem").nth(1).unwrap();
         assert!(
-            group.contains("title: @tr(\"Face\"); enabled: false"),
+            group.contains("text: @tr(\"Face\"); enabled: false"),
             "{group}"
         );
     }

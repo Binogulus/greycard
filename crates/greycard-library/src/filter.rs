@@ -16,9 +16,11 @@
 //! `:` on a text field is a case-insensitive substring, `=` the
 //! whole value and `!=` not that value; a value with a space in it
 //! goes in double quotes. On a number `:` and `=` are equality and
-//! `<`, `<=`, `>`, `>=` compare; a shutter may be written `1/250`,
-//! a focal length `50mm`, an aperture `f/2.8`, and ISO and rating
-//! are whole numbers; a focus score is nought to one, the index's own
+//! `<`, `<=`, `>`, `>=` compare. Equality takes several values with
+//! commas between, `focal:35,85` for either and `!=` for neither, a
+//! decimal being written with a full stop. A shutter may be written
+//! `1/250`, a focal length `50mm`, an aperture `f/2.8`, and ISO and
+//! rating are whole numbers; a focus score is nought to one, the index's own
 //! measure of how sharp the frame's preview is, and a frame not scored
 //! yet passes no `focus` test. A date is a prefix, `2026`, `2026-09` or
 //! `2026-09-21`, spelled with dashes or EXIF's colons, and every
@@ -73,6 +75,13 @@ pub enum Term {
         field: NumberField,
         op: Cmp,
         value: f64,
+    },
+    /// Several values of one number field (`focal:35,85`): the field
+    /// is any of them, or with `is` false (`!=`) none of them.
+    NumberList {
+        field: NumberField,
+        is: bool,
+        values: Vec<f64>,
     },
     /// A date prefix, normalized to `YYYY-MM-DD HH:MM:SS` as far as
     /// it goes, compared against that much of the file's own.
@@ -593,24 +602,49 @@ fn parse_term(token: &str) -> Result<Term, ParseError> {
         _ => unreachable!("every operator is listed"),
     };
     if let Some(field) = number_field {
-        let value = number(&value, field)
-            .ok_or_else(|| err(format!("{name} wants a number, not {value:?}")))?;
-        if field == NumberField::Rating && (value < 0.0 || value > f64::from(STARS)) {
-            return Err(err(format!("a rating is 0 to {STARS} stars")));
-        }
-        if field == NumberField::Focus && value > 1.0 {
-            return Err(err("a focus score is 0 to 1".to_string()));
-        }
-        // A whole-number field takes a whole number: `rating>2.5`
-        // rounded to `rating>3` would drop the three-star frames it
-        // was asking for.
-        if field.is_whole() && value.fract() != 0.0 {
-            return Err(err(format!("{name} is a whole number; {value} is not one")));
+        let read = |part: &str| {
+            let n = number(part, field)
+                .ok_or_else(|| err(format!("{name} wants a number, not {part:?}")))?;
+            if field == NumberField::Rating && (n < 0.0 || n > f64::from(STARS)) {
+                return Err(err(format!("a rating is 0 to {STARS} stars, not {part:?}")));
+            }
+            if field == NumberField::Focus && n > 1.0 {
+                return Err(err(format!("a focus score is 0 to 1, not {part:?}")));
+            }
+            // A whole-number field takes a whole number: `rating>2.5`
+            // rounded to `rating>3` would drop the three-star frames it
+            // was asking for.
+            if field.is_whole() && n.fract() != 0.0 {
+                return Err(err(format!("{name} is a whole number; {n} is not one")));
+            }
+            Ok(n)
+        };
+        // A comma lists values, a decimal being written with a full
+        // stop. An ordering has one bound, so there a comma is left
+        // to be refused as no number. A bad value is named with its
+        // place in the list, so a long list need not be searched.
+        if matches!(cmp, Cmp::Eq | Cmp::Ne) && value.contains(',') {
+            let count = value.split(',').count();
+            let values = value
+                .split(',')
+                .enumerate()
+                .map(|(i, part)| {
+                    read(part).map_err(|mut e| {
+                        e.reason = format!("{} (value {} of {count})", e.reason, i + 1);
+                        e
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            return Ok(Term::NumberList {
+                field,
+                is: cmp == Cmp::Eq,
+                values,
+            });
         }
         return Ok(Term::Number {
             field,
             op: cmp,
-            value,
+            value: read(&value)?,
         });
     }
     match field.as_str() {
@@ -972,6 +1006,27 @@ impl Term {
                     }
                 }
             }
+            // Each value as its own test, so a real is matched through
+            // the same window as one asked alone.
+            Term::NumberList { field, is, values } => {
+                let (op, join) = if *is {
+                    (Cmp::Eq, " OR ")
+                } else {
+                    (Cmp::Ne, " AND ")
+                };
+                let each: Vec<String> = values
+                    .iter()
+                    .map(|&value| {
+                        Term::Number {
+                            field: *field,
+                            op,
+                            value,
+                        }
+                        .sql(params)
+                    })
+                    .collect();
+                format!("({})", each.join(join))
+            }
             Term::Date { op, value } => {
                 params.push(Param::Int(value.len() as i64));
                 params.push(Param::Text(value.clone()));
@@ -1004,6 +1059,23 @@ impl Term {
             Term::Facet { facet, values } => {
                 if values.is_empty() {
                     return "1".to_string();
+                }
+                // Date prefixes ("2026" or "2026-04") match all days under that
+                // year or month via LIKE. Strip LIKE wildcards before filtering
+                // out empties so a wildcard-only input never becomes `LIKE '%'`.
+                if *facet == Facet::Date {
+                    let starts: Vec<String> = values
+                        .iter()
+                        .map(|v| v.trim().replace(['%', '_'], ""))
+                        .filter(|v| !v.is_empty())
+                        .collect();
+                    if starts.is_empty() {
+                        return "0".to_string();
+                    }
+                    let like = format!("{} LIKE ?", facet.key());
+                    let clause = vec![like.as_str(); starts.len()].join(" OR ");
+                    params.extend(starts.into_iter().map(|v| Param::Text(format!("{v}%"))));
+                    return format!("({clause})");
                 }
                 let bound: Vec<Param> = values.iter().filter_map(|v| facet.param(v)).collect();
                 if bound.is_empty() {
@@ -1091,6 +1163,11 @@ impl Term {
                     Cmp::Ge => r >= v,
                 }
             }
+            Term::NumberList {
+                field: NumberField::Rating,
+                is,
+                values,
+            } => values.iter().any(|v| *v as i64 == i64::from(meta.rating)) == *is,
             Term::Flag { is, flag } => (meta.flag == *flag) == *is,
             Term::Label { is, label } => (meta.label == *label) == *is,
             Term::Missing(yes) => !*yes,
@@ -1347,6 +1424,42 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_date_holds_the_days_under_a_year_or_a_month() {
+        let filter = Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Date,
+                values: vec!["2026".into(), "2025-04".into(), "2024-01-02".into()],
+            }],
+        };
+        let (sql, params) = filter.to_sql();
+        let like = "substr(files.taken_at, 1, 10) LIKE ?";
+        assert_eq!(sql, format!("({like} OR {like} OR {like})"));
+        assert_eq!(
+            params,
+            [
+                Param::Text("2026%".into()),
+                Param::Text("2025-04%".into()),
+                Param::Text("2024-01-02%".into())
+            ]
+        );
+        // Wildcard characters in a value are stripped; a wildcard-only value matches nothing.
+        let odd = Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Date,
+                values: vec!["20_6%".into()],
+            }],
+        };
+        assert_eq!(odd.to_sql().1, [Param::Text("206%".into())]);
+        let only_wild = Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Date,
+                values: vec!["%_".into()],
+            }],
+        };
+        assert_eq!(only_wild.to_sql(), ("0".to_string(), vec![]));
+    }
+
+    #[test]
     fn flags_labels_and_missing_are_named_values() {
         assert_eq!(
             one("flag:pick"),
@@ -1492,6 +1605,76 @@ mod tests {
         assert_eq!(
             Filter::parse("camera:ÄRGER").unwrap().to_sql().1,
             vec![Param::Text("%ärger%".into())]
+        );
+    }
+
+    /// `focal:35,85` is either of the two, `!=` neither, and each
+    /// value is read and checked as it would be on its own.
+    #[test]
+    fn a_number_takes_several_values() {
+        let sql = |t: &str| Filter::parse(t).unwrap().to_sql();
+        assert_eq!(
+            sql("iso:400,800,1600"),
+            (
+                "(files.iso = ? OR files.iso = ? OR files.iso = ?)".to_string(),
+                vec![Param::Int(400), Param::Int(800), Param::Int(1600)]
+            )
+        );
+        assert_eq!(sql("iso!=400,800").0, "(files.iso <> ? AND files.iso <> ?)");
+        assert_eq!(
+            sql("focal=35,85").0,
+            "((files.focal >= ? AND files.focal <= ?) \
+             OR (files.focal >= ? AND files.focal <= ?))"
+        );
+        assert_eq!(sql("focal:35mm,85mm"), sql("focal:35,85"));
+        assert_eq!(sql("iso:ISO400,ISO800"), sql("iso:400,800"));
+        assert_eq!(sql("shutter:1/250,1/60").1.len(), 4);
+        assert_eq!(sql(r#"iso:"400, 800""#), sql("iso:400,800"));
+        assert!(is_term("focal:35,85"));
+        // An empty place or a value that is no number refuses the
+        // whole term, and an ordering has no list to compare with.
+        for text in [
+            "iso:400,",
+            "iso:,400",
+            "iso:400,,800",
+            "iso:400,high",
+            "iso>=400,800",
+            "focal<35,85",
+        ] {
+            assert!(refused(text).contains("wants a number"), "{text}");
+        }
+        assert!(refused("rating:3,9").contains("0 to 5"));
+        assert!(refused("iso:400,1.5").contains("whole number"));
+        assert!(refused("focus:0.5,2").contains("0 to 1"));
+    }
+
+    /// A bad value in a list is named, with its place in the list.
+    #[test]
+    fn a_bad_value_in_a_list_is_named_with_its_place() {
+        assert_eq!(
+            refused("iso:400,high,800"),
+            r#"iso:400,high,800: iso wants a number, not "high" (value 2 of 3)"#
+        );
+        assert_eq!(
+            refused("iso:400,"),
+            r#"iso:400,: iso wants a number, not "" (value 2 of 2)"#
+        );
+        assert_eq!(
+            refused("rating:9,3"),
+            r#"rating:9,3: a rating is 0 to 5 stars, not "9" (value 1 of 2)"#
+        );
+        assert_eq!(
+            refused("focus:0.5,2"),
+            r#"focus:0.5,2: a focus score is 0 to 1, not "2" (value 2 of 2)"#
+        );
+        assert_eq!(
+            refused("iso:400,1.5"),
+            "iso:400,1.5: iso is a whole number; 1.5 is not one (value 2 of 2)"
+        );
+        // One value alone has no place to name.
+        assert_eq!(
+            refused("iso:high"),
+            r#"iso:high: iso wants a number, not "high""#
         );
     }
 

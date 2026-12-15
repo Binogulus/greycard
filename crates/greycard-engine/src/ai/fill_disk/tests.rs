@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::test_support::patch_at;
+use crate::ai::test_support::{GIB, patch_at};
 
 /// A fill of one stroke keeps the slot and the print it had before
 /// a Fill could have more (version 9): its kept picture is found
@@ -185,7 +185,7 @@ fn a_fill_comes_back_from_disk() {
         assert!(!orphan.exists(), "{} let go", orphan.display());
     }
     for (k, m) in kept.iter().zip(&made) {
-        assert!((k - m).abs() <= m * 1e-3, "{k} against {m}");
+        assert!((f32::from(*k) - m).abs() <= m * 1e-3, "{k} against {m}");
     }
     let print = window_print(&image, &region, window);
     let slot = ai.fill_path(&patch, &region, size, window).expect("a slot");
@@ -301,7 +301,7 @@ fn a_fill_comes_back_from_disk() {
             &image,
             window,
             (Engine::Remove, lesser),
-            kept.clone(),
+            kept.iter().map(|&v| f32::from(v)).collect(),
         );
         ai.forget(Some(file.clone()));
         ai.take_stepped_down();
@@ -405,13 +405,13 @@ fn a_crop_over_a_fills_window_hides_it_and_keys_the_fill() {
     assert!(ai.fill_kept(&patch, &region, &image));
     ai.set_shown(None);
     match ai.fill(&patch, &region, &image) {
-        Ok((data, _)) => assert!((data[0] - 0.1).abs() < 1e-3, "{}", data[0]),
+        Ok((data, _)) => assert!((f32::from(data[0]) - 0.1).abs() < 1e-3, "{}", data[0]),
         Err(_) => panic!("the first fill, kept"),
     }
     // And the cropped one comes back under its crop.
     ai.set_shown(near);
     match ai.fill(&patch, &region, &image) {
-        Ok((data, _)) => assert!((data[0] - 0.2).abs() < 1e-3, "{}", data[0]),
+        Ok((data, _)) => assert!((f32::from(data[0]) - 0.2).abs() < 1e-3, "{}", data[0]),
         Err(_) => panic!("the cropped fill, kept"),
     }
     crate::testing::remove_dir_retry(&dir);
@@ -658,7 +658,9 @@ fn a_slot_keeps_its_bases_fills_in_turn() {
     };
     let served = |ai: &mut Ai, i: usize| {
         ai.forget(Some(file.clone()));
-        ai.fill(&patch, &region, &bases[i]).ok().map(|(d, _)| d[0])
+        ai.fill(&patch, &region, &bases[i])
+            .ok()
+            .map(|(d, _)| f32::from(d[0]))
     };
     let near =
         |v: Option<f32>, i: usize| v.is_some_and(|v| (v - 0.1 * (i + 1) as f32).abs() < 1e-3);
@@ -702,8 +704,8 @@ fn the_box_filter_pins_the_regions_offsets() {
     let full = region(3, 2, 4, 2);
     // Each full pixel's value is its column plus ten its row, in
     // the region.
-    let data: Vec<f32> = (0..8)
-        .flat_map(|i| [(i % 4) as f32 + 10.0 * (i / 4) as f32; 3])
+    let data: Vec<half::f16> = (0..8)
+        .flat_map(|i| [half::f16::from_f32((i % 4) as f32 + 10.0 * (i / 4) as f32); 3])
         .collect();
     let image = WorkingImage::from_data(8, 4, vec![9.0; 8 * 4 * 3]).unwrap();
     let out = box_down(&data, &full, &region(0, 1, 4, 1), &image, 2);
@@ -873,4 +875,254 @@ fn a_reduced_develop_reads_a_fill_kept_under_its_crop() {
     assert!((under[centre] - 0.6).abs() < 1e-3, "{}", under[centre]);
     assert!(read(None).is_none(), "not under no crop");
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// [`reduced_print`] as it was, one pass down the window on one
+/// thread: the reference the print by rows of blocks is held to.
+fn print_plain(
+    image: &WorkingImage,
+    region: &Region,
+    window: Window,
+    factor: usize,
+) -> WindowPrint {
+    let covered = |px: usize, py: usize| {
+        px >= region.x
+            && px < region.x + region.width
+            && py >= region.y
+            && py < region.y + region.height
+            && region.cover[(py - region.y) * region.width + (px - region.x)] > 0.0
+    };
+    let (bw, bh) = (
+        window.width.div_ceil(PRINT_BLOCK),
+        window.height.div_ceil(PRINT_BLOCK),
+    );
+    let mut sums = vec![([0.0f64; 3], 0usize); bw * bh];
+    let (x0, x1) = (
+        window.x / factor,
+        (window.x + window.width).div_ceil(factor).min(image.width),
+    );
+    let (y0, y1) = (
+        window.y / factor,
+        (window.y + window.height)
+            .div_ceil(factor)
+            .min(image.height),
+    );
+    let inside = |c: usize, from: usize, len: usize| c >= from && c < from + len;
+    for ry in y0..y1 {
+        let cy = ry * factor + factor / 2;
+        if !inside(cy, window.y, window.height) {
+            continue;
+        }
+        for rx in x0..x1 {
+            let cx = rx * factor + factor / 2;
+            if !inside(cx, window.x, window.width) {
+                continue;
+            }
+            let hole = (0..factor)
+                .any(|dy| (0..factor).any(|dx| covered(rx * factor + dx, ry * factor + dy)));
+            if hole {
+                continue;
+            }
+            let i = (ry * image.width + rx) * 3;
+            let (sum, n) =
+                &mut sums[((cy - window.y) / PRINT_BLOCK) * bw + (cx - window.x) / PRINT_BLOCK];
+            for (s, v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
+                *s += f64::from(*v);
+            }
+            *n += 1;
+        }
+    }
+    sums.iter()
+        .map(|(sum, n)| {
+            if *n == 0 {
+                return [EMPTY_BLOCK; 3];
+            }
+            sum.map(|v| half::f16::from_f64(v / *n as f64).to_bits())
+        })
+        .collect()
+}
+
+/// The print made a row of blocks to a thread is the plain one's to
+/// the bit: windows that are and are not whole blocks, at the
+/// picture's edges, the whole picture under a wide stroke, at factors
+/// one, two and three.
+#[test]
+fn the_print_by_rows_of_blocks_is_the_plain_ones() {
+    let (w, h) = (230usize, 170usize);
+    let data: Vec<f32> = (0..(w * h * 3) as u32)
+        .map(|i| (i.wrapping_mul(2654435761) >> 8) as f32 / (1 << 24) as f32 * 2.0 - 0.25)
+        .collect();
+    let full = WorkingImage::from_data(w, h, data).unwrap();
+    let fill = |points: Vec<[f32; 2]>, radius: f32| Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points,
+        radius,
+        ..Default::default()
+    };
+    let patches = [
+        fill(vec![[0.5, 0.3]], 0.05),
+        fill(vec![[0.02, 0.02]], 0.08),
+        fill(vec![[0.95, 0.7]], 0.1),
+        fill(vec![[0.05, 0.05], [0.95, 0.68]], 0.03),
+    ];
+    for patch in &patches {
+        let region = patch.region(w, h).expect("on the picture");
+        let (window, _) = super::window_for(&region, w, h);
+        for factor in [1, 2, 3] {
+            let image = if factor == 1 {
+                full.clone()
+            } else {
+                reduced_by(&full, factor)
+            };
+            assert_eq!(
+                reduced_print(&image, &region, window, factor),
+                print_plain(&image, &region, window, factor),
+                "{window:?} at factor {factor}"
+            );
+        }
+    }
+}
+
+/// A wide stroke across a 5200 x 1200 frame, its window past four
+/// times the remove's side, and the frame.
+fn past_four_case() -> (WorkingImage, Patch) {
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.03, 0.1], [0.97, 0.1]],
+        radius: 0.05,
+        remove: true,
+        ..Default::default()
+    };
+    (WorkingImage::new(5200, 1200), patch)
+}
+
+/// An engine on disk whose fills are a test's, on WebGPU, with LaMa's
+/// fill of `patch` kept from before the remove took its window when
+/// `kept`: what it kept.
+fn past_four_ai(
+    name: &str,
+    image: &WorkingImage,
+    patch: &Patch,
+    kept: bool,
+) -> (Ai, Option<FillData>) {
+    let dir = crate::testing::scratch_dir(name);
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    ai.providers = vec![Provider::WebGpu, Provider::Cpu];
+    // No model in the store: a test's fills stand in for both.
+    ai.fill_by_test = Some(0.5);
+    ai.unet_held_by_test = Some(false);
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    let region = patch.region(image.width, image.height).unwrap();
+    let (window, _) = ai.window_of(patch, &region, image);
+    assert!(window.width > 4096, "{window:?}");
+    let kept = kept.then(|| {
+        let made = vec![0.3; region.width * region.height * 3];
+        ai.keep_fill(patch, &region, image, window, (Engine::Lama, false), made)
+    });
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    (ai, kept)
+}
+
+/// The reviewer's probes: a removal past four times the remove's side,
+/// LaMa's fill of it kept from before, on a machine whose remove cannot
+/// make it: a 6 GiB card, which never holds it; an 8 GiB card with
+/// 6.5 GiB free, short of it when asked; an adapter without 16-bit
+/// floats in its shaders. LaMa's fill is kept and served, no error,
+/// nothing refused or said short, and it is said to be LaMa's. With no
+/// fill kept, LaMa makes it.
+#[test]
+fn a_removal_past_four_times_the_remove_cannot_make_here_stays_lama_s() {
+    let (image, patch) = past_four_case();
+    let region = patch.region(image.width, image.height).unwrap();
+    let six = |ai: &mut Ai| {
+        ai.card_by_test = Some(Some(6 * GIB));
+        ai.free_memory_by_test = Some(55 * GIB / 10);
+    };
+    let eight_short = |ai: &mut Ai| {
+        ai.card_by_test = Some(Some(8 * GIB));
+        ai.free_memory_by_test = Some(65 * GIB / 10);
+    };
+    let no_f16 = |ai: &mut Ai| ai.f16_by_test = Some(false);
+    type Set<'a> = &'a dyn Fn(&mut Ai);
+    let cases: [(&str, Set); 3] = [
+        ("six", &six),
+        ("eight-short", &eight_short),
+        ("no-f16", &no_f16),
+    ];
+    for (name, set) in cases {
+        let (mut ai, kept) = past_four_ai(&format!("past-four-{name}"), &image, &patch, true);
+        set(&mut ai);
+        let kept = kept.unwrap();
+        match ai.fill(&patch, &region, &image) {
+            Ok((data, engine)) => {
+                assert_eq!(engine, Engine::Lama, "{name}");
+                assert_eq!(data, kept, "{name}: the fill kept");
+            }
+            Err(e) => panic!("{name}: {e:?}"),
+        }
+        assert!(ai.refused.is_empty() && !ai.take_fill_short(), "{name}");
+        assert!(ai.short_figures.is_none(), "{name}");
+        assert!(ai.removal_made_by_lama(&patch, &region, &image), "{name}");
+        // Served again, nothing made again.
+        assert!(ai.fill_kept(&patch, &region, &image), "{name}");
+        assert!(ai.rooms_by_test.len() <= 1, "{name}");
+
+        let (mut ai, _) = past_four_ai(&format!("past-four-{name}-new"), &image, &patch, false);
+        set(&mut ai);
+        match ai.fill(&patch, &region, &image) {
+            Ok((data, engine)) => {
+                assert_eq!(engine, Engine::Lama, "{name}");
+                assert!(
+                    data.iter().all(|v| f32::from(*v) == 0.5),
+                    "{name}: LaMa's made"
+                );
+            }
+            Err(e) => panic!("{name}: {e:?}"),
+        }
+        assert!(ai.refused.is_empty() && !ai.take_fill_short(), "{name}");
+    }
+}
+
+/// LaMa's fill of a removal made under the remove's old size cap, its
+/// window past four times the remove's side, is made again where the
+/// remove may hold it here, and shown while it is; kept where it cannot
+/// run (no WebGPU), and kept for a thin stroke there, which is still
+/// LaMa's.
+#[test]
+fn a_lama_fill_past_the_old_cap_is_made_again_by_the_remove() {
+    let (image, wide) = past_four_case();
+    let (mut ai, kept) = past_four_ai("fill-past-cap", &image, &wide, true);
+    let thin = Patch {
+        id: 2,
+        radius: 0.002,
+        ..wide.clone()
+    };
+    {
+        let region = thin.region(image.width, image.height).unwrap();
+        let (window, _) = ai.window_of(&thin, &region, &image);
+        let made = vec![0.3; region.width * region.height * 3];
+        ai.keep_fill(&thin, &region, &image, window, (Engine::Lama, false), made);
+    }
+    let file = PathBuf::from("open.CR3");
+    let kept_now = |ai: &mut Ai, patch: &Patch| {
+        ai.forget(Some(file.clone()));
+        let region = patch.region(image.width, image.height).unwrap();
+        ai.fill_kept(patch, &region, &image)
+    };
+    assert!(!kept_now(&mut ai, &wide), "the remove makes it now");
+    let region = wide.region(image.width, image.height).unwrap();
+    assert_eq!(
+        ai.stand_in(&wide, &region, &image),
+        kept,
+        "LaMa's shown meanwhile"
+    );
+    // The remove's fill made and kept: LaMa's is let go.
+    ai.fill(&wide, &region, &image).expect("the remove's");
+    assert!(ai.superseded.is_empty(), "LaMa's let go");
+    assert!(ai.stand_in(&wide, &region, &image).is_none());
+    assert!(kept_now(&mut ai, &thin), "still LaMa's");
+    ai.providers = vec![Provider::Cpu];
+    assert!(kept_now(&mut ai, &wide), "no remove here: LaMa's kept");
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::testing::{press, window};
 use slint::Model;
 use slint::platform::WindowEvent;
@@ -244,7 +245,7 @@ fn a_press_is_named_as_the_table_names_it() {
         "",
         "Alt+G is nobody's"
     );
-    assert_eq!(chord_on("q", false, false, false, false, false, LOUPE), "");
+    assert_eq!(chord_on("t", false, false, false, false, false, LOUPE), "");
     // What master took, kept: the flags with Shift, the tiles' size
     // and the ends with Ctrl.
     assert_eq!(
@@ -392,7 +393,7 @@ fn question_mark_opens_the_sheet_and_escape_closes_it() {
     assert_eq!(row_count(&app), rows("", cfg!(target_os = "macos")).len());
     // The search narrows it, and an emptied search brings it back.
     app.invoke_keys_searched("lightbox".into());
-    assert!(row_count(&app) < 6, "{}", row_count(&app));
+    assert!(row_count(&app) < 7, "{}", row_count(&app));
     app.invoke_keys_searched("".into());
     assert_eq!(row_count(&app), rows("", cfg!(target_os = "macos")).len());
     // Under the sheet the window's keys are nobody's: G does not
@@ -586,6 +587,25 @@ fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
     assert_eq!(app.get_show_mask(), shown);
 }
 
+/// V is the black and white's switch in Develop, on and off, and does
+/// nothing in Library's grid or Loupe.
+#[test]
+fn v_turns_the_black_and_white_on_and_off_in_develop() {
+    let (app, _state, _worker) = develop_window();
+    assert!(!app.get_bw_enabled());
+    press(&app, "v");
+    assert!(app.get_bw_enabled());
+    press(&app, "v");
+    assert!(!app.get_bw_enabled());
+    app.set_grid_open(true);
+    press(&app, "v");
+    assert!(!app.get_bw_enabled(), "in the grid");
+    app.set_grid_open(false);
+    app.set_culling(true);
+    press(&app, "v");
+    assert!(!app.get_bw_enabled(), "in Cull");
+}
+
 /// The brackets turn the frame with nothing in hand; with the
 /// brush in hand they size it, and with a repair's patch the
 /// patch, by the wheel's step, and the frame stays as it was.
@@ -724,7 +744,7 @@ fn the_steps_shift_form_is_in_the_conflicts() {
 #[test]
 fn the_turn_on_the_other_bracket_conflicts_with_nothing() {
     let mut map = Keymap::default();
-    assert!(map.set("turn-right", "Q"));
+    assert!(map.set("turn-right", "T"));
     assert!(map.set("turn-left", "]"));
     assert!(
         map.conflicts(false).is_empty(),
@@ -749,7 +769,7 @@ fn the_grid_keeps_shift_left_from_an_action_there() {
     let mut map = Keymap::default();
     assert!(map.set("previous-frame", "A"));
     assert!(map.set("crop", "Shift+Left"));
-    assert_eq!(map.resolve("Shift+Left", false, LOUPE), "R");
+    assert_eq!(map.resolve("Shift+Left", false, LOUPE), "C");
     assert_eq!(map.resolve("Shift+Left", false, GRID), "Shift+Left");
     assert_eq!(map.resolve("Shift+A", false, LOUPE), "Shift+Left");
     assert_eq!(map.resolve("Left", false, GRID), "Left");
@@ -760,13 +780,13 @@ fn the_grid_keeps_shift_left_from_an_action_there() {
 #[test]
 fn a_pairs_own_partner_is_red_without_words() {
     let mut map = Keymap::default();
-    assert!(map.set("turn-left", "Q"));
-    assert!(map.set("turn-right", "Q"));
+    assert!(map.set("turn-left", "T"));
+    assert!(map.set("turn-right", "T"));
     let rows = binding_rows(&map, false);
     let turn = rows.iter().find(|r| r.id == "turn-left").unwrap();
     assert!(turn.warn);
     assert_eq!(turn.also, "");
-    assert!(map.set("crop", "Q"));
+    assert!(map.set("crop", "T"));
     let rows = binding_rows(&map, false);
     let turn = rows.iter().find(|r| r.id == "turn-left").unwrap();
     assert!(turn.warn);
@@ -962,7 +982,7 @@ fn the_tool_keys_do_nothing_with_no_frame_open() {
 }
 
 /// In the grid, the lightbox, and culling the tools' keys are
-/// nobody's.
+/// nobody's. Crop's keys are Compare's there, and never crop.
 #[test]
 fn the_tool_keys_do_nothing_in_the_grid_or_culling() {
     let (app, state, _worker) = develop_window();
@@ -970,7 +990,7 @@ fn the_tool_keys_do_nothing_in_the_grid_or_culling() {
     // was (culling's own panel is its own tab).
     let tools_do_nothing = |app: &App| {
         let tab = app.get_panel_tab();
-        for k in ["r", "w", "m"] {
+        for k in ["w", "m"] {
             press(app, k);
         }
         shifted(app, "M");
@@ -989,8 +1009,10 @@ fn the_tool_keys_do_nothing_in_the_grid_or_culling() {
     press(&app, "l");
     press(&app, "g");
     assert!(!app.get_grid_open());
-    press(&app, "c");
+    press(&app, "r");
     assert!(app.get_cull_mode());
+    assert_eq!(app.get_library_view(), "compare");
+    assert!(!app.get_crop_mode());
     tools_do_nothing(&app);
 }
 
@@ -1075,7 +1097,7 @@ fn the_actions_are_the_tables_lines() {
         .collect();
     let held: usize = actions().iter().map(|a| 1 + a.alternates.len()).sum();
     assert_eq!(defaults.len(), held, "two actions, one default");
-    // Redo alone has a second default.
+    // The modules, Redo, Crop (C or R), and Retouch (H or Q) have a second default.
     let alternated: Vec<_> = actions()
         .iter()
         .filter(|a| !a.alternates.is_empty())
@@ -1083,8 +1105,14 @@ fn the_actions_are_the_tables_lines() {
         .collect();
     assert_eq!(
         alternated,
-        [("redo", "Ctrl+Shift+Z", &["Ctrl+Y"][..])],
-        "the only action with two defaults"
+        [
+            ("workspace-library", "Ctrl+1", &["Ctrl+Alt+1"][..]),
+            ("workspace-develop", "Ctrl+2", &["Ctrl+Alt+2"][..]),
+            ("redo", "Ctrl+Shift+Z", &["Ctrl+Y"][..]),
+            ("crop", "C", &["R"][..]),
+            ("remove", "H", &["Q"][..]),
+        ],
+        "actions with two defaults"
     );
     // J's two lines are one action.
     let j = actions().iter().find(|a| a.default == "J").unwrap();
@@ -1175,7 +1203,7 @@ fn a_shared_chord_is_reported() {
     assert_eq!(found.len(), 2);
     assert_eq!(
         map.resolve("Ctrl+Z", false, LOUPE),
-        "R",
+        "C",
         "the crop was put there, undo holds it by default"
     );
     // Both moved there: the first in the table.
@@ -1195,14 +1223,14 @@ fn a_shared_chord_is_reported() {
     assert_eq!(also("library"), "");
     // On a fixed key the action has it, and says so.
     assert!(map.set("crop", "1"));
-    assert_eq!(map.resolve("1", false, LOUPE), "R");
+    assert_eq!(map.resolve("1", false, LOUPE), "C");
     let found = map.conflicts(false);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1, vec!["Set a rating, or clear it"]);
     // Reset to defaults: no conflict, every press as shipped.
     map.reset();
     assert!(map.conflicts(false).is_empty());
-    assert_eq!(map.resolve("R", false, LOUPE), "R");
+    assert_eq!(map.resolve("R", false, LOUPE), "C");
     assert_eq!(map.resolve("1", false, LOUPE), "1");
 }
 
@@ -1244,7 +1272,16 @@ fn redo_moved_lets_go_of_both_defaults_and_reset_brings_them_back() {
             .map(|r| r.id.to_string())
             .collect::<Vec<_>>()
     };
-    assert_eq!(wide(&map), ["redo"]);
+    assert_eq!(
+        wide(&map),
+        [
+            "workspace-library",
+            "workspace-develop",
+            "redo",
+            "crop",
+            "remove"
+        ]
+    );
 
     assert!(map.set("redo", "Ctrl+U"));
     assert_eq!(map.resolve("Ctrl+U", false, LOUPE), "Ctrl+Shift+Z");
@@ -1253,12 +1290,15 @@ fn redo_moved_lets_go_of_both_defaults_and_reset_brings_them_back() {
     }
     assert_eq!(redo_keys(&map, false), ("Ctrl+U".into(), "Ctrl+U".into()));
     assert_eq!(redo_keys(&map, true), ("Cmd+U".into(), "Cmd+U".into()));
-    assert!(wide(&map).is_empty());
+    assert_eq!(
+        wide(&map),
+        ["workspace-library", "workspace-develop", "crop", "remove"]
+    );
     assert!(map.conflicts(false).is_empty());
     // Either default, now free, is another action's without a word.
     assert!(map.set("crop", "Ctrl+Y"));
     assert!(map.set("mat", "Ctrl+Shift+Z"));
-    assert_eq!(map.resolve("Ctrl+Y", false, LOUPE), "R");
+    assert_eq!(map.resolve("Ctrl+Y", false, LOUPE), "C");
     assert_eq!(map.resolve("Ctrl+Shift+Z", false, LOUPE), "F");
     assert!(map.conflicts(false).is_empty());
     assert!(map.conflicts(true).is_empty());
@@ -1309,7 +1349,7 @@ fn an_action_on_either_of_redos_defaults_conflicts() {
         assert_eq!(of("crop"), Some(vec!["Redo"]), "{c}");
         assert_eq!(of("redo"), Some(vec!["Crop, and Done"]), "{c}");
         assert_eq!(found.len(), 2, "{c}");
-        assert_eq!(map.resolve(c, false, LOUPE), "R", "{c}: the crop's");
+        assert_eq!(map.resolve(c, false, LOUPE), "C", "{c}: the crop's");
         let other = if c == "Ctrl+Y" {
             "Ctrl+Shift+Z"
         } else {
@@ -1358,7 +1398,7 @@ fn settings_without_redo_leave_it_at_its_defaults() {
     for c in ["Ctrl+Shift+Z", "Ctrl+Y"] {
         assert_eq!(map.resolve(c, false, LOUPE), "Ctrl+Shift+Z", "{c}");
     }
-    assert_eq!(map.resolve("K", false, LOUPE), "R");
+    assert_eq!(map.resolve("K", false, LOUPE), "C");
     assert_eq!(map.saved(), saved);
 }
 
@@ -1597,7 +1637,7 @@ fn repeated(app: &App, key: &str) {
 #[test]
 fn a_key_bound_in_the_settings_sheet_is_what_the_window_goes_by() {
     let (app, _state, _worker) = settings_window();
-    assert_eq!(shown(&app), "R");
+    assert_eq!(shown(&app), "C or R");
     row(&app).invoke_accessible_default_action();
     assert_eq!(shown(&app), listening());
     // A modifier alone waits; the chord with it is taken.
@@ -1735,7 +1775,7 @@ fn reset_while_a_row_listens_gives_the_keys_back() {
     row(&app).invoke_accessible_default_action();
     // The sheet's last button above Done, below the last row.
     crate::testing::click_id(&app, "SettingsSheet::reset-keys-button");
-    assert_eq!(shown(&app), "R");
+    assert_eq!(shown(&app), "C or R");
     press(&app, Key::DownArrow);
     assert_eq!(app.get_settings_category(), "About", "the column's again");
     press(&app, Key::Escape);
@@ -1889,11 +1929,12 @@ fn escape_leaves_the_crop_once_nothing_is_in_hand() {
     // Out of the crop, Escape is nothing more here.
     press(&app, Key::Escape);
     assert!(!app.get_crop_mode());
-    // The grid over a crop left on: its Escape, back to the loupe.
+    // The grid over a crop left on: Escape stays in the grid, and
+    // the crop under it stays.
     press(&app, "r");
     app.set_grid_open(true);
     press(&app, Key::Escape);
-    assert!(!app.get_grid_open());
+    assert!(app.get_grid_open());
     assert!(app.get_crop_mode(), "the grid's Escape");
 }
 
@@ -1972,7 +2013,7 @@ fn an_aspect_change_leaves_another_box_its_keys() {
     });
     assert_eq!(app.global::<crate::Typing>().get_boxes(), 1);
     type_text(&app, "b");
-    assert_eq!(app.get_filter_text(), "ab");
+    assert_eq!(app.global::<FilterState>().get_text(), "ab");
 }
 
 /// Each of the panel's text boxes keeps the keys while the pointer
@@ -2001,7 +2042,9 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
         assert_eq!(rating(&state), expected, "{what}: the keys are back");
     };
 
-    // The title and the keywords, on the Develop tab.
+    // The title and the keywords, on the Info tab.
+    app.set_panel_tab("Info".into());
+    crate::testing::settle(&app);
     click_on(&app, "MetaSection::title-field");
     over_the_picture(&app);
     type_text(&app, "5");
@@ -2035,18 +2078,17 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     assert!(app.get_adjustment_name().ends_with('5'));
     keys_back(&app, "the mask's name");
 
-    // The filter's words, in the CULLING section beside the
-    // picture.
+    // The title again, in the Loupe's panel beside the picture.
     app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
-    press(&app, "/");
-    slint::platform::update_timers_and_animations();
+    crate::testing::settle(&app);
+    click_on(&app, "MetaSection::title-field");
     over_the_picture(&app);
     type_text(&app, "5");
-    assert_eq!(app.get_filter_text(), "5");
-    keys_back(&app, "the filter");
+    assert!(app.get_texts_typed().title.ends_with('5'));
+    keys_back(&app, "the Loupe's title");
 }
 
-/// The filter's words keep the keys while the pointer crosses the
+/// The Loupe's title keeps the keys while the pointer crosses the
 /// picture; a press on the picture ends the typing, and the next
 /// key is the window's.
 #[test]
@@ -2054,21 +2096,18 @@ fn a_press_on_the_picture_ends_a_text_boxs_typing() {
     use crate::testing::{click, type_text};
     let (app, state, _worker) = develop_window();
     app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
-    press(&app, "/");
-    slint::platform::update_timers_and_animations();
+    crate::testing::settle(&app);
+    let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");
+    click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: slint::LogicalPosition::new(700.0, 400.0),
     });
     type_text(&app, "ab");
-    assert_eq!(app.get_filter_text(), "ab", "the typing goes on");
-    // Cleared, so the frame is in view again to be rated.
-    press(&app, Key::Backspace);
-    press(&app, Key::Backspace);
-    assert_eq!(app.get_filter_text(), "");
+    assert_eq!(app.get_texts_typed().title, "ab", "the typing goes on");
     click(&app, 700.0, 400.0);
     assert_eq!(app.global::<crate::Typing>().get_boxes(), 0);
     press(&app, "2");
-    assert_eq!(app.get_filter_text(), "");
+    assert_eq!(app.get_texts_typed().title, "ab");
     assert_eq!(state.borrow().sidecars[0].meta.rating, 2, "rated");
 }
 
@@ -2326,7 +2365,8 @@ fn alt_and_the_arrows_go_back_and_forward_in_the_grid() {
 }
 
 /// After a click on a button the keys stay with it, which passes
-/// them on: G and then Alt+← still go back.
+/// them on: G goes to Library, whose change of workspace gives the
+/// keys back to the window, and Alt+← there still goes back.
 #[test]
 fn alt_left_after_a_clicked_button_goes_back() {
     use crate::testing::click;
@@ -2340,7 +2380,11 @@ fn alt_left_after_a_clicked_button_goes_back() {
     assert!(app.get_grid_open());
     alt(&app, Key::LeftArrow);
     assert_eq!(*visits.borrow(), [true]);
-    assert!(app.global::<crate::ButtonKeys>().get_passed() >= passed + 2);
+    assert_eq!(
+        app.global::<crate::ButtonKeys>().get_passed(),
+        passed + 1,
+        "the button passed on G alone"
+    );
 }
 
 /// The way back moved to another key goes by it, and Alt+← is then
@@ -2828,4 +2872,38 @@ fn a_sheet_with_no_control_leaves_the_keys_to_the_window() {
             );
         }
     }
+}
+
+/// Shift+I folds the panel's head in the Loupe, and the fold is still there
+/// after a restart.
+#[test]
+fn the_heads_fold_is_kept_across_a_restart() {
+    use crate::panel::startup::{remember, show_head};
+    let app = window(3);
+    app.set_grid_open(false);
+    assert!(!remember(&app).head_folded);
+    crate::testing::press_shift(&app, "I");
+    assert!(app.get_head_folded(), "Shift+I folds the head");
+
+    let kept = serde_json::to_string(&remember(&app)).unwrap();
+    let restarted = window(3);
+    show_head(&restarted, &serde_json::from_str(&kept).unwrap());
+    assert!(restarted.get_head_folded(), "kept across a restart");
+
+    crate::testing::press_shift(&app, "I");
+    assert!(!app.get_head_folded(), "and Shift+I brings it back");
+    assert!(!remember(&app).head_folded);
+}
+
+/// Shift+I folds the head in Develop's Loupe only: in Cull it does nothing.
+#[test]
+fn shift_i_folds_the_head_in_develop_and_not_in_cull() {
+    let app = window(3);
+    app.set_grid_open(false);
+    app.set_culling(true);
+    crate::testing::press_shift(&app, "I");
+    assert!(!app.get_head_folded(), "in Cull");
+    app.set_culling(false);
+    crate::testing::press_shift(&app, "I");
+    assert!(app.get_head_folded(), "in Develop");
 }

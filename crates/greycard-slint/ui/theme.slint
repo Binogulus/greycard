@@ -98,20 +98,21 @@ export global LabelColumn {
         clamp(least + panel-width - 320px, least, most));
 }
 
-// How many of a list's names a menu shows. Slint's menus (1.19)
-// neither scroll nor stop at the window's edge, and femtovg draws a
-// menu's shadow into a texture the whole menu's size: a menu of
+// How many of a list's names a menu shows. femtovg draws a menu's
+// (`PopMenu`) shadow into a texture the whole menu's size: a menu of
 // hundreds of names asked the device for a texture taller than its
 // limit, and the window ended. A menu fed from a list shows as many
 // as the window's height holds beside the menu's own rows, so its
 // shadow's texture is no taller than the window, whose own surface the
 // device already holds under that limit. The window sets
-// `window-height` as it changes.
+// `window-height` and `window-width` as they change.
 export global MenuFit {
     in-out property <length> window-height: 800px;
-    /// A row of the style's menus, fluent's; a separator (9 px) is
+    /// For a submenu to open to the left when it does not fit.
+    in-out property <length> window-width: 1280px;
+    /// A row of the window's menus (`PopItem`). A separator (9 px) is
     /// counted as one.
-    out property <length> row: 32px;
+    out property <length> row: 24px;
     /// The names a menu shows beside `others` rows of its own: two
     /// rows' room kept for the frame's margins and its shadow, and one
     /// name at the least.
@@ -153,7 +154,7 @@ export global Theme {
         accent-dark-muted: #174a9666, selection-ring: #6ea8ff99,
         fill: #6ea8ff, accent-text: #6ea8ff,
         selection: #6ea8ff26, focus-ring: #6ea8ff99,
-        warn-red: #e0645c, warn-yellow: #dcb63c, ok-green: #55b46e,
+        warn-red: #f29a93, warn-yellow: #dcb63c, ok-green: #55b46e,
         scrollbar-thumb: #b0b0b0, scrollbar-thumb-hover: #d4d4d4,
         scrollbar-track: #474747, scrollbar-track-rest: #474747,
     };
@@ -294,12 +295,26 @@ export global Theme {
     out property <color> label-green: #55b46e;
     // Red, yellow, and green as words (a warning, a missing file, a
     // match): the labels' colors on the dark themes, darker on Light
-    // to read on its surfaces.
+    // to read on its surfaces. Grey's red is lighter, 4.6:1 on a
+    // button's ground and 5.2:1 on its panel, where the label's red
+    // was 2.9:1 and 3.3:1.
     out property <color> warn-red: now.warn-red;
+    // A button filled with red, and the ink over it: the label's red
+    // under dark ink on the dark themes (5.6:1), Light's darker red
+    // under white (7.3:1), where the dark ink was 2.6:1.
+    out property <color> warn-fill: root.light ? now.warn-red : root.label-red;
+    out property <color> on-warn: root.light ? #ffffff : root.on-accent;
+    // Excluded-item background tint and resting reject-icon tint derived from
+    // `warn-red` so contrast adapts to both dark and Light themes.
+    out property <color> danger-surface: now.warn-red.with-alpha(0.16);
+    out property <color> danger-muted: now.warn-red.with-alpha(0.73);
     out property <color> warn-yellow: now.warn-yellow;
     out property <color> ok-green: now.ok-green;
     out property <color> label-blue: #5b9ce6;
     out property <color> label-purple: #a179dd;
+
+    // The shadow under a floating menu.
+    out property <color> shadow-md: #00000060;
 
     // How far a labeled grid cell's plate tints toward its color
     // label: a quarter of the way, so five labels are tellable apart
@@ -347,10 +362,21 @@ export global Theme {
     out property <length> space-6: 32px;
 
     // Radii and control sizes.
+    /// The face a folder or file path is set in, so it reads as one
+    /// and not as a sentence. Set at the start to the system's own fixed face.
+    in-out property <string> path-font: "Menlo";
     out property <length> radius-sm: 4px;
     out property <length> radius-md: 6px;
     out property <length> radius-lg: 10px;
     out property <length> control-height: 28px;
+    /// The height every input shares: a field, a list, a row of options
+    /// (one of several rows takes this each, less the row's own edge).
+    out property <length> input-height: 32px;
+    /// The size an input's own words are set in, and the room it keeps
+    /// each side of them.
+    out property <length> input-font: 14px;
+    out property <length> input-side: 12px;
+    out property <length> control-height-sm: 22px;
     out property <length> icon: 16px;
     out property <duration> quick: 80ms;
     // The scroll bar's band over a list's right edge, whether or not
@@ -370,4 +396,15 @@ export global Theme {
     out property <color> scrollbar-thumb-hover: now.scrollbar-thumb-hover;
     out property <color> scrollbar-track: now.scrollbar-track;
     out property <color> scrollbar-track-rest: now.scrollbar-track-rest;
+    /// Width of the left and right strips, and height of the top bar.
+    out property <length> sidebar-strip: 48px;
+    /// The top bar's height: a little under the strips' width, its
+    /// buttons the strips' size with less room over and under them.
+    out property <length> top-bar: 40px;
+    /// Library's toolbar's row, its foot's line included: the top
+    /// bar's height, its controls with less room over and under them.
+    out property <length> library-bar: 40px;
+    /// Button and icon sizes shared by the strips and top bar.
+    out property <length> strip-button: 36px;
+    out property <length> strip-icon: 20px;
 }

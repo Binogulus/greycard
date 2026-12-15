@@ -49,6 +49,7 @@ fn takes(s: Section) -> Takes {
         Section::WhiteBalance
         | Section::Light
         | Section::DisplayCurve
+        | Section::Film
         | Section::Color
         | Section::Curves
         | Section::Mixer
@@ -59,6 +60,10 @@ fn takes(s: Section) -> Takes {
         | Section::Camera
         | Section::Detail
         | Section::Grain
+        | Section::Bloom
+        | Section::Halation
+        | Section::Diffusion
+        | Section::LensBlur
         | Section::OutputSharpen => Takes::Always,
         Section::Lens | Section::Vignette | Section::Crop | Section::Adjustments => {
             Takes::Uncorrected

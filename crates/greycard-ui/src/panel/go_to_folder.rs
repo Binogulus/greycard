@@ -24,12 +24,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use slint::ComponentHandle;
+
 use crate::panel::browser::{file_name, rebuild_browser, row_of};
 use crate::panel::visited::{Place, place_of};
 use crate::roots::View;
 use crate::versions::Cell;
 use crate::worker::Worker;
-use crate::{App, Shared, State, filter};
+use crate::{App, FilterState, Shared, State, filter};
 
 /// The frame a Go to folder asked for, chosen when the list it opened
 /// lands; any later list asked for lets it go.
@@ -185,7 +187,7 @@ pub(crate) fn shown(st: &mut State, app: &App, c: usize) {
     }
     tracing::info!("browser filter cleared for the frame gone to");
     st.views.filter = filter::Filter::default();
-    app.set_filter_text("".into());
+    app.global::<FilterState>().set_text("".into());
     rebuild_browser(st, app);
 }
 

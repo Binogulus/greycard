@@ -66,19 +66,27 @@ impl Color {
     /// the mean of `pixels` (interleaved RGB) for Match.
     #[cfg(test)]
     pub fn fill<T: Channel>(self, pixels: &[T]) -> [T; 3] {
-        self.fill_in(pixels, |_, l| l)
+        self.fill_in(pixels, 0, None, |_, l| l)
     }
 
     /// As `fill`, with a neutral's level (given for the sRGB curve)
     /// recoded for the picture's own curve, channel by channel, by `recode`.
+    ///
+    /// `picture` is the pixels of each row, `width` to a row, that the
+    /// picture covers (`export::Rendered::picture`): Match's mean is
+    /// of those alone, so the black a crop past the picture's edge
+    /// leaves does not darken the band. None for all of them.
     pub fn fill_in<T: Channel, const N: usize>(
         self,
         pixels: &[T],
+        width: u32,
+        picture: Option<&[(u32, u32)]>,
         recode: impl Fn(usize, f32) -> f32,
     ) -> [T; N] {
-        match self.level() {
-            Some(l) => std::array::from_fn(|k| T::from_f32(recode(k, l) * T::MAX)),
-            None => mean(pixels),
+        match (self.level(), picture) {
+            (Some(l), _) => std::array::from_fn(|k| T::from_f32(recode(k, l) * T::MAX)),
+            (None, None) => mean(pixels),
+            (None, Some(rows)) => mean_of_rows(pixels, width as usize, rows),
         }
     }
 }
@@ -108,7 +116,7 @@ impl Border {
     /// the new size.
     #[cfg(test)]
     pub fn apply<T: Channel>(&self, pixels: &[T], width: u32, height: u32) -> (Vec<T>, u32, u32) {
-        self.apply_in(pixels, width, height, |_, l| l)
+        self.apply_in(pixels, width, height, None, |_, l| l)
     }
 
     /// As `apply`, for a picture on another curve than sRGB's: see
@@ -118,15 +126,16 @@ impl Border {
         pixels: &[T],
         width: u32,
         height: u32,
+        picture: Option<&[(u32, u32)]>,
         recode: impl Fn(usize, f32) -> f32,
     ) -> (Vec<T>, u32, u32) {
         let band = self.pixels(width, height);
         // Three channels, or the one of a grey picture.
         let out = if pixels.len() == width as usize * height as usize {
-            let color: [T; 1] = self.color.fill_in(pixels, &recode);
+            let color: [T; 1] = self.color.fill_in(pixels, width, picture, &recode);
             add(pixels, width, height, band, color)
         } else {
-            let color: [T; 3] = self.color.fill_in(pixels, &recode);
+            let color: [T; 3] = self.color.fill_in(pixels, width, picture, &recode);
             add(pixels, width, height, band, color)
         };
         (out, width + 2 * band, height + 2 * band)
@@ -145,6 +154,30 @@ pub fn mean<T: Channel, const N: usize>(pixels: &[T]) -> [T; N] {
         for c in 0..N {
             sum[c] += px[c].to_f32() as f64;
         }
+    }
+    sum.map(|s| T::from_f32((s / n) as f32))
+}
+
+/// [`mean`] of the pixels each row's run in `rows` covers, first and
+/// one past the last, of rows `width` pixels wide; black for none.
+pub fn mean_of_rows<T: Channel, const N: usize>(
+    pixels: &[T],
+    width: usize,
+    rows: &[(u32, u32)],
+) -> [T; N] {
+    let mut sum = [0f64; N];
+    let mut n = 0f64;
+    for (row, &(a, b)) in pixels.chunks_exact((width * N).max(1)).zip(rows) {
+        let (a, b) = (a as usize, (b as usize).min(width));
+        for px in row[(a.min(b)) * N..b * N].as_chunks::<N>().0 {
+            for c in 0..N {
+                sum[c] += px[c].to_f32() as f64;
+            }
+            n += 1.0;
+        }
+    }
+    if n == 0.0 {
+        return [T::from_f32(0.0); N];
     }
     sum.map(|s| T::from_f32((s / n) as f32))
 }

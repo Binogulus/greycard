@@ -145,6 +145,26 @@ pub fn score(file: &[String], db: &[String]) -> Option<f32> {
     Some(s - if ignored { 0.001 } else { 0.0 })
 }
 
+/// Whether every token of `part` is in `whole` in the same order, with
+/// any of `whole`'s others between them. A token the same as the one
+/// before it may take that one's match: lensfun's "Stylus1,1s" is
+/// `stylus 1 1 s`, and the camera writes "Stylus1s", one 1.
+fn in_order(part: &[String], whole: &[String]) -> bool {
+    let mut rest = whole.iter();
+    let mut before: Option<&String> = None;
+    part.iter().all(|t| {
+        let found = before == Some(t) || rest.any(|w| w == t);
+        before = Some(t);
+        found
+    })
+}
+
+/// How many tokens a name has, one that repeats the one before it not
+/// counted: what [`in_order`] needs of the other name.
+fn distinct_len(tokens: &[String]) -> usize {
+    tokens.len() - tokens.windows(2).filter(|w| w[0] == w[1]).count()
+}
+
 #[cfg(feature = "testing")]
 thread_local! {
     static CAMERA_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -181,11 +201,13 @@ impl Database {
                 // The same name, or one that has a word more (a
                 // camera's own name has a maker's flourish or two the
                 // database left out); a mark or a generation more is
-                // another camera.
+                // another camera. In order, unlike a lens's: a body's
+                // tokens are its name, and the same ones moved are
+                // another body (the X100T is not the X-T100).
                 let s = if db == file {
                     1.0
-                } else if db.iter().all(|t| file.contains(t)) {
-                    db.len() as f32 / file.len().max(1) as f32
+                } else if in_order(&db, &file) {
+                    distinct_len(&db) as f32 / file.len().max(1) as f32
                 } else {
                     continue;
                 };
@@ -1075,6 +1097,43 @@ mod tests {
                 .name(),
             "Summilux-TL 1:1.4/35 Asph."
         );
+    }
+
+    /// The X-T100's tokens are the X100T's moved: as a bag they were
+    /// the same, and the X100T, a compact listed first, took the
+    /// interchangeable body and gave it its fixed lens. In order, a
+    /// repeat still takes the match before it: lensfun's "Stylus1,1s"
+    /// is `stylus 1 1 s`, and the Stylus 1s writes "Stylus1s".
+    #[test]
+    fn a_body_is_not_another_of_its_tokens_in_another_order() {
+        let mut db = Database::default();
+        db.read_xml(
+            r#"<lensdatabase version="2">
+            <camera><maker>Fujifilm</maker><model>X100T</model>
+                <mount>fujix100</mount><cropfactor>1.53</cropfactor></camera>
+            <camera><maker>Fujifilm</maker><model>X-T100</model>
+                <mount>Fujifilm X</mount><cropfactor>1.529</cropfactor></camera>
+            <camera><maker>Olympus Imaging Corp.</maker><maker lang="en">Olympus</maker>
+                <model>Stylus1</model><model lang="en">Stylus 1</model>
+                <mount>olympusStylus1</mount><cropfactor>4.67</cropfactor></camera>
+            <camera><maker>Olympus Imaging Corp.</maker><maker lang="en">Olympus</maker>
+                <model>Stylus1,1s</model><model lang="en">Stylus 1, 1s</model>
+                <mount>olympusStylus1</mount><cropfactor>4.67</cropfactor></camera>
+            </lensdatabase>"#,
+        )
+        .unwrap();
+        let mount = |model| db.camera("FUJIFILM", model).map(|c| c.mount.as_str());
+        assert_eq!(mount("X-T100"), Some("Fujifilm X"));
+        assert_eq!(mount("X100T"), Some("fujix100"));
+        let olympus = |model| {
+            db.camera("OLYMPUS IMAGING CORP.", model)
+                .map(|c| c.models[0].as_str())
+        };
+        assert_eq!(olympus("Stylus1s"), Some("Stylus1,1s"));
+        assert_eq!(olympus("Stylus1"), Some("Stylus1"));
+        assert!(in_order(&tokens("EOS R6"), &tokens("Canon EOS R6")));
+        assert!(!in_order(&tokens("X100T"), &tokens("X-T100")));
+        assert!(in_order(&tokens("Stylus1,1s"), &tokens("Stylus1s")));
     }
 
     #[test]

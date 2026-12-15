@@ -1,9 +1,8 @@
 // The LENS section: the lens picked or the profile the database
 // found, the manual corrections, and the defringe.
 
-import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Typing } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, PanelButton, Typing, TextField, IconChoice } from "../controls.slint";
 
 export component LensSection inherits Section {
     in-out property <bool> lens-enabled;
@@ -85,19 +84,22 @@ export component LensSection inherits Section {
     HorizontalLayout {
         spacing: Theme.space-2;
         maker-words := Text { accessible-role: none; text: @tr("Maker"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-        ComboBox {
-            accessible-label: maker-words.text;
+        IconChoice {
+            name: maker-words.text;
             min-width: 64px;
             horizontal-stretch: 1;
-            model: root.lens-makers;
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            by-index: true;
+            options: root.lens-makers;
             current-index <=> root.lens-maker-index;
-            selected(v) => { root.lens-rows-changed(); }
+            selected-index(i) => { root.lens-rows-changed(); }
         }
-        find-lens := LineEdit {
+        find-lens := TextField {
             width: 96px;
             text <=> root.lens-filter;
             placeholder-text: @tr("Find a lens");
-            accessible-label: @tr("Find a lens");
+            name: @tr("Find a lens");
             edited(t) => {
                 root.lens-pick = -1;
                 root.lens-rows-changed();
@@ -217,12 +219,16 @@ export component LensSection inherits Section {
     HorizontalLayout {
         spacing: Theme.space-2;
         lens-words := Text { accessible-role: none; text: @tr("Lens"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-        ComboBox {
-            accessible-label: lens-words.text;
-            model: root.lens-choice-labels;
+        IconChoice {
+            name: lens-words.text;
+            horizontal-stretch: 1;
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            by-index: true;
+            options: root.lens-choice-labels;
             current-index <=> root.lens-choice-index;
-            selected(v) => {
-                root.lens-choice = root.lens-choice-keys[self.current-index];
+            selected-index(i) => {
+                root.lens-choice = root.lens-choice-keys[i];
                 root.develop-changed();
             }
         }

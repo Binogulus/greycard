@@ -25,7 +25,67 @@ pub(crate) fn word() -> String {
     tr!("Original")
 }
 
-/// The Original on show, and what it swaps.
+/// The status line under the Original's word, for whichever key shows
+/// it (the backslash, and the before and after view): what the word
+/// covered, put back when it goes, if the line still says it.
+#[derive(Default)]
+pub(crate) struct Word {
+    covered: Option<SharedString>,
+    said: bool,
+}
+
+impl Word {
+    /// The word on the status line, what it covers kept.
+    pub(crate) fn say(&mut self, app: &App) {
+        let status = app.get_status();
+        if !self.said && status != word().as_str() {
+            self.covered = Some(status);
+        }
+        app.set_status(word().into());
+        self.said = true;
+    }
+
+    /// The line written again under the word: what it covered is gone,
+    /// and a word said next covers what the line says then.
+    pub(crate) fn written_over(&mut self) {
+        self.said = false;
+        self.covered = None;
+    }
+
+    /// The word off the status line, what it covered put back, if the
+    /// line still says the word.
+    pub(crate) fn unsay(&mut self, app: &App) {
+        let said = std::mem::take(&mut self.said);
+        if let Some(status) = self.covered.take()
+            && said
+            && app.get_status() == word().as_str()
+        {
+            app.set_status(status);
+        }
+    }
+}
+
+/// The frame's Original as its start has it, before an edit's geometry
+/// goes onto it (`reset::original_of`): read once a frame and turn, for
+/// the backslash and the before and after view alike, and read again
+/// where the Original kept goes ([`drop_picture`], [`rewritten`]).
+pub(crate) fn start_of(st: &mut State) -> Option<Edit> {
+    let c = st.current?;
+    let of = (st.key_of(c)?, current_turn(st) % 4);
+    if st.develop.original.start.as_ref().map(|(o, _)| o) != Some(&of) {
+        let start = crate::panel::reset::original_of(st, c);
+        st.develop.original.start = Some((of, start));
+    }
+    st.develop
+        .original
+        .start
+        .as_ref()
+        .and_then(|(_, e)| e.clone())
+}
+
+/// The frame's Original: on show in place of the edit or not, and what
+/// it swaps; its picture, once developed, is the one the before and
+/// after view shows beside the edit too.
 #[derive(Default)]
 pub(crate) struct Original {
     /// The Original is on show, or on its way.
@@ -42,7 +102,9 @@ pub(crate) struct Original {
     /// that was not the edit's latest develop.
     edited: Option<Shown>,
     /// The status line it covers.
-    status: Option<SharedString>,
+    word: Word,
+    /// The frame's start, read for a frame and turn ([`start_of`]).
+    start: Option<((crate::versions::Key, u8), Option<Edit>)>,
     /// The open of the file read again while it was on show, by its
     /// generation (`rewritten`).
     reread: Option<u64>,
@@ -169,6 +231,12 @@ pub(crate) fn key(st: &mut State, app: &App, worker: &Worker) {
         off(st, app, false);
         return;
     }
+    // With the Original beside the edit already, the key leaves that
+    // view rather than turn the edit's half into a second Original.
+    if st.develop.beside.on {
+        crate::panel::beside::off(st, app);
+        return;
+    }
     let Some(c) = st.current else {
         return;
     };
@@ -179,8 +247,7 @@ pub(crate) fn key(st: &mut State, app: &App, worker: &Worker) {
     {
         return;
     }
-    let (Some(frame), Some(original)) = (st.key_of(c), crate::panel::reset::original_of(st, c))
-    else {
+    let (Some(frame), Some(original)) = (st.key_of(c), start_of(st)) else {
         return;
     };
     let panel = read_edit(app, &st.develop.edit, st.develop.target);
@@ -188,11 +255,11 @@ pub(crate) fn key(st: &mut State, app: &App, worker: &Worker) {
     let turn = current_turn(st);
     // The edit's picture is put back as it is only when it is the
     // latest develop of it, all made: else the edit develops again.
-    let edited = if edit_picture_whole(st) {
-        Shown::on_screen(st)
-    } else {
-        None
-    };
+    let whole = edit_picture_whole(st);
+    let edited = if whole { Shown::on_screen(st) } else { None };
+    // Where the edit develops the very picture the Original does, the
+    // edit's develop is the Original's: nothing is developed for it.
+    let alike = whole && crate::panel::beside::develops_alike(st, app, &panel, &edit);
     let o = &mut st.develop.original;
     // Kept of this frame at this turn, under this lens drawing.
     let of = Some((frame, turn % 4));
@@ -203,17 +270,18 @@ pub(crate) fn key(st: &mut State, app: &App, worker: &Worker) {
     o.edited = edited;
     o.on = true;
     o.edit = Some(edit.clone());
-    let status = app.get_status();
-    let word = word();
-    if status != word.as_str() {
-        o.status = Some(status);
-    }
-    app.set_status(word.into());
+    o.word.say(app);
     app.set_original_on(true);
     // A develop on its way, either picture's, is not wanted now.
     st.develop.generation += 1;
     let generation = st.develop.generation;
-    let kept = st.develop.original.picture.take();
+    let kept = st.develop.original.picture.take().or_else(|| {
+        let shared = Shown::on_screen(st).filter(|_| alike);
+        if shared.is_some() {
+            tracing::info!("the Original: the edit's develop is its, taken up");
+        }
+        shared
+    });
     let up = kept.as_ref().is_some_and(|p| p.put_up(st, generation));
     if up {
         st.develop.original.picture = kept;
@@ -245,11 +313,7 @@ pub(crate) fn off(st: &mut State, app: &App, follows: bool) {
     o.asked = None;
     o.reread = None;
     let edited = o.edited.take();
-    if let Some(status) = o.status.take()
-        && app.get_status() == word().as_str()
-    {
-        app.set_status(status);
-    }
+    o.word.unsay(app);
     st.develop.generation += 1;
     let generation = st.develop.generation;
     if edited.is_some_and(|p| p.put_up(st, generation)) {
@@ -272,6 +336,67 @@ pub(crate) fn off(st: &mut State, app: &App, follows: bool) {
     app.window().request_redraw();
 }
 
+/// The Original's picture kept of `frame` at `turn` under the lens
+/// drawing `lens`, as a develop's landing hands one over: for the
+/// before and after view (`beside`), which takes it up rather than
+/// develop the same picture again. None without one, or without a GPU.
+pub(crate) fn kept(
+    st: &State,
+    frame: &crate::versions::Key,
+    turn: u8,
+    lens: &greycard_edit::lens::Lens,
+) -> Option<Landed> {
+    let o = &st.develop.original;
+    if o.of.as_ref() != Some(&(frame.clone(), turn))
+        || o.edit.as_ref().map(|e| &e.lens) != Some(lens)
+    {
+        return None;
+    }
+    let p = o.picture.as_ref()?;
+    Some(Landed {
+        image: Developed::Texture(p.texture.clone()?),
+        kind: p.kind,
+        guide: p.guide.clone(),
+        planes: p.planes.clone(),
+        white: p.white,
+        generation: 0,
+        full: p.texture_size,
+    })
+}
+
+/// The Original of `frame` at `turn` under `edit`'s lens drawing, up on
+/// the before and after view's renderer as `texture`, kept here as the
+/// backslash's own: one Original a frame, whichever key made it, so the
+/// other shows it with nothing developed. Not while the backslash shows
+/// its own.
+pub(crate) fn keep(
+    st: &mut State,
+    of: (crate::versions::Key, u8),
+    edit: Edit,
+    texture: greycard_gpu::wgpu::Texture,
+    texture_size: Option<(u32, u32)>,
+    landed: &Landed,
+    size: (u32, u32),
+) {
+    let o = &mut st.develop.original;
+    if o.on {
+        return;
+    }
+    let turn = of.1;
+    o.of = Some(of);
+    o.edit = Some(edit);
+    o.picture = Some(Shown {
+        texture: Some(texture),
+        texture_size,
+        kind: landed.kind,
+        guide: landed.guide.clone(),
+        planes: landed.planes.clone(),
+        white: landed.white,
+        size,
+        turn,
+    });
+}
+
 /// The frame is left: everything kept of it goes, its texture with it.
 /// The Original's edit when it was on show, which the picture still on
 /// screen is drawn under until the next frame's lands.
@@ -286,6 +411,9 @@ pub(crate) fn forget(st: &mut State) -> Option<Edit> {
 pub(crate) fn drop_picture(st: &mut State) {
     st.develop.original.picture = None;
     st.develop.original.of = None;
+    st.develop.original.start = None;
+    // The before and after view's is the same picture: it goes too.
+    crate::panel::beside::forget_original(st);
 }
 
 /// The Original's kept pictures let go for a removal the card is short
@@ -301,6 +429,9 @@ pub(crate) fn let_go_for_card(
     source: Option<&greycard_gpu::wgpu::Texture>,
     lending: bool,
 ) -> u64 {
+    // The before and after view holds the same picture on its
+    // renderer: it lets it go with it, and it is said once, here.
+    crate::panel::beside::card_took(st);
     let landing = match st.develop.pending.as_ref().map(|l| &l.image) {
         Some(Developed::Texture(t)) => Some(t.clone()),
         _ => None,
@@ -371,7 +502,9 @@ pub(crate) fn kept_by_test(st: &State) -> (bool, bool) {
 /// up. On show, it stays on: once the file is open again
 /// ([`reread_opened`]) its Original of the new bytes is asked for.
 pub(crate) fn rewritten(st: &mut State, generation: u64) {
+    crate::panel::beside::forget_original(st);
     let o = &mut st.develop.original;
+    o.start = None;
     o.picture = None;
     o.edited = None;
     o.reread = o.on.then_some(generation);
@@ -427,11 +560,7 @@ pub(crate) fn landing(st: &mut State, app: &App, generation: u64) -> bool {
     o.on = false;
     o.asked = None;
     o.edited = None;
-    if let Some(status) = o.status.take()
-        && app.get_status() == word().as_str()
-    {
-        app.set_status(status);
-    }
+    o.word.unsay(app);
     app.set_original_on(false);
     false
 }

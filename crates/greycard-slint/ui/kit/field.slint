@@ -1,0 +1,165 @@
+import { Theme } from "../theme.slint";
+import { PopMenu, PopItem, PopLine } from "menu.slint";
+
+// A field text or a number is typed into, drawn as the window's own
+// controls are: the segmented rows' and the lists' dark ground and thin
+// edge, the edge lit while it has the keys. It takes what the window's
+// own `LineEdit` took: its text, its hint, Enter and each edit, the keys
+// a sheet wants first, and the focus. And it keeps what that one had: the
+// menu on a right click (undo, cut, copy, paste), the cross that empties
+// it while it has the keys, and a hint that goes as soon as an input
+// method starts composing.
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text;
+    in property <InputType> input-type: InputType.text;
+    in property <bool> enabled: true;
+    in property <length> font-size: Theme.input-font;
+    /// Its name to a screen reader: the words beside it.
+    in property <string> name;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    /// A key before the field takes it: accept to keep it from the field.
+    callback key-pressed(KeyEvent) -> EventResult;
+    public function select-all() { input.select-all(); }
+    public function set-selection-offsets(start: int, end: int) { input.set-selection-offsets(start, end); }
+    public function clear-selection() { input.clear-selection(); }
+    // The room each side of the words, and what the caret needs to
+    // stay in sight at the field's end.
+    property <length> side: Theme.input-side;
+    // The cross that empties the field: while it has the keys and holds
+    // something, and not in a field too narrow to show both.
+    property <length> cross: 14px;
+    property <bool> clears: root.enabled && input.has-focus && input.text != ""
+        && root.input-type != InputType.password && root.width >= 96px;
+    forward-focus: input;
+    height: Theme.input-height;
+    min-width: 48px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    background: Theme.base;
+    opacity: root.enabled ? 1 : 0.45;
+    Rectangle {
+        x: root.side;
+        width: max(0px, root.width - 2 * root.side - (root.clears ? root.cross + Theme.space-2 : 0px));
+        height: root.height;
+        clip: true;
+        // Not over words still being composed (Japanese, Korean,
+        // Chinese), which are not the field's text yet.
+        if input.text == "" && input.preedit-text == "": Text {
+            accessible-role: none;
+            width: parent.width;
+            height: parent.height;
+            text: root.placeholder-text;
+            font-size: root.font-size;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // The menu on a right click, as the window's own field had it.
+        // The words let a right press go by, so it reaches this area
+        // around them.
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    menu.open(self.mouse-x, self.mouse-y);
+                }
+            }
+            menu := PopMenu {
+                PopItem {
+                    // A text field's right-click menu
+                    text: @tr("Undo");
+                    activated => { input.undo(); }
+                }
+                PopItem {
+                    // A text field's right-click menu
+                    text: @tr("Redo");
+                    activated => { input.redo(); }
+                }
+                PopLine { }
+                PopItem {
+                    // A text field's right-click menu
+                    text: @tr("Cut");
+                    enabled: input.has-selection && root.input-type != InputType.password;
+                    activated => { input.cut(); }
+                }
+                PopItem {
+                    // A text field's right-click menu
+                    text: @tr("Copy");
+                    enabled: input.has-selection && root.input-type != InputType.password;
+                    activated => { input.copy(); }
+                }
+                PopItem {
+                    // A text field's right-click menu
+                    text: @tr("Paste");
+                    activated => { input.paste(); }
+                }
+                PopItem {
+                    // A text field's right-click menu
+                    text: @tr("Select All");
+                    enabled: input.text != "";
+                    activated => { input.select-all(); }
+                }
+            }
+            // Longer than the field, the words slide so the caret stays in
+            // it, as the window's own field slid them.
+            input := TextInput {
+                property <length> slid;
+                accessible-label: root.name;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.slid));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: parent.height;
+                enabled: root.enabled;
+                input-type: root.input-type;
+                single-line: true;
+                font-size: root.font-size;
+                color: Theme.text;
+                vertical-alignment: center;
+                accepted => { root.accepted(self.text); }
+                edited => { root.edited(self.text); }
+                key-pressed(e) => {
+                    if (root.key-pressed(e) == EventResult.accept) { return accept; }
+                    // The menu key, and Shift+F10 on Windows, open the
+                    // menu at the field's corner, as they open Slint's
+                    // `ContextMenuArea`.
+                    if (e.text == Key.Menu || (Platform.os == OperatingSystemType.windows
+                            && e.modifiers.shift && e.text == Key.F10)) {
+                        menu.open(0, self.height);
+                        return accept;
+                    }
+                    return reject;
+                }
+                cursor-position-changed(at) => {
+                    if (at.x + self.slid < 0px) {
+                        self.slid = -at.x;
+                    } else if (at.x + self.slid > parent.width - self.text-cursor-width) {
+                        self.slid = parent.width - at.x - self.text-cursor-width;
+                    }
+                }
+            }
+        }
+    }
+    if root.clears: Image {
+        accessible-role: none;
+        x: root.width - root.side - self.width;
+        y: (root.height - self.height) / 2;
+        width: root.cross;
+        height: root.cross;
+        source: @image-url("../icons/x.svg");
+        colorize: clear.has-hover ? Theme.text : Theme.text-muted;
+        clear := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                input.text = "";
+                root.edited("");
+                input.focus();
+            }
+        }
+    }
+}

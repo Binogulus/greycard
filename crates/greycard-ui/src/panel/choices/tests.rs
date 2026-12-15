@@ -13,7 +13,7 @@ use crate::testing::{
 use crate::worker::{Outcome, Worker};
 use greycard_library::fixture::{A7, R5, R6, write_frame};
 
-/// Below a fluent menu's lowest entry, its frame's margin (5 px) and
+/// Below a menu's lowest entry, its card's inset (5 px) and
 /// its shadow's blur (16 px), which must fit in the window too.
 const BELOW_THE_LOWEST: f32 = 5.0 + 16.0;
 
@@ -31,11 +31,11 @@ fn entry(app: &App, title: &str) -> Option<ElementHandle> {
         .find(|e| e.accessible_label().as_deref() == Some(title))
 }
 
-/// The foot of the lowest entry of the menus up.
+/// The foot of the lowest entry of the menus up, from its card's top.
 fn foot(app: &App) -> f32 {
     menu_entries(app)
         .iter()
-        .map(|e| e.absolute_position().y + e.size().height)
+        .map(|e| crate::testing::menu_entry_foot(app, e))
         .fold(0.0, f32::max)
 }
 
@@ -326,15 +326,15 @@ impl Archives {
 #[test]
 fn the_archive_menus_offer_all_archives_only_past_the_window() {
     // What the frame menu holds at this height (`MenuFit.rows(0)`).
-    const FIT: usize = 27;
+    const FIT: usize = 37;
     for n in [2, FIT, FIT + 1, 400] {
         let a = archives(&format!("menus-{n}"), n);
         let app = &a.app;
         assert_eq!(rows(app, 0), FIT);
         for (menu, prefix, own) in [
             ("frame menu", "arch", 0),
-            ("GridSheet::archive-button", "Back up to arch", 0),
-            ("GridSheet::rejects-button", "Remove rejects from arch", 5),
+            ("LibraryBar::archive-button", "Back up to arch", 0),
+            ("LibraryBar::rejects-button", "Remove rejects from arch", 5),
         ] {
             if own == 0 && menu == "frame menu" {
                 frame_submenu(app, "Back up to");
@@ -375,8 +375,8 @@ fn the_frame_menu_s_all_archives_backs_the_selection_up() {
     assert!(app.get_archive_open());
     assert_eq!(app.get_archive_title(), "Back up to arch123");
     assert_eq!(land_sent(state, app, &a.worker), 1, "the look");
-    let text = app.get_archive_text();
-    assert!(text.starts_with("2 frames to copy"), "{text}");
+    let figures = crate::panel::told(&app.get_archive_facts());
+    assert!(figures.starts_with("2 Frames, "), "{figures}");
     app.invoke_archive_answered(false);
 
     close_menus(app);
@@ -440,7 +440,7 @@ fn the_sheet_holds_its_list_while_the_live_one_changes() {
 fn the_header_s_all_archives_asks_the_backup() {
     let a = archives("header", 400);
     let app = &a.app;
-    a.header_menu("GridSheet::archive-button");
+    a.header_menu("LibraryBar::archive-button");
     take(app, "All archives...");
     assert_eq!(app.get_choice_sheet_title(), "Back up to");
     type_text(app, "arch077");
@@ -452,7 +452,7 @@ fn the_header_s_all_archives_asks_the_backup() {
     assert_eq!(app.get_archive_title(), "Back up to arch077");
     app.invoke_archive_answered(false);
 
-    a.header_menu("GridSheet::archive-button");
+    a.header_menu("LibraryBar::archive-button");
     take(app, "All archives...");
     press(app, Key::Escape);
     settle(app);
@@ -468,7 +468,7 @@ fn the_header_s_all_archives_asks_the_backup() {
 fn the_rejects_menu_s_all_archives_asks_the_remove() {
     let a = archives("rejects", 400);
     let (app, state) = (&a.app, &a.state);
-    a.header_menu("GridSheet::rejects-button");
+    a.header_menu("LibraryBar::rejects-button");
     take(app, "All archives...");
     // The button's words with no count of rejects taken.
     assert_eq!(app.get_choice_sheet_title(), "Rejects");
@@ -485,7 +485,7 @@ fn the_rejects_menu_s_all_archives_asks_the_remove() {
     );
     app.invoke_archive_rejects_answered(0);
 
-    a.header_menu("GridSheet::rejects-button");
+    a.header_menu("LibraryBar::rejects-button");
     take(app, "All archives...");
     press(app, Key::Escape);
     settle(app);

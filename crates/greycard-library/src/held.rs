@@ -13,9 +13,10 @@ use greycard_edit_io::on_disk::{
 use crate::RowMeta;
 
 /// What a reader knows of a frame before its sidecar is read, from its
-/// row: its capture lift and its camera's stars, each as the row has
-/// it, or nothing, to read from the raw's head where the load needs it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// row: its capture lift and what its file says inside it (its camera's
+/// stars, the words in its packet), each as the row has it, or nothing,
+/// to read from the file's head where the load needs it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Knows {
     pub lift: Lift,
     pub stars: CameraStars,
@@ -51,6 +52,10 @@ pub struct FromRow {
     /// The row says the sidecar records an export, for the mark on the
     /// frame's cell while the sidecar stands in.
     pub exported: bool,
+    /// The row says the frame has a `.gcd` ([`RowMeta::gcd`]), marks
+    /// alone or more: a read that finds none then is not believed over
+    /// it either.
+    pub gcd: bool,
     /// The frame's ISO as the row had it (`Some(None)`: the camera
     /// gave none), kept past the read; `None` for a frame never
     /// stood in for. What a learned blend is judged against.
@@ -64,6 +69,10 @@ pub struct FromRow {
     /// develop. The frame stands in still, and nothing is written over
     /// the file; the next request for it reads it again.
     pub unread: Option<String>,
+    /// The read that did not take ([`Self::unread`]) found no `.gcd`
+    /// where the row says the frame has one: out of reach, maybe for a
+    /// moment. False for one that would not read.
+    pub missing: bool,
     /// The develop key of the frame's edit as the row has it, so its
     /// edit's pictures are found without the sidecar being read, its
     /// root offline included; `None` for a row not yet read for one, or
@@ -80,6 +89,9 @@ pub struct FromRow {
     /// a load of a raw with no `.gcd` takes them from here, with no read
     /// of the raw.
     pub camera_stars: Option<u8>,
+    /// The words in the file's packet as the row has them
+    /// ([`RowMeta::camera_words`]), taken with the stars.
+    pub camera_words: Option<Box<greycard_edit::Meta>>,
 }
 
 impl FromRow {
@@ -91,13 +103,16 @@ impl FromRow {
             key: None,
             edited: false,
             exported: false,
+            gcd: false,
             iso: None,
             sidecar: None,
             unread: None,
+            missing: false,
             develop_key: None,
             versions: Vec::new(),
             start: None,
             camera_stars: None,
+            camera_words: None,
         }
     }
 
@@ -107,10 +122,10 @@ impl FromRow {
         self.start.map_or(Lift::Read, Lift::Known)
     }
 
-    /// What a read of the frame's sidecar knows of its camera's stars:
-    /// the row's, or none, to read from the raw's head.
+    /// What a read of the frame's sidecar knows of what its file says
+    /// inside it: the row's, or none, to read from the file's head.
     pub fn stars(&self) -> CameraStars {
-        stars_of(self.camera_stars)
+        stars_of(self.camera_stars, self.camera_words.as_deref())
     }
 
     /// [`Self::lift`] and [`Self::stars`].
@@ -129,13 +144,16 @@ impl FromRow {
             key: Some((row.hash.clone(), row.mtime.max(0) as u64)),
             edited: row.edited,
             exported: row.exported,
+            gcd: row.gcd,
             iso: Some(row.iso),
             sidecar: row.sidecar_hash.clone(),
             unread: None,
+            missing: false,
             develop_key: row.develop_key.filter(|&k| k != 0),
             versions: row.versions.clone(),
             start: row.start,
             camera_stars: row.camera_stars,
+            camera_words: row.camera_words.clone(),
         }
     }
 
@@ -193,6 +211,11 @@ pub struct Held {
     /// in from its row, that is not taken as the frame's sidecar
     /// (the editor's `rows::take`).
     pub trouble: Option<Trouble>,
+    /// The `.gcd` was not there, and the reader looked again and found it
+    /// surely deleted rather than out of reach (the editor's
+    /// `rows::look_again`, `Sidecar::surely_none_in`); false when nobody
+    /// looked.
+    pub gone: bool,
 }
 
 /// The frames whose sidecars were read from disk since the process
@@ -217,7 +240,7 @@ pub fn from_row(path: &Path, row: &RowMeta, write_sidecars: bool, fresh: Fresh) 
         // the row's rating, which may be a sidecar's.
         let knows = Knows {
             lift: row.start.map_or(Lift::Read, Lift::Known),
-            stars: stars_of(row.camera_stars),
+            stars: stars_of(row.camera_stars, row.camera_words.as_deref()),
         };
         return from_disk_knowing(path, None, fresh, |_, _| None, knows);
     }
@@ -237,6 +260,7 @@ pub fn from_row(path: &Path, row: &RowMeta, write_sidecars: bool, fresh: Fresh) 
         from_row: FromRow::of(row),
         id: Some(row.id),
         trouble: None,
+        gone: false,
     }
 }
 
@@ -259,12 +283,20 @@ pub fn from_disk(
     from_disk_knowing(path, sidecars, fresh, shape, Knows { lift, stars })
 }
 
-/// What a read knows of a frame's camera's stars from a row's
-/// `camera_stars`: them, or nothing, to read from the raw's head.
-pub fn stars_of(camera_stars: Option<u8>) -> CameraStars {
-    camera_stars.map_or(CameraStars::Read, |s| {
-        CameraStars::Given((s > 0).then_some(s))
-    })
+/// What a read knows of what a frame's file says inside it from a
+/// row's `camera_stars` and `camera_words`: both, or nothing, to read
+/// from the file's head (a row a pass has not read for both).
+pub fn stars_of(
+    camera_stars: Option<u8>,
+    camera_words: Option<&greycard_edit::Meta>,
+) -> CameraStars {
+    match (camera_stars, camera_words) {
+        (Some(s), Some(words)) => CameraStars::Given(greycard_edit_io::xmp::Inside {
+            stars: (s > 0).then_some(s),
+            words: words.clone(),
+        }),
+        _ => CameraStars::Read,
+    }
 }
 
 /// [`from_disk`] with the frame's lift and, for a raw with no `.gcd`,
@@ -278,18 +310,16 @@ pub fn from_disk_knowing(
 ) -> Held {
     let Knows { lift, stars } = knows;
     let Some(placement) = sidecars else {
-        // Nothing to read beside it, but the camera's stars, which the
-        // index's row has too: the window shows what a search finds.
+        // Nothing to read beside it, but what the file says inside it,
+        // which the index's row has too: the window shows what a search
+        // finds.
         let mut held = from_nothing(path, fresh, lift);
-        match stars {
-            CameraStars::Read => {
-                if let Some(stars) = greycard_edit_io::on_disk::camera_stars_of(path) {
-                    held.sidecar.rating_as_read(stars);
-                }
-            }
-            CameraStars::Given(Some(stars)) => held.sidecar.rating_as_read(stars),
-            CameraStars::Given(None) => {}
-        }
+        let inside = match stars {
+            CameraStars::Read => greycard_edit_io::on_disk::inside_read(path),
+            CameraStars::Given(inside) => Some(inside),
+        };
+        let nothing_beside = greycard_edit_io::xmp::Adoption::default();
+        greycard_edit_io::xmp::inside_under(&mut held.sidecar, nothing_beside, || inside);
         return held;
     };
     #[cfg(any(test, feature = "fixtures"))]
@@ -303,6 +333,7 @@ pub fn from_disk_knowing(
         from_row: FromRow::read(),
         id: None,
         trouble,
+        gone: false,
     }
 }
 
@@ -315,6 +346,7 @@ pub fn from_nothing(path: &Path, fresh: Fresh, lift: Lift) -> Held {
         from_row: FromRow::read(),
         id: None,
         trouble: None,
+        gone: false,
     }
 }
 
@@ -357,7 +389,7 @@ mod tests {
             )
             .0
         };
-        let (ours, master) = (read(CameraStars::Read), read(CameraStars::Given(None)));
+        let (ours, master) = (read(CameraStars::Read), read(CameraStars::stars(None)));
         greycard_core::testing::remove_dir_retry(&dir);
         let stamp = sync::Stamp {
             at: 1_000,

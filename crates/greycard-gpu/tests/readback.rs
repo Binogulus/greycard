@@ -100,6 +100,68 @@ fn a_picture_in_full_floats_is_three_planes() {
     drop((up, after_lc, after_dehaze));
 }
 
+/// A count of the errors that reach the device's uncaptured handler,
+/// which by default panics.
+fn uncaptured(ctx: &Context) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    ctx.device()
+        .on_uncaptured_error(std::sync::Arc::new(move |e| {
+            eprintln!("uncaptured: {e}");
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+    count
+}
+
+/// The viewport's texture is made in a scope: one the device refuses
+/// comes back as an error for the caller, never through the device's
+/// uncaptured handler, where an out-of-memory used to end the worker
+/// (issue 195).
+#[test]
+fn a_viewport_texture_the_device_refuses_is_an_error() {
+    let Some(ctx) = context() else { return };
+    let count = uncaptured(&ctx);
+    let past = ctx.device().limits().max_texture_dimension_2d + 1;
+    let err = ctx
+        .viewport_texture(past, 1)
+        .expect_err("a texture past the device's side is refused");
+    assert!(matches!(err, greycard_gpu::Error::Gpu { .. }), "{err}");
+    assert!(ctx.viewport_texture(16, 16).is_ok());
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// A card out of memory for a picture fails it as
+/// [`greycard_gpu::Error::OutOfMemory`]; told so, the context declines
+/// a picture as large without asking the card, and takes a smaller one.
+#[test]
+fn a_picture_the_card_had_no_room_for_is_declined_a_while() {
+    let Some(ctx) = context() else { return };
+    let count = uncaptured(&ctx);
+    ctx.fail_memory_from(Some(64 * 48));
+    let Err(err) = ctx.upload(&picture(64, 48)) else {
+        panic!("no room, as asked");
+    };
+    assert!(
+        matches!(err, greycard_gpu::Error::OutOfMemory { .. }),
+        "{err}"
+    );
+    assert_eq!(ctx.memory_failures(), 1);
+    assert!(!ctx.is_lost());
+    ctx.short_of_memory(64, 48);
+    for (w, h) in [(64, 48), (80, 48)] {
+        let Err(err) = ctx.upload(&picture(w, h)) else {
+            panic!("declined");
+        };
+        assert!(matches!(err, greycard_gpu::Error::Unsupported(_)), "{err}");
+        assert!(ctx.viewport_texture(w as u32, h as u32).is_err());
+    }
+    assert_eq!(ctx.memory_failures(), 1, "the card is not asked again");
+    let small = picture(32, 24);
+    let up = ctx.upload(&small).expect("a smaller picture is the card's");
+    assert!(ctx.download(&up).unwrap().data == small.data);
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 /// The upload and the read back timed at 24, 45, and 102 MP, three
 /// runs each, the best kept.
 ///

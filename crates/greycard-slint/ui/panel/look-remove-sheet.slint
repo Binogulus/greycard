@@ -5,7 +5,7 @@
 // Enter's: only a click reaches it (the delete sheet's rule).
 
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, NamedLine } from "../controls.slint";
 import { DangerButton } from "delete-sheet.slint";
 
 export component LookRemoveSheet inherits Rectangle {
@@ -53,25 +53,20 @@ export component LookRemoveSheet inherits Rectangle {
             sheet := VerticalLayout {
                 padding: Theme.space-5;
                 spacing: Theme.space-3;
-                Text {
+                NamedLine {
+                    accessible-role: text;
+                    accessible-label: self.text;
                     text: root.remove-title;
-                    font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.remove-files.length == 1 ? @tr("This file goes:") : @tr("These files go:");
-                    font-size: Theme.font-sm;
-                    color: Theme.text-secondary;
                 }
                 VerticalLayout {
                     spacing: Theme.space-1;
                     for file in root.remove-files: Text {
                         text: file;
+                        // A file's name, in the paths' face.
+                        font-family: Theme.path-font;
                         font-size: Theme.font-xs;
                         color: Theme.text;
-                        overflow: elide;
+                        wrap: char-wrap;
                     }
                 }
                 Text {
@@ -80,7 +75,7 @@ export component LookRemoveSheet inherits Rectangle {
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
-                Text {
+                if root.remove-note != "": Text {
                     text: root.remove-note;
                     font-size: Theme.font-sm;
                     color: root.remove-trash ? Theme.text-secondary : Theme.warn-red;
@@ -101,6 +96,7 @@ export component LookRemoveSheet inherits Rectangle {
                         text: @tr("Move to the trash");
                         icon: @image-url("../icons/trash-2.svg");
                         primary: true;
+                        destructive: true;
                         clicked => { root.remove-answered(1); }
                     }
                 }

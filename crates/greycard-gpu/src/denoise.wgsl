@@ -56,6 +56,10 @@ const SQRT_3_2: f32 = 1.2247448713915890;
 const LN_2: f32 = 0.6931471805599453;
 // The guard's floor: denoise.rs's FLOOR.
 const GUARD_FLOOR: f32 = 60.0;
+// How near the unbiased inverse's pole, as a share of `a`, it gives way
+// to the algebraic one, a stop against an infinity or a NaN: the
+// reference's `POLE_REACH`.
+const POLE_REACH: f32 = 1.0 / 1024.0;
 
 // The reference's weight, exp2(-max(0, e)), by its polynomial: the
 // nearest integer of the exponent rounds half to even, as the
@@ -87,7 +91,11 @@ fn inverse(c: u32, d: f32) -> f32 {
     let a = p.vst_a[c];
     let s0 = p.vst_s0[c];
     let below = a * d + 2.0 * s0;
-    if below <= 0.0 {
+    // At or just short of the pole the algebraic inverse, as
+    // `Vst::inverse` takes it: a stop against the series' cube
+    // overflowing to an infinity or a NaN. Past the reach the series is
+    // as it was, large near the pole.
+    if below <= a * POLE_REACH {
         return inverse_clean(c, d);
     }
     let r = a / below;

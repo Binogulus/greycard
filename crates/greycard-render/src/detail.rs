@@ -1214,16 +1214,20 @@ mod tests {
     /// the picture before them, since the planes are made before any
     /// amount is known and its bands are put on at the finish. Each
     /// case is held to what it measured, so a change to the order
-    /// shows. Measured: Texture -0.5 with Dehaze 0.6 at most 657 levels
-    /// of 65535 (2.6 of 255), Clarity 0.8 with Dehaze 0.6 at most 2641
-    /// (10.3), all three at their ends at most 17715 (69).
+    /// shows. Measured: Texture -0.5 with Dehaze 0.6 at most 1059 levels
+    /// of 65535 (4.1 of 255), Clarity 0.8 with Dehaze 0.6 at most 2641
+    /// (10.3), all three at their ends at most 18085 (71). Texture's
+    /// wider epsilon put more of the picture in its band, which took
+    /// the first from 657 and the last from 17715. The last bound has
+    /// about 400 levels of headroom: lavapipe is bit-exact to these, a
+    /// real card is not.
     #[test]
     fn a_masks_dehaze_with_its_bands_is_near_the_global() {
         let image = hazy(160, 120);
         for ((texture, clarity, dehaze), bound) in [
-            ((-0.5, 0.0, 0.6), 700),
+            ((-0.5, 0.0, 0.6), 1100),
             ((0.0, 0.8, 0.6), 2700),
-            ((-1.0, -1.0, 1.0), 18000),
+            ((-1.0, -1.0, 1.0), 18500),
         ] {
             let d = Detail {
                 enabled: true,

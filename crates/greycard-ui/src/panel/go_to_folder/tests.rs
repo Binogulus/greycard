@@ -8,7 +8,7 @@ use slint::{ComponentHandle, Model};
 use crate::roots::{View, land_sent, open_view};
 use crate::testing::{scratch_dir, state_for, window};
 use crate::worker::Worker;
-use crate::{App, Shared};
+use crate::{App, FilterState, Shared};
 
 /// A root of two folders, one and two, of x, y and z each, indexed;
 /// with `version`, two/y.tif's sidecar holds a version, Warm.
@@ -266,7 +266,7 @@ fn a_filter_hiding_the_frame_is_cleared_and_one_showing_it_kept() {
     let id = collect(&s, &at);
     let set_filter = |text: &str| {
         s.state.borrow_mut().views.filter.text = text.into();
-        s.app.set_filter_text(text.into());
+        s.app.global::<FilterState>().set_text(text.into());
         crate::panel::cull::apply_filter(&s.state, &s.app);
     };
     view(&s, View::Collection { id: id.clone() });
@@ -296,7 +296,7 @@ fn a_filter_hiding_the_frame_is_cleared_and_one_showing_it_kept() {
             crate::tree::view_for(&s.root, &s.root.join("two"), false)
         );
     }
-    assert_eq!(s.app.get_filter_text(), "");
+    assert_eq!(s.app.global::<FilterState>().get_text(), "");
     assert_eq!(on_screen(&s).0, s.files[4]);
     teardown(s);
 }

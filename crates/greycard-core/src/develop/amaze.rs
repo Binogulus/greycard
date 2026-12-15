@@ -77,6 +77,17 @@ const GAUSS_GRAD: [f32; 6] = [
 const GAUSS_EVEN: [f32; 2] = [0.137_194_94, 0.056_402_53];
 /// Gaussian on the quincunx grid.
 const G_QUINC: [f32; 4] = [0.169_917, 0.108_947, 0.069_855, 0.028_718_2];
+/// The least the sum of the four weights at a green site's chroma
+/// (pass 8) is let be. Each vertical/horizontal weight is
+/// `h / (v + h)` with both variances at least `EPS_SQ` and, on
+/// samples held to 65504, at most about 1e13, so a weight lies
+/// between 1e-24 and one (held there, [`hv_weight`]), and the sum,
+/// taken in its order as `h(-v1) + 2 - h(1) - h(-1) + h(v1)`, is
+/// never under `h(v1)`:
+/// the floor is well under anything correct arithmetic makes, and
+/// changes nothing it makes. It keeps a backend whose division is not
+/// correctly rounded (Metal's fast math) from dividing by zero.
+const HV_SUM_FLOOR: f32 = 1e-30;
 
 /// Demosaic a Bayer mosaic with AMaZE. `samples` are one per pixel, levels
 /// normalized and white balance applied with green at 1. Values are
@@ -611,8 +622,8 @@ impl Scratch {
                 let vcdvar1 = EPS_SQ + vwt * vard1 + (1.0 - vwt) * varu1;
                 let hcdvar1 = EPS_SQ + hwt * varr1 + (1.0 - hwt) * varl1;
 
-                let varwt = hcdvar / (vcdvar + hcdvar);
-                let diffwt = hcdvar1 / (vcdvar1 + hcdvar1);
+                let varwt = hv_weight(hcdvar, vcdvar);
+                let diffwt = hv_weight(hcdvar1, vcdvar1);
 
                 // If both agree on the direction take the more decisive,
                 // otherwise the fluctuation weight.
@@ -730,7 +741,7 @@ impl Scratch {
                     areawt *= 0.5;
                     let hcdvar = EPS_SQ + (areawt * sumsqh - sumh * sumh).abs();
                     let vcdvar = EPS_SQ + (areawt * sumsqv - sumv * sumv).abs();
-                    self.hvwt[i] = hcdvar / (vcdvar + hcdvar);
+                    self.hvwt[i] = hv_weight(hcdvar, vcdvar);
                 }
             }
         }
@@ -1040,7 +1051,7 @@ impl Scratch {
                 let g = self.green[i];
                 let (r, b) = if is_green(rr, cc) {
                     let hv = |o| at(&self.hvwt, i, o);
-                    let temp = 1.0 / (hv(-v1) + 2.0 - hv(1) - hv(-1) + hv(v1));
+                    let temp = hv_sum_inverse(hv(-v1), hv(1), hv(-1), hv(v1));
                     let chroma = |buf: &[f32]| {
                         let d = |o| at(buf, i, o);
                         g - (hv(-v1) * d(-v1)
@@ -1067,6 +1078,29 @@ impl Scratch {
             data,
         }
     }
+}
+
+/// The vertical/horizontal weight of two variances, `h / (v + h)`,
+/// held to zero and one. Correctly rounded it is inside them: both
+/// variances are at least `EPS_SQ`, and the sum rounds to at least
+/// `h`. A division that is not correctly rounded (Metal's fast math)
+/// can make pass 4's `vwt` or `hwt` an ulp over one, a variance under
+/// zero, and this weight over one or under zero, which would make the
+/// green sites' sum of weights nothing. The shader's `hv_weight`.
+#[inline]
+fn hv_weight(h: f32, v: f32) -> f32 {
+    (h / (v + h)).clamp(0.0, 1.0)
+}
+
+/// One over the sum of the four weights about a green site, in
+/// RawTherapee's order, at least [`HV_SUM_FLOOR`]: the shader's
+/// `hv_sum_inverse`, which pins the order against reassociation. A sum
+/// that is NaN, which only NaN samples make, comes out of Rust's `max`
+/// as the floor; WGSL leaves `max` of a NaN to the driver, so the two
+/// may differ there.
+#[inline]
+fn hv_sum_inverse(up: f32, right: f32, left: f32, down: f32) -> f32 {
+    1.0 / (up + 2.0 - right - left + down).max(HV_SUM_FLOOR)
 }
 
 #[inline]
@@ -1128,6 +1162,25 @@ mod tests {
                     1.3
                 } else {
                     v
+                }
+            })
+            .collect()
+    }
+
+    /// Exact black with what a dark frame has in it: a quarter all
+    /// zero, a quarter in stripes down, a quarter in stripes across,
+    /// and a quarter with a lit site here and there. Shared with the
+    /// GPU's test (`dark_mosaic` in `tests/amaze.rs` is this one).
+    fn dark_mosaic(w: usize, h: usize) -> Vec<f32> {
+        (0..w * h)
+            .map(|i| {
+                let (y, x) = (i / w, i % w);
+                match (x < w / 2, y < h / 2) {
+                    (true, true) => 0.0,
+                    (false, true) => [0.0, 0.0, 0.004, 0.0][x % 4],
+                    (true, false) => [0.0, 0.003, 0.0][y % 3],
+                    (false, false) if (x * 7 + y * 13) % 29 == 0 => 0.02,
+                    _ => 0.0,
                 }
             })
             .collect()
@@ -1306,6 +1359,52 @@ mod tests {
                 for v in px {
                     assert!((v - want).abs() < 3e-3, "({x},{y}) {px:?} want {want}");
                 }
+            }
+        }
+    }
+
+    /// The green sites' chroma weights: a weight is never over one,
+    /// and the sum of four is never zero, whatever weights a backend's
+    /// division makes (Metal's fast math may make one a last bit over
+    /// one, or reassociate the sum to zero).
+    #[test]
+    fn the_green_sites_weights_never_divide_by_zero() {
+        assert_eq!(hv_weight(EPS_SQ, EPS_SQ), 0.5);
+        assert_eq!(hv_weight(1.0, EPS_SQ), 1.0);
+        assert!(hv_weight(EPS_SQ, 1e13) >= 1e-24);
+        // A variance under zero, as an ulp over one in pass 4's
+        // direction weights makes it: the weight stays inside 0 and 1.
+        assert_eq!(hv_weight(1e-4, -2e-4), 0.0);
+        assert_eq!(hv_weight(1e-4, -5e-5), 1.0);
+        // Sideways decisive, up and down the other way: the sum is
+        // exactly zero.
+        let at_zero = hv_sum_inverse(0.0, 1.0, 1.0, 0.0);
+        assert!(at_zero.is_finite() && at_zero > 0.0, "{at_zero}");
+        // In the reference's order the sum keeps the weight below.
+        let tiny = hv_sum_inverse(1e-8, 1.0, 1.0, 1e-20);
+        assert_eq!(tiny, 1.0 / 1e-20f32);
+        // Anything correct arithmetic makes is above the floor: the
+        // inverse is the plain one.
+        for w in [[0.5; 4], [1e-24, 1.0, 1.0, 1e-24], [1.0, 0.0, 0.0, 1.0]] {
+            let plain = 1.0 / (w[0] + 2.0 - w[1] - w[2] + w[3]);
+            assert_eq!(hv_sum_inverse(w[0], w[1], w[2], w[3]), plain, "{w:?}");
+        }
+    }
+
+    /// A mosaic of exact black, in blocks, in stripes either way, and
+    /// with single lit sites in it, as the dark of a raw is: every
+    /// sample out is a number, inside the clamp.
+    #[test]
+    fn exact_black_blocks_stay_finite() {
+        let (w, h) = (200usize, 180usize);
+        let cfa = dark_mosaic(w, h);
+        for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+            let out = demosaic_amaze(&cfa, w, h, &bayer(name)).unwrap();
+            for (i, v) in out.iter().enumerate() {
+                assert!(
+                    v.is_finite() && (0.0..=1.0).contains(v),
+                    "{name}: sample {i} is {v}"
+                );
             }
         }
     }

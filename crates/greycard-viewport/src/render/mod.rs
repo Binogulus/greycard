@@ -20,6 +20,7 @@ use greycard_gpu::wgpu as gpu;
 use greycard_render::finish::{DepthRef, Local, MAX_LOCALS, RasterRef, Source};
 
 mod draw;
+mod grain_field;
 mod inputs;
 mod lend;
 #[cfg(test)]
@@ -30,6 +31,8 @@ mod magnified_tests;
 pub mod magnify;
 pub(crate) mod minify;
 mod osharp;
+#[cfg(test)]
+mod sibling_tests;
 pub use lend::STAND_IN_SIDE;
 mod peaking;
 pub mod reduce;
@@ -45,6 +48,8 @@ pub use variants::VariantBuild;
 mod variants_tests;
 #[cfg(test)]
 mod vignette_tests;
+#[cfg(test)]
+mod whites_pole_tests;
 mod wide_mean;
 
 use self::locals::{Brushes, LocalsGpu, locals_gpu, range_reads};
@@ -124,6 +129,11 @@ pub struct View {
     /// the bilinear, as below it.
     pub blocks: bool,
     pub center: (f32, f32),
+    /// Whether the center is drawn put on the target's pixel grid
+    /// (`magnify::aligned_center`), so a pan moves the picture by whole
+    /// target pixels: the window's views. Off, the center is drawn
+    /// where it is, between pixels as it falls.
+    pub on_grid: bool,
     pub light: Light,
     pub mixer: Mixer,
     /// Global vibrance and saturation, in the same pass as the mixer.
@@ -140,6 +150,12 @@ pub struct View {
     pub persp: [f32; 2],
     pub plane: (f32, f32),
     pub cubic: bool,
+    /// The frame may reach past the picture's edge
+    /// (`Geometry::past_edge`), and what of it the picture does not
+    /// cover is drawn black, as the export writes it, not as the
+    /// canvas. Off while cropping, where the frame is the bounds and
+    /// the canvas shows past the picture as it always has.
+    pub empty_black: bool,
     /// The rectangle of the leveled plane the view shows, source
     /// pixels: the crop, or the turned source's bounds while cropping.
     pub frame_origin: (f32, f32),
@@ -155,6 +171,11 @@ pub struct View {
     /// Paint the sharpen's blend mask, which the worker put in the
     /// picture's alpha.
     pub show_sharpen: bool,
+    /// Paint where the output sharpen acts: the share of the
+    /// difference from the blur its threshold passes
+    /// (`output_sharpen::passed`), worked out in the sharpen's last
+    /// draw.
+    pub show_output_sharpen: bool,
     /// Draw the shown mask's weight alone, as grey, rather than the
     /// picture under it: what the GPU check reads back.
     pub mask_alone: bool,
@@ -162,8 +183,19 @@ pub struct View {
     /// scopes to weigh by (`scope.wgsl`). Only the analysis draw of
     /// [`Renderer::analyze`] sets it; the alpha is 1 otherwise.
     pub weigh_by: Option<usize>,
+    /// Write into the alpha the share of each pixel the picture covers
+    /// where the frame reaches past its edge (`empty_black`), and leave
+    /// the pixel the picture's own color, for the scopes to weigh by
+    /// as they do by a mask: they count the picture, not the black
+    /// beside it. Only the analysis draw of [`Renderer::analyze`] sets
+    /// it.
+    pub weigh_share: bool,
     pub vignette: Vignette,
     pub grain: Grain,
+    /// The film's Grain switch (`Edit::film`): on a film's print
+    /// ([`Source::Film`]) its grain stands in for [`View::grain`]
+    /// ([`View::picture_grain`]).
+    pub film_grain: bool,
     /// The unsharp mask on the finished picture, its radius in the
     /// window's pixels under 1:1 and the full-size picture's past it
     /// (`osharp`).
@@ -233,6 +265,7 @@ impl View {
             pixel: 1.0,
             blocks: false,
             center: (0.0, 0.0),
+            on_grid: false,
             light: Light::default(),
             mixer: Mixer::default(),
             color: Color::default(),
@@ -242,6 +275,7 @@ impl View {
             persp: [0.0, 0.0],
             plane: (1.0, 1.0),
             cubic: false,
+            empty_black: false,
             frame_origin: (0.0, 0.0),
             frame_size: (1.0, 1.0),
             curves: greycard_edit::Curves::default().bake(),
@@ -249,10 +283,13 @@ impl View {
             locals: Vec::new(),
             show_mask: None,
             show_sharpen: false,
+            show_output_sharpen: false,
             mask_alone: false,
             weigh_by: None,
+            weigh_share: false,
             vignette: Vignette::default(),
             grain: Grain::default(),
+            film_grain: false,
             output_sharpen: OutputSharpen::default(),
             warn: Warn::default(),
             peaking: None,
@@ -280,9 +317,16 @@ impl View {
             display_curve: edit.display_curve,
             vignette: edit.vignette,
             grain: edit.grain,
+            film_grain: edit.film.grain,
             output_sharpen: edit.output_sharpen,
             ..View::blank()
         }
+    }
+
+    /// The picture's own grain as the view draws it: none on a film's
+    /// print whose film lays its own on (`finish::film_grain`).
+    pub fn picture_grain(&self) -> Grain {
+        greycard_render::finish::film_grain(self.grain, self.source, self.film_grain)
     }
 }
 
@@ -314,6 +358,21 @@ pub struct Renderer {
     /// so a develop of the same frame again is not said again; none
     /// once a picture that fits went up.
     reduced_said: Option<((u32, u32), u32)>,
+    /// The last picture size the card had no room to put up, and the
+    /// while one as large goes up reduced at once ([`Self::upload`]).
+    shortage: greycard_gpu::Shortage,
+    /// The texels the card last had room for, after it had none for a
+    /// picture: while the shortage holds, a picture as large goes up no
+    /// larger than this, whatever its own size.
+    short_fit: u64,
+    /// The picture's own size and the factor it went up reduced by for
+    /// want of room, past what the device's side asks: what the planes
+    /// beside it are reduced by too ([`Self::source_factor`]).
+    stepped: Option<((u32, u32), u32)>,
+    /// A test's card that refuses an upload of this many texels or
+    /// more, its texture asked past the device's side; none at zero.
+    #[cfg(any(test, feature = "testing"))]
+    refuse_upload_from: u64,
     /// The source holds encoded sRGB bytes rather than the engine's
     /// linear picture: the camera's JPEG, shown through the monitor's
     /// table alone.
@@ -392,6 +451,9 @@ pub struct Renderer {
     /// 8 bytes a texel of the source, 360 MB at 45 MP
     /// ([`Renderer::sync_wide`]).
     wide_mean: wide_mean::WideMean,
+    /// The grain past 1:1, drawn ahead once a picture pixel of what
+    /// the view shows ([`grain_field`]).
+    grain_field: grain_field::GrainField,
     /// The developed picture in memory while its texture is lent to the
     /// card for a model's run, a stand-in drawn meanwhile
     /// ([`Renderer::lend`]).
@@ -452,6 +514,21 @@ impl Renderer {
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())
             .build = build;
+    }
+
+    /// A second renderer on this one's device and queue, building its
+    /// variants as this one does: for a picture drawn beside this
+    /// one's (the before and after view), with its own source, guide,
+    /// planes, look, and target.
+    pub fn sibling(&self) -> Self {
+        let build = self
+            .variants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .build;
+        let mut sibling = Self::new(&self.device, &self.queue);
+        sibling.set_variant_build(build);
+        sibling
     }
 
     /// Under [`VariantBuild::Checked`]: every draw through a variant
@@ -590,6 +667,18 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // The grain past 1:1 drawn ahead, half floats read by
+                // load.
+                gpu::BindGroupLayoutEntry {
+                    binding: 19,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 // The brushes, a layer each.
                 gpu::BindGroupLayoutEntry {
                     binding: 9,
@@ -698,6 +787,7 @@ impl Renderer {
         let variants = variants::Variants::new(wgsl, &pipeline_layout, build);
         let osharp = osharp::OutputSharpen::new(device, &shader, &pipeline_layout);
         let wide_mean = wide_mean::WideMean::new(device, &shader);
+        let grain_field = grain_field::GrainField::new(device, &shader);
         let sampler = device.create_sampler(&gpu::SamplerDescriptor {
             label: Some("viewport"),
             mag_filter: gpu::FilterMode::Linear,
@@ -747,6 +837,7 @@ impl Renderer {
             most_taps: minify::MOST_TAPS,
             osharp,
             wide_mean,
+            grain_field,
             lent: None,
             device: device.clone(),
             queue: queue.clone(),
@@ -760,6 +851,11 @@ impl Renderer {
             full: (1, 1),
             most_side: device.limits().max_texture_dimension_2d.max(1),
             reduced_said: None,
+            shortage: Default::default(),
+            short_fit: u64::MAX,
+            stepped: None,
+            #[cfg(any(test, feature = "testing"))]
+            refuse_upload_from: 0,
             encoded: false,
             target: None,
             lut,
@@ -837,3 +933,9 @@ type HeldPlanes = (
 /// The display texture's format: plain bytes, encoded by the shader,
 /// because Slint's renderer shows every texture's bytes as they are.
 const TARGET_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba8Unorm;
+
+/// The shortest long side a developed picture is taken down to for want
+/// of the card's room: about a laptop screen's width, so a reduced
+/// picture still fills the window at fit. A card with no room even then
+/// keeps the picture it had up.
+pub const FLOOR_SIDE: u32 = 1024;

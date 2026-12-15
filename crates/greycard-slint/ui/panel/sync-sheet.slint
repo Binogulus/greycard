@@ -5,7 +5,7 @@
 // the frame copied going over the whole selection.
 
 import { Theme } from "../theme.slint";
-import { PanelButton, Segmented } from "../controls.slint";
+import { PanelButton, Segmented, NamedLine } from "../controls.slint";
 import { CarryList } from "carry-list.slint";
 import { CarryRow } from "../structs.slint";
 
@@ -26,7 +26,7 @@ component ShiftChoice inherits HorizontalLayout {
     }
     choice := Segmented {
         name: root.label;
-        width: 112px;
+        horizontal-stretch: 1;
         options: ["Set", "Shift"];
         // Sync sheet: set every frame to this value, or shift each by it
         labels: [@tr("Set"), @tr("Shift")];
@@ -97,20 +97,21 @@ export component SyncSheet inherits Rectangle {
             sync-sheet := VerticalLayout {
                 padding: Theme.space-5;
                 spacing: Theme.space-3;
-                Text {
-                    text: root.paste ? @tr("Paste settings from {}", root.paste-from) : @tr("Sync settings");
-                    font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
-                    color: Theme.text;
+                NamedLine {
+                    accessible-role: text;
+                    accessible-label: self.text;
+                    // The frame's name between the marks a name is set on its plate by.
+                    text: root.paste ? @tr("Paste settings from {}", "\u{2060}" + root.paste-from + "\u{2060}") : @tr("Sync settings");
                 }
-                Text {
+                NamedLine {
+                    accessible-role: text;
+                    accessible-label: self.text;
                     text: root.sync-text;
                     font-size: Theme.font-sm;
-                    color: Theme.text;
-                    wrap: word-wrap;
+                    font-weight: Theme.weight-regular;
                 }
                 Text {
-                    text: @tr("Retouch never copies; camera profiles only to the same camera.");
+                    text: @tr("Retouch spots are not copied. A camera profile only goes to frames from the same camera.");
                     font-size: Theme.font-xs;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
@@ -120,22 +121,26 @@ export component SyncSheet inherits Rectangle {
                 // by as much as this one moved.
                 if root.shift-shown: VerticalLayout {
                     spacing: Theme.space-2;
-                    HorizontalLayout {
-                        spacing: Theme.space-4;
-                        alignment: start;
+                    shifts := HorizontalLayout {
+                        spacing: Theme.space-6;
+                        // A third of the line each.
+                        property <length> third: (self.width - 2 * self.spacing) / 3;
                         ShiftChoice {
+                            width: shifts.third;
                             label: @tr("Temperature");
                             shift <=> root.shift-temperature;
                             enabled: root.shift-white;
                             changed => { root.shift-changed(); }
                         }
                         ShiftChoice {
+                            width: shifts.third;
                             label: @tr("Tint");
                             shift <=> root.shift-tint;
                             enabled: root.shift-white;
                             changed => { root.shift-changed(); }
                         }
                         ShiftChoice {
+                            width: shifts.third;
                             label: @tr("Exposure");
                             shift <=> root.shift-exposure;
                             enabled: root.shift-light;

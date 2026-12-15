@@ -93,7 +93,10 @@ Under **All** and **No edit**, the frame's star rating and color label
 go in too, as Lightroom writes them (`xmp:Rating` and `xmp:Label`); a
 reject is not written. The frame's title, caption, and place from its
 **METADATA** section (a sublocation, a city, a state or province, and
-a country) go in as well. A Nikon raw whose camera recorded the time
+a country) go in as well. A GPS position a geotagger such as GeoSetter
+wrote into the frame's XMP sidecar goes into the file's GPS tags in
+place of the camera's; one that only repeats the camera's position
+keeps the camera's GPS tags as they are. A Nikon raw whose camera recorded the time
 only in its World Time setting keeps its time zone.
 
 ### Watermark
@@ -189,10 +192,14 @@ pattern, text with these tokens in it:
 | Token | Becomes |
 |---|---|
 | `{name}` | the source file's name, without its extension |
+| `{num}` | the last number in the source file's name, `0042` of `IMG_0042`; nothing for a name with no digits, and a `-`, `_`, space, `.`, or `/` beside it goes too |
 | `{seq}` | the frame's number in the export, from 1, as wide as the last number needs (`01` to `12` for twelve frames) |
 | `{seq:101}` | the same from 101; `{seq:0001}` is at least four digits wide |
+| `{total}` | the number of frames in this export set, without leading zeroes |
 | `{date}` | the day it was taken, as `2026-10-31`; with no capture date, the day the file was last written, and with no file, today |
 | `{yyyy}`, `{mm}`, `{dd}` | the year, month, and day on their own, as `2026`, `10`, and `31` |
+| `{hours}`, `{mins}`, `{secs}` | the capture time's hour, minute, and second, each two digits |
+| `{ms}` | the capture time's milliseconds, three digits; `000` when not recorded |
 | `{date:%Y%m%d}` | the day by `%Y`, `%y`, `%m`, and `%d` (`%%` for a `%`): `20261031` |
 | `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
@@ -205,6 +212,19 @@ pattern with an unknown token, an unclosed `{`, or nothing left in it
 names each frame as `{name}` would; the line shows that name in
 yellow, and the log says why. The pattern is kept in a preset and
 for **Ctrl+E**.
+
+The time tokens use the shifted capture time too, keeping its recorded
+fraction. With no capture date, the time is the file's modification
+time and `{ms}` is `000`. `{name}` keeps the source's name instead,
+including any time it was named with at import.
+
+For `{ms}`, greycard reads the source file's metadata even when the
+frame is in the library index, which stores times only to the second.
+This extra read can slow naming, especially for files on a network drive.
+
+`{total}` counts the set when it is queued, including any frames later
+skipped or not written. Each queued set has its own total. Use
+`({seq} of {total})` to number an export set, such as `(01 of 12)`.
 
 A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,
@@ -242,6 +262,8 @@ and each frame goes into that folder inside its own raw's folder, made
 when needed. Frames from three shoots land in three `export` folders,
 one beside each shoot. A name in **Subfolder** wins over the folder
 chosen, so a preset with its own subfolder always writes there.
+Tokens such as `{yyyy}` go in **Name**, not **Subfolder**; a subfolder
+name with `{` or `}` is refused.
 
 The **Folder** row says so, such as "edited beside each original",
 and so does a line under the field: "Saved in edited beside each
@@ -284,6 +306,11 @@ The status line shows progress. For several frames, the **Export...**
 button becomes **Stop export**. Click it or press Esc to finish the
 frame in hand and leave the rest. In every view, a running export also
 shows on one card, with a bar and its count.
+
+Each export is also a job on the jobs list, at the right of the top
+bar: its frames and where they go, how far it has got, and a square
+that stops it as **Stop export** does. An export where a frame did not
+go stays on the list, in red, until its **×** dismisses it.
 
 If an edit uses something this computer has not got, such as a
 Subject mask whose model is not downloaded, the file is still written
@@ -353,15 +380,15 @@ queued twice shows twice.
   filmstrip shows the queued frames in the grid's order, without the
   headings. **G** goes back to the queue's grid. A line at the top of
   the right-hand panel says the frame is queued for export.
-- The **Library** and **Loupe** buttons at the top of the left pane
-  leave the queue's view, back to what you had open before it, on the
-  same frame, with its tools.
+- **Library** and **Develop** in the left module strip leave the
+  queue's view, back to what you had open before it, on the same frame,
+  with its tools.
 - Editing is off in the queue's view, in the grid and the Loupe alike.
   The develop tabs, the presets, the history, and the snapshots are
   hidden. Undo, paste, sync, versions, turns, and presets do nothing,
   and the frame menu dims them. Zoom, Fit, the scopes, soft
   proof, and the rating, flag, and label keys still work, as does
-  Cull. **Export** is for the queue's run here: an export of the
+  Library's Loupe. **Export** is for the queue's run here: an export of the
   chosen frames does nothing.
 
 ## Edit in another app
@@ -456,7 +483,8 @@ where they go.
 | `--export-preset NAME` | Uses a saved export preset. Without it, the sheet as you last left it. |
 | `--long-edge N` | Long side in pixels. Never enlarges. |
 | `--on-exists WHAT` | `increment`, `overwrite`, `overwrite-if-changed`, or `skip`. |
-| `--version-name NAME` | Exports each frame's version of that name instead of the frame's own edit, named `IMG_0001-NAME.jpg` in a folder, and recorded in the version's history. A frame with no version of that name stops the run. |
+| `--version-name NAME` | Exports each frame's version of that name instead of the frame's own edit, recorded in the version's history. Into a folder, the file is named `IMG_0001-NAME.jpg`. A file you give without that version stops the run. With `--all`, a folder's frames without it are left out, each named on the terminal, and the run exits 2; it stops only when none of them has it, or when a frame's sidecar can't be read. It can't be used with `--no-sidecars`. |
+| `--filter 'TERMS'` | Exports only the frames that pass the filter, written as in the [filter bar](library.md#typing) and quoted as one argument: `--filter 'flag:pick rating>=3'`. It takes the terms a frame's own sidecar answers: `rating`, `flag`, `label`, `name`, `keyword`, `kind`, and plain words; `camera:`, `iso`, `date`, `missing` and the other terms that need the library are refused. On a folder it needs `--all`, and it can't be used with `--no-sidecars`. The rest are left out, a file you give among them, and the last line counts them; the run exits 0. A filter no frame passes stops the run, and so does a frame whose sidecar can't be read. With `--version-name`, the filter picks the frames and then the version is looked for in each; versions share their frame's rating, flag and label. |
 | `--preset NAME` | Applies a develop preset first, saved as a step in the history of the frame opened: the file given, or in a folder the one you last had open. Not with `--all`; lay a preset over many files with `greycard presets --apply NAME <files>`, then export. |
 | `--cpu` | Develops on the CPU alone, without the GPU. Slower, and the same file on every machine. The editor's `--export` takes `--cpu-ops` for this. |
 | `--exposure EV`, `--develop-temperature K`, `--agx` | Change this export only, on the frame opened (with `--all` or several frames, on every frame). Not saved to the frame. `--exposure 0` sets the exposure to 0. |
@@ -490,7 +518,7 @@ the same:
 |---|---|
 | 0 | Every frame written as its edit asks (or skipped, under `skip`). |
 | 1 | A frame was not written, or the run could not start. The reason is given. |
-| 2 | Every frame was written, but some without something the edit names that this computer has not got, such as a look or a downloaded mask model. Each is named. |
+| 2 | Every frame was written, but some without something the edit names that this computer has not got, such as a look or a downloaded mask model, or with `--all --version-name` some of a folder's frames were left out without the version. Each is named. |
 
 On Windows the program is `greycard.exe`.
 

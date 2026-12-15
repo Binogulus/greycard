@@ -1,9 +1,9 @@
 // The preset sheet: a name and what the preset carries (sections,
 // parts of them, masks), until saved or left.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, TextField } from "../controls.slint";
 import { CarryList } from "carry-list.slint";
 import { CarryRow } from "../structs.slint";
 
@@ -57,11 +57,11 @@ export component PresetSheet inherits Rectangle {
                     font-weight: Theme.weight-medium;
                     color: Theme.text;
                 }
-                preset-name-edit := LineEdit {
+                preset-name-edit := TextField {
                     text <=> root.preset-name;
                     placeholder-text: @tr("Name");
                     // Named as its hint says.
-                    accessible-label: self.placeholder-text;
+                    name: self.placeholder-text;
                     accepted(t) => { root.preset-saved(); }
                     init => { self.focus(); }
                 }

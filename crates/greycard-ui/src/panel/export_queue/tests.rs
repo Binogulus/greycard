@@ -1172,7 +1172,7 @@ fn the_sheet_does_not_grow_past_five_rows() {
     let (dir, files) = shoot("rows-tall", 9);
     let app = crate::testing::window(9);
     app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+        .set_size(slint::LogicalSize::new(1500.0, 1700.0));
     let (state, _worker) = crate::testing::state_for(&app, files.clone());
     app.invoke_select(0);
     app.set_export_open(true);
@@ -1202,7 +1202,7 @@ fn the_sheet_does_not_grow_past_five_rows() {
         assert_eq!(*h, seen[4], "{seen:?}");
     }
     // Well inside the window: the room was there to grow.
-    assert!(seen[4] < 1400.0 - 200.0, "{seen:?}");
+    assert!(seen[4] < 1700.0 - 200.0, "{seen:?}");
     crate::testing::remove_dir_retry(&dir);
 }
 

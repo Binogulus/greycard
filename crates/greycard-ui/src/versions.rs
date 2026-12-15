@@ -108,6 +108,8 @@ impl State {
             return;
         };
         let was = std::mem::replace(at, to.clone());
+        // What the saves keep of it by its old path goes.
+        crate::panel::saves::forget_path(self, &was);
         // What the window keeps of the file by its path follows it.
         crate::panel::browser::file_moved(self, file, &was, &to);
         // Its companions are taken to have gone with it, as every move
@@ -602,6 +604,18 @@ pub(crate) fn carry(
             // compared file first and fits the view to the new cells
             // after (`refit_compare`).
             cull.leave_versions(app);
+            // A kept frame goes by its new number, and goes with its
+            // cell; one gone from beside it hands on to the nearest
+            // after it, else before.
+            let pair = cull.pair.and_then(|p| {
+                let kept = to_new(p.kept)?;
+                let beside = (p.beside..old_len)
+                    .chain((0..p.beside).rev())
+                    .filter_map(to_new)
+                    .find(|&c| c != kept)?;
+                Some(crate::panel::cull::Pair { kept, beside })
+            });
+            cull.keep_pair(app, pair);
         }
         crate::panel::cull::drop_placeholder(st, app);
         st.culling.hold = None;
@@ -622,6 +636,12 @@ pub(crate) fn carry(
     st.views.thumb_made = thumb_made;
     st.views.thumb_asked = thumb_asked;
     st.views.thumb_failed = thumb_failed;
+    // Each stamp goes with the picture it is of (`deliver::newest`); a
+    // gone cell's goes with it.
+    st.views.answer_began = std::mem::take(&mut st.views.answer_began)
+        .into_iter()
+        .filter_map(|((frame, i), at)| Some(((frame, to_new(i)?), at)))
+        .collect();
     st.views.cells_by_file = crate::stacks::by_file(&cells, st.files.len());
     st.cells = cells;
     // With the cells back: the frame is a path again.
@@ -647,6 +667,7 @@ pub(crate) fn list(st: &mut State) {
     st.views.pictures.clear();
     st.views.saved_since.clear();
     st.views.asked_again.clear();
+    st.views.answer_began.clear();
 }
 
 #[cfg(test)]

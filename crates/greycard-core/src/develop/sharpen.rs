@@ -1456,6 +1456,60 @@ mod tests {
         }
     }
 
+    /// A frame at a twentieth of the pedestal over black, a mid grey
+    /// bar down its right side so there is an edge to sharpen, and in
+    /// the dark one pixel dipping to under black and one lit only in
+    /// red over a luminance under zero. The GPU's test of it
+    /// (`dark_block_with_a_dip` in `tests/sharpen.rs`) is this one.
+    fn dark_block_with_a_dip(w: usize, h: usize) -> WorkingImage {
+        let mut image = WorkingImage::new(w, h);
+        for (i, px) in image.data.chunks_mut(3).enumerate() {
+            let (x, y) = (i % w, i / w);
+            let v: [f32; 3] = if x >= w - 12 {
+                [0.2; 3]
+            } else if (x, y) == (30, 40) {
+                [-0.003; 3]
+            } else if (x, y) == (50, 20) {
+                [0.05, -0.02, -0.02]
+            } else {
+                [0.00005; 3]
+            };
+            px.copy_from_slice(&v);
+        }
+        image
+    }
+
+    /// A dark flat block with one pixel dipping under black and one
+    /// lit in a single channel over a luminance under zero, where the
+    /// channels are scaled by the sharpened luminance over the pedestal
+    /// alone: every sample stays a number and moves less than a
+    /// hundredth of white, whether the blocks stop early or not.
+    #[test]
+    fn a_dark_block_with_a_dip_stays_finite_and_near() {
+        let before = dark_block_with_a_dip(96, 80);
+        for stop_early in [true, false] {
+            let mut image = before.clone();
+            let options = SharpenOptions {
+                contrast: Threshold::Fixed(0.0),
+                radius: Radius::Fixed(1.0),
+                iterations: 30,
+                stop_early,
+                ..Default::default()
+            };
+            sharpen(&mut image, &options, None, 10.0);
+            for (i, (v, was)) in image.data.iter().zip(&before.data).enumerate() {
+                assert!(v.is_finite(), "stop early {stop_early}: sample {i} is {v}");
+                // In the dark, clear of the edge, which is sharpened.
+                if (i / 3) % 96 < 96 - 24 {
+                    assert!(
+                        (v - was).abs() < 0.01,
+                        "stop early {stop_early}: sample {i} {was} -> {v}"
+                    );
+                }
+            }
+        }
+    }
+
     /// The delta is the sharpen: put on the picture before it, it is
     /// the sharpened picture; taken off the sharpened, it is the
     /// picture before; and made without the sharpen it is the same.

@@ -1,0 +1,282 @@
+import { Theme } from "../theme.slint";
+import { Typing } from "globals.slint";
+import { TipArea } from "tip.slint";
+
+// What a list is asked that wants a walk along it, which Rust does.
+export global Lists {
+    /// Where this word stands among these; -1 when it is none of them.
+    pure callback index-of([string], string) -> int;
+    /// The first of these words that starts with what was typed into
+    /// an open list, whatever the case; -1 for none.
+    pure callback find([string], string) -> int;
+}
+
+// A list that drops from a button, each option with its picture before
+// its words, as the button shows the current one: for a choice better
+// told apart by sight than by name. `options` are the values, `labels`
+// the words shown for them and `icons` their pictures, by index.
+export component IconChoice inherits Rectangle {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in property <[image]> icons;
+    /// The current option's place in the list, -1 for none.
+    out property <int> index: root.at;
+    in property <string> current;
+    in property <bool> enabled: true;
+    /// Its name to a screen reader: the words beside it.
+    in property <string> name;
+    callback selected(string);
+    /// Chosen by place rather than by value, for a list whose words are
+    /// all it has (presets, languages): `current-index` is the choice,
+    /// set here on a pick, and `selected-index` says so.
+    in property <bool> by-index: false;
+    /// Set to open the list from outside, as a capture of it does.
+    in-out property <bool> shown: false;
+    changed shown => {
+        if (self.shown) { root.open(); }
+    }
+    /// A stop of Tab's round; off in the panel, whose Tab is the window's.
+    /// There the list keeps no keys once it closes either: they go back
+    /// to the window, as from a field, so a digit rates the frame again
+    /// and Space or Return do not open the list a second time.
+    in property <bool> tab-stop: true;
+    // The list closed, by a pick, Escape or a click beside it: a turn
+    // later, since the closing moves the focus once more.
+    property <bool> open-now: list.is-open;
+    changed open-now => {
+        if (!self.open-now && !root.tab-stop) { keys-back.running = true; }
+    }
+    keys-back := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            Typing.done += 1;
+        }
+    }
+    // The closed list takes the keys again, where it keeps them.
+    function rest() {
+        if (root.tab-stop) { button-keys.focus(); }
+    }
+    // The keys in the open list: the row they are on, and what has
+    // been typed to find one, forgotten a moment after the last letter.
+    property <int> lit: -1;
+    property <string> typed;
+    property <[string]> said: root.labels.length > 0 ? root.labels : root.options;
+    function open() {
+        root.lit = root.at;
+        root.typed = "";
+        list.show();
+    }
+    in-out property <int> current-index: -1;
+    callback selected-index(int);
+    // The row at `i` chosen.
+    function choose(i: int) {
+        if (root.by-index) {
+            root.current-index = i;
+            root.selected-index(i);
+        } else {
+            root.selected(root.options[i]);
+        }
+    }
+    // The row at `i` chosen in the open list, which closes.
+    function pick(i: int) {
+        root.choose(i);
+        list.close();
+        root.rest();
+    }
+    // The most of the list shown at once; past it, it scrolls.
+    property <length> list-room: 10 * root.row-height + 6px;
+    property <length> list-height: root.options.length * root.row-height + 6px;
+    // As tall and as large in its words as the fields beside it, so a
+    // column of them reads as one.
+    property <length> row-height: Theme.input-height;
+    property <length> text-size: Theme.input-font;
+    // The room each side of the words, in the button and in a row.
+    property <length> side: Theme.input-side;
+    property <int> at: root.by-index ? root.current-index : Lists.index-of(root.options, root.current);
+    property <string> words: root.at < 0 ? ""
+        : root.at < root.labels.length ? root.labels[root.at]
+        : root.by-index && root.at < root.options.length ? root.options[root.at]
+        : root.current;
+    height: root.row-height;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: button-keys.has-focus || list.is-open ? Theme.focus-ring : Theme.border;
+    background: ta.has-hover && root.enabled ? Theme.hover : Theme.base;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: combobox;
+    accessible-label: root.name;
+    accessible-value: root.words;
+    accessible-action-default => {
+        if (root.enabled) { root.open(); }
+    }
+    forward-focus: button-keys;
+    // The keys on the closed list: Space, Enter or an arrow opens it.
+    button-keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return || e.text == "\u{000d}" || e.text == Key.DownArrow || e.text == Key.UpArrow) {
+                root.open();
+                return accept;
+            }
+            // A letter does nothing until the list is open: a stray key
+            // on a closed one would change the language, or a preset,
+            // with nothing shown to say so.
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding-left: root.side;
+        padding-right: root.side;
+        spacing: Theme.space-2;
+        if root.at >= 0 && root.at < root.icons.length: Image {
+            source: root.icons[root.at];
+            colorize: Theme.text;
+            width: Theme.icon;
+            height: Theme.icon;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            accessible-role: none;
+            text: root.words;
+            color: Theme.text;
+            font-size: root.text-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Image {
+            source: @image-url("../icons/chevron-down.svg");
+            colorize: Theme.text-muted;
+            width: 10px;
+            height: 10px;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TipArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            Typing.close-all();
+            root.open();
+        }
+    }
+    // Drawn here and not the window's menu, which shows no pictures.
+    list := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        forward-focus: list-keys;
+        Rectangle {
+            height: min(root.list-height, root.list-room);
+            background: Theme.raised;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 3px;
+            drop-shadow-color: #00000060;
+            clip: true;
+            // The row the keys are on, brought into what shows.
+            function reveal() {
+                if (root.lit < 0) {
+                    return;
+                }
+                if (root.lit * root.row-height < -rows.content-y) {
+                    rows.content-y = -root.lit * root.row-height;
+                } else if ((root.lit + 1) * root.row-height + 6px > rows.height - rows.content-y) {
+                    rows.content-y = rows.height - (root.lit + 1) * root.row-height - 6px;
+                }
+            }
+            // The keys in the open list: the arrows, Home and End move
+            // along it, Enter or Space takes the row they are on, Escape
+            // leaves it as it was, and letters find the row that starts
+            // with them.
+            list-keys := FocusScope {
+                init => { parent.reveal(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        list.close();
+                        root.rest();
+                        return accept;
+                    }
+                    if (e.text == Key.Return || e.text == "\u{000d}" || (e.text == " " && root.typed == "")) {
+                        if (root.lit >= 0 && root.lit < root.options.length) {
+                            root.pick(root.lit);
+                        }
+                        return accept;
+                    }
+                    if (e.text == Key.DownArrow) {
+                        root.lit = min(root.lit + 1, root.options.length - 1);
+                    } else if (e.text == Key.UpArrow) {
+                        root.lit = max(root.lit - 1, 0);
+                    } else if (e.text == Key.Home) {
+                        root.lit = 0;
+                    } else if (e.text == Key.End) {
+                        root.lit = root.options.length - 1;
+                    } else if (e.text == Key.Backspace) {
+                        root.typed = "";
+                        return accept;
+                    } else if (e.modifiers.control || e.modifiers.meta || e.modifiers.alt) {
+                        return reject;
+                    } else {
+                        root.typed = root.typed + e.text;
+                        if (Lists.find(root.said, root.typed) >= 0) {
+                            root.lit = Lists.find(root.said, root.typed);
+                        }
+                    }
+                    parent.reveal();
+                    return accept;
+                }
+            }
+            Timer {
+                interval: 1s;
+                running: root.typed != "";
+                triggered => { root.typed = ""; }
+            }
+            rows := Flickable {
+                content-height: root.list-height;
+                content-width: self.width;
+                VerticalLayout {
+                    padding: 3px;
+                    for option[i] in root.options: Rectangle {
+                        property <bool> on: root.by-index ? i == root.current-index : option == root.current;
+                        height: root.row-height;
+                        border-radius: Theme.radius-sm;
+                        background: row.has-hover || i == root.lit ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: words.text;
+                        accessible-id: option;
+                        accessible-action-default => { root.pick(i); }
+                        if i < root.icons.length: Image {
+                            source: root.icons[i];
+                            colorize: words.color;
+                            x: root.side - 3px;
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.icon;
+                            height: Theme.icon;
+                        }
+                        words := Text {
+                            accessible-role: none;
+                            x: root.icons.length == 0 ? root.side - 3px : root.side - 3px + Theme.icon + Theme.space-2;
+                            width: parent.width - self.x - Theme.space-2;
+                            height: 100%;
+                            text: i < root.labels.length ? root.labels[i] : option;
+                            color: on ? Theme.text : Theme.text-secondary;
+                            font-size: root.text-size;
+                            font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        row := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.pick(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

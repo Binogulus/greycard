@@ -176,6 +176,7 @@ export component MatchSheet inherits Rectangle {
             }
             replace-toggle := Toggle {
                 label: @tr("Replace existing looks");
+                destructive: true;
                 checked <=> root.match-replace;
                 enabled: !root.match-running;
                 toggled => { root.match-replace-toggled(); }

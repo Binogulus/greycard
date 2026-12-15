@@ -196,7 +196,7 @@ pub(crate) fn make(st: &mut State, app: &App, worker: &Worker) {
         under = name.map(|n| tr!(" under {n}", n = n)).unwrap_or_default()
     );
     tracing::info!("{said}");
-    app.set_status(said.into());
+    crate::panel::plate::say_done(st, app, said);
 }
 
 /// Unstack (Ctrl+Shift+G): each stack a frame chosen is in, no more.
@@ -219,7 +219,7 @@ pub(crate) fn unmake(st: &mut State, app: &App, worker: &Worker) {
     }
     settle(st, app, worker);
     tracing::info!("{said}");
-    app.set_status(said.into());
+    crate::panel::plate::say_done(st, app, said);
 }
 
 /// A stack opened, or closed: the stack of browser row `row` (its
@@ -430,13 +430,13 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, id: &str, was: Option<usize
     let changed = was.unwrap_or(cull.compare) != up;
     cull.compare = up;
     cull.anchor = first;
+    cull.keep_pair(app, None);
     cull.note = (left > 0).then(|| tr!("{left} more of the stack left out", left = left));
     cull.versions_of = None;
     cull.stack_of = Some(id.to_string());
     cull.set = Some(set);
     cull.status.clear();
     app.set_compare(up as i32);
-    app.set_compare_text(up.to_string().into());
     if changed {
         st.develop.zoom = 0.0;
         st.develop.image_size = (0, 0);
@@ -1076,7 +1076,7 @@ mod tests {
         choose(&s, 1, &[3]);
         app.invoke_stack_make();
         // The bar counts the frames shown: x3, behind the top, is not.
-        assert_eq!(app.get_filter_total(), 4);
+        assert_eq!(app.global::<crate::FilterState>().get_total(), 4);
         // Add to collection takes the top's frame, not the stack's.
         app.invoke_collection_menu_new();
         assert!(matches!(

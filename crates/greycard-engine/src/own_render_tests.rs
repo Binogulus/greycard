@@ -298,7 +298,7 @@ fn reference_of(path: &Path, w: usize, h: usize) -> Lin {
         .decode_path_with_metadata(path)
         .unwrap();
     let map = frame.dng.gain_table.clone().expect("a gain table map");
-    let curve = frame.dng.tone_curve.clone().expect("a tone curve");
+    let curve = frame.own_curve().expect("a tone curve");
     let exposure = frame.dng.baseline_exposure.unwrap_or(0.0).max(0.0).exp2();
     let points = curve.points();
     let straight = |x: f32| {
@@ -430,6 +430,105 @@ fn a_phones_dng_opens_with_its_files_tone() {
         failed.is_empty(),
         "frames off the phone's picture: {failed:?}"
     );
+}
+
+/// The mean luminance of `edit`'s export of the DNG `bytes`, linear.
+fn mean_of(bytes: &[u8], edit: &Edit) -> f64 {
+    let dir = crate::testing::scratch_dir("linear-own");
+    let path = dir.join("frame.dng");
+    std::fs::write(&path, bytes).unwrap();
+    let p = export_of(&path, edit, export::Space::Srgb);
+    crate::testing::remove_dir_retry(&dir);
+    p.px.iter().map(|c| luminance(*c)).sum::<f64>() / p.px.len() as f64
+}
+
+/// A new edit of `bytes`, as the frame starts it.
+fn new_edit(bytes: &[u8]) -> Edit {
+    let dir = crate::testing::scratch_dir("linear-start");
+    let path = dir.join("frame.dng");
+    std::fs::write(&path, bytes).unwrap();
+    let edit = greycard_edit_io::on_disk::frame_start(&path).start(Edit::default());
+    crate::testing::remove_dir_retry(&dir);
+    edit
+}
+
+/// A linear DNG with a gain table map, no tone curve, and a
+/// `BaselineExposure` of 3.75, as a Galaxy's Expert RAW is: a new edit
+/// opens it with its own render, its grey exposed by the file's 3.75
+/// stops and toned by the default curve, where an edit made before (the
+/// render off, as every edit of it was until the render was offered)
+/// leaves it about three stops darker. The grey sits at mid grey under
+/// the file's exposure (877 of 65535, 2^-3.75 of 0.18), so under its
+/// own render it lands on the default curve at 0.18.
+#[test]
+fn a_map_without_a_curve_opens_at_the_files_exposure() {
+    use greycard_core::testing::own_render::{Linear, linear_dng};
+    let galaxy = linear_dng(Linear {
+        level: 877,
+        gain: Some(1.0),
+        curve: false,
+        baseline: Some(3.75),
+    });
+    let new = new_edit(&galaxy);
+    assert_eq!(new.own_render, Some(true));
+    let before = mean_of(&galaxy, &Edit::default());
+    let after = mean_of(&galaxy, &new);
+    let want = f64::from(greycard_core::tone_curve::ToneCurve::default_render().at(0.18));
+    let (lifted, off) = ((after / before).log2(), (after / want).log2());
+    println!("before {before:.5}, after {after:.5}, want {want:.5}: +{lifted:.2} EV, {off:+.3}");
+    assert!(
+        lifted > 2.5,
+        "only {lifted:.2} stops over the edit made before"
+    );
+    assert!(off.abs() < 0.1, "{off:+.3} stops off the file's exposure");
+}
+
+/// A Galaxy's own layout (the raw in IFD 0 with its map and a
+/// `BaselineExposure` of 3, a same-size preview its SubIFD, four gain
+/// maps of one in `OpcodeList2`) starts with its own render, and its
+/// grey, at 2^-3 of mid grey, lands on the default curve at 0.18:
+/// the gain maps neither darken nor brighten it a second time.
+#[test]
+fn a_galaxys_layout_opens_at_the_files_exposure() {
+    let galaxy = greycard_core::testing::own_render::galaxy_dng(1474, 1.0, 3.0);
+    let new = new_edit(&galaxy);
+    assert_eq!(new.own_render, Some(true));
+    let (before, after) = (mean_of(&galaxy, &Edit::default()), mean_of(&galaxy, &new));
+    let want = f64::from(greycard_core::tone_curve::ToneCurve::default_render().at(0.18));
+    let off = (after / want).log2();
+    println!("before {before:.5}, after {after:.5}, want {want:.5}: {off:+.3}");
+    assert!((after / before).log2() > 2.0);
+    assert!(off.abs() < 0.1, "{off:+.3} stops off the file's exposure");
+}
+
+/// A file with a map and a curve, and one with neither, start as they
+/// did: the first with its own render on its own curve (a map of gain
+/// one, so the curve at the file's mid grey), the second with none and
+/// as the edit made before.
+#[test]
+fn a_map_with_a_curve_and_a_file_with_neither_are_as_they_were() {
+    use greycard_core::testing::own_render::{Linear, linear_dng};
+    let with = Linear {
+        level: 877,
+        gain: Some(1.0),
+        curve: true,
+        baseline: Some(3.75),
+    };
+    let both = linear_dng(with);
+    let new = new_edit(&both);
+    assert_eq!(new.own_render, Some(true));
+    let curve =
+        greycard_core::tone_curve::ToneCurve::new(&[[0.0, 0.0], [0.3, 0.55], [1.0, 1.0]]).unwrap();
+    let off = (mean_of(&both, &new) / f64::from(curve.at(0.18))).log2();
+    assert!(off.abs() < 0.1, "{off:+.3} stops off the file's own curve");
+    let neither = linear_dng(Linear {
+        gain: None,
+        curve: false,
+        ..with
+    });
+    let new = new_edit(&neither);
+    assert_eq!(new.own_render, None);
+    assert_eq!(new, Edit::default());
 }
 
 /// Each DNG in the folder as a new edit opens it and as an edit made

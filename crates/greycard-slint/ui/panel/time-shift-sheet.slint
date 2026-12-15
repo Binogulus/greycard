@@ -5,9 +5,9 @@
 // shift that does not read says why under the field and leaves Apply
 // off; Enter is Apply's only when it is on, and Escape is Cancel.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton, Segmented } from "../controls.slint";
+import { PanelButton, Segmented, TextField } from "../controls.slint";
 
 export component TimeShiftSheet inherits Rectangle {
     in property <string> shift-title;
@@ -77,8 +77,8 @@ export component TimeShiftSheet inherits Rectangle {
                     current <=> root.shift-mode;
                     selected(o) => { root.shift-edited(); }
                 }
-                if root.shift-mode == "Shift by": LineEdit {
-                    accessible-label: shift-choice.labels[0];
+                if root.shift-mode == "Shift by": TextField {
+                    name: shift-choice.labels[0];
                     text <=> root.shift-delta;
                     placeholder-text: "+1:00:00, 5m, -30s";
                     edited(t) => { root.shift-edited(); }
@@ -87,8 +87,8 @@ export component TimeShiftSheet inherits Rectangle {
                     }
                     init => { self.focus(); self.select-all(); }
                 }
-                if root.shift-mode != "Shift by": LineEdit {
-                    accessible-label: shift-choice.labels[1];
+                if root.shift-mode != "Shift by": TextField {
+                    name: shift-choice.labels[1];
                     text <=> root.shift-to;
                     placeholder-text: "2026-09-20 14:05:00";
                     edited(t) => { root.shift-edited(); }

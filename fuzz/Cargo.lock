@@ -449,9 +449,13 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "greycard-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
+ "flate2",
+ "half",
  "image",
+ "jxl-oxide",
+ "libc",
  "libloading 0.9.1",
  "libm",
  "log",
@@ -461,6 +465,7 @@ dependencies = [
  "rawcolor",
  "rawler",
  "rayon",
+ "roxmltree",
  "thiserror",
  "tiff",
  "toml",
@@ -469,13 +474,12 @@ dependencies = [
 
 [[package]]
 name = "greycard-edit"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
  "gethostname",
  "greycard-core",
- "libc",
  "log",
  "serde",
  "serde_json",
@@ -485,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-edit-io"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
@@ -511,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "greycard-library"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1333,7 +1337,7 @@ checksum = "1839c82df8c23135a69c027587efada55602a7311af4b5849313062f831630ca"
 [[package]]
 name = "rawler"
 version = "0.8.0"
-source = "git+https://github.com/jessolmstead/dnglab?rev=2d76ad5664d628bb3af8249aad90ae406360a0da#2d76ad5664d628bb3af8249aad90ae406360a0da"
+source = "git+https://github.com/jessolmstead/dnglab?rev=227dbe575328bcd6dcca7990e2c38657b869734d#227dbe575328bcd6dcca7990e2c38657b869734d"
 dependencies = [
  "backtrace",
  "bitstream-io",

@@ -140,6 +140,93 @@ fn the_denoise_matches_the_reference() {
     }
 }
 
+/// [`noisy_under`] `m` with its left third at `dark`, denoised by every
+/// method on both sides: every value a number, the GPU's the
+/// reference's, and the dark well under a level.
+fn dark_third_at_the_pole(ctx: &Context, m: &NoiseModel, dark: f32) {
+    let (w, h) = (160, 120);
+    let mut input = noisy_under(m, w, h, 5);
+    for (i, v) in input.iter_mut().enumerate() {
+        if (i / 3) % w < w / 3 {
+            *v = dark;
+        }
+    }
+    for method in DenoiseMethod::ALL {
+        let mut cpu = input.clone();
+        let mut gpu = input.clone();
+        let o = options(method);
+        denoise_profiled(&mut cpu, w, h, m, &o).unwrap();
+        ctx.denoise_profiled(&mut gpu, w, h, m, &o, &DenoiseTerms::default())
+            .unwrap();
+        assert!(cpu.iter().all(|v| v.is_finite()), "{method:?}: the CPU's");
+        // `apart` holds every GPU value to a number.
+        let (worst, share) = apart(&cpu, &gpu, 1e-4);
+        println!("{method:?} at the pole: largest {worst:e}");
+        assert!(worst < 1e-4 && share == 0.0, "{method:?}: {worst}");
+        let darkest = cpu
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (i / 3) % w < w / 3 - 8)
+            .map(|(_, v)| v.abs())
+            .fold(0.0f32, f32::max);
+        assert!(darkest < 1e-3, "{method:?}: the dark came out at {darkest}");
+    }
+}
+
+/// A profile as one ships, read noise over zero, and a dark whose
+/// transform is a hair over the unbiased inverse's pole, `-2 s0 / a`,
+/// where the series' cube made millions, a white pixel. The develop
+/// hands the denoise nothing under zero, and a denoised value from
+/// such input was not seen to go that far down (an edge to 200 at
+/// strengths to 8, by every method, undershot by nothing), so the
+/// value is put there through the transform, by a sample a hair over
+/// `-s0^2 / a`, which the inverse sees as a denoised value would be.
+#[test]
+fn a_shipped_profiles_value_at_the_pole_comes_back_dark() {
+    use greycard_core::develop::denoise::{POLE_REACH, Vst};
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (a, b) = (4e-4f32, 2e-8f32);
+    let vst = Vst::new(a, b);
+    // The first sample up from the floor whose transform is past the
+    // pole, toward zero.
+    let mut x = -vst.s0() * vst.s0() / a;
+    while a * vst.forward(x) + 2.0 * vst.s0() <= 0.0 {
+        x = f32::from_bits(x.to_bits() - 1);
+    }
+    let below = a * vst.forward(x) + 2.0 * vst.s0();
+    assert!(below <= a * POLE_REACH, "{x}: {below}");
+    let m = NoiseModel {
+        a: [a; 3],
+        b: [b; 3],
+    };
+    dark_third_at_the_pole(&ctx, &m, x);
+}
+
+/// Under a model whose `s0` is a hair over zero (its read noise all but
+/// the shot noise's bias), black transforms to a hair over the unbiased
+/// inverse's pole, where the series' cube made a billion times `a`, a
+/// white pixel: every method gives a number there, the reference's,
+/// near the black it was given.
+#[test]
+fn a_dark_at_the_inverses_pole_is_the_references_and_finite() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    // A high ISO's shot noise, and `3 a^2 / 8 + b` two ulps of `b` over
+    // zero: `s0` is about 1.2e-7, `2 s0` under `a / 1024`.
+    let a = 4e-4f32;
+    let b = f32::from_bits((-3.0 / 8.0 * a * a).to_bits() - 2);
+    let s0 = (3.0 / 8.0 * a * a + b).sqrt();
+    assert!(s0 > 0.0 && 2.0 * s0 <= a / 1024.0, "{s0}");
+    let m = NoiseModel {
+        a: [a; 3],
+        b: [b; 3],
+    };
+    dark_third_at_the_pole(&ctx, &m, 0.0);
+}
+
 /// A fixed strength and no chroma boost go through as the reference
 /// takes them, to 1e-5 (3.6e-6 on lavapipe); a strength of nothing
 /// leaves the picture as it was.

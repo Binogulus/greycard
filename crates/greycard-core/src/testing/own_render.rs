@@ -2,7 +2,10 @@
 //! A small DNG that carries its own render, as a phone's does
 //! (`RawFrame::own_render`): a 12 by 10 mosaic written through rawler's
 //! writer, with a `ProfileToneCurve` on IFD 0 and a 2 by 2 gain table
-//! map, gains 1 to 2 by brightness, where the file says.
+//! map, gains 1 to 2 by brightness, where the file says. And a linear
+//! one, three samples a pixel and white at 65535 as a Galaxy's is,
+//! with or without a map, a curve, and a `BaselineExposure`
+//! ([`linear_dng`]).
 
 use ::rawler::cfa::{CFA, PlaneColor};
 use ::rawler::decoders::Camera;
@@ -93,25 +96,205 @@ pub fn own_render_dng(at: MapAt) -> Vec<u8> {
         Value::Float(vec![0.0, 0.0, 0.3, 0.55, 1.0, 1.0]),
     );
     if at == MapAt::Profile {
-        // The second tag: the first's fields, then f32 gains (type 3),
-        // a gamma of 1, and a range the f32 gains ignore.
-        let map = map();
-        let mut bytes = map_bytes(
-            &GainTableMap {
-                gains: Vec::new(),
-                ..map.clone()
-            },
-            false,
+        root.add_tag(
+            DngTag::ProfileGainTableMap2,
+            Value::Undefined(map2_bytes(&map())),
         );
-        bytes.extend(3u32.to_le_bytes());
-        for v in [1.0f32, 1.0, 1.0] {
-            bytes.extend(v.to_le_bytes());
-        }
-        for g in &map.gains {
-            bytes.extend(g.to_le_bytes());
-        }
-        root.add_tag(DngTag::ProfileGainTableMap2, Value::Undefined(bytes));
     }
     dng.close().expect("the DNG closed");
     file.into_inner()
+}
+
+/// `map` as `ProfileGainTableMap2` keeps it: the first tag's fields,
+/// then f32 gains (type 3), a gamma of 1, and a range the f32 gains
+/// ignore, then the gains.
+fn map2_bytes(map: &GainTableMap) -> Vec<u8> {
+    let mut bytes = map_bytes(
+        &GainTableMap {
+            gains: Vec::new(),
+            ..map.clone()
+        },
+        false,
+    );
+    bytes.extend(3u32.to_le_bytes());
+    for v in [1.0f32, 1.0, 1.0] {
+        bytes.extend(v.to_le_bytes());
+    }
+    for g in &map.gains {
+        bytes.extend(g.to_le_bytes());
+    }
+    bytes
+}
+
+/// What a [`linear_dng`] carries.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Linear {
+    /// Every sample of the flat grey frame, of 65535.
+    pub level: u16,
+    /// A gain table map, as `ProfileGainTableMap2` on IFD 0: [`map`]'s
+    /// shape with every gain `Some` says.
+    pub gain: Option<f32>,
+    /// IFD 0's `ProfileToneCurve`, the one [`own_render_dng`] carries.
+    pub curve: bool,
+    /// IFD 0's `BaselineExposure`, stops.
+    pub baseline: Option<f32>,
+}
+
+/// A 16 by 12 linear DNG of a flat grey, three samples a pixel, black
+/// at zero and white at 65535, written through rawler's writer with
+/// what `l` names: a Galaxy's Expert RAW file in small.
+pub fn linear_dng(l: Linear) -> Vec<u8> {
+    let raw = linear_raw(l.level);
+    let mut file = std::io::Cursor::new(Vec::new());
+    let mut dng = DngWriter::new(&mut file, DNG_VERSION_V1_4).expect("a writer");
+    let mut main = dng.subframe_on_root(0);
+    main.raw_image(
+        &raw,
+        CropMode::ActiveArea,
+        DngCompression::Uncompressed,
+        DngPhotometricConversion::Original,
+        &CompressionParams::default(),
+    )
+    .expect("the raw image written");
+    main.finalize().expect("the raw image's IFD");
+    dng.load_base_tags(&raw).expect("the base tags");
+    let root = dng.root_ifd_mut();
+    if l.curve {
+        root.add_tag(
+            DngTag::ProfileToneCurve,
+            Value::Float(vec![0.0, 0.0, 0.3, 0.55, 1.0, 1.0]),
+        );
+    }
+    if let Some(stops) = l.baseline {
+        root.add_tag(
+            DngTag::BaselineExposure,
+            ::rawler::formats::tiff::SRational::new((stops * 100.0).round() as i32, 100),
+        );
+    }
+    if let Some(gain) = l.gain {
+        let map = GainTableMap {
+            gains: vec![gain; 8],
+            ..map()
+        };
+        root.add_tag(
+            DngTag::ProfileGainTableMap2,
+            Value::Undefined(map2_bytes(&map)),
+        );
+    }
+    dng.close().expect("the DNG closed");
+    file.into_inner()
+}
+
+/// A Galaxy's Expert RAW file's layout in small: the linear raw image
+/// in IFD 0 (`NewSubFileType` 0) with its `ProfileGainTableMap`
+/// (0xCD2D, gains of `gain`), a `BaselineExposure` of `baseline`, no
+/// tone curve, and an `OpcodeList2` of four `GainMap`s of gain one,
+/// a plane each and the last over all three; a `DNGPrivateData` of the
+/// maker's; and a JPEG preview of the
+/// same size, YCbCr, `NewSubFileType` 1, as its SubIFD.
+pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
+    let raw = linear_raw(level);
+    let (w, h) = (raw.width as u32, raw.height as u32);
+    let mut file = std::io::Cursor::new(Vec::new());
+    let mut dng = DngWriter::new(&mut file, DNG_VERSION_V1_4).expect("a writer");
+    let mut main = dng.subframe_on_root(0);
+    main.raw_image(
+        &raw,
+        CropMode::ActiveArea,
+        DngCompression::Uncompressed,
+        DngPhotometricConversion::Original,
+        &CompressionParams::default(),
+    )
+    .expect("the raw image written");
+    main.finalize().expect("the raw image's IFD");
+    let mut preview = dng.subframe(1);
+    let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        w,
+        h,
+        image::Rgb([128, 128, 128]),
+    ));
+    preview
+        .preview(&picture, 0.9, None)
+        .expect("the preview written");
+    preview.finalize().expect("the preview's IFD");
+    dng.load_base_tags(&raw).expect("the base tags");
+    let root = dng.root_ifd_mut();
+    root.add_tag(
+        DngTag::BaselineExposure,
+        ::rawler::formats::tiff::SRational::new((baseline * 100.0).round() as i32, 100),
+    );
+    let map = GainTableMap {
+        gains: vec![gain; 8],
+        ..map()
+    };
+    root.add_tag(
+        DngTag::ProfileGainTableMap,
+        Value::Undefined(map_bytes(&map, false)),
+    );
+    let lists: Vec<(u32, u32)> = vec![(0, 1), (1, 1), (2, 1), (0, 3)];
+    let mut list = (lists.len() as u32).to_be_bytes().to_vec();
+    for (plane, planes) in lists {
+        let params = gain_map_bytes(w, h, plane, planes);
+        list.extend(9u32.to_be_bytes());
+        list.extend([1, 3, 0, 0]);
+        list.extend(0u32.to_be_bytes());
+        list.extend((params.len() as u32).to_be_bytes());
+        list.extend(params);
+    }
+    root.add_tag(DngTag::OpcodeList2, Value::Undefined(list));
+    // The maker's own private data, which is no merge tag of ours.
+    root.add_tag(
+        DngTag::DNGPrivateData,
+        Value::Byte(b"Samsung\0maker data".to_vec()),
+    );
+    dng.close().expect("the DNG closed");
+    file.into_inner()
+}
+
+/// A `GainMap` opcode's parameters (DNG 1.7, opcode 9) over a whole
+/// `w` by `h` image: two by two points of gain one, on `planes` planes
+/// from `plane`.
+fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for v in [0, 0, h, w, plane, planes, 1, 1, 2, 2] {
+        out.extend(v.to_be_bytes());
+    }
+    for v in [1.0f64, 1.0, 0.0, 0.0] {
+        out.extend(v.to_be_bytes());
+    }
+    out.extend(1u32.to_be_bytes());
+    for _ in 0..4 {
+        out.extend(1.0f32.to_be_bytes());
+    }
+    out
+}
+
+/// A 16 by 12 linear raw image of a flat grey at `level` of 65535,
+/// three samples a pixel, in the working space's primaries.
+fn linear_raw(level: u16) -> RawImage {
+    let (w, h) = (16usize, 12usize);
+    let mut camera = Camera::new();
+    camera.make = "Test".into();
+    camera.model = "Linear Phone".into();
+    camera.clean_make = camera.make.clone();
+    camera.clean_model = camera.model.clone();
+    // The working space's own primaries under D65, so a grey of equal
+    // samples is a neutral of the same level.
+    let m = crate::color::WORKING_SPACE
+        .from_xyz_matrix()
+        .expect("the working space has a matrix");
+    camera.color_matrix.insert(
+        ::rawler::imgop::xyz::Illuminant::D65,
+        m.rows.iter().flatten().map(|v| *v as f32).collect(),
+    );
+    RawImage::new(
+        camera,
+        PixU16::new_with(vec![level; w * h * 3], w * 3, h),
+        3,
+        [1.0, 1.0, 1.0, f32::NAN],
+        RawPhotometricInterpretation::LinearRaw,
+        Some(BlackLevel::new(&[0u16, 0, 0], 1, 1, 3)),
+        Some(WhiteLevel::new(vec![65535; 3])),
+        false,
+    )
 }

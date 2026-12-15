@@ -50,15 +50,15 @@ in the name field to call it something you'll recognize; a name you
 type is kept.
 
 **Show mask** paints the mask red over the picture, stronger where it
-acts more. It turns on by itself while you are drawing a shape, and
-goes back to how you had it when you finish.
+acts more, and as strong as its **Opacity** lets it act. A mask with
+no edit yet shows its red: **Show mask** turns on when you choose it
+or give it a shape, and while you are drawing a shape.
 
-When you move a slider in the mask's own sections, **Show mask** turns
-off by itself, so you see the edit rather than the red. A shape's
-settings, such as **Feather** or a range, **Invert**, **Refine
-edge**, and the brush leave it showing, since those are about the
-shape. Turn it on again
-whenever you want to check the shape.
+The first move of a slider in the mask's own sections turns **Show
+mask** off, so you see the edit rather than the red; reset them and
+it turns back on. A shape's settings, such as **Feather** or a range,
+**Invert**, **Refine edge**, and the brush leave it as it is, since
+those are about the shape.
 
 **Invert** flips the whole mask: the adjustment then acts everywhere
 the shapes are not.
@@ -66,8 +66,9 @@ the shapes are not.
 **O** turns the chosen mask's **Show mask** on or off.
 
 Rest the pointer on a mask's row in the list and that mask is painted
-red too, so the one to fix is found among many; on the Retouch tab, a
-repair's row draws its outline.
+red too, so the one to fix is found among many; on a shape's row, that
+shape alone is, whether **Show mask** is on or off. On the Retouch
+tab, a repair's row draws its outline.
 
 **Refine edge** fits the whole mask's edge to the picture's, after
 its shapes are combined and inverted. At 0, the default, the mask is
@@ -155,7 +156,7 @@ Click **Brush** and paint. While a brush is chosen, the button reads
 | Setting | Does |
 |---|---|
 | **Size** | the brush's radius, as a share of the picture's width; the scroll wheel changes it too, one step a click, and a touchpad scroll by as many steps as the same distance on a wheel |
-| **Feather** | how much of the radius fades |
+| **Feather** | how much of the radius fades; Shift and the scroll wheel change it too, the same way |
 | **Opacity** | the most one stroke lays down, however often it passes over a spot; lift and stroke again to build up |
 | **Add**, **Subtract**, **Erase** | add to the mask by the opacity, take from it by the opacity, or clear what the brush itself did, completely, under the brush |
 
@@ -173,8 +174,9 @@ Shift+click goes on from the last end. A Shift drag still moves the
 picture.
 
 With the brush in hand, **[** and **]** make it smaller or bigger,
-**Shift+[** and **Shift+]** take the feather down or up by 0.05, and
-**Ctrl+[** and **Ctrl+]** the opacity.
+**Shift+[** and **Shift+]** take the feather down or up by 0.05, as
+does Shift with a click of the wheel, and **Ctrl+[** and **Ctrl+]**
+the opacity.
 
 ### Subject and Background
 
@@ -405,12 +407,12 @@ before its own detail is applied.
 ### Grain in a mask
 
 The mask's **GRAIN** has one slider, **Amount**, in the same units
-as the Develop tab's [Grain](develop.md#grain) Amount. It adds to or
+as the Effects tab's [Grain](develop.md#grain) Amount. It adds to or
 takes from the picture's Amount under the mask: with the picture at
 40%, +40 grains at 80% inside the mask, and -100 takes all the grain
-away, so a face stays clean in a grainy frame. With the Develop tab's
+away, so a face stays clean in a grainy frame. With the Effects tab's
 Grain off or at 0%, +50 grains at 50% inside the mask alone. The
-grain's **Size** and kind are always the Develop tab's.
+grain's **Size** and kind are always the Effects tab's.
 
 It is the picture's one grain, only stronger or weaker: across a
 feathered edge it fades in and out, with no seam and no second

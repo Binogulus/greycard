@@ -737,6 +737,12 @@ pub struct Vst {
     s0: f32,
 }
 
+/// How near the unbiased inverse's pole, `a d + 2 s0` as a share of
+/// `a`, it gives way to the algebraic inverse ([`Vst::inverse`]): a
+/// stop against an infinity or a NaN, not against the large values
+/// just past it. The shader's `POLE_REACH`.
+pub const POLE_REACH: f32 = 1.0 / 1024.0;
+
 impl Vst {
     pub fn new(a: f32, b: f32) -> Self {
         Self {
@@ -784,14 +790,25 @@ impl Vst {
     /// `d = -2 s0 / a`, the transform of `-s0^2 / a`, and means nothing
     /// past it; with `a` and `b` both zero it is `0 / 0`. At or past it
     /// we take the algebraic inverse, which meets the floor of
-    /// [`Vst::forward`]'s range there. The develop never comes near it,
-    /// since it hands the denoise nothing below zero.
+    /// [`Vst::forward`]'s range there.
+    ///
+    /// Short of it the series runs away with its cube, and a `D` under
+    /// 1e-13 of `a` overflows to an infinity or a NaN. Within
+    /// [`POLE_REACH`] of `a` we take the algebraic inverse too, which
+    /// stops those. It is a stop and not a cure: just past the reach
+    /// the series is still huge (about 8e8 `a` at `a / 1024`, some
+    /// hundreds of `a` at `a / 10`), as it always was; reaching further
+    /// would change values that are finite, and is a process change.
+    /// The develop hands the denoise nothing below zero, whose
+    /// transform is at least zero, where `D` is at least `2 s0`, over
+    /// `1.2 a` with `b` at or over zero; only a denoised value can come
+    /// near.
     #[inline]
     pub fn inverse(&self, d: f32) -> f32 {
         let (a, s0) = (self.a, self.s0);
         let sqrt_3_2 = 1.5f32.sqrt();
         let below = a * d + 2.0 * s0;
-        if below <= 0.0 {
+        if below <= a * POLE_REACH {
             return self.inverse_clean(d);
         }
         let r = a / below;
@@ -1504,6 +1521,68 @@ mod tests {
         let silent = Vst::new(0.0, 0.0);
         for d in [-1.0, 0.0, 1.0] {
             assert_eq!(silent.inverse(d), 0.0, "{d}");
+        }
+    }
+
+    /// A profile as one ships, read noise over zero, and a denoised
+    /// value driven down to just short of the pole, `-2 s0 / a`: the
+    /// inverse is a number at the floor of the transform's range, dark,
+    /// where the series' cube made 4e13.
+    #[test]
+    fn a_denoised_value_driven_to_the_pole_comes_back_dark() {
+        for (a, b) in [(4e-4f32, 2e-5f32), (6e-4, 3e-5), (2e-3, 1e-4)] {
+            let vst = Vst::new(a, b);
+            let floor = -vst.s0 * vst.s0 / a;
+            let pole = -2.0 * vst.s0 / a;
+            let mut d = pole;
+            let mut tried = 0;
+            for _ in 0..4 {
+                // A step up, toward zero.
+                d = f32::from_bits(d.to_bits() - 1);
+                let below = a * d + 2.0 * vst.s0;
+                if below <= 0.0 {
+                    continue;
+                }
+                assert!(below <= a * POLE_REACH, "{a} {b}: {below}");
+                let got = vst.inverse(d);
+                assert!(
+                    got.is_finite() && got >= 1.001 * floor && got <= 0.0,
+                    "{a} {b}: {d} -> {got} (floor {floor})"
+                );
+                tried += 1;
+            }
+            assert!(tried >= 2, "{a} {b}");
+        }
+    }
+
+    /// Just short of the pole the unbiased inverse is the algebraic
+    /// one, a number at the floor of the transform's range, where the
+    /// series' cube ran to a billion times `a` and, nearer, to an
+    /// infinity: a `D` a ulp over zero at `s0` of one, and a value a
+    /// hair over zero under a model whose `s0` is exactly zero.
+    #[test]
+    fn the_unbiased_inverse_is_finite_just_short_of_its_pole() {
+        let vst = Vst::new(1.0, 1.0 - 3.0 / 8.0);
+        assert_eq!(vst.s0, 1.0);
+        let d = f32::from_bits((-2.0f32).to_bits() - 1);
+        assert!(d + 2.0 > 0.0);
+        let got = vst.inverse(d);
+        assert!((-1.0..=0.0).contains(&got), "{d} -> {got}");
+        // A model with no read noise left over the shot noise's bias.
+        let vst = Vst::new(0.25, -3.0 / 128.0);
+        assert_eq!(vst.s0, 0.0);
+        for d in [1e-15f32, 1e-12, 1e-9] {
+            let got = vst.inverse(d);
+            assert!(got.is_finite() && got.abs() < 1e-6, "{d} -> {got}");
+        }
+        // Where the transform of a sample at or over zero lands, the
+        // series is untouched.
+        for (a, b) in [(4e-4f32, 2e-5f32), (1e-2, 0.0), (0.25, -3.0 / 128.0)] {
+            let vst = Vst::new(a, b);
+            for x in [0.001f32, 0.18, 1.0] {
+                let d = vst.forward(x);
+                assert!(a * d + 2.0 * vst.s0 > a * POLE_REACH, "{a} {b} {x}");
+            }
         }
     }
 

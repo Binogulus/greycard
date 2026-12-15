@@ -20,8 +20,8 @@ use crate::sidecars::write_sidecar;
 use crate::tags::{self, Tags};
 use crate::worker::{Job, Worker};
 use crate::{
-    App, GridPlace, STATE, Shared, State, StripPlace, StripSpan, Thumb, WORKER, cells, chooser,
-    cull, files, filter, grid, selection, settings, strip, tr,
+    App, FilterState, GridPlace, STATE, Shared, State, StripPlace, StripSpan, Thumb, WORKER, cells,
+    chooser, cull, files, filter, grid, selection, settings, strip, tr,
 };
 
 mod open;
@@ -933,6 +933,9 @@ pub(crate) fn turn_frames(
     st.develop.rasters.clear();
     st.develop.learned.clear();
     st.develop.depth = None;
+    st.develop.lens_depth = None;
+    st.develop.lens_depth_pending = false;
+    st.develop.focus_shown = None;
     st.develop.asked.clear();
     st.develop.masks_failed.clear();
     crate::panel::mask::tries_afresh(st);
@@ -971,7 +974,7 @@ pub(crate) fn turn_frames(
         // the develop's words, and when it lands.
         if let Some(words) = &refused {
             app.set_status(words.as_str().into());
-            st.develop.status_after_develop = Some((st.develop.generation, words.clone()));
+            crate::panel::plate::stash(st, crate::panel::plate::Said::Stays(words.clone()));
         }
     }
     app.window().request_redraw();
@@ -1966,15 +1969,28 @@ pub(super) fn seed_near(st: &State, worker: &Worker, row: Option<usize>) -> Opti
 
 /// The cells of the rows near those last on screen
 /// ([`crate::thumbpool::near_rows`]), as the list stands now: by row,
-/// so a filter's hidden cells between two rows are never near. None
-/// before any rows were on screen.
+/// so a filter's hidden cells between two rows are never near. Compare
+/// on Developed's tiles are near wherever they stand, a pinned frame
+/// far off among them. Before any rows were on screen (a launch into
+/// the Loupe with the strip put away), none, unless Compare on
+/// Developed shows tiles: then those and the rows about the open one,
+/// as [`seed_near`] has them, since the pool makes no edit's picture
+/// until it is told what is near.
 pub(crate) fn near_cells(st: &State) -> Option<std::collections::HashSet<usize>> {
-    let (first, last) = st.views.near_rows?;
-    Some(
-        crate::thumbpool::near_rows(first, last, st.views.shown.len())
-            .map(|row| st.views.shown[row])
-            .collect(),
-    )
+    let tiles = crate::panel::cull::developed_tiles(st);
+    let len = st.views.shown.len();
+    let rows = match st.views.near_rows {
+        Some((first, last)) => crate::thumbpool::near_rows(first, last, len),
+        None if tiles.is_empty() => return None,
+        None => {
+            let at = st
+                .current
+                .and_then(|c| st.views.shown.iter().position(|&s| s == c))
+                .unwrap_or(0);
+            crate::thumbpool::near_rows(at.saturating_sub(SEED_ROWS), at + SEED_ROWS, len)
+        }
+    };
+    Some(rows.map(|row| st.views.shown[row]).chain(tiles).collect())
 }
 
 /// The browser's list again: the filter over the flags, the strip's
@@ -2215,7 +2231,7 @@ pub(crate) fn open_paths(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, pat
     if paths.iter().all(|p| !p.is_dir()) && !state.borrow().views.filter.is_empty() {
         tracing::info!("browser filter cleared for the files asked for");
         state.borrow_mut().views.filter = filter::Filter::default();
-        app.set_filter_text("".into());
+        app.global::<FilterState>().set_text("".into());
     }
     // As for a folder opened by hand: the launch's view is not opened
     // over these once the index is open.
@@ -2439,6 +2455,18 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
             }
         }
     }
+    // Each frame of the file (its own and its versions'), under `to`; a
+    // frame noted at `to` was a file's gone from there, and goes.
+    fn follow_frames<V>(m: &mut HashMap<crate::versions::Key, V>, was: &Path, to: &Path) {
+        m.retain(|frame, _| frame.path != to);
+        let moved: Vec<_> = m.keys().filter(|f| f.path == was).cloned().collect();
+        for frame in moved {
+            if let Some(v) = m.remove(&frame) {
+                let path = to.to_path_buf();
+                m.insert(crate::versions::Key { path, ..frame }, v);
+            }
+        }
+    }
     fn follow_member(s: &mut HashSet<PathBuf>, was: &Path, to: &Path) {
         if s.remove(was) {
             s.insert(to.to_path_buf());
@@ -2523,6 +2551,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // Planned on the list as it stood: a delete out holds
                 // the frames it names.
                 deleting: _,
+                moving: _,
+                move_confirm: _,
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 delete_asked: _,
@@ -2534,6 +2564,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 fetch: _,
                 runtime_next: _,
                 models: _,
+                film: _,
                 preset_checks: _,
                 preset_rows: _,
                 sync_checks: _,
@@ -2581,6 +2612,10 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 exporting: _,
+                // Names and lines in words: a root's key is its path
+                // as the pass was asked for, which a move does not
+                // change.
+                jobs: _,
                 export_held: _,
                 export_gathered: _,
                 export_one_line: _,
@@ -2621,6 +2656,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 owed: _,
                 // By path and version, as the develop's `laid` is.
                 laid: _,
+                // By the picture's copy, whose number is the process's.
+                scope: _,
             },
         views:
             Views {
@@ -2645,6 +2682,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 index_ids: _,
                 index_passed: _,
                 index_generation: _,
+                index_of: _,
                 index_progress: _,
                 index_error: _,
                 index_failed: _,
@@ -2664,6 +2702,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // waiting is answered under the old path and thrown
                 // away, and only its note brings it back.
                 asked_again,
+                // Not followed: an answer under the old path is thrown
+                // away, and one under the new began after the move.
+                answer_began: _,
                 thumb_asked: _,
                 thumb_want: _,
                 making_said: _,
@@ -2684,10 +2725,12 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 stacks_listed: _,
                 stacks: _,
                 filter: _,
+                filter_columns: _,
+                date_open: _,
+                filter_saved: _,
                 index: _,
                 index_reader: _,
-                facets_last: _,
-                ranges_last: _,
+                narrowed: _,
                 library: _,
                 collections: _,
                 collections_held: _,
@@ -2723,6 +2766,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // or sent again when it no longer matches.
                 focus_pending: _,
                 original: _,
+                // Keyed by the frame, and asked for again for another.
+                beside: _,
                 neighbors_sent: _,
                 people_all: _,
                 // No path, or the open frame's by key or by look.
@@ -2739,15 +2784,24 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 white_cache: _,
                 shown_white: _,
                 debounce: _,
+                live: _,
                 save_timer: _,
                 image_size: _,
+                centered_in: _,
                 zoom: _,
+                zoom_glide: _,
                 mat: _,
                 center: _,
                 seen_told: _,
                 settle_for: _,
                 laid: _,
                 stood_view: _,
+                // By the frame, followed below.
+                arriving,
+                places,
+                placed,
+                scrolled,
+                carried_stand_in,
                 zoom_free: _,
                 renderer: _,
                 gpu: _,
@@ -2765,12 +2819,14 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 turn_pressed: _,
                 crop_drag: _,
                 crop_draw: _,
+                crop_turn: _,
                 crop_start: _,
                 crop_last: _,
                 crop_start_due: _,
                 fill_choice: _,
                 target: _,
                 fresh_mask: _,
+                fresh_learned: _,
                 placing: _,
                 brush_row_cuts: _,
                 choosing: _,
@@ -2843,6 +2899,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 preset_folds: _,
                 preset_group_asked: _,
                 status_after_develop: _,
+                plate: _,
                 hint: _,
                 peek: _,
                 held: _,
@@ -2854,6 +2911,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 planes_wants: _,
                 planes_asked: _,
                 generation: _,
+                lens_depth: _,
+                lens_depth_pending: _,
+                focus_shown: _,
             },
     } = st;
     follow_key(stances, was, to);
@@ -2861,25 +2921,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
     follow_key(merge_edits, was, to);
     follow_member(monochromes, was, to);
     follow_member(reframed, was, to);
-    // Each frame of the file (its own and its versions'), under `to`; a
-    // frame noted at `to` was a file's gone from there, and goes.
-    asked_again.retain(|frame, _| frame.path != to);
-    let moved: Vec<_> = asked_again
-        .keys()
-        .filter(|frame| frame.path == was)
-        .cloned()
-        .collect();
-    for frame in moved {
-        if let Some(at) = asked_again.remove(&frame) {
-            asked_again.insert(
-                crate::versions::Key {
-                    path: to.to_path_buf(),
-                    ..frame
-                },
-                at,
-            );
-        }
-    }
+    follow_frames(asked_again, was, to);
     unsaved.file_moved(was, to);
     for (p, _) in opened_sizes.iter_mut() {
         follow(p, was, to);
@@ -2887,6 +2929,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
     for p in masks_failed.values_mut().filter_map(|(_, p)| p.as_mut()) {
         follow(p, was, to);
     }
+    follow_frames(places, was, to);
     let frame = zoom_back.as_mut().and_then(|b| b.frame.as_mut());
     for p in [
         panel_mosaic.as_mut().map(|(p, _)| p),
@@ -2897,6 +2940,13 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
         lens_frame.as_mut().map(|k| &mut k.path),
         before_as_shot.as_mut().map(|(k, _)| &mut k.path),
         frame.map(|(k, _)| &mut k.path),
+        arriving.as_mut().map(|a| &mut a.frame.path),
+        placed.as_mut().map(|k| &mut k.path),
+        scrolled
+            .as_mut()
+            .and_then(|(_, k)| k.as_mut())
+            .map(|k| &mut k.path),
+        carried_stand_in.as_mut().map(|(k, _)| &mut k.path),
     ]
     .into_iter()
     .flatten()
@@ -3479,7 +3529,7 @@ pub(crate) fn step_tags_at(
 /// the nearest, once the state is free.
 ///
 /// In culling the key's answer goes up over the picture as a word
-/// (`say_notice`), and with the CULLING section's switch on the
+/// (`say_notice`), and with the Move on switch on the
 /// selection moves on to the next frame, by the arrow's own path
 /// (`step`) so it stops at the end as the arrow does. Not when the
 /// frame left the filtered list, whose nearest is already the next;
@@ -3547,6 +3597,8 @@ pub(crate) fn meta_on_keys(
             && st.culling.cull_move_on
             && paths.len() == 1
             && change.is_key()
+            // The frame kept on the left is rated where it is.
+            && !crate::panel::cull::kept_is_open(&st)
     };
     // On the last row the step has nowhere to go, so a key that takes
     // the frame out of the filtered list leaves nothing on screen
@@ -3556,9 +3608,13 @@ pub(crate) fn meta_on_keys(
     // once or waited for its read.
     let at_end = {
         let st = state.borrow();
-        st.current
-            .and_then(|c| row_of(&st, c))
-            .is_some_and(|r| r + 1 == st.views.shown.len())
+        match crate::panel::cull::step_kept(&st, 1) {
+            Some((_, moves)) => !moves,
+            None => st
+                .current
+                .and_then(|c| row_of(&st, c))
+                .is_some_and(|r| r + 1 == st.views.shown.len()),
+        }
     };
     let may_select = !move_on || at_end;
     let what = match change {
@@ -3687,7 +3743,7 @@ fn meta_on(
     if let Some(said) = said {
         let mut st = state.borrow_mut();
         if st.develop.generation != generation && st.culling.cull.is_none() {
-            st.develop.status_after_develop = Some((st.develop.generation, said.clone()));
+            crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
         }
         app.set_status(said.into());
     }
@@ -3813,6 +3869,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            // Beside a frame kept in Cull, the one on the right steps.
+            let kept = crate::panel::cull::step_kept(&state.borrow(), by);
+            if let Some((next, moves)) = kept {
+                step_to(&state, &app, &worker, next as i32, moves, extend);
+                return;
+            }
             // Along the browser's rows, which the filter may have
             // shortened; a selection the filter hid steps from the
             // nearest row shown.
@@ -3969,7 +4031,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let count = state.borrow().views.shown.len() as i32;
-            let next = grid::end(end, count);
+            let next = crate::panel::cull::end_beside(&state.borrow(), grid::end(end, count));
             if next >= 0 {
                 if extend {
                     let mut st = state.borrow_mut();
@@ -4157,7 +4219,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     };
                     match chosen {
                         Ok(Some(dir)) => open_folder(&state, &app, &worker, &dir),
-                        Ok(None) => app.set_status(tr!("open folder canceled").into()),
+                        Ok(None) => crate::panel::plate::say_done(
+                            &mut state.borrow_mut(),
+                            &app,
+                            tr!("open folder canceled"),
+                        ),
                         Err(e) => {
                             tracing::warn!("file chooser: {e:#}");
                             app.set_status(chooser::chooser_failed(&e).into());

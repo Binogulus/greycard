@@ -1014,7 +1014,7 @@ pub fn hdr_of(
         )?;
         use std::io::Write as _;
         writer.flush()?;
-        writer.get_ref().sync_all()?;
+        greycard_core::fs::sync_file(writer.get_ref(), &part, true)?;
         drop(writer);
         Ok(())
     })();
@@ -1685,7 +1685,7 @@ impl Models for DenoiseModels {
         _: &greycard_edit::retouch::Patch,
         _: &greycard_core::develop::retouch::Region,
         _: &greycard_core::image::WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         None
     }
 
@@ -2262,7 +2262,7 @@ mod tests {
             _: &greycard_edit::retouch::Patch,
             _: &greycard_core::develop::retouch::Region,
             _: &greycard_core::image::WorkingImage,
-        ) -> Option<Vec<f32>> {
+        ) -> Option<crate::ai::FillValues> {
             None
         }
         fn could_fill_more(
@@ -2379,7 +2379,7 @@ mod tests {
                 _: &greycard_edit::retouch::Patch,
                 _: &greycard_core::develop::retouch::Region,
                 _: &greycard_core::image::WorkingImage,
-            ) -> Option<Vec<f32>> {
+            ) -> Option<crate::ai::FillValues> {
                 None
             }
             fn could_fill_more(
@@ -2492,7 +2492,7 @@ mod tests {
                 _: &greycard_edit::retouch::Patch,
                 _: &greycard_core::develop::retouch::Region,
                 _: &greycard_core::image::WorkingImage,
-            ) -> Option<Vec<f32>> {
+            ) -> Option<crate::ai::FillValues> {
                 None
             }
             fn could_fill_more(
@@ -2712,7 +2712,7 @@ mod tests {
             _: &greycard_edit::retouch::Patch,
             _: &greycard_core::develop::retouch::Region,
             _: &greycard_core::image::WorkingImage,
-        ) -> Option<Vec<f32>> {
+        ) -> Option<crate::ai::FillValues> {
             None
         }
         fn could_fill_more(

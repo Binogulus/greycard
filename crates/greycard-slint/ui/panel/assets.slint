@@ -4,7 +4,7 @@
 
 import { Theme } from "../theme.slint";
 import { LookRow, ProfileRow } from "../structs.slint";
-import { Section, EditSlider, Steps, PanelButton, ScrollPane, Toggle } from "../controls.slint";
+import { Section, EditSlider, Steps, PanelButton, ScrollPane, Toggle, PathText, Names } from "../controls.slint";
 
 export component CameraSection inherits Section {
     in-out property <bool> collapsed-camera;
@@ -164,11 +164,21 @@ export component CameraSection inherits Section {
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
-    if root.raw-input && root.camera-profile-note != "": Text {
-        text: root.camera-profile-note;
-        color: Theme.text-muted;
-        font-size: Theme.font-xs;
-        wrap: word-wrap;
+    if root.raw-input && root.camera-profile-note != "": VerticalLayout {
+        spacing: 2px;
+        // The words, then the folder they end in as a path of its own.
+        Text {
+            text: Names.path(root.camera-profile-note) != "" ? Names.words(root.camera-profile-note) : root.camera-profile-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if Names.path(root.camera-profile-note) != "": PathText {
+            text: Names.path(root.camera-profile-note);
+            color: Theme.text-muted;
+            overflow: clip;
+            wrap: char-wrap;
+        }
     }
     if !root.raw-input: Text {
         text: root.source-note;
@@ -377,11 +387,21 @@ export component LookSection inherits Section {
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
-    if root.look-note != "": Text {
-        text: root.look-note;
-        color: Theme.text-muted;
-        font-size: Theme.font-xs;
-        wrap: word-wrap;
+    if root.look-note != "": VerticalLayout {
+        spacing: 2px;
+        // The words, then the folder they end in as a path of its own.
+        Text {
+            text: Names.path(root.look-note) != "" ? Names.words(root.look-note) : root.look-note;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if Names.path(root.look-note) != "": PathText {
+            text: Names.path(root.look-note);
+            color: Theme.text-muted;
+            overflow: clip;
+            wrap: char-wrap;
+        }
     }
     // The chosen look renamed, or its files to the trash, each behind
     // a sheet: a row of their own, the three buttons below not leaving
@@ -414,7 +434,7 @@ export component LookSection inherits Section {
         // which is what the section opens at.
         PanelButton {
             text: @tr("Reset");
-            icon: @image-url("../icons/rotate-ccw.svg");
+            icon: @image-url("../icons/undo.svg");
             clicked => {
                 root.look-name = "none";
                 root.look-strength = 1.0;

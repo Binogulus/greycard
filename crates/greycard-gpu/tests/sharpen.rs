@@ -892,6 +892,74 @@ fn a_black_at_rest_stops_where_the_reference_does() {
     }
 }
 
+/// The reference's dark test frame (`dark_block_with_a_dip` in
+/// `develop/sharpen.rs`): a twentieth of the pedestal over black, a
+/// mid grey bar down the right, one pixel dipping under black and one
+/// lit only in red over a luminance under zero.
+fn dark_block_with_a_dip(w: usize, h: usize) -> WorkingImage {
+    let mut image = WorkingImage::new(w, h);
+    for (i, px) in image.data.chunks_mut(3).enumerate() {
+        let (x, y) = (i % w, i / w);
+        let v: [f32; 3] = if x >= w - 12 {
+            [0.2; 3]
+        } else if (x, y) == (30, 40) {
+            [-0.003; 3]
+        } else if (x, y) == (50, 20) {
+            [0.05, -0.02, -0.02]
+        } else {
+            [0.00005; 3]
+        };
+        px.copy_from_slice(&v);
+    }
+    image
+}
+
+/// A dark flat block with a dipping pixel, where each block's early
+/// stop reads the ratio's quotient and the channels are scaled by the
+/// sharpened luminance over little more than the pedestal: the GPU's
+/// picture is the reference's, every sample a number. (On lavapipe
+/// this holds without the factor pinned too; it is the check a Mac
+/// runs.)
+#[test]
+fn a_dark_block_with_a_dip_is_the_references() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let image = dark_block_with_a_dip(96, 80);
+    for stop_early in [true, false] {
+        let options = SharpenOptions {
+            contrast: Threshold::Fixed(0.0),
+            radius: Radius::Fixed(1.0),
+            iterations: 30,
+            stop_early,
+            part: None,
+            level_scale: 1.0,
+            pixels_per_site: 1.0,
+        };
+        check(
+            &ctx,
+            &format!("a dark block with a dip, stop early {stop_early}"),
+            &image,
+            &options,
+            None,
+            10.0,
+            TOLERANCE,
+        );
+        let mut gpu = image.clone();
+        ctx.sharpen_image(&mut gpu, &options, None, 10.0)
+            .expect("the GPU sharpen runs");
+        assert!(gpu.data.iter().all(|v| v.is_finite()));
+        // And it sharpened: the dip and the edge moved.
+        let moved = gpu
+            .data
+            .iter()
+            .zip(&image.data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(moved > 1e-3, "stop early {stop_early}: moved {moved}");
+    }
+}
+
 /// What the device rejects comes back as an error, not a panic: an
 /// output texture the op cannot write to (no storage usage) fails the
 /// bind group's validation, which the op's error scope catches. The
@@ -930,9 +998,80 @@ fn a_device_error_is_an_error_not_a_panic() {
     println!("caught: {err}");
     assert!(matches!(err, greycard_gpu::Error::Gpu { .. }), "{err}");
     // And the same op on a proper texture still runs.
-    let right = ctx.viewport_texture(96, 64);
+    let right = ctx.viewport_texture(96, 64).expect("a viewport texture");
     ctx.sharpen(&uploaded, None, &options, None, 2.0, &right)
         .expect("the context works after a caught error");
+}
+
+/// The sharpen's delta is made in a scope on every way to it: one the
+/// device refuses (as a card with no room refuses it, issue 195) comes
+/// back as an error from each, and nothing reaches the device's
+/// uncaptured handler, whose default panics.
+#[test]
+fn a_refused_sharpen_delta_is_an_error_on_every_way_to_it() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(ctx) = context() else {
+        return;
+    };
+    let uncaptured = Arc::new(AtomicUsize::new(0));
+    let seen = uncaptured.clone();
+    ctx.device().on_uncaptured_error(Arc::new(move |e| {
+        eprintln!("uncaptured: {e}");
+        seen.fetch_add(1, Ordering::SeqCst);
+    }));
+    let image = textured(96, 64, 1.0);
+    let uploaded = ctx.upload(&image).expect("uploads");
+    let out = ctx.viewport_texture(96, 64).expect("a viewport texture");
+    let options = SharpenOptions {
+        radius: Radius::Fixed(1.0),
+        contrast: Threshold::Fixed(0.02),
+        ..Default::default()
+    };
+    ctx.refuse_sharpen_delta(true);
+    let pace: (std::time::Duration, &dyn Fn() -> bool) = (SUBMIT_BUDGET, &|| false);
+    let errors = [
+        (
+            "sharpen_or_give_way",
+            ctx.sharpen_or_give_way(
+                &uploaded,
+                None,
+                &options,
+                None,
+                2.0,
+                &out,
+                (true, true),
+                pace,
+            )
+            .err(),
+        ),
+        (
+            "sharpen_with_delta",
+            ctx.sharpen_with_delta(&uploaded, None, &options, None, 2.0, &out, true)
+                .err(),
+        ),
+        (
+            "sharpen_to_image",
+            ctx.sharpen_to_image(&uploaded, None, &options, None, 2.0, true, true)
+                .err(),
+        ),
+        (
+            "sharpen_image_with_delta",
+            ctx.sharpen_image_with_delta(&mut image.clone(), &options, None, 2.0, true)
+                .err(),
+        ),
+    ];
+    for (way, err) in errors {
+        let err = err.unwrap_or_else(|| panic!("{way}: a refused delta is an error"));
+        assert!(
+            matches!(err, greycard_gpu::Error::Gpu { .. }),
+            "{way}: {err}"
+        );
+    }
+    assert_eq!(uncaptured.load(Ordering::SeqCst), 0);
+    ctx.refuse_sharpen_delta(false);
+    ctx.sharpen_with_delta(&uploaded, None, &options, None, 2.0, &out, true)
+        .expect("the context works after");
 }
 
 /// A picture smaller than the coarse grid's tile and the fine grid's
@@ -1533,7 +1672,9 @@ fn the_viewports_sharpen_gives_way_when_asked() {
     ctx.set_sharpen_batching(Batching::Every(1));
     let uploaded = ctx.upload(&image).expect("uploads");
     let options = SharpenOptions::default();
-    let out = ctx.viewport_texture(w as u32, h as u32);
+    let out = ctx
+        .viewport_texture(w as u32, h as u32)
+        .expect("a viewport texture");
     let asked = std::cell::Cell::new(0);
     let err = ctx
         .sharpen_or_give_way(
@@ -1569,7 +1710,9 @@ fn the_viewports_sharpen_gives_way_when_asked() {
             (SUBMIT_BUDGET, &|| false),
         )
         .expect("sharpens");
-    let fresh = ctx.viewport_texture(w as u32, h as u32);
+    let fresh = ctx
+        .viewport_texture(w as u32, h as u32)
+        .expect("a viewport texture");
     let (plain, plain_delta) = ctx
         .sharpen_with_delta(&uploaded, None, &options, Some(1.0), 2.0, &fresh, true)
         .expect("sharpens");
@@ -1596,7 +1739,9 @@ fn a_short_budget_splits_the_batches_and_not_the_picture() {
     let uploaded = ctx.upload(&image).expect("uploads");
     let options = SharpenOptions::default();
     let run = |budget| {
-        let out = ctx.viewport_texture(w as u32, h as u32);
+        let out = ctx
+            .viewport_texture(w as u32, h as u32)
+            .expect("a viewport texture");
         let (stats, delta) = ctx
             .sharpen_or_give_way(
                 &uploaded,
@@ -1651,7 +1796,9 @@ fn a_sharpen_gives_way_between_its_bands() {
     let uploaded = ctx.upload(&image).expect("uploads");
     let options = SharpenOptions::default();
     let short = std::time::Duration::from_nanos(1);
-    let out = ctx.viewport_texture(w as u32, h as u32);
+    let out = ctx
+        .viewport_texture(w as u32, h as u32)
+        .expect("a viewport texture");
     let run = |budget, give_way: &dyn Fn() -> bool| {
         ctx.sharpen_or_give_way(
             &uploaded,
@@ -1705,7 +1852,9 @@ fn a_working_set_is_kept_through_runs_and_let_go_at_rest() {
     let options = SharpenOptions::default();
     let watch = ctx.sharpen_watch();
     let run = |give_way: &dyn Fn() -> bool| {
-        let out = ctx.viewport_texture(w as u32, h as u32);
+        let out = ctx
+            .viewport_texture(w as u32, h as u32)
+            .expect("a viewport texture");
         let done = ctx.sharpen_or_give_way(
             &uploaded,
             None,
@@ -1758,7 +1907,7 @@ fn a_lost_device_is_an_error_not_a_panic() {
     };
     let image = textured(96, 64, 1.0);
     let uploaded = ctx.upload(&image).expect("uploads");
-    let out = ctx.viewport_texture(96, 64);
+    let out = ctx.viewport_texture(96, 64).expect("a viewport texture");
     ctx.sharpen(
         &uploaded,
         None,

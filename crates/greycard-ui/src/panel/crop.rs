@@ -1,4 +1,6 @@
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::tr;
 use greycard_edit::geometry::{
@@ -27,6 +29,7 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     set_crop(app, geometry.crop);
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
+    app.set_geo_past_edge(geometry.past_edge);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
 }
 
@@ -70,18 +73,29 @@ pub(crate) fn show_aspects(app: &App, saved: &[String]) {
         vec![tr!("Free").into(), tr!("aspect" => "Original").into()];
 
     let mut keys: Vec<slint::SharedString> = vec!["Free".into(), "Original".into()];
+    // Each entry's shape for its picture, none for the first two and
+    // for Custom.
+    let shape = |aspect: Aspect| match aspect {
+        Aspect::Ratio { w, h } if w > 0.0 && h > 0.0 => w / h,
+        _ => 0.0,
+    };
+    let mut shapes: Vec<f32> = vec![0.0, 0.0];
 
-    for (name, _) in geometry::PRESETS {
+    for (name, aspect) in geometry::PRESETS {
         labels.push(name.into());
         keys.push(name.into());
+        shapes.push(shape(aspect));
     }
 
     for text in saved_clean(saved) {
+        shapes.push(shape(Aspect::from_name("Custom", &text)));
         labels.push(text.as_str().into());
         keys.push(text.into());
     }
     labels.push(tr!("Custom").into());
     keys.push("Custom".into());
+    shapes.push(0.0);
+    app.set_aspect_shapes(ModelRc::new(VecModel::from(shapes)));
 
     app.set_aspect_labels(ModelRc::new(VecModel::from(labels)));
     app.set_aspect_keys(ModelRc::new(VecModel::from(keys)));
@@ -473,11 +487,19 @@ pub(crate) fn refit_crop(app: &App, sw: f32, sh: f32, settled: bool, camera: Opt
         None => true,
         Some(r) => ((current.w * pw) / (current.h * ph) / r - 1.0).abs() < 0.01,
     };
-    if geometry.fits(&current, sw, sh) && shape_ok && geometry.crop.is_some() {
+    // A crop let past the edge holds where the picture has left it (a
+    // turn, a tilt), so it stays where it was put.
+    if geometry.holds(&current, sw, sh) && shape_ok && geometry.crop.is_some() {
         return;
     }
     let ratio = ratio.unwrap_or((current.w * pw) / (current.h * ph));
-    let mut fitted = geometry.largest_fit(current.center(), ratio, sw, sh);
+    // A new shape for a crop let past the edge may pass it too; with
+    // no crop stored the frame starts on the picture either way.
+    let mut fitted = if geometry.crop.is_some() {
+        geometry.largest_holding(current.center(), ratio, sw, sh)
+    } else {
+        geometry.largest_fit(current.center(), ratio, sw, sh)
+    };
     if fitted.w < 1e-4 || fitted.h < 1e-4 {
         fitted = geometry.largest_fit((0.5, 0.5), ratio, sw, sh);
     }
@@ -564,13 +586,18 @@ fn straighten_picture(st: &State) -> Option<(Vec<[f32; 3]>, usize)> {
         return Some(picture);
     }
     let (_, across) = straighten_step(st.develop.shown_size);
-    match st.develop.renderer.as_ref()?.sample_grid(across) {
-        Ok(grid) => grid,
-        Err(e) => {
+    let grid = match st.develop.renderer.as_ref().map(|r| r.sample_grid(across)) {
+        Some(Ok(grid)) => grid,
+        Some(Err(e)) => {
             tracing::warn!("straighten: {e:#}");
-            None
+            return None;
         }
+        None => None,
+    };
+    if grid.is_none() {
+        tracing::info!("straighten: no picture to read");
     }
+    grid
 }
 
 /// A point of the texture (texels, continuous) on the picture as the
@@ -620,48 +647,94 @@ struct StraightenRead {
 }
 
 thread_local! {
-    /// A Straighten whose line is being found: a second press waits for it.
-    static STRAIGHTENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A Straighten whose line is being found: a second press waits for
+    /// it. The window's thread's own, shared with the search's thread
+    /// by the [`Straightening`] that holds it.
+    static STRAIGHTENING: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 }
+
+/// The search for a line under way: while one is held, a press of
+/// Auto level waits. Dropped, it lets go, wherever that is: the line
+/// set on the window's thread, a search that panicked, a frame gone
+/// before it landed, or a delivery the event loop refused. No path
+/// leaves Auto level dead.
+struct Straightening(Arc<AtomicBool>);
+
+impl Straightening {
+    /// The flag taken, or `None` when a search already holds it.
+    fn take() -> Option<Self> {
+        STRAIGHTENING.with(|flag| {
+            flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .ok()
+                .map(|_| Self(flag.clone()))
+        })
+    }
+}
+
+impl Drop for Straightening {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// The search for a line on what Straighten read: [`straighten_find`],
+/// or a test's.
+type StraightenSearch = fn(&StraightenRead) -> Option<greycard_core::horizon::Line>;
 
 /// Straighten's press: the develop read off the GPU here, its line
 /// found on a thread of its own (a few tens of milliseconds), and the
 /// level set back here, through the level's own path.
 fn straighten(state: &Rc<Shared>, app: &App) {
-    if STRAIGHTENING.get() {
+    let Some(busy) = Straightening::take() else {
+        tracing::info!("straighten: already looking");
         return;
-    }
+    };
     let Some(read) = straighten_read(&state.borrow()) else {
         return;
     };
     #[cfg(test)]
-    {
-        let line = straighten_find(&read);
-        straighten_apply(state, app, read, line);
-    }
+    straighten_job(busy, read, straighten_find)(state, app);
     #[cfg(not(test))]
     {
-        STRAIGHTENING.set(true);
         let app_weak = app.as_weak();
+        // A spawn that fails drops the job, and the flag with it.
         let spawned = std::thread::Builder::new()
             .name("straighten".into())
             .spawn(move || {
-                let line = straighten_find(&read);
-                let _ = slint::invoke_from_event_loop(move || {
-                    STRAIGHTENING.set(false);
+                let land = straighten_job(busy, read, straighten_find);
+                let delivered = slint::invoke_from_event_loop(move || {
                     let (Some(app), Some(state)) = (
                         app_weak.upgrade(),
                         crate::STATE.with(|s| s.borrow().clone()),
                     ) else {
                         return;
                     };
-                    straighten_apply(&state, &app, read, line);
+                    land(&state, &app);
                 });
+                // The closure refused is dropped, and the flag with it.
+                if let Err(e) = delivered {
+                    tracing::warn!("straighten: {e}");
+                }
             });
         if let Err(e) = spawned {
-            STRAIGHTENING.set(false);
             tracing::warn!("straighten: {e}");
         }
+    }
+}
+
+/// The search, on the thread it runs on, and what lands its line on
+/// the window's thread. The flag goes with the landing and lets go
+/// once the line is set, so no second press starts a search between
+/// the two; a search that panics drops it on the way out.
+fn straighten_job(
+    busy: Straightening,
+    read: StraightenRead,
+    find: StraightenSearch,
+) -> impl FnOnce(&Rc<Shared>, &App) + Send {
+    let line = find(&read);
+    move |state, app| {
+        straighten_apply(state, app, read, line);
+        drop(busy);
     }
 }
 
@@ -829,18 +902,90 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
             app.get_aspect_custom().as_str(),
         ),
         portrait: app.get_portrait(),
+        past_edge: app.get_geo_past_edge(),
+        decided: false,
     }
 }
 
 /// Fit and re-center the viewport on the next frame, drop any crop drag
 /// or draw in flight, and clear a deferred starting aspect. Returns
 /// whether a drag or draw was in flight.
-fn reset_crop_mode_state(st: &mut State) -> bool {
+fn reset_crop_mode_state(st: &mut State, app: &App) -> bool {
     st.develop.zoom = 0.0;
     st.develop.image_size = (0, 0); // re-centered on the next frame
+    let turning = turn_dropped(st, app);
     let mid_drag = st.develop.crop_drag.take().is_some() | st.develop.crop_draw.take().is_some();
     st.develop.crop_start_due = false;
-    mid_drag
+    mid_drag | turning
+}
+
+/// A turn by a drag outside the crop put down mid-drag (crop mode
+/// left, culling entered, another frame opened): its release then
+/// finds no turn, so the grid and the hold go now. No callback, with
+/// the state borrowed: the rest records the turn as it records a
+/// slider let go of with its tab. Whether a turn was in flight.
+pub(crate) fn turn_dropped(st: &mut State, app: &App) -> bool {
+    if st.develop.crop_turn.take().is_none() {
+        return false;
+    }
+    app.set_angle_moving(false);
+    crate::panel::edit::hold_dropped(app);
+    true
+}
+
+/// How near the crop's center, in view pixels, the pointer says
+/// nothing of a turn: close in, a few pixels' move swings the bearing
+/// through as much as a half turn.
+const TURN_DEAD_ZONE: f32 = 24.0;
+
+/// The pointer's bearing about `center`, degrees counter-clockwise on
+/// a screen whose y runs down, as [`Geometry::angle`] turns; none
+/// within [`TURN_DEAD_ZONE`] of the center.
+fn bearing(center: (f32, f32), at: (f32, f32)) -> Option<f32> {
+    let (dx, dy) = (at.0 - center.0, at.1 - center.1);
+    (dx.hypot(dy) >= TURN_DEAD_ZONE).then(|| (-dy).atan2(dx).to_degrees())
+}
+
+/// A turn of the picture by a left drag outside the crop, as in
+/// Lightroom: the Angle follows the pointer's sweep about the crop's
+/// center. The center is the one on screen at the press, so a view
+/// refitted to the turning picture does not move the pivot under the
+/// pointer. The angle reached is kept unclamped, so a drag past an end
+/// and back comes back where it left, as a slider's does.
+/// The bearing is none while the pointer is near the center: the angle
+/// holds there, and the bearing is taken afresh where the pointer
+/// leaves, so it does not jump.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Turn {
+    center: (f32, f32),
+    bearing: Option<f32>,
+    reached: f32,
+}
+
+impl Turn {
+    /// Pressed at `at` (view pixels) with the picture at `angle`.
+    pub(crate) fn new(center: (f32, f32), at: (f32, f32), angle: f32) -> Self {
+        Self {
+            center,
+            bearing: bearing(center, at),
+            reached: angle,
+        }
+    }
+
+    /// The pointer moved to `at`: the sweep since the last move added,
+    /// a tenth of it when `fine` (Shift, as on a slider's drag), and
+    /// the angle to show, within the slider's range. The sweep is
+    /// taken the short way round, so crossing the bearing's seam
+    /// behind the center is no jump.
+    pub(crate) fn moved(&mut self, at: (f32, f32), fine: bool) -> f32 {
+        let now = bearing(self.center, at);
+        if let (Some(now), Some(was)) = (now, self.bearing) {
+            let swept = (now - was + 540.0).rem_euclid(360.0) - 180.0;
+            self.reached += swept * if fine { 0.1 } else { 1.0 };
+        }
+        self.bearing = now;
+        self.reached.clamp(-MAX_ANGLE, MAX_ANGLE)
+    }
 }
 
 /// Leave crop mode directly while `state` is already mutably borrowed
@@ -853,7 +998,7 @@ pub(crate) fn leave_crop_mode(st: &mut State, app: &App) {
     }
     app.set_crop_mode(false);
     app.set_crop_draw_armed(false);
-    reset_crop_mode_state(st);
+    reset_crop_mode_state(st, app);
     app.window().request_redraw();
 }
 
@@ -871,7 +1016,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Left in the middle of a drag (by R, whose press is not a
             // pointer's): the crop as dragged so far is the edit, as
             // the release would have made it, which now finds nothing.
-            let mid_drag = reset_crop_mode_state(&mut st);
+            let mid_drag = reset_crop_mode_state(&mut st, &app);
+            crate::panel::viewport::view_not_carried(&mut st);
             // The crop opens under the starting aspect, on a frame
             // with none of its own; a ratio taken crops it, an aspect
             // held changes nothing stored.
@@ -962,10 +1108,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
-    // A press outside the crop, on the picture: a fresh crop from the
-    // press point, drawn to the pointer and held to the aspect in
-    // force, exactly as the Slint side only calls this once a drag
-    // has cleared a few pixels.
+    // A drag outside the crop with Draw in hand or Alt held (or
+    // inside it with either): a fresh crop from the press point, drawn
+    // to the pointer and held to the aspect in force, exactly as the
+    // Slint side only calls this once a drag has cleared a few pixels.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_crop_draw_pressed(move |x, y| {
@@ -1025,6 +1171,62 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
+    // A left drag outside the crop with no tool in hand turns the
+    // picture (`Turn`), by the Angle slider's own path: its value set
+    // and `geometry-changed` called, the crop refitted there, the grid
+    // on while it moves (`angle-moving`), and the hold a slider's drag
+    // takes (`SliderHold`), so the drag is one step however long it
+    // rests along the way. The Slint side calls this once the drag has
+    // cleared a few pixels, from the press point.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_crop_turn_pressed(move |x, y| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let center = (
+                app.get_crop_left() + app.get_crop_width() / 2.0,
+                app.get_crop_top() + app.get_crop_height() / 2.0,
+            );
+            let turn = Turn::new(center, (x, y), app.get_geo_angle());
+            app.set_angle_moving(true);
+            app.global::<crate::SliderHold>().set_held(true);
+            state.borrow_mut().develop.crop_turn = Some(turn);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_crop_turn_dragged(move |x, y, fine| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let angle = {
+                let mut st = state.borrow_mut();
+                let Some(turn) = st.develop.crop_turn.as_mut() else {
+                    return;
+                };
+                turn.moved((x, y), fine)
+            };
+            if angle != app.get_geo_angle() {
+                app.set_geo_angle(angle);
+                app.invoke_geometry_changed();
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_crop_turn_released(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if state.borrow_mut().develop.crop_turn.take().is_none() {
+                return;
+            }
+            app.set_angle_moving(false);
+            crate::panel::edit::hold_ends(&app);
+            app.invoke_geometry_settled();
+        });
+    }
     // Where a name stands in the aspect list; Custom's place when the
     // list does not hold it (a ratio the edit has that was never typed
     // here).
@@ -1073,6 +1275,51 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
+    // The crop let past the picture's edge, or held on it again. Held
+    // again, the stored crop is drawn in about its own center
+    // (`Geometry::drawn_in`): a refit would start from the crop in
+    // force, which with the switch off is already the largest about
+    // the plane's center. Let out, nothing moves, but for the crop that
+    // was drawn in on the way off and not touched since: that one goes
+    // back to where it was, so off and on again loses nothing.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        // The crop the switch last drew in, and what it was before.
+        let drawn_from = std::cell::Cell::new(None::<(Crop, Crop)>);
+        app.on_past_edge_toggled(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let (sw, sh, settled) = {
+                let st = state.borrow();
+                (
+                    st.develop.source_size.0 as f32,
+                    st.develop.source_size.1 as f32,
+                    !st.develop.edit.needs_frame(),
+                )
+            };
+            let geometry = read_geometry(&app);
+            let sized = settled && sw > 0.0 && sh > 0.0;
+            let remembered = drawn_from.take();
+            if let Some(crop) = geometry.crop.filter(|_| sized) {
+                if !geometry.past_edge {
+                    let drawn = geometry.drawn_in(&crop, sw, sh);
+                    if [drawn.x, drawn.y, drawn.w, drawn.h]
+                        .iter()
+                        .all(|v| v.is_finite())
+                    {
+                        set_crop(&app, Some(drawn));
+                        drawn_from.set(read_geometry(&app).crop.map(|shown| (shown, crop)));
+                    }
+                } else if let Some((_, was)) =
+                    remembered.filter(|(drawn, was)| *drawn == crop && geometry.holds(was, sw, sh))
+                {
+                    set_crop(&app, Some(was));
+                }
+            }
+            app.invoke_view_changed();
+        });
+    }
     // A slider let go, an aspect typed and accepted or left: the change
     // is over, and what it does to a Fill may be asked for now
     // (`geometry_held`).
@@ -1102,6 +1349,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_aspect_name("Free".into());
             app.set_aspect_fitted("Free".into());
             app.set_portrait(false);
+            app.set_geo_past_edge(false);
             app.set_level_mode(false);
             app.set_guide_mode("".into());
             state.borrow_mut().develop.guiding.clear();

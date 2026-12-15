@@ -206,6 +206,51 @@ pub fn remote(root: &Path) -> Option<String> {
     remote_on(root)
 }
 
+/// The mount point `path` is on, by the system's list of mounts alone:
+/// no disk is asked, so a share gone away does not hold it. On Windows
+/// its drive or its share (`\\server\share`). None where it cannot be
+/// told.
+pub fn mount_point_of(path: &Path) -> Option<PathBuf> {
+    let path = whole(path)?;
+    mount_point_on(&path)
+}
+
+#[cfg(target_os = "linux")]
+fn mount_point_on(path: &Path) -> Option<PathBuf> {
+    mount_of(&mount_table()?, path).map(|(point, _)| point)
+}
+
+#[cfg(target_os = "macos")]
+fn mount_point_on(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    let under = |point: &[u8]| {
+        bytes.starts_with(point)
+            && (point == b"/"
+                || bytes.len() == point.len()
+                || bytes.get(point.len()) == Some(&b'/'))
+    };
+    mounts_on_mac()?
+        .into_iter()
+        .map(|(point, _, _)| point)
+        .filter(|point| under(point))
+        .max_by_key(Vec::len)
+        .map(|point| PathBuf::from(std::ffi::OsStr::from_bytes(&point)))
+}
+
+#[cfg(windows)]
+fn mount_point_on(path: &Path) -> Option<PathBuf> {
+    match path.components().next()? {
+        std::path::Component::Prefix(prefix) => Some(PathBuf::from(prefix.as_os_str())),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn mount_point_on(_path: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// Why the folder `folder` is not to be read ahead of the user (the
 /// prefetch's peek at a neighbor's sidecar, on the worker, which must
 /// never wait on a share or mount one): `a network mount (nfs4)`, or `an
@@ -435,7 +480,9 @@ fn remote_on(root: &Path) -> Option<String> {
     let letter = match prefix.kind() {
         Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return Some("UNC".into()),
         Prefix::Disk(l) | Prefix::VerbatimDisk(l) => l,
-        _ => return None,
+        // A volume named by its GUID or a device (`\\?\Volume{..}`,
+        // `\\.\pipe`): what it is on cannot be told from the path.
+        _ => return Some("a volume with no drive letter".into()),
     };
     let drive: Vec<u16> = std::ffi::OsStr::new(&format!("{}:\\", letter as char))
         .encode_wide()
@@ -460,6 +507,23 @@ fn not_to_peek_on(_folder: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A share's path in each of its forms reads as remote, and so does
+    /// a volume with no drive letter, all from the path alone: no disk is
+    /// asked before the drive letter's own.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_with_no_drive_letter_is_not_local() {
+        for path in [
+            r"\\nas\photos\shoot",
+            r"\\?\UNC\nas\photos\shoot",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\shoot",
+            r"\\.\pipe\shoot",
+        ] {
+            assert!(remote_on(Path::new(path)).is_some(), "{path}");
+            assert!(not_to_peek_on(Path::new(path)).is_some(), "{path}");
+        }
+    }
 
     const TABLE: &str = "\
 proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0

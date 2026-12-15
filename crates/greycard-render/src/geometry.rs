@@ -103,9 +103,10 @@ pub fn limit_for(width: usize, height: usize) -> usize {
     MAX_FRAME_PIXELS.max(width.saturating_mul(height))
 }
 
-/// The frame of `geometry` cut from `image`. A frame the camera framed
-/// comes here with its frame resolved
-/// (`Geometry::with_camera_frame`), as every renderer here takes it.
+/// The frame of `geometry` cut from `image`. A geometry drawn at
+/// another size than its source's comes here with its crop decided at
+/// the source's (`Geometry::decided_at`), as does a frame the camera
+/// framed, as every renderer here takes it.
 /// A frame past [`limit_for`] the image is refused before any of it is
 /// allocated.
 pub fn apply(image: &WorkingImage, geometry: &Geometry) -> Result<WorkingImage, TooLarge> {
@@ -151,6 +152,7 @@ fn frame_of<const N: usize>(
     holdable((ow, oh), limit)?;
     let mut out = vec![0.0f32; ow * oh * N];
     let turned = geometry.resamples();
+    let past = geometry.past_edge;
     out.par_chunks_mut((ow * N).max(1))
         .enumerate()
         .for_each(|(oy, row)| {
@@ -159,26 +161,65 @@ fn frame_of<const N: usize>(
                     frame.origin.0 + ox as f32 + 0.5,
                     frame.origin.1 + oy as f32 + 0.5,
                 );
-                *px = sample_of::<N>(data, width, height, turned, geometry.to_source(r, w, h));
+                *px = sample_of::<N>(
+                    data,
+                    width,
+                    height,
+                    turned,
+                    past,
+                    geometry.to_source(r, w, h),
+                );
             }
         });
     Ok((out, ow, oh))
 }
 
+/// How many points a side a pixel's share of the picture is counted
+/// over ([`covered`]): sixteen in all, so a share is a sixteenth or a
+/// whole number of them.
+pub const COVER_POINTS: usize = 4;
+
+/// How much of the square `side` wide about the plane position `at`
+/// the picture covers, 0 to 1, on a `w` by `h` source: the share of a
+/// grid of points over it, [`COVER_POINTS`] a side, that fall on the
+/// source. What a frame let past the picture's edge
+/// (`Geometry::past_edge`) keeps of a pixel the edge runs through, so
+/// the edge is smooth and not a staircase; the viewport's shader counts
+/// the same points (`covered` in `viewport.wgsl`).
+pub fn covered(geometry: &Geometry, (w, h): (f32, f32), at: (f32, f32), side: f32) -> f32 {
+    let n = COVER_POINTS;
+    let point = |i: usize| ((i as f32 + 0.5) / n as f32 - 0.5) * side;
+    let on = (0..n * n)
+        .filter(|k| {
+            let s = geometry.to_source((at.0 + point(k % n), at.1 + point(k / n)), w, h);
+            s.0 >= 0.0 && s.1 >= 0.0 && s.0 < w && s.1 < h
+        })
+        .count();
+    on as f32 / (n * n) as f32
+}
+
 /// The source at a position `s` as the frame takes it: Catmull-Rom
 /// when `turned`, black off the source, and the pixel under it when
 /// not.
+///
+/// `past` is a frame whose crop may pass the picture's edge
+/// (`Geometry::past_edge`): off the source the picture then runs on as
+/// its edge, the cubic's taps held at it, where it would be black. The
+/// export writes those pixels black itself, last of all
+/// ([`crate::export::render_framed`]); until then they are picture, so
+/// no resize, sharpen or mean on the way draws black in over the edge.
 #[inline]
 fn sample_of<const N: usize>(
     data: &[f32],
     width: usize,
     height: usize,
     turned: bool,
+    past: bool,
     s: (f32, f32),
 ) -> [f32; N] {
     let (w, h) = (width as f32, height as f32);
     if turned {
-        if s.0 < 0.0 || s.1 < 0.0 || s.0 >= w || s.1 >= h {
+        if !past && (s.0 < 0.0 || s.1 < 0.0 || s.0 >= w || s.1 >= h) {
             [0.0; N]
         } else {
             sample_cubic_of::<N>(data, width, height, s.0, s.1)
@@ -259,6 +300,7 @@ fn frame_at_of<const N: usize>(
     let (most_x, most_y) = (bx.ceil().max(1.0), by.ceil().max(1.0));
     let mut out = vec![0.0f32; ow * oh * N];
     let turned = geometry.resamples();
+    let past = geometry.past_edge;
     let at = |x: f32, y: f32| geometry.to_source((frame.origin.0 + x, frame.origin.1 + y), w, h);
     out.par_chunks_mut((ow * N).max(1))
         .enumerate()
@@ -276,7 +318,7 @@ fn frame_at_of<const N: usize>(
                     let y = y0 + (j as f32 + 0.5) / ky as f32 * by;
                     for i in 0..kx {
                         let x = x0 + (i as f32 + 0.5) / kx as f32 * bx;
-                        let v = sample_of::<N>(data, width, height, turned, at(x, y));
+                        let v = sample_of::<N>(data, width, height, turned, past, at(x, y));
                         for (s, v) in sum.iter_mut().zip(v) {
                             *s += v;
                         }
@@ -305,6 +347,138 @@ mod tests {
             }
         }
         image
+    }
+
+    /// Past the picture's edge the picture runs on as its edge where
+    /// the crop may pass it, and is black where it may not: on a flat
+    /// picture every pixel of the frame is the picture's value, and on
+    /// the source the two frames are the same to the bit.
+    #[test]
+    fn past_the_edge_the_picture_runs_on_as_its_edge() {
+        let mut image = WorkingImage::new(64, 48);
+        image.data.fill(0.5);
+        let crop = Some(Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        });
+        let free = Geometry {
+            angle: 10.0,
+            crop,
+            past_edge: true,
+            ..Default::default()
+        };
+        let out = apply(&image, &free).unwrap();
+        assert_eq!((out.width, out.height), (64, 48));
+        assert!(out.data.iter().all(|&v| (v - 0.5).abs() < 1e-5));
+        // One channel alike, as the masks' planes are framed.
+        let plane = vec![0.25f32; 64 * 48];
+        let (p, pw, ph) = apply_plane(&plane, 64, 48, &free).unwrap();
+        assert_eq!((pw, ph), (64, 48));
+        assert!(p.iter().all(|&v| (v - 0.25).abs() < 1e-5));
+
+        // On the source the frame is the cubic's reading of it, as a
+        // frame held on the picture has it; off it, the edge's.
+        let ramp = ramp(64, 48);
+        let run_on = apply(&ramp, &free).unwrap().data;
+        let (mut off, mut on) = (0, 0);
+        for y in 0..48 {
+            for x in 0..64 {
+                let s = free.to_source((x as f32 + 0.5, y as f32 + 0.5), 64.0, 48.0);
+                let k = (y * 64 + x) * 3;
+                assert_eq!(run_on[k..k + 3], sample_cubic(&ramp, s.0, s.1), "{x} {y}");
+                if s.0 < 0.0 || s.1 < 0.0 || s.0 >= 64.0 || s.1 >= 48.0 {
+                    off += 1;
+                    assert!((run_on[k + 2] - 1.0).abs() < 1e-5, "{x} {y}");
+                } else {
+                    on += 1;
+                }
+            }
+        }
+        // Held on the picture, the same crop is the largest that fits,
+        // and a sample off the source is black as it always was.
+        assert_eq!(
+            sample_of::<3>(&ramp.data, 64, 48, true, false, (-2.0, 5.0)),
+            [0.0; 3]
+        );
+        assert_ne!(
+            sample_of::<3>(&ramp.data, 64, 48, true, true, (-2.0, 5.0)),
+            [0.0; 3]
+        );
+        assert!(off > 100 && on > 2000, "{off} {on}");
+    }
+
+    /// A crop moved flush with a turned picture's edge at the source's
+    /// size, or as large as fits there, is the crop a picture reduced
+    /// to a shape a pixel off the source's shows too: decided at the
+    /// source's size, the reduced frame reaches the places of the
+    /// source the full-size frame does, where checked again on the
+    /// reduced picture it was refitted about the middle at the
+    /// picture's own shape.
+    #[test]
+    fn a_reduced_picture_shows_the_crop_the_full_size_frame_shows() {
+        use greycard_edit::geometry::Handle;
+        let (w, h) = (1200usize, 801usize);
+        let full = ramp(w, h);
+        // 300 by 200, where the source's shape is 300 by 200.25.
+        let reduced = crate::reduce::reduce(&full, 4);
+        let (fw, fh) = (w as f32, h as f32);
+        for angle in [2.0f32, 10.0, 30.0] {
+            let leaning = Geometry {
+                angle,
+                ..Default::default()
+            };
+            let max = leaning.largest_fit((0.5, 0.5), 0.75, fw, fh);
+            let (cx, cy) = max.center();
+            let half = Crop {
+                x: cx - max.w / 4.0,
+                y: cy - max.h / 4.0,
+                w: max.w / 2.0,
+                h: max.h / 2.0,
+            };
+            let moved = leaning.drag_within(&half, Handle::Move, 0.3, 0.1, None, (fw, fh));
+            for crop in [max, moved] {
+                let g = Geometry {
+                    crop: Some(crop),
+                    ..leaning.clone()
+                };
+                let said = format!("{angle} {crop:?}");
+                let big = apply(&full, &g).unwrap();
+                let small = apply(&reduced, &g.decided_at(fw, fh, None)).unwrap();
+                let shape = |i: &WorkingImage| i.width as f32 / i.height as f32;
+                assert!(
+                    (shape(&small) / shape(&big) - 1.0).abs() < 0.02,
+                    "{said}: {}x{} against {}x{}",
+                    small.width,
+                    small.height,
+                    big.width,
+                    big.height
+                );
+                // The ramp reads the source's pixel, the reduced one in
+                // the source's pixels too: the same place to within two
+                // of the reduced picture's pixels.
+                for (u, v) in [
+                    (0.05, 0.05),
+                    (0.95, 0.05),
+                    (0.05, 0.95),
+                    (0.95, 0.95),
+                    (0.5, 0.5),
+                ] {
+                    let read = |i: &WorkingImage| {
+                        let x = ((u * i.width as f32) as usize).min(i.width - 1);
+                        let y = ((v * i.height as f32) as usize).min(i.height - 1);
+                        let k = (y * i.width + x) * 3;
+                        (i.data[k], i.data[k + 1])
+                    };
+                    let (a, b) = (read(&big), read(&small));
+                    assert!(
+                        (a.0 - b.0).abs() <= 8.0 && (a.1 - b.1).abs() <= 8.0,
+                        "{said} at {u} {v}: {a:?} against {b:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

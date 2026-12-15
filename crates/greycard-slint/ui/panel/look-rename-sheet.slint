@@ -5,9 +5,9 @@
 // While the sidecars are rewritten on their thread the sheet stays up,
 // says so, and its one answer is Stop.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, NamedLine, TextField } from "../controls.slint";
 
 export component LookRenameSheet inherits Rectangle {
     in property <string> rename-title;
@@ -57,16 +57,14 @@ export component LookRenameSheet inherits Rectangle {
             sheet := VerticalLayout {
                 padding: Theme.space-5;
                 spacing: Theme.space-3;
-                heading := Text {
+                heading := NamedLine {
+                    accessible-role: text;
+                    accessible-label: self.text;
                     text: root.rename-title;
-                    font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
-                    color: Theme.text;
-                    wrap: word-wrap;
                 }
-                LineEdit {
+                TextField {
                     // Named by the sheet's heading, which asks for it.
-                    accessible-label: heading.text;
+                    name: heading.text;
                     text <=> root.rename-name;
                     enabled: !root.rename-working;
                     edited(t) => { root.rename-edited(); }

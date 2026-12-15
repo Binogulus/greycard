@@ -4,9 +4,9 @@
 // else. ? or Help > Keys opens it; the field narrows it as it is typed
 // into; Escape or a click beside it closes it.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton, ScrollPane } from "../controls.slint";
+import { PanelButton, ScrollPane, Heading, Rule, TextField } from "../controls.slint";
 import { KeyRow } from "../structs.slint";
 
 export component KeysSheet inherits Rectangle {
@@ -50,9 +50,9 @@ export component KeysSheet inherits Rectangle {
                         color: Theme.text;
                         vertical-alignment: center;
                     }
-                    search := LineEdit {
+                    search := TextField {
                         placeholder-text: @tr("Search keys");
-                        accessible-label: @tr("Search keys");
+                        name: @tr("Search keys");
                         edited(t) => { root.searched(t); }
                         init => { self.focus(); }
                     }
@@ -72,18 +72,22 @@ export component KeysSheet inherits Rectangle {
                         alignment: start;
                         // Clear of the scroll bar's band.
                         padding-right: Theme.scrollbar-band;
-                        spacing: 2px;
-                        for row in root.rows: HorizontalLayout {
-                            padding-top: row.heading ? Theme.space-3 : 0;
+                        spacing: Theme.space-1;
+                        for row[i] in root.rows: HorizontalLayout {
                             spacing: Theme.space-3;
-                            if row.heading: Text {
-                                text: row.keys;
-                                font-size: Theme.font-xs;
-                                font-weight: Theme.weight-semibold;
-                                color: Theme.text-secondary;
+                            // A group's heading as the settings': a
+                            // rule above every one but the first.
+                            if row.heading: VerticalLayout {
+                                spacing: Theme.space-2;
+                                padding-bottom: 2px;
+                                if i > 0: Rule { }
+                                Heading { text: row.keys; }
                             }
+                            // The keys end where what they do starts,
+                            // so a row reads across without a gap.
                             if !row.heading: Text {
-                                width: 170px;
+                                width: 120px;
+                                horizontal-alignment: right;
                                 text: row.keys;
                                 font-size: Theme.font-sm;
                                 font-weight: Theme.weight-medium;

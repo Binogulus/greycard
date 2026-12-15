@@ -54,8 +54,8 @@ use crate::mask::{Component, LandscapeGroup, Mask, Person, Pick, Route, Shape, S
 use crate::retouch::{self, Patch, Retouch};
 use crate::sections::{WhiteMode, WhiteOffset, WhiteWire};
 use crate::{
-    Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Grading,
-    Learned, Lens, LensChoice, Light, LocalGrain, LocalWhite, Look, LookLut, Mixer, Noise,
+    Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Effects,
+    Grading, Learned, Lens, LensChoice, Light, LocalGrain, LocalWhite, Look, LookLut, Mixer, Noise,
     OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette, WhiteBalance,
     camera::ProfileChoice, grading::Wheel, grain::Grain, look::LutChoice,
 };
@@ -98,6 +98,11 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("geometry.stretch", 15, "0.0"),
     ("geometry.shear", 16, "0.0"),
     ("own_render", 17, "null"),
+    ("geometry.past_edge", 18, "false"),
+    ("effects", 19, "{}"),
+    ("lens_blur", 20, "{}"),
+    ("enum lens_blur::Shape::Round", 20, "variant"),
+    ("film", 21, "{}"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -437,6 +442,9 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         geometry => geometry_tree,
         vignette => vignette_tree,
         grain => grain_tree,
+        effects => effects_tree,
+        lens_blur => lens_blur_tree,
+        film => film_tree,
         demosaic => en_of(demosaic_enum),
         highlight_fill,
         camera => camera_tree,
@@ -670,7 +678,8 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
-    })
+        past_edge,
+    } never { decided })
 }
 
 fn crop_tree(c: &Crop) -> Value {
@@ -712,6 +721,83 @@ fn grain_tree(g: &Grain) -> Value {
         roughness,
         kind => en_of(grain_kind_enum),
     })
+}
+
+fn effects_tree(e: &Effects) -> Value {
+    take!(e, Effects {
+        bloom => bloom_tree,
+        halation => halation_tree,
+        diffusion => diffusion_tree,
+    })
+}
+
+fn lens_blur_tree(b: &crate::LensBlur) -> Value {
+    take!(b, crate::LensBlur {
+        enabled,
+        amount,
+        focus,
+        range,
+        boost,
+        shape => en_of(lens_blur_shape_enum),
+    })
+}
+
+fn film_tree(f: &crate::Film) -> Value {
+    take!(
+        f,
+        crate::Film {
+            enabled,
+            negative,
+            paper,
+            base,
+            exposure,
+            halation,
+            grain,
+        }
+    )
+}
+
+fn lens_blur_shape_enum() -> Enum<crate::lens_blur::Shape> {
+    use crate::lens_blur::Shape;
+    variants!("lens_blur::Shape", Shape {
+        Shape::Round => "Round",
+    })
+}
+
+fn bloom_tree(b: &crate::effects::Bloom) -> Value {
+    take!(
+        b,
+        crate::effects::Bloom {
+            enabled,
+            amount,
+            radius,
+            threshold,
+        }
+    )
+}
+
+fn halation_tree(h: &crate::effects::Halation) -> Value {
+    take!(
+        h,
+        crate::effects::Halation {
+            enabled,
+            amount,
+            radius,
+            threshold,
+            hue
+        }
+    )
+}
+
+fn diffusion_tree(d: &crate::effects::Diffusion) -> Value {
+    take!(
+        d,
+        crate::effects::Diffusion {
+            enabled,
+            amount,
+            radius
+        }
+    )
 }
 
 fn camera_tree(c: &Camera) -> Value {
@@ -957,6 +1043,43 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
     e.grain.roughness = 0.8;
+    e.effects = Effects {
+        bloom: crate::effects::Bloom {
+            enabled: false,
+            amount: 0.3,
+            radius: 0.2,
+            threshold: 0.6,
+        },
+        halation: crate::effects::Halation {
+            enabled: false,
+            amount: 0.4,
+            radius: 0.005,
+            threshold: -2.0,
+            hue: 20.0,
+        },
+        diffusion: crate::effects::Diffusion {
+            enabled: false,
+            amount: 0.5,
+            radius: 0.7,
+        },
+    };
+    e.lens_blur = crate::LensBlur {
+        enabled: true,
+        amount: 0.7,
+        focus: Some(0.4),
+        range: 0.2,
+        boost: 0.6,
+        shape: crate::lens_blur::Shape::Round,
+    };
+    e.film = crate::Film {
+        enabled: true,
+        negative: "kodak_portra_400".into(),
+        paper: "kodak_portra_endura".into(),
+        base: Some(-0.5),
+        exposure: 0.25,
+        halation: false,
+        grain: false,
+    };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
@@ -964,6 +1087,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.own_render = Some(false);
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
+    e.geometry.past_edge = true;
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -1501,6 +1625,338 @@ fn every_field_is_schema_10_s_or_has_a_feature_level() {
     }
 }
 
+/// A guide's text with its line endings as `\n`: git checks the
+/// markdown out with CRLF on Windows, and the tests below split on `\n`.
+fn guide_text(included: &str) -> String {
+    included.replace("\r\n", "\n")
+}
+
+#[test]
+fn preset_reference_names_every_edit_field_it_can_carry() {
+    let doc = guide_text(include_str!("../../../../docs/guide/preset-format.md"));
+    let doc = doc.as_str();
+    let frame_only = [
+        "geometry",
+        "retouch",
+        "frame_pending",
+        "placed_under",
+        "lift",
+        "own_render",
+        "light.baseline",
+        "adjustments[].look.light.baseline",
+        "noise.learned",
+        "noise.learned_strength",
+        "noise.learned_chroma_strength",
+    ];
+    let now = filled_now();
+    let mut missing = Vec::new();
+    for path in now.keys() {
+        if let Some(variant) = path.strip_prefix("enum ") {
+            let (ty, name) = variant.rsplit_once("::").unwrap();
+            if matches!(ty, "Aspect" | "Learned" | "retouch::Method") {
+                continue;
+            }
+            let name = name.trim_end_matches(" {..}").trim_end_matches("(..)");
+            let Some((heading, token)) = preset_variant_in_guide(ty, name) else {
+                missing.push(path.as_str());
+                continue;
+            };
+            let section = doc.split_once(heading).map(|(_, rest)| {
+                rest.split("\n## ")
+                    .next()
+                    .unwrap()
+                    .split("\n### ")
+                    .next()
+                    .unwrap()
+            });
+            if !section.is_some_and(|text| text.contains(token)) {
+                missing.push(path.as_str());
+            }
+            continue;
+        }
+        if frame_only.iter().any(|excluded| is_under(path, excluded)) {
+            continue;
+        }
+        let (parent, field) = path.rsplit_once('.').unwrap_or(("edit", path));
+        let field = field.trim_end_matches("[]");
+        let row = format!("| `{parent}` |");
+        let token = format!("`{field}`");
+        if !doc
+            .lines()
+            .any(|line| line.starts_with(&row) && line.contains(&token))
+        {
+            missing.push(path.as_str());
+        }
+    }
+    for section in crate::preset::Section::ALL
+        .iter()
+        .filter(|section| section.in_presets())
+    {
+        if !doc.contains(&format!("`{}`", section.name())) {
+            missing.push(section.name());
+        }
+    }
+    for part in crate::preset::Part::ALL {
+        if !doc.contains(&format!("`{}`", part.name())) {
+            missing.push(part.name());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "Update docs/guide/preset-format.md for these preset fields, variants or selections:\n{}",
+        missing.join("\n")
+    );
+}
+
+// Map census variants to their file representation in the section that explains them.
+fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    let (heading, variants): (&str, &[(&str, &str)]) = match ty {
+        "DisplayCurve" => (
+            "### Light, color, and curves",
+            &[("Channels", "`channels`"), ("Agx", "`agx`")],
+        ),
+        "Demosaic" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("AmazeVng4", "`amaze-vng4`"),
+                ("RcdVng4", "`rcd-vng4`"),
+                ("Amaze", "`amaze`"),
+                ("Rcd", "`rcd`"),
+                ("Vng4", "`vng4`"),
+                ("Bilinear", "`bilinear`"),
+                ("Markesteijn1", "`markesteijn-1`"),
+                ("Markesteijn3", "`markesteijn-3`"),
+            ],
+        ),
+        "lens_blur::Shape" => (
+            "### Lens, camera, look, and finish",
+            &[("Round", "`round`")],
+        ),
+        "grain::Kind" => (
+            "### Lens, camera, look, and finish",
+            &[("Cubic", "`cubic`"), ("Tabular", "`tabular`")],
+        ),
+        "vignette::Place" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Scene", "`scene`"),
+                ("Display", "`display`"),
+                ("Unknown", "unknown place"),
+            ],
+        ),
+        "LensChoice" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("FromFile", "`from_file`"),
+                ("Database", "\"database\""),
+                ("Lcp", "\"lcp\""),
+            ],
+        ),
+        "LutChoice" => (
+            "### Lens, camera, look, and finish",
+            &[("None", "`none`"), ("Named", "look-table name")],
+        ),
+        "ProfileChoice" => (
+            "### Lens, camera, look, and finish",
+            &[("Embedded", "`embedded`"), ("Named", "DCP name")],
+        ),
+        "WhiteBalance" => (
+            "### White balance, detail, and noise",
+            &[
+                ("AsShot", "`as_shot`"),
+                ("Custom", "`custom`"),
+                ("Offset", "`offset`"),
+            ],
+        ),
+        "WhiteMode" => (
+            "### White balance, detail, and noise",
+            &[
+                ("AsShot", "`as_shot`"),
+                ("Custom", "`custom`"),
+                ("Unknown", "unknown mode"),
+            ],
+        ),
+        "LocalWhite" => (
+            "## Local adjustments",
+            &[
+                ("Absolute", "`absolute`"),
+                ("Relative", "`relative`"),
+                ("Kept", "`off`"),
+                ("KeptRelative", "`kept_relative`"),
+                ("Off", "`off`"),
+            ],
+        ),
+        "white::Mode" => (
+            "## Local adjustments",
+            &[
+                ("Absolute", "`absolute`"),
+                ("Relative", "`relative`"),
+                ("KeptRelative", "`kept_relative`"),
+                ("Off", "`off`"),
+                ("Unknown", "unknown mode"),
+            ],
+        ),
+        "mask::Mode" => (
+            "### Masks and shapes",
+            &[
+                ("Add", "`add`"),
+                ("Subtract", "`subtract`"),
+                ("Intersect", "`intersect`"),
+            ],
+        ),
+        "brush::Op" => (
+            "### Masks and shapes",
+            &[
+                ("Add", "`add`"),
+                ("Subtract", "`subtract`"),
+                ("Erase", "`erase`"),
+                ("Lift", "`lift`"),
+            ],
+        ),
+        "Route" => (
+            "### Masks and shapes",
+            &[
+                ("Whole", "`whole`"),
+                ("Eye", "`eye`"),
+                ("Mouth", "`mouth`"),
+                ("Other", "other strings"),
+            ],
+        ),
+        "LandscapeGroup" => (
+            "### Masks and shapes",
+            &[
+                ("Water", "`water`"),
+                ("Foliage", "`foliage`"),
+                ("Mountain", "`mountain`"),
+                ("Building", "`building`"),
+                ("Other", "other strings"),
+            ],
+        ),
+        "Shape" => (
+            "### Masks and shapes",
+            &[
+                ("Linear", "`linear`"),
+                ("Radial", "`radial`"),
+                ("Brush", "`brush`"),
+                ("Subject", "`subject`"),
+                ("Background", "`background`"),
+                ("Sky", "`sky`"),
+                ("Landscape", "`landscape`"),
+                ("Object", "`object`"),
+                ("Part", "`part`"),
+                ("Luminance", "`luminance`"),
+                ("Color", "`color`"),
+                ("Depth", "`depth`"),
+                ("Unknown", "unknown `kind`"),
+            ],
+        ),
+        _ => return None,
+    };
+    variants
+        .iter()
+        .find(|(variant, _)| *variant == name)
+        .map(|(_, token)| (heading, *token))
+}
+
+/// The reference names the current process and edit schema, so neither
+/// number goes stale as they are raised.
+#[test]
+fn preset_reference_names_the_current_process_and_schema() {
+    let doc = guide_text(include_str!("../../../../docs/guide/preset-format.md"));
+    let words = doc.split_whitespace().collect::<Vec<_>>().join(" ");
+    let process = format!("the current process, `{}`", crate::PROCESS);
+    assert!(
+        words.contains(&process),
+        "docs/guide/preset-format.md should say {process}"
+    );
+    let schemas: Vec<_> = words.split("currently `").skip(1).collect();
+    assert!(!schemas.is_empty(), "the reference names no schema version");
+    for rest in schemas {
+        assert!(
+            rest.starts_with(&format!("{}`", crate::VERSION)),
+            "docs/guide/preset-format.md names a schema other than {}: currently `{}",
+            crate::VERSION,
+            rest.split('`').next().unwrap()
+        );
+    }
+}
+
+/// The ```json blocks of a guide, whatever its line endings.
+fn guide_json_examples(guide: &str) -> Vec<String> {
+    guide_text(guide)
+        .split("```json\n")
+        .skip(1)
+        .map(|block| block.split("```").next().unwrap().to_string())
+        .collect()
+}
+
+const PRESET_GUIDES: [&str; 2] = [
+    include_str!("../../../../docs/guide/presets-and-history.md"),
+    include_str!("../../../../docs/guide/preset-format.md"),
+];
+
+#[test]
+fn preset_guide_json_examples_read() {
+    let mut examples = 0;
+    for guide in PRESET_GUIDES {
+        for json in guide_json_examples(guide) {
+            check_preset_guide_example(&json);
+            examples += 1;
+        }
+    }
+    assert!(examples > 0, "no preset guide examples found");
+}
+
+/// A guide checked out with CRLF line endings gives the same examples.
+#[test]
+fn preset_guide_json_examples_are_found_with_crlf() {
+    for guide in PRESET_GUIDES {
+        let lf = guide_text(guide);
+        let crlf = lf.replace('\n', "\r\n");
+        let examples = guide_json_examples(&lf);
+        assert!(!examples.is_empty(), "no preset guide examples found");
+        assert_eq!(guide_json_examples(&crlf), examples);
+    }
+}
+
+fn check_preset_guide_example(json: &str) {
+    let value: Value = serde_json::from_str(json).expect("preset guide example is JSON");
+    if value.get("kind").is_some() {
+        let shape: Shape = serde_json::from_value(value).expect("preset guide shape reads");
+        assert!(!shape.is_unknown(), "unknown shape in preset guide: {json}");
+        let written = serde_json::to_string(&shape).expect("preset guide shape writes");
+        let read: Shape = serde_json::from_str(&written).expect("preset guide shape reads back");
+        assert_eq!(shape, read, "preset guide shape changed on round trip");
+    } else {
+        let preset = crate::preset::Preset::from_json(json).expect("preset guide preset reads");
+        for adjustment in &preset.edit.adjustments {
+            for component in &adjustment.mask.components {
+                assert!(
+                    !component.shape.is_unknown(),
+                    "unknown shape in preset guide: {json}"
+                );
+            }
+        }
+        let read = crate::preset::Preset::from_json(&preset.to_json())
+            .expect("preset guide preset reads back");
+        assert_eq!(preset, read, "preset guide preset changed on round trip");
+    }
+}
+
+#[test]
+#[should_panic(expected = "unknown shape in preset guide")]
+fn preset_guide_check_rejects_unknown_standalone_shape() {
+    check_preset_guide_example(r#"{"kind":"backgroun"}"#);
+}
+
+#[test]
+#[should_panic(expected = "unknown shape in preset guide")]
+fn preset_guide_check_rejects_unknown_nested_shape() {
+    check_preset_guide_example(
+        r#"{"version":10,"edit":{"adjustments":[{"mask":{"components":[{"shape":{"kind":"backgroun"}}]}}]}}"#,
+    );
+}
+
 /// Writes the fixture again. Only before schema 10's cut.
 #[test]
 #[ignore]
@@ -1523,6 +1979,10 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
         e.own_render = None;
+        e.geometry.past_edge = false;
+        e.effects = Effects::default();
+        e.lens_blur = Default::default();
+        e.film = Default::default();
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::worker::Outcome;
 use greycard_edit::{Exported, Sidecar};
 use std::path::PathBuf;
@@ -47,7 +48,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     // The rejects hidden.
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     assert_eq!(state.borrow().views.shown, vec![0, 1, 2]);
 
     app.invoke_meta_key("x".into());
@@ -163,7 +164,7 @@ fn undo_in_the_library_takes_back_a_mark() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(1);
     app.set_grid_open(true);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().views.shown, vec![0, 2]);
     app.invoke_undo();
@@ -353,7 +354,7 @@ fn the_undo_after_a_mark_s_steps_the_frame_it_went_to() {
         app.set_exposure(0.5);
         save(&app, &state);
     }
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
@@ -379,7 +380,7 @@ fn a_mark_s_undo_with_a_tool_or_the_crop_up_moves_as_a_click_does() {
         app.invoke_new_mask();
         save(&app, &state);
         app.invoke_select(0);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1));
         if crop {
@@ -465,7 +466,7 @@ fn undo_in_develop_reaches_only_the_open_frame_s_marks() {
 
     // Cull walks every frame's marks, the redone one first, then
     // those passed over in the order they were made.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(crate::panel::cull::cull_mode(&state.borrow()));
     app.invoke_undo();
     assert_eq!(ratings(&state), [3, 0, 5]);
@@ -493,7 +494,7 @@ fn the_mark_that_moved_the_window_is_undone_and_no_older_one() {
     app.invoke_select(2);
     app.invoke_meta_key("2".into());
     app.invoke_select(0);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
 
@@ -540,7 +541,7 @@ fn a_redo_follows_an_undo_that_moved_the_window() {
     app.invoke_select(0);
     app.invoke_meta_key("p".into());
     // The picks alone shown.
-    app.invoke_filter_flag_toggled(1, false);
+    app.global::<FilterState>().invoke_flag_toggled(1, false);
     assert_eq!(state.borrow().views.shown, vec![0, 1]);
     app.invoke_undo();
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::None);
@@ -558,7 +559,7 @@ fn a_redo_follows_an_undo_that_moved_the_window() {
 /// each, the ratings after each walk.
 fn cull_walk(app: &App, state: &Rc<Shared>, n: usize) -> (Vec<u8>, Vec<u8>) {
     if !crate::panel::cull::cull_mode(&state.borrow()) {
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(app);
     }
     for _ in 0..n {
         app.invoke_undo();
@@ -670,13 +671,13 @@ fn a_carry_ends_when_cull_steps_off_the_frame() {
     let app = crate::testing::window(3);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     crate::panel::cull::cull_select(&mut state.borrow_mut(), &app, 2);
     crate::panel::cull::cull_select(&mut state.borrow_mut(), &app, 1);
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(!crate::panel::cull::cull_mode(&state.borrow()));
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
@@ -705,7 +706,7 @@ fn a_carried_selection_reject_goes_whole_in_a_share_or_not_at_all() {
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         app.invoke_step(1, true);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(2));
         for &f in later {
@@ -737,7 +738,7 @@ fn a_reject_in_the_grid_that_moved_the_window_is_undone_in_develop() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     app.set_grid_open(true);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     app.set_grid_open(false);
@@ -757,8 +758,8 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
         let app = crate::testing::window(3);
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
-        app.invoke_filter_flag_toggled(2, true);
-        app.invoke_cull_toggled();
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
+        crate::testing::cull_toggled(&app);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1), "{moved_on}");
         if moved_on {
@@ -766,7 +767,7 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
             app.invoke_select(1);
             assert_eq!(state.borrow().current, Some(2));
         }
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&app);
         assert!(!crate::panel::cull::cull_mode(&state.borrow()));
         app.invoke_undo();
         let st = state.borrow();
@@ -2598,4 +2599,90 @@ fn a_flip_back_keeps_a_step_an_export_waiting_on_its_folder_holds() {
     );
     assert!(lens_on(&state));
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// Issue 634: the open frame, its develop at the default edit, then a
+/// move of `change` recorded and developed; with `raw` a decoded frame
+/// behind it, so the engine's own test decides, and without one the
+/// window's. Undoing the move asks for a develop, and so does redoing
+/// it.
+fn undo_and_redo_develop(change: impl Fn(&mut Edit), raw: bool) {
+    use greycard_core::color::profile_from_frame;
+    let app = crate::testing::window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    if raw {
+        let frame = crate::panel::viewport::tests::daylight_frame();
+        let profile = profile_from_frame(&frame).unwrap();
+        state.borrow_mut().develop.frame = Some((Arc::new(frame), Box::new(profile)));
+    }
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = st.develop.edit.clone();
+        change(&mut edit);
+        st.line_mut(0).expect("the open frame's line").record(edit);
+        take_current_settled(&mut st, &app, &worker);
+    }
+    let generation = || state.borrow().develop.generation;
+    let before = generation();
+    app.invoke_undo_edit();
+    assert_eq!(generation(), before + 1, "the undo develops");
+    app.invoke_redo_edit();
+    assert_eq!(generation(), before + 2, "the redo develops");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+fn bloom(e: &mut Edit) {
+    e.effects.bloom.enabled = true;
+    e.effects.bloom.amount = 0.5;
+}
+
+fn lens_blur(e: &mut Edit) {
+    e.lens_blur.enabled = true;
+    e.lens_blur.amount = 0.5;
+}
+
+fn film(e: &mut Edit) {
+    e.film.enabled = true;
+    e.film.negative = "kodak_portra_400".into();
+    e.film.paper = "kodak_portra_endura".into();
+}
+
+#[test]
+fn undoing_a_bloom_develops() {
+    undo_and_redo_develop(bloom, false);
+    undo_and_redo_develop(bloom, true);
+}
+
+#[test]
+fn undoing_a_lens_blur_develops() {
+    undo_and_redo_develop(lens_blur, false);
+    undo_and_redo_develop(lens_blur, true);
+}
+
+/// The window's test only: on a raw the engine's list decides, and
+/// whether the film is in it turns on the process's film data, which
+/// other tests set (`stages`' own tests read the film's lists).
+#[test]
+fn undoing_a_film_develops() {
+    undo_and_redo_develop(film, false);
+}
+
+/// The window's own test, where it has no frame: a Bloom's threshold
+/// reads the Exposure, so an Exposure move under one develops; with
+/// no effect and no film it stays the finish's.
+#[test]
+fn the_exposure_develops_only_under_an_effect_or_the_film() {
+    let moved = |e: &Edit| {
+        let mut m = e.clone();
+        m.light.exposure = 1.0;
+        m
+    };
+    let plain = Edit::default();
+    assert!(same_develop(&plain, &moved(&plain)));
+    for change in [bloom, film] {
+        let mut e = Edit::default();
+        change(&mut e);
+        assert!(!same_develop(&e, &moved(&e)));
+    }
 }

@@ -235,6 +235,54 @@ fn synthetic_mosaics_match_the_reference() {
     }
 }
 
+/// Exact black with what a dark frame has in it, as the reference's
+/// test of it (`dark_mosaic` in `develop/amaze.rs`): a quarter all zero,
+/// a quarter in stripes down, a quarter in stripes across, and a
+/// quarter with a lit site here and there.
+fn dark_mosaic(w: usize, h: usize) -> Vec<f32> {
+    (0..w * h)
+        .map(|i| {
+            let (y, x) = (i / w, i % w);
+            match (x < w / 2, y < h / 2) {
+                (true, true) => 0.0,
+                (false, true) => [0.0, 0.0, 0.004, 0.0][x % 4],
+                (true, false) => [0.0, 0.003, 0.0][y % 3],
+                (false, false) if (x * 7 + y * 13) % 29 == 0 => 0.02,
+                _ => 0.0,
+            }
+        })
+        .collect()
+}
+
+/// Exact black, where a weight's division on a backend that does not
+/// round it correctly (Metal's fast math) can make a weight a last bit
+/// over one and the sum of four nothing: every sample is a number,
+/// inside the clamp, and the reference's. (On lavapipe the division is
+/// correctly rounded, so this holds without the guards too; it is the
+/// check a Mac runs.)
+#[test]
+fn exact_black_is_the_references_and_finite() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (300usize, 270usize);
+    let samples = dark_mosaic(w, h);
+    for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+        let pattern = bayer(name);
+        let cpu = demosaic_amaze(&samples, w, h, &pattern).unwrap();
+        let gpu = ctx.demosaic_amaze(&samples, w, h, &pattern).unwrap();
+        // `apart` holds every GPU sample to a number.
+        let a = apart(&cpu, &gpu);
+        println!("dark {name}: {a}");
+        assert!(gpu.iter().all(|v| (0.0..=1.0).contains(v)), "{name}");
+        assert!(a.max <= MAX_RELATIVE * a.scale, "{name}: {a}");
+        assert!(
+            a.over_3 as f64 <= (SHARE_PAST_1E3 * a.len as f64).max(FEW_PAST_1E3 as f64),
+            "{name}: {a}"
+        );
+    }
+}
+
 #[test]
 fn the_batches_meet_without_a_seam() {
     let Some(ctx) = context() else {
@@ -257,6 +305,44 @@ fn the_batches_meet_without_a_seam() {
                     .all(|(a, b)| a.to_bits() == b.to_bits()),
                 "{scene}: batches of {rows} tile rows differ from one batch"
             );
+        }
+    }
+}
+
+/// The same mosaic gives the same result to the bit, run after run, on
+/// a frame five tiles across and four down. Two runs once matched on a
+/// real card only in part, the differences in a band of every tile's
+/// columns, while the software device was exact: so the message says
+/// where the differences fall in a tile (`x mod 128`, the step).
+#[test]
+fn every_run_is_the_same_to_the_bit() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    const RUNS: usize = 8;
+    let (w, h) = (600, 420);
+    for name in ["RGGB", "GBRG"] {
+        let pattern = bayer(name);
+        for (scene, samples) in scenes(w, h, &pattern) {
+            let first = ctx.demosaic_amaze(&samples, w, h, &pattern).unwrap();
+            for run in 1..RUNS {
+                let again = ctx.demosaic_amaze(&samples, w, h, &pattern).unwrap();
+                let differ: Vec<usize> = (0..first.len())
+                    .filter(|&k| first[k].to_bits() != again[k].to_bits())
+                    .map(|k| k / 3)
+                    .collect();
+                let columns = differ.iter().map(|&p| (p % w) % 128);
+                let (lo, hi) = columns.fold((usize::MAX, 0), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                assert!(
+                    differ.is_empty(),
+                    "{name} {scene}: run {run} differs from the first at {} of {} samples, \
+                     x mod 128 from {lo} to {hi}, first at ({}, {})",
+                    differ.len(),
+                    first.len(),
+                    differ[0] % w,
+                    differ[0] / w,
+                );
+            }
         }
     }
 }

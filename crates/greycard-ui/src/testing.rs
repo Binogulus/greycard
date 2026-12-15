@@ -114,6 +114,26 @@ pub(crate) fn drawing_backend() {
     });
 }
 
+/// Enter Cull, or leave it to Develop when already active. From the grid,
+/// switches to Library's Cull loupe just as `cull-asked` does.
+pub(crate) fn cull_toggled(app: &App) {
+    let library = app.get_grid_open() && !app.get_lightbox();
+    if !library && app.get_cull_mode() {
+        app.invoke_cull_leave();
+        return;
+    }
+    if library && app.get_selected() >= 0 {
+        app.set_grid_open(false);
+    }
+    app.invoke_cull_asked();
+}
+
+/// Height of the top bar above the window body.
+pub(crate) const TOP_BAR: f32 = 40.0;
+
+/// Height of Library's toolbar with no filter section open.
+pub(crate) const LIBRARY_BAR: f32 = 40.0;
+
 /// An App with a folder of eleven frames on it, shown and
 /// focused, on a backend that opens no window.
 pub(crate) fn window(count: usize) -> App {
@@ -123,6 +143,10 @@ pub(crate) fn window(count: usize) -> App {
         format!("../../target/scratch/profiles-{}", std::process::id()),
     ));
     let app = App::new().expect("the window builds");
+    // The window's menus shut as the app's do, a test with no state
+    // of its own among them.
+    crate::panel::pop_menu::install(&app);
+    crate::panel::wire_globals(&app);
     // English, whatever the machine's locale, which Slint would pick
     // for its bundled catalogs on its own. `GREYCARD_TEST_LANG` names a
     // catalog to run the suite in instead: what fails then is a test
@@ -153,6 +177,7 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
     crate::panel::order::show(&app, &Default::default());
+    crate::sidebars::show(&app);
     app.on_tab_panes(crate::panes::tab);
     app.on_bar_length(grid::bar_length);
     app.on_bar_offset(grid::bar_offset);
@@ -244,6 +269,29 @@ pub(crate) fn press(app: &App, key: impl Into<slint::SharedString>) {
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     app.window()
         .dispatch_event(WindowEvent::KeyReleased { text });
+    // Flush Slint `changed` handlers (used by menu keyboard navigation)
+    // without advancing mock time so timers do not fire early.
+    slint::platform::update_timers_and_animations();
+}
+
+/// `key` pressed with Ctrl held (Cmd on a Mac).
+pub(crate) fn press_ctrl(app: &App, key: impl Into<slint::SharedString>) {
+    let control = || slint::SharedString::from(slint::platform::Key::Control);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: control() });
+    press(app, key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: control() });
+}
+
+/// `key` pressed with Shift held.
+pub(crate) fn press_shift(app: &App, key: impl Into<slint::SharedString>) {
+    let shift = || slint::SharedString::from(slint::platform::Key::Shift);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: shift() });
+    press(app, key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift() });
 }
 
 /// A state over `files` and a no-op worker, wired to `app` exactly
@@ -607,14 +655,30 @@ pub(crate) fn spoken_bounds(
     })
 }
 
-/// The entries of the menus up, top first: Slint draws a menu's
-/// entries itself, from the `MenuItem`s' titles, and gives them no
-/// id of ours, so an entry is known by its title in the window's
-/// language.
+/// The entries of the menus up, top first: the rows of the window's
+/// menus (`PopItem`, `PopSub`), each known by its words in the
+/// window's language.
 pub(crate) fn menu_entries(app: &App) -> Vec<i_slint_backend_testing::ElementHandle> {
-    let mut found = all_by_id(app, "MenuItemBase::label");
+    use i_slint_backend_testing::ElementHandle;
+    // Flush pending `changed` handlers without moving the pointer or clock.
+    slint::platform::update_timers_and_animations();
+    let mut found: Vec<ElementHandle> = ElementHandle::find_by_element_type_name(app, "PopItem")
+        .chain(ElementHandle::find_by_element_type_name(app, "PopSub"))
+        .collect();
     found.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
     found
+}
+
+pub(crate) fn downs_to(app: &App, title: &str, what: &str) -> usize {
+    let entries = menu_entries(app);
+    let at = entries
+        .iter()
+        .position(|e| e.accessible_label().as_deref() == Some(title))
+        .unwrap_or_else(|| panic!("no {title:?} in {what}"));
+    entries[..=at]
+        .iter()
+        .filter(|e| e.accessible_enabled().unwrap_or(true))
+        .count()
 }
 
 /// The device's texture limit, in physical pixels, that a menu's
@@ -628,16 +692,53 @@ pub(crate) const TEXTURE_LIMIT: f32 = 16_384.0;
 /// menu's entries in the popup's own coordinates, where a pointer
 /// would miss them.
 pub(crate) fn open_submenu(app: &App, title: &str) {
+    use i_slint_backend_testing::ElementHandle;
     use slint::platform::Key;
-    let downs = menu_entries(app)
-        .iter()
-        .position(|e| e.accessible_label().as_deref() == Some(title))
-        .unwrap_or_else(|| panic!("no {title:?} in the menu"))
-        + 1;
-    for _ in 0..downs {
-        press(app, Key::DownArrow);
+    let row = |app: &App| {
+        menu_entries(app)
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(title))
+    };
+    if row(app).is_some() {
+        for _ in 0..downs_to(app, title, "the menu") {
+            press(app, Key::DownArrow);
+        }
+    } else {
+        // Row starts below the scrollable viewport: step Down until it scrolls fully in.
+        let flick = ElementHandle::find_by_element_id(app, "PopMenu::flick")
+            .next()
+            .expect("a menu up");
+        let foot = flick.absolute_position().y + flick.size().height;
+        let reached = |app: &App| {
+            row(app).is_some_and(|r| r.absolute_position().y + r.size().height <= foot + 0.5)
+        };
+        for _ in 0..200 {
+            press(app, Key::DownArrow);
+            if reached(app) {
+                break;
+            }
+        }
+        assert!(reached(app), "no {title:?} in the menu");
     }
     press(app, Key::RightArrow);
+}
+
+/// The foot of a menu entry from the top of its menu's card: the
+/// menus' popups cover the window, so its place in the window less the
+/// card's.
+pub(crate) fn menu_entry_foot(app: &App, e: &i_slint_backend_testing::ElementHandle) -> f32 {
+    let y = e.absolute_position().y;
+    let top = i_slint_backend_testing::ElementHandle::find_by_element_id(app, "PopMenu::card")
+        .map(|c| {
+            (
+                c.absolute_position().y,
+                c.absolute_position().y + c.size().height,
+            )
+        })
+        .filter(|(top, foot)| *top <= y && y < *foot)
+        .map(|(top, _)| top)
+        .fold(f32::MIN, f32::max);
+    y + e.size().height - top
 }
 
 /// How many entries of the menus up have a title starting `prefix`:
@@ -650,7 +751,7 @@ pub(crate) fn menu_entries_starting(app: &App, prefix: &str) -> usize {
 }
 
 /// The height of a menu of `named` names from a list and `own` rows of
-/// its own, in physical pixels at the window's scale: its rows, fluent's
+/// its own, in physical pixels at the window's scale: its rows
 /// (`MenuFit.row`), and two more for its frame's margins and its
 /// shadow, all of which go into the shadow's texture.
 pub(crate) fn menu_surface(app: &App, named: usize, own: usize) -> f32 {
@@ -720,7 +821,8 @@ fn in_panel_view(
     // a view at a time from the top until the control is there, then
     // to where it is well inside the view.
     scroll_to(0.0);
-    for _ in 0..40 {
+    // Steps enough for every section open in the shortest window.
+    for _ in 0..80 {
         if let Some(element) = find() {
             let (at, size) = (element.absolute_position(), element.size());
             // Above the view (the tab bar, the pinned list): there
@@ -1076,7 +1178,47 @@ pub(crate) fn click_id(app: &App, id: &str) {
 }
 
 /// The panel's tabs, as the row `App::panel-tabs` lists its options.
-pub(crate) const PANEL_TABS: [&str; 4] = ["Develop", "Crop", "Masks", "Retouch"];
+pub(crate) const PANEL_TABS: [&str; 5] = ["Develop", "Crop", "Masks", "Retouch", "Effects"];
+
+/// The module strip's button for workspace `name` ("library", "develop"),
+/// if it is drawn.
+pub(crate) fn workspace_tab(
+    app: &App,
+    name: &str,
+) -> Option<i_slint_backend_testing::ElementHandle> {
+    all_by_id(app, "StripIcon::root")
+        .into_iter()
+        .find(|t| key_of(t).as_deref() == Some(name))
+}
+
+/// The workspace tab `name` clicked at its middle.
+pub(crate) fn click_workspace_tab(app: &App, name: &str) {
+    let t = workspace_tab(app, name).unwrap_or_else(|| panic!("a {name} tab"));
+    let (at, size) = (t.absolute_position(), t.size());
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+}
+
+/// Library's loupe (culling), opened by `E` from Library's grid, or
+/// Library as it was left in its Loupe or Compare, with Library's right
+/// sidebar open (the test window folds it by default for grid tests).
+pub(crate) fn open_loupe(app: &App) {
+    if !app.get_grid_open() && !app.get_cull_mode() {
+        app.invoke_workspace_asked("library".into());
+        settle(app);
+    }
+    // E in Compare is the Loupe on one frame: Compare stays.
+    if app.get_grid_open() || !app.get_cull_mode() {
+        press(app, "e");
+        settle(app);
+    }
+    app.set_right_hidden(false);
+    settle(app);
+}
+
+/// Whether the workspace tab `name` is the one checked.
+pub(crate) fn workspace_tab_on(app: &App, name: &str) -> Option<bool> {
+    workspace_tab(app, name).and_then(|t| t.accessible_checked())
+}
 
 /// The option `option` of the `Segmented` row `id`, by the option
 /// itself (its code, not its words), which is the key of its segment:
@@ -1089,6 +1231,21 @@ pub(crate) fn segment(
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: slint::LogicalPosition::new(0.0, 0.0),
     });
+    if id == "App::panel-tabs" {
+        let key = match option {
+            "Develop" => "edit",
+            "Crop" => "crop",
+            "Masks" => "masks",
+            "Retouch" => "remove",
+            "Effects" => "effects",
+            "Film" => "film",
+            "Info" => "info",
+            other => other,
+        };
+        let e = keyed(app, "StripIcon::root", key)
+            .unwrap_or_else(|| panic!("StripIcon::root has its tool {key:?} (for {option:?})"));
+        return bounds_of(&e);
+    }
     let mut found: Vec<_> = i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
         .flat_map(|row| {
             row.query_descendants()
@@ -1131,15 +1288,6 @@ pub(crate) fn click_panel_tab(app: &App, tab: &str) {
     assert!(PANEL_TABS.contains(&tab), "no panel tab {tab:?}");
     let (at, size) = segment(app, "App::panel-tabs", tab);
     click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-}
-
-/// Whether the control `id` is pressed, as a screen reader is told;
-/// `None` when there is no such control.
-pub(crate) fn pressed_id(app: &App, id: &str) -> Option<bool> {
-    count_id(app, id);
-    i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
-        .next()
-        .and_then(|e| e.accessible_checked())
 }
 
 /// How many elements anywhere in the window have the id `id`, as

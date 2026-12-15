@@ -182,6 +182,7 @@ pub(crate) fn start_language(app: &App, setting: &str) {
     // noting a change of fonts, so a string shaped earlier keeps its face.
     crate::i18n::face::apply(language);
     show_languages(app, setting);
+    crate::sidebars::show(app);
 }
 
 /// The Language row's list: "System" in the window's language, English
@@ -303,21 +304,8 @@ fn start_picked(st: &State, app: &App, choice: &str) {
     }
 }
 
-/// The view a launch opens on, as clicked under Start in: kept at
-/// once, a word the settings do not know taken as the first.
-pub(crate) fn start_view_changed(st: &State, app: &App) {
-    let picked = app.get_start_view();
-    let name = settings::START_VIEWS
-        .into_iter()
-        .find(|v| *v == picked.as_str())
-        .unwrap_or(settings::START_VIEWS[0]);
-    app.set_start_view(name.into());
-    keep(st, |s| s.start_view = name.into());
-    tracing::info!("a launch opens on the {name}");
-}
-
-/// The filter bar shown or put away, over the grid and in culling's
-/// section alike: kept as flipped. The filter it holds is the state's
+/// The filter bar shown or put away in Library's toolbar: kept as
+/// flipped. The filter it holds is the state's
 /// and goes on applying either way.
 pub(crate) fn filter_bar_changed(st: &State, app: &App) {
     let on = app.get_filter_bar();
@@ -896,6 +884,32 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             keep(&state.borrow(), |s| s.language = tag);
         });
     }
+    // Where a double-click in Library opens a photo, and which view
+    // Library comes back to.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_double_click_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = settings::named(&settings::DOUBLE_CLICK, &app.get_double_click());
+            app.set_double_click(name.into());
+            keep(&state.borrow(), |s| s.double_click = name.into());
+            tracing::info!("double-click opens {name}");
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_library_return_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = settings::named(&settings::LIBRARY_RETURN, &app.get_library_return());
+            app.set_library_return(name.into());
+            keep(&state.borrow(), |s| s.library_return = name.into());
+            tracing::info!("back to Library: {name}");
+        });
+    }
     // The scroll bars' way and size, as the palette is.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -1028,6 +1042,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             crate::panel::models::fetch_all(&mut state.borrow_mut(), &app);
         });
     }
+    // The film data's Download, in the Models category.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_film_data_fetch(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::film_data::fetch(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
     // The models' folder, in the Models category: Choose..., Use
     // default, and the move's offer answered.
     {
@@ -1078,7 +1101,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             crate::panel::retouch::show_patches(&st, &st.develop.edit, &app);
             let kept = settings::Settings::load();
             show_start(&app, &kept.start_folder);
-            app.set_start_view(kept.start_view.into());
             app.set_settings_note("".into());
             // A Check now still on its way keeps its "Checking...".
             if !app.get_update_checking() {
@@ -1143,15 +1165,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             start_picked(&state.borrow(), &app, &choice);
         });
     }
-    // The view a launch opens on: kept as clicked.
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_start_view_changed(move || {
-            if let Some(app) = app_weak.upgrade() {
-                start_view_changed(&state.borrow(), &app);
-            }
-        });
-    }
     // The filter bar shown or not: kept as flipped.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -1191,6 +1204,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             keep(&state.borrow(), |s| s.one_section = on);
         });
     }
+    // The panels' arrows only under the pointer: kept as flipped.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_quiet_arrows_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let on = app.get_quiet_arrows();
+            keep(&state.borrow(), |s| s.quiet_arrows = on);
+        });
+    }
     // The aspect an uncropped frame's crop opens at: kept as chosen.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -1208,6 +1232,23 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if let Some(app) = app_weak.upgrade() {
                 actual_pixels_changed(&state.borrow(), &app);
             }
+        });
+    }
+    // The zoom kept between frames: kept as flipped. Turned off, a
+    // view on its way to the frame chosen is dropped, so the frame's
+    // picture opens as it would with the switch never on.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_keep_zoom_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let on = app.get_keep_zoom();
+            let mut st = state.borrow_mut();
+            if !on {
+                crate::panel::viewport::view_not_carried(&mut st);
+            }
+            keep(&st, |s| s.keep_zoom = on);
         });
     }
     // A raw's new edit with the lens section on or off: kept as

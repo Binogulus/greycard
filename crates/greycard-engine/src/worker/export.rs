@@ -365,6 +365,8 @@ pub(super) fn walk_for_export(
         Step::Keep(_) => false,
         _ => true,
     });
+    // The frame's depth, made before the walk where a stage reads it.
+    let depth_left_out = models.depth_for_export(&mut steps);
     let plan = plan(&steps, &purpose, gpu.is_some());
     let hold = ExportHold {
         stop: models.stop.clone(),
@@ -433,6 +435,7 @@ pub(super) fn walk_for_export(
     left_out.extend(super::masks::profile_left_out(edit, facts.is_raw()));
     left_out.extend(super::masks::look_left_out(edit));
     left_out.extend(masks);
+    left_out.extend(depth_left_out);
     let mut walked = walked;
     // Neither is read by the finish: the base the masks were made on,
     // and the sharpen's blend, which the viewport alone paints.
@@ -467,7 +470,8 @@ pub(super) fn walk_for_export(
 
 /// The file of `rendered`, finished under `edit`, as `written` says:
 /// the source's EXIF with its capture times moved by the frame's time
-/// shift and `lens` named where the source names none, and its name
+/// shift and `lens` named where the source names none (and, still
+/// none, named from its lens specification), and its name
 /// and edit as where it came from. Its size and hash, as
 /// [`Unwritten::write`] says.
 fn write_rendered(
@@ -481,8 +485,13 @@ fn write_rendered(
         if let Some(lens) = &lens {
             greycard_core::exif::name_lens(&mut m, lens);
         }
+        greycard_core::exif::name_lens_from_spec(&mut m);
         m
     });
+    let focal_length_35mm = written
+        .source
+        .as_deref()
+        .and_then(greycard_core::decode::focal_length_35mm);
     let origin = greycard_render::export::Origin {
         source_name: written
             .source
@@ -491,6 +500,7 @@ fn write_rendered(
             .map(|n| n.to_string_lossy().into_owned()),
         edit: Some(edit.to_json()),
         said: written.said.clone(),
+        focal_length_35mm,
     };
     let started = Instant::now();
     let mut proof = (0, String::new());
@@ -531,6 +541,7 @@ mod tests {
                 width: 100,
                 height: 50,
                 pixels,
+                picture: None,
             },
             edit: Edit::default(),
             written: Written {
@@ -587,6 +598,7 @@ mod tests {
             width: 2,
             height: 1,
             pixels: greycard_render::export::Pixels::Eight(vec![128; 6]),
+            picture: None,
         };
         let settings = greycard_render::export::Settings::default();
         let picked = LensName {

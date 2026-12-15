@@ -738,7 +738,7 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
     app.invoke_filter_save_smart();
     assert!(!app.get_collection_sheet_open(), "nothing to save yet");
     state.borrow_mut().views.filter.text = "y".into();
-    app.set_filter_text("y".into());
+    app.global::<FilterState>().set_text("y".into());
     crate::panel::cull::apply_filter(state, app);
     assert_eq!(state.borrow().views.shown.len(), 1);
     app.invoke_filter_save_smart();
@@ -763,7 +763,7 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
             .on
     );
     // Cleared, the row goes dark; pressed, the filter is back.
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     assert_eq!(state.borrow().views.shown.len(), 4);
     assert!(
         !state
@@ -779,7 +779,7 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
     click(app, cx, cy);
     land_sent(state, app, worker);
     assert_eq!(state.borrow().views.filter.text, "y");
-    assert_eq!(app.get_filter_text(), "y");
+    assert_eq!(app.global::<FilterState>().get_text(), "y");
     assert_eq!(state.borrow().views.shown.len(), 1);
     assert!(
         state
@@ -811,15 +811,14 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
     teardown(s);
 }
 
-/// An older smart collection holding an ISO chip loads as the
-/// range's term, and its row lights while the bar says it, though
-/// its file, not rewritten, still holds the chip.
+/// A smart collection holding an ISO pick loads as that pick, and its
+/// row lights while the bar says it; its file is not rewritten.
 #[test]
 fn an_older_smart_collection_with_iso_chips_lights_when_opened() {
     let s = setup("smart-iso");
     let (app, state, worker) = (&s.app, &s.state, &s.worker);
     state.borrow_mut().views.filter.text = "y".into();
-    app.set_filter_text("y".into());
+    app.global::<FilterState>().set_text("y".into());
     crate::panel::cull::apply_filter(state, app);
     app.invoke_filter_save_smart();
     app.set_collection_sheet_name("Low ISO".into());
@@ -837,12 +836,20 @@ fn an_older_smart_collection_with_iso_chips_lights_when_opened() {
         .join(crate::collections::DIR)
         .join(format!("{id}.smart.json"));
     let kept = std::fs::read(&file).unwrap();
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     show(&state.borrow(), app);
     let (cx, cy) = middle_of(app, &id);
     click(app, cx, cy);
     land_sent(state, app, worker);
-    assert_eq!(app.get_filter_text(), "iso:100");
+    assert_eq!(app.global::<FilterState>().get_text(), "");
+    assert_eq!(
+        state
+            .borrow()
+            .views
+            .filter
+            .chosen(crate::filter::Facet::Iso),
+        ["100"]
+    );
     let lit = |state: &Rc<Shared>| {
         state
             .borrow()
@@ -860,7 +867,7 @@ fn an_older_smart_collection_with_iso_chips_lights_when_opened() {
         kept,
         "opening rewrites nothing"
     );
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     assert!(!lit(state));
     teardown(s);
 }
@@ -972,7 +979,7 @@ fn save_keeps_a_branch_and_is_not_offered_over_a_collection() {
     );
     land_sent(state, app, worker);
     state.borrow_mut().views.filter.text = "z".into();
-    app.set_filter_text("z".into());
+    app.global::<FilterState>().set_text("z".into());
     crate::panel::cull::apply_filter(state, app);
     app.invoke_filter_save_smart();
     assert_eq!(
@@ -1259,13 +1266,13 @@ fn a_smart_collection_lists_a_passing_row_s_versions() {
     let warm = version_of_x(&mut s, "Warm");
     let (app, state, worker) = (&s.app, &s.state, &s.worker);
     state.borrow_mut().views.filter.text = "x".into();
-    app.set_filter_text("x".into());
+    app.global::<FilterState>().set_text("x".into());
     crate::panel::cull::apply_filter(state, app);
     app.invoke_filter_save_smart();
     app.set_collection_sheet_name("Just x".into());
     app.invoke_collection_sheet_done();
     let id = state.borrow().views.collections.smart[0].id.clone();
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     assert_eq!(state.borrow().views.shown.len(), 5);
     app.invoke_collection_picked(id.as_str().into());
     land_sent(state, app, worker);
@@ -1866,7 +1873,7 @@ fn the_settings_list_is_carried_to_the_library_once() {
 /// over the strip's first frame, `then` run once the menu is up (for
 /// what Rust sets as it opens): how many of its entries start with
 /// `prefix` (the list's), how many are each of `others` (catalog
-/// msgids), and the foot of the lowest of those in the popup; the
+/// msgids), and the foot of the lowest of those in its card; the
 /// menus closed again.
 fn submenu(
     app: &App,
@@ -1903,7 +1910,7 @@ fn submenu(
         .collect();
     let foot = mine
         .iter()
-        .map(|e| e.absolute_position().y + e.size().height)
+        .map(|e| crate::testing::menu_entry_foot(app, e))
         .fold(0.0, f32::max);
     crate::testing::press(app, Key::Escape);
     crate::testing::press(app, Key::Escape);
@@ -1914,7 +1921,7 @@ fn submenu(
     (named, counts, foot)
 }
 
-/// Below its lowest entry a fluent menu has its frame's margin (5 px)
+/// Below its lowest entry a menu has its card's inset (5 px)
 /// and its shadow's blur (16 px), all drawn into the shadow's texture:
 /// what must fit in the window for the texture to stay under the
 /// device's limit, which the window's own surface is held to.
@@ -2003,13 +2010,13 @@ fn all_collections_shows_when_the_window_cuts_ten_or_fewer() {
     let (named, counts, _) = submenu(&app, &title, "Shoot ", others, &|_| {});
     assert_eq!((named, counts), (10, vec![0, 1]));
     app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 420.0));
+        .set_size(slint::LogicalSize::new(1500.0, 320.0));
     crate::testing::settle(&app);
-    // 13 rows of 32 px, two kept, three the submenu's own.
+    // 13 rows of 24 px, two kept, three the submenu's own.
     assert_eq!(app.global::<crate::MenuFit>().invoke_rows(3), 8);
     let (named, counts, foot) = submenu(&app, &title, "Shoot ", others, &|_| {});
     assert_eq!((named, counts), (8, vec![1, 1]));
-    assert!(foot + BELOW_THE_LOWEST <= 420.0, "{foot}");
+    assert!(foot + BELOW_THE_LOWEST <= 320.0, "{foot}");
 }
 
 /// Every menu fed from a list, over 400 and 5,000 names at three times
@@ -2078,8 +2085,8 @@ fn no_list_fed_menu_passes_the_texture_limit() {
         app.set_archive_rejects_choices(names("Rejects ", n));
         settle(app);
         for (button, prefix, own) in [
-            ("GridSheet::archive-button", "Header ", 1),
-            ("GridSheet::rejects-button", "Rejects ", 6),
+            ("LibraryBar::archive-button", "Header ", 1),
+            ("LibraryBar::rejects-button", "Rejects ", 6),
         ] {
             ElementHandle::find_by_element_id(app, button)
                 .next()
@@ -2195,12 +2202,8 @@ fn the_frame_menu_removes_from_each_collection_the_frame_is_in() {
     assert_eq!(names(&state.borrow()), ["shoot/x.tif"]);
     app.invoke_select(0);
     assert_eq!(removes(0), [from("Prints"), from("Cover")]);
-    // Cover's, by the keys: down past every entry above it.
-    let downs = menu_entries(app)
-        .iter()
-        .position(|e| e.accessible_label().as_deref() == Some(from("Cover").as_str()))
-        .unwrap()
-        + 1;
+    // Cover's, by the keys: down past every entry above it that is on.
+    let downs = crate::testing::downs_to(app, &from("Cover"), "the frame menu");
     for _ in 0..downs {
         press(app, Key::DownArrow);
     }
@@ -2211,4 +2214,40 @@ fn the_frame_menu_removes_from_each_collection_the_frame_is_in() {
     assert_eq!(hints(&s, &prints), ["shoot/x.tif"], "and still in Prints");
     assert_eq!(names(&state.borrow()), ["shoot/x.tif"], "Prints still open");
     teardown(s);
+}
+
+/// The grid's saved filters dropdown lists No filter and the saved
+/// filters, then what it can do; one picked by the keys is put on the
+/// bar.
+#[test]
+fn the_grids_dropdown_lists_the_saved_filters_and_puts_one_on() {
+    use crate::testing::settle;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(3));
+    {
+        let mut st = state.borrow_mut();
+        let night = Saved {
+            text: "night".into(),
+            ..Saved::default()
+        };
+        crate::panel::filter_presets::saved(&mut st, &app, "Night shots", night);
+    }
+    app.set_grid_open(true);
+    settle(&app);
+    crate::testing::click_id(&app, "FilterPresets::preset-drop");
+    settle(&app);
+    let titles: Vec<String> = crate::testing::menu_entries(&app)
+        .iter()
+        .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+        .collect();
+    assert_eq!(titles[..2], ["No filter", "Night shots"], "{titles:?}");
+    // The second entry by the keys, as a hand can: the testing backend
+    // places a menu's entries where a pointer would miss them.
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::Return);
+    settle(&app);
+    assert_eq!(state.borrow().views.filter.text, "night");
 }

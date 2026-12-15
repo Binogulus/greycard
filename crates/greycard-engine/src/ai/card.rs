@@ -491,6 +491,7 @@ pub fn give_back_card(ais: &mut [&mut Ai], force: bool) -> bool {
     greycard_ai::runtime::trim_heap();
     for ai in ais.iter_mut() {
         ai.refused.clear();
+        ai.depth_card_freed();
     }
     if let Some((after, card)) = ais.first().and_then(|a| a.free_memory()) {
         tracing::info!(
@@ -536,9 +537,15 @@ impl Ai {
         #[cfg(any(test, feature = "testing"))]
         if self.fill_by_test.is_some() {
             return matches!(
-                engine_for(patch.remove, true, &self.providers, window),
+                engine_for(
+                    patch.remove,
+                    true,
+                    &self.providers,
+                    window,
+                    self.depth_in(patch, window)
+                ),
                 Ok(Engine::Remove)
-            );
+            ) && !(past_four(window) && !self.remove_holds(patch, window));
         }
         let _ = (patch, window);
         engine == Engine::Remove
@@ -1339,8 +1346,18 @@ impl Ai {
     /// The need and the card's whole memory where `patch`, a removal
     /// the remove would make in `window`, is one the card can never
     /// hold ([`FillHaves::why_not`]).
+    /// One past four times the remove's side is LaMa's on such a card
+    /// ([`past_four`]), never refused for it.
     pub(super) fn never_on_card(&self, patch: &Patch, window: Window) -> Option<(u64, u64)> {
-        if !patch.remove || greycard_ai::remove::factor_for(window.width, window.height).is_none() {
+        if past_four(window) {
+            return None;
+        }
+        self.never_holds_removal(patch, window)
+    }
+
+    /// [`Ai::never_on_card`] whatever the window's size.
+    pub(super) fn never_holds_removal(&self, patch: &Patch, window: Window) -> Option<(u64, u64)> {
+        if !self.removal_by_size(patch, window) {
             return None;
         }
         let haves = FillHaves {
@@ -1368,14 +1385,30 @@ impl Ai {
     /// or where [`Ai::never_on_card`] says it first.
     ///
     /// [`run_size`]: greycard_ai::remove::run_size
+    ///
+    /// One past four times the remove's side is LaMa's on such a card
+    /// ([`past_four`]), never refused for it.
     pub(super) fn too_large_for_card(
+        &self,
+        patch: &Patch,
+        window: Window,
+    ) -> Option<(u64, u64, usize)> {
+        if past_four(window) {
+            return None;
+        }
+        self.too_large_removal(patch, window)
+    }
+
+    /// [`Ai::too_large_for_card`] whatever the window's size.
+    pub(super) fn too_large_removal(
         &self,
         patch: &Patch,
         window: Window,
     ) -> Option<(u64, u64, usize)> {
         use greycard_ai::remove::FACTOR;
         const SMALL: usize = 512;
-        if !patch.remove || self.never_on_card(patch, window).is_some() {
+        if !self.removal_by_size(patch, window) || self.never_holds_removal(patch, window).is_some()
+        {
             return None;
         }
         let size = greycard_ai::remove::run_size(window.width, window.height)?;
@@ -1633,6 +1666,9 @@ impl Ai {
             file: _,
             providers: _,
             depth: _,
+            depth_answer: _,
+            depth_failed: _,
+            depth_af: _,
             depth_session,
             depth_lenses: _,
             depth_kept: _,
@@ -1646,6 +1682,8 @@ impl Ai {
                 depth_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 depth_runs: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_short_by_test: _,
             subject,
             sam,
             sky,
@@ -1656,6 +1694,9 @@ impl Ai {
             remove,
             fills_queued: _,
             fill_room: _,
+            fill_available: _,
+            lent: _,
+            elsewhere: _,
             shelf_let_go: _,
             removes_ran,
             denoiser,
@@ -1665,9 +1706,12 @@ impl Ai {
             failed: _,
             windows: _,
             shown: _,
+            hidden_keys: _,
             refused: _,
             short_at_1024: _,
             due_at_512: _,
+            lama_past_four: _,
+            superseded: _,
             fill_fallback: _,
             preview: _,
             own_curve: _,
@@ -1694,6 +1738,8 @@ impl Ai {
                 scene_runs: _,
             #[cfg(any(test, feature = "testing"))]
                 fill_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                f16_by_test: _,
             #[cfg(any(test, feature = "testing"))]
             free_memory_by_test,
             #[cfg(any(test, feature = "testing"))]
@@ -1776,6 +1822,9 @@ impl Ai {
             file: _,
             providers: _,
             depth: _,
+            depth_answer: _,
+            depth_failed: _,
+            depth_af: _,
             depth_session,
             depth_lenses: _,
             depth_kept: _,
@@ -1789,6 +1838,8 @@ impl Ai {
                 depth_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 depth_runs: _,
+            #[cfg(any(test, feature = "testing"))]
+                depth_short_by_test: _,
             subject,
             sam,
             sky,
@@ -1799,6 +1850,9 @@ impl Ai {
             remove,
             fills_queued: _,
             fill_room: _,
+            fill_available: _,
+            lent: _,
+            elsewhere: _,
             shelf_let_go: _,
             removes_ran: _,
             denoiser,
@@ -1808,9 +1862,12 @@ impl Ai {
             failed: _,
             windows: _,
             shown: _,
+            hidden_keys: _,
             refused: _,
             short_at_1024: _,
             due_at_512: _,
+            lama_past_four: _,
+            superseded: _,
             fill_fallback: _,
             preview: _,
             own_curve: _,
@@ -1837,6 +1894,8 @@ impl Ai {
                 scene_runs: _,
             #[cfg(any(test, feature = "testing"))]
                 fill_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+                f16_by_test: _,
             #[cfg(any(test, feature = "testing"))]
                 free_memory_by_test: _,
             #[cfg(any(test, feature = "testing"))]

@@ -254,7 +254,10 @@ impl Checks {
             .iter()
             .map(|&s| {
                 if self.offered(s) {
-                    block_lines(s, self.masks.len())
+                    let lines = block_lines(s, self.masks.len());
+                    // A section with parts sits on a card, which keeps
+                    // half a line clear above its rows and below.
+                    lines + usize::from(lines > 1)
                 } else {
                     0
                 }
@@ -269,7 +272,9 @@ impl Checks {
             }
             let col = usize::from(i >= split);
             let state = self.state(i);
+            let card = heights[i] > 1;
             let at = |line: usize, sub: usize, kind: i32| CarryRow {
+                card,
                 col: col as i32,
                 line: line as i32,
                 sub: sub as i32,
@@ -283,6 +288,7 @@ impl Checks {
                     a11y: text(s.title()).into(),
                     key: s.name().into(),
                     state: state.number(),
+                    span: if card { heights[i] as i32 } else { 0 },
                     ..at(line[col], 0, HEADING)
                 },
             ));
@@ -323,6 +329,7 @@ impl Checks {
                 ));
                 line[col] += 1;
             }
+            line[col] += usize::from(card);
         }
         (rows, line[0].max(line[1]) as i32)
     }
@@ -433,10 +440,11 @@ fn split_at(heights: &[usize]) -> usize {
 
 /// greycard-edit's section and part titles, which the sheet shows
 /// through `text`, marked here for the catalog.
-const _MARK_SECTIONS: [&str; 21] = [
+const _MARK_SECTIONS: [&str; 26] = [
     // Sync sheet: a section of the edit
     crate::marked::tr!("Light"),
     crate::marked::tr!("Display curve"),
+    crate::marked::tr!("Film"),
     crate::marked::tr!("White balance"),
     crate::marked::tr!("Noise"),
     crate::marked::tr!("Detail"),
@@ -452,6 +460,10 @@ const _MARK_SECTIONS: [&str; 21] = [
     crate::marked::tr!("Lens"),
     crate::marked::tr!("Vignette"),
     crate::marked::tr!("Grain"),
+    crate::marked::tr!("Bloom"),
+    crate::marked::tr!("Halation"),
+    crate::marked::tr!("Diffusion"),
+    crate::marked::tr!("Lens blur"),
     crate::marked::tr!("Demosaic"),
     crate::marked::tr!("Camera profile"),
     crate::marked::tr!("Crop"),

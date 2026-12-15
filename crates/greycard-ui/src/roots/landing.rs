@@ -161,6 +161,18 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
             crate::sync::follow_offline(&mut st, app);
             dimmed = true;
             show(&st, app);
+            // Back: watched or on the timer as what it is on now, and
+            // walked, for what changed while it was away.
+            let back: Vec<PathBuf> = st
+                .views
+                .library
+                .roots
+                .list()
+                .iter()
+                .filter(|r| was.contains(*r) && !now.contains(*r))
+                .cloned()
+                .collect();
+            super::came_back(&mut st, app, &back, true);
         }
     }
     match purpose {

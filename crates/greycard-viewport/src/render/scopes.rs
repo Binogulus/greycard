@@ -46,6 +46,7 @@ pub(super) struct EditKey {
     tint: Tint,
     matrix: [[f32; 2]; 2],
     persp: [f32; 2],
+    empty_black: bool,
     plane: (f32, f32),
     frame_origin: (f32, f32),
     frame_size: (f32, f32),
@@ -74,6 +75,7 @@ impl EditKey {
             tint: v.tint,
             matrix: v.matrix,
             persp: v.persp,
+            empty_black: v.empty_black,
             plane: v.plane,
             frame_origin: v.frame_origin,
             frame_size: v.frame_size,
@@ -150,6 +152,15 @@ pub(super) struct Taken {
     tap: Option<Tap>,
     weigh_by: Option<usize>,
     picture: u64,
+}
+
+impl Taken {
+    /// Whether its bins are weighed by the analysis picture's alpha: a
+    /// mask's coverage, or the picture's share of each pixel of a
+    /// frame that reaches past its edge (`View::weigh_share`).
+    fn weighted(&self) -> bool {
+        self.weigh_by.is_some() || self.key.empty_black
+    }
 }
 
 /// One analysis and its read back: the whole frame drawn small,
@@ -234,7 +245,7 @@ impl Readback {
                     let mut bins =
                         bytemuck::cast_slice::<u8, u32>(&data)[..taken.scope.bin_count()].to_vec();
                     drop(data);
-                    if taken.weigh_by.is_some() {
+                    if taken.weighted() {
                         scope::normalize(&mut bins, (t.width() * t.height()) as usize);
                     }
                     self.latest = Some((taken.scope, bins));
@@ -491,6 +502,7 @@ impl Renderer {
                 &navigator,
                 &View {
                     weigh_by: None,
+                    weigh_share: false,
                     ..whole
                 },
                 true,
@@ -640,6 +652,14 @@ impl Renderer {
         self.scopes.pictures += 1;
     }
 
+    /// The scopes are on show again after a time nothing drew them:
+    /// the last bins read are handed out once more by the next
+    /// [`Self::analyze`].
+    pub fn show_scopes_again(&mut self) {
+        let main = &mut self.scopes.main;
+        main.fresh = main.latest.is_some();
+    }
+
     /// The tapped histogram is not wanted for now (the curve editor
     /// hidden): one on its way is let go when it lands, and the next
     /// call takes its own afresh, so it never draws bins taken before.
@@ -679,7 +699,7 @@ impl Renderer {
                 scope::COLUMNS as u32,
                 scope::WHEEL as u32,
                 scope::LEVELS as u32,
-                u32::from(taken.weigh_by.is_some()),
+                u32::from(taken.weighted()),
                 0,
                 0,
                 0,
@@ -769,8 +789,10 @@ fn whole_frame(v: &View, weigh_by: Option<usize>, most: u32) -> View {
         center: (iw.floor() / 2.0, ih.floor() / 2.0),
         show_mask: None,
         show_sharpen: false,
+        show_output_sharpen: false,
         mask_alone: false,
         weigh_by,
+        weigh_share: v.empty_black,
         warn: Warn::default(),
         ..v.clone()
     }

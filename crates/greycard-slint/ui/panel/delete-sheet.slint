@@ -5,7 +5,8 @@
 // only a click reaches it.
 
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, Tally, PathText, NamedLine } from "../controls.slint";
+import { Fact } from "../structs.slint";
 
 // A button that only a click presses: no focus to take, so no key
 // reaches it. Red, for the one thing on this sheet that cannot be
@@ -19,7 +20,7 @@ export component DangerButton inherits Rectangle {
     // presses it.
     accessible-role: button;
     accessible-label: root.text;
-    height: Theme.control-height;
+    height: Theme.input-height;
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: Theme.warn-red;
@@ -60,6 +61,9 @@ export component DeleteSheet inherits Rectangle {
     /// Whether the frames are on an archive (§216): a line, not a
     /// refusal; empty with no archive.
     in property <string> delete-archive;
+    /// What goes, in figures, and the one folder it goes from.
+    in property <[Fact]> delete-facts;
+    in property <string> delete-place;
     /// Offer the trash: the default, and Enter's.
     in property <bool> delete-trash;
     /// Offer the permanent delete: a click's only.
@@ -74,7 +78,7 @@ export component DeleteSheet inherits Rectangle {
     background: #000000a0;
     TouchArea { clicked => { root.delete-answered(0); } }
     Rectangle {
-        width: 460px;
+        width: 560px;
         height: sheet.preferred-height;
         background: Theme.surface;
         border-radius: Theme.radius-lg;
@@ -104,14 +108,21 @@ export component DeleteSheet inherits Rectangle {
             sheet := VerticalLayout {
                 padding: Theme.space-5;
                 spacing: Theme.space-3;
-                Text {
+                NamedLine {
+                    // Said as the plain title says it.
+                    accessible-role: text;
+                    accessible-label: root.delete-title;
                     text: root.delete-title;
-                    font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
-                    color: Theme.text;
-                    wrap: word-wrap;
+                    // A path fits at its own size, not the title's.
+                    name-size: Theme.font-xs;
                 }
-                Text {
+                if root.delete-facts.length > 0: Tally {
+                    facts: root.delete-facts;
+                }
+                if root.delete-place != "": PathText {
+                    text: root.delete-place;
+                }
+                if root.delete-text != "": Text {
                     text: root.delete-text;
                     font-size: Theme.font-sm;
                     color: Theme.text-secondary;
@@ -123,7 +134,7 @@ export component DeleteSheet inherits Rectangle {
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
-                Text {
+                if root.delete-note != "": Text {
                     text: root.delete-note;
                     font-size: Theme.font-sm;
                     color: root.delete-trash ? Theme.text-secondary : Theme.warn-red;
@@ -144,11 +155,13 @@ export component DeleteSheet inherits Rectangle {
                         text: @tr("Move to the trash");
                         icon: @image-url("../icons/trash-2.svg");
                         primary: true;
+                        destructive: true;
                         clicked => { root.delete-answered(1); }
                     }
                     if root.delete-trash && root.delete-confirm != "": PanelButton {
                         text: root.delete-confirm;
                         primary: true;
+                        destructive: true;
                         clicked => { root.delete-answered(1); }
                     }
                 }

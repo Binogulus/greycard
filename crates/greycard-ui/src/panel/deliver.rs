@@ -143,8 +143,9 @@ pub(crate) fn highlight_fill_takes(frame: Option<&greycard_core::raw::RawFrame>)
 /// remove ([`Outcome::Filling`]).
 pub(crate) fn filling_words(name: &str, made: usize, of: usize, lesser: bool) -> String {
     if lesser {
-        // Status line: a Best or Fast fill whose window is past the
-        // remove's largest, made by Patch's model instead.
+        // Status line: a Best or Fast fill made by Patch's model
+        // instead: a long thin stroke across a window past the remove's
+        // largest, or a window past it the remove cannot make here.
         tr!(
             "developing... {name} is too large for remove, using Patch instead",
             name = name
@@ -389,6 +390,43 @@ fn answered(st: &mut State, frame: &crate::versions::Key, began: std::time::Inst
     }
 }
 
+/// Whether the worker's answer for `frame` in cell `index`, begun at
+/// `began`, is newer than the last one taken for that cell, noted as the
+/// last when it is (a frame queued twice is two cells, and one's answer
+/// is not the other's). The
+/// pool begins a frame's next answer only once the one in hand is made
+/// (`thumbpool::serve`), so the one begun later knows more, its edit's
+/// pictures above all; but a thread put off between its making and its
+/// delivery can land after it. The older one's picture and marks would
+/// then stand for good, nothing asking again (an hourglass over the
+/// edit's picture, or over a look that cannot be made).
+fn newest(
+    st: &mut State,
+    frame: &crate::versions::Key,
+    index: usize,
+    began: std::time::Instant,
+) -> bool {
+    if older(st, frame, index, began) {
+        return false;
+    }
+    st.views.answer_began.insert((frame.clone(), index), began);
+    true
+}
+
+/// Whether an answer for `frame` in cell `index`, begun at `began`, is
+/// older than the last one taken for that cell ([`newest`]), not noted.
+fn older(
+    st: &State,
+    frame: &crate::versions::Key,
+    index: usize,
+    began: std::time::Instant,
+) -> bool {
+    st.views
+        .answer_began
+        .get(&(frame.clone(), index))
+        .is_some_and(|&last| last > began)
+}
+
 /// One picture from the thumbnails' pool, or word that none could be
 /// made, put on its file's row.
 pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
@@ -408,7 +446,7 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             // A thumbnail of a list since replaced by another folder's,
             // or renumbered under it, would land on a stranger's cell:
             // only its own frame's.
-            if st.key_of(index) != Some(frame.clone()) {
+            if st.key_of(index) != Some(frame.clone()) || !newest(st, &frame, index, began) {
                 return;
             }
             // What it is of, for the tile's marks: the picture that
@@ -468,6 +506,18 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             frame,
             began,
         } if st.key_of(index).as_ref() == Some(&frame) => {
+            // Under a root that is offline a miss says only that the
+            // file could not be reached: it never outranks a picture,
+            // and one begun before it (made from the file as the root
+            // went, landing after the cache's miss) is still taken.
+            let stale = if crate::rows::is_offline(st, index) {
+                older(st, &frame, index, began)
+            } else {
+                !newest(st, &frame, index, began)
+            };
+            if stale {
+                return;
+            }
             count_thumb(st, index, None, 0.0);
             // Nothing larger came: what was asked is what is in hand,
             // so the next look at a larger cell asks again.
@@ -883,6 +933,21 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         } => {
             release_thumbnails();
             let mut st = state.borrow_mut();
+            // The Original beside the edit, under a generation of its
+            // own: neither the edit's develop nor stale for one.
+            if crate::panel::beside::is_ours(generation) {
+                let landed = Landed {
+                    image,
+                    kind,
+                    guide,
+                    planes,
+                    white,
+                    generation,
+                    full: None,
+                };
+                crate::panel::beside::landed(&mut st, app, generation, &landed);
+                return;
+            }
             if generation != st.develop.generation {
                 return;
             }
@@ -911,11 +976,23 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // on the same place, when the develop's frame is laid out.
             st.develop.stood_view = crate::panel::cull::stood_view(&st, generation);
             // The picture held from the last file gives way, fitted,
-            // unless this frame was zoomed into since.
+            // unless this frame was zoomed into since, or the zoom is
+            // kept between frames, and the frame left's view carried to
+            // this one waits to be placed (`viewport::frame_on_show`).
             let held = st.develop.held.is_some();
             crate::panel::mask::held_let_go(&mut st);
             if held && st.develop.stood_view.is_none() {
-                st.develop.zoom = 0.0;
+                let open = st.current;
+                let carried = open
+                    .and_then(|c| crate::panel::viewport::arriving_for(&st, c))
+                    .map(|a| (a.zoom, a.free));
+                match carried {
+                    Some((zoom, free)) => {
+                        st.develop.zoom = zoom;
+                        st.develop.zoom_free = free;
+                    }
+                    None => st.develop.zoom = 0.0,
+                }
             }
             // A new source, or a fit view, is centered on the next
             // frame, by the render, which knows the frame's size (the
@@ -1047,6 +1124,29 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     name = name
                 ));
             }
+            // The lens blur without its depth: the model offered where
+            // it is not here, as the denoiser's is. Why, in the log.
+            let lens_blur = st.develop.edit.lens_blur.options().is_some();
+            if !original {
+                st.develop.lens_depth = fills.depth_given.clone();
+                st.develop.lens_depth_pending =
+                    lens_blur && fills.depth == crate::worker::DepthReport::Pending;
+            }
+            // Said only where the model is what is missing: a run that
+            // failed with it in the store is the log's alone.
+            if lens_blur && let crate::worker::DepthReport::Missing(why) = &fills.depth {
+                tracing::info!("lens blur: the depth map: {why}");
+                let model = &greycard_ai::DEPTH;
+                if !st.develop.store.as_ref().is_some_and(|s| s.have(model)) {
+                    without.push(tr!("Lens blur needs the Depth model"));
+                    if st.sheets.fetch.is_none()
+                        && !st.sheets.fetching
+                        && !st.sheets.declined.contains(&model.id)
+                    {
+                        offer_model(&mut st, app, model, false);
+                    }
+                }
+            }
             // Each Fill that did not run, signed at its row for as long
             // as the develops say so; the Original's develop is not the
             // edit's, and the rows keep what the edit's last said.
@@ -1152,6 +1252,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .filter(|_| !left && !original)
                     .and_then(|id| st.develop.edit.retouch.patches.iter().find(|p| p.id == *id))
                     .map(|p| filling_words(&p.name(), 0, fills.pending.len(), false));
+                // The lens blur's depth, made after this picture.
+                let depth_next = (lens_blur
+                    && fills.depth == crate::worker::DepthReport::Pending
+                    && !left
+                    && !original)
+                    .then(|| tr!("Making the depth map…"));
                 // A frame whose masks wait on a shape nothing has
                 // measured yet is read-only, and says so first (§724).
                 let read_only = st
@@ -1159,24 +1265,33 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .filter(|&c| st.line(c).is_some_and(|l| l.current_waits()))
                     .map(|c| crate::panel::browser::read_only_words(&st, c));
                 // Said once when a refused turn left the same words.
-                let said = said.filter(|s| Some(s) != read_only.as_ref());
-                let status: Vec<String> = read_only
-                    .into_iter()
-                    .chain(said)
-                    .chain(start)
-                    .chain(without)
-                    .chain(fills_next)
-                    .chain(filling)
-                    .collect();
-                let status = status.join("; ");
-                let status = match card_short {
-                    Some(c) if status.is_empty() => c,
-                    Some(c) => format!("{c} {status}"),
-                    None => status,
+                let said = said.filter(|s| Some(s.text()) != read_only.as_deref());
+                let fades = matches!(said, Some(crate::panel::plate::Said::Done(_)));
+                // The line with the action's words and without: a
+                // finished action's go down on their own (`plate`),
+                // and the line without them stands.
+                let line = |said: Option<&str>| {
+                    let status: Vec<&str> = (read_only.as_deref().into_iter())
+                        .chain(said)
+                        .chain(start.as_deref())
+                        .chain(without.as_deref())
+                        .chain(fills_next.as_deref())
+                        .chain(depth_next.as_deref())
+                        .chain(filling.as_deref())
+                        .collect();
+                    let status = status.join("; ");
+                    match &card_short {
+                        Some(c) if status.is_empty() => c.clone(),
+                        Some(c) => format!("{c} {status}"),
+                        None => status,
+                    }
                 };
-                app.set_status(status.into());
+                let status = line(said.as_ref().map(|s| s.text()));
+                let under = line(None);
+                crate::panel::plate::landed(&mut st, app, status, under, fades, settles);
             } else {
                 show_hint(app, &mut st, &picking_hint(picking.as_str()));
+                crate::panel::plate::unstand(&mut st);
             }
             // Its line goes to the log; the status line says what shows.
             if original {
@@ -1186,6 +1301,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     image.height()
                 );
                 app.set_status(crate::panel::original::word().into());
+                crate::panel::plate::stands(&mut st, app);
+            } else if st.develop.beside.on {
+                // The before and after view's word, where the landing
+                // has nothing else to say.
+                crate::panel::beside::edit_said(&mut st, app);
             }
             // The picture the viewport draws from the next frame on,
             // whether it takes a camera picture's place or stands
@@ -1241,6 +1361,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 // a turn to wait for): a capture may go.
                 st.launch.awaiting_turn = false;
             }
+            crate::panel::edit::develop_answered(&mut st, app);
         }
         // By the file, not the generation: a slider moved during the
         // open's develop has moved the generation on.
@@ -1271,9 +1392,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // The outline on the viewport says where; this says why
             // the picture has not moved yet, and how much of the wait
             // is left when more than one fill is ahead.
-            if generation == state.borrow().develop.generation {
+            let mut st = state.borrow_mut();
+            if generation == st.develop.generation {
                 app.set_fill_fraction(0.0);
                 app.set_status(filling_words(&name, made, of, lesser).into());
+                crate::panel::plate::unstand(&mut st);
             }
         }
         // The bar under way with the fill: how many of its steps are
@@ -1295,9 +1418,16 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let mut st = state.borrow_mut();
             // Recorded whether or not the develop is still the wanted one.
             tracing::error!("failed: {message}");
+            if crate::panel::beside::is_ours(generation) {
+                crate::panel::beside::failed(&mut st, app, generation, &message);
+                return;
+            }
             if generation == st.develop.generation {
                 app.set_status(tr!("failed: {message}", message = message).into());
+                crate::panel::plate::unstand(&mut st);
                 app.set_busy(false);
+                // No Original comes over a develop that failed.
+                crate::panel::beside::edit_failed(&mut st, app, generation);
                 // No fill of it is coming, nor a settle.
                 st.develop.fills_pending.clear();
                 st.develop.highlight_pending = false;
@@ -1328,6 +1458,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     st.launch.failed = true;
                     let _ = slint::quit_event_loop();
                 }
+                crate::panel::edit::develop_answered(&mut st, app);
             }
         }
         Outcome::Mask {
@@ -1654,6 +1785,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.masks_failed.clear();
             crate::panel::mask::tries_afresh(&mut st);
             st.sheets.fetch_failed.retain(|id| *id != model.id);
+            crate::panel::mask::show_missing(&st, app);
             let short = model.name.split(',').next().unwrap_or(model.name);
             app.set_status(tr!("{name} is ready", name = short).into());
             if model.id == greycard_ai::SAM3.id {
@@ -1836,11 +1968,29 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             );
             crate::panel::models::pump(&mut st, app);
         }
+        Outcome::FilmFetching { done, total } => {
+            crate::panel::film_data::progress(&mut state.borrow_mut(), app, done, total);
+        }
+        Outcome::FilmFetched => {
+            let mut st = state.borrow_mut();
+            crate::panel::film_data::landed(&mut st, app, None, false);
+            // An edit with a film on, developed without it, has it now.
+            if st.develop.edit.film.enabled && st.culling.cull.is_none() {
+                develop_again(&mut st, app);
+            }
+        }
+        Outcome::FilmFetchFailed { message, stopped } => {
+            crate::panel::film_data::landed(&mut state.borrow_mut(), app, Some(&message), stopped);
+        }
         Outcome::SetFrameStarted { set, index, name } => {
             let mut st = state.borrow_mut();
             if exporting(&st, &set) {
                 let line = crate::panel::export_queue::progress_line(&st, &set, index, &name);
                 let (at, total) = crate::panel::export_queue::position(&st, &set, index);
+                if let Some(id) = st.work.jobs.of_set(&set) {
+                    st.work.jobs.progress(id, index, line.clone());
+                    st.work.jobs.show(app);
+                }
                 app.set_export_line(line.into());
                 app.set_export_fraction(share(at, total));
             }
@@ -1865,6 +2015,24 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             let ran = !matches!(done, queue::Done::Canceled);
             let failed = matches!(done, queue::Done::Failed { .. });
+            // Its row on the jobs list: a frame further, the line as
+            // the frame's start said it.
+            if ran {
+                let mut st = state.borrow_mut();
+                if let Some(id) = st.work.jobs.of_set(&set) {
+                    if failed {
+                        st.work.jobs.mark_failed(id);
+                    }
+                    let line = st
+                        .work
+                        .jobs
+                        .get(id)
+                        .map(|j| j.line.clone())
+                        .unwrap_or_default();
+                    st.work.jobs.progress(id, index + 1, line);
+                    st.work.jobs.show(app);
+                }
+            }
             // Its state no longer held for it: recorded below, or not
             // to be.
             state
@@ -1976,6 +2144,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     ended(&mut st, app, &line, noted || !plain(&tally));
                 }
             }
+            if let Some(id) = st.work.jobs.of_set(&set) {
+                st.work.jobs.finish(id, set.is_canceled(), line.clone());
+                st.work.jobs.show(app);
+            }
             // The queue's entry: what is left of it kept, and the next
             // begun unless the set was stopped.
             crate::panel::export_queue::set_done(&mut st, app, &set, &tally, &line);
@@ -2053,7 +2225,8 @@ fn develop_for(st: &mut State, app: &App, arrived: impl Fn(&greycard_ai::Model) 
         .and_then(|t| greycard_ai::denoiser_for(t, xtrans))
         .is_some_and(&arrived);
     // Either fill model: a patch drawn for the remove is LaMa's where
-    // its window is past the remove's.
+    // it is a thin stroke across a window past the remove's, or a
+    // window past it the remove cannot make here.
     let fill = (arrived(&greycard_ai::FILL)
         || arrived(&greycard_ai::REMOVE)
         || arrived(&greycard_ai::REMOVE_FAST))
@@ -2198,35 +2371,86 @@ pub(crate) fn set_frames_of(st: &mut State, app: &App, frames: &[usize]) -> SetF
 
 /// The capture time's shift of the file at `source`, as an export
 /// carries it: the meta the window holds for a file it lists (read, or
-/// standing in from its row), and otherwise the sidecar beside it. The
-/// shift is the meta's and not the edit's, so it is taken as the set
-/// starts, a queued entry's included, rather than when it was queued.
+/// standing in from its row), and otherwise the sidecar beside it
+/// ([`sidecar_beside`]). The shift is the meta's and not the edit's, so
+/// it is taken as the set starts, a queued entry's included, rather
+/// than when it was queued.
 fn time_shift_of(st: &State, source: &Path) -> i64 {
     match st.file_by_path(source) {
         Some(f) => st.sidecars[f].meta.time_shift,
-        None => greycard_edit::Sidecar::load_as_file(source)
-            .ok()
-            .flatten()
-            .map_or(0, |s| s.meta.time_shift),
+        None => sidecar_beside(st, source).meta.time_shift,
     }
 }
 
-/// The title, caption, location, stars, and label of the file at
-/// `source`, as an export carries them (`export::said_of`): the meta
-/// the window holds for a file it lists and has read, and otherwise the
-/// sidecar beside it, since a row standing in for an unread sidecar
-/// carries no title, caption, or location. Taken as the set starts, as
-/// the shift is.
-fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
-    let read = |f: usize| st.from_row.get(f).is_none_or(|r| r.read);
+/// The sidecar of the file at `source` as an export reads it: the one
+/// the window holds for a file it lists and has read, and otherwise
+/// the one beside it ([`sidecar_beside`]), since a row standing in for
+/// an unread sidecar carries no records, title, caption, or location.
+/// Its meta gives the words an export carries (`export::said_of`), its
+/// records what an export over a file of ours compares, and both are
+/// taken as the set starts, as the shift is.
+fn frame_sidecar<'a>(st: &'a State, source: &Path) -> std::borrow::Cow<'a, greycard_edit::Sidecar> {
+    let read = |idx: usize| st.from_row.get(idx).is_none_or(|r| r.read);
     match st.file_by_path(source) {
-        Some(f) if read(f) => greycard_render::export::said_of(&st.sidecars[f].meta),
-        _ => greycard_edit::Sidecar::load_as_file(source)
-            .ok()
-            .flatten()
-            .map(|s| greycard_render::export::said_of(&s.meta))
-            .unwrap_or_default(),
+        Some(idx) if read(idx) => std::borrow::Cow::Borrowed(&st.sidecars[idx]),
+        _ => std::borrow::Cow::Owned(sidecar_beside(st, source)),
     }
+}
+
+/// The sidecar of the file at `source`, read on the window's thread
+/// from what lies beside the file, never from the file itself: with
+/// sidecars on, the `.gcd` with what the XMP beside it says taken over
+/// its meta by the open's own rules (`on_disk::read_words`), nothing
+/// written; with them off, nothing, as the window reads nothing beside
+/// a frame then (`held::from_disk_knowing`). A frame never opened, a
+/// queued entry's from another folder above all, so carries the
+/// keywords another program put in its XMP.
+///
+/// What the file says inside it (the camera's stars, the words another
+/// program wrote into its packet) is the index row's where the window
+/// lists the frame and its row has them, and otherwise none: reading it
+/// would fetch the head of every unread frame with no `.gcd` on this
+/// thread, so such a frame's export carries none of it, as it did
+/// before it read the XMP. Under a root that is offline nothing is
+/// read, as the window reads no sidecar there, and the export carries
+/// no words.
+fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
+    use greycard_edit_io::on_disk::{CameraStars, Lift, read_words};
+    let fresh = st.window.fresh();
+    let inside = match st
+        .file_by_path(source)
+        .and_then(|f| st.from_row.get(f))
+        .map(|r| r.knows().stars)
+    {
+        Some(CameraStars::Given(inside)) => inside,
+        _ => Default::default(),
+    };
+    let offline = crate::rows::offline_root_of(st, source);
+    if let Some(root) = &offline {
+        tracing::info!(
+            "{}: its sidecar is not read for the export, {} being offline",
+            source.display(),
+            root.display()
+        );
+    }
+    match st.window.sidecars() {
+        Some(_) if offline.is_none() => read_words(source, fresh, inside),
+        _ => {
+            let knows = greycard_library::held::Knows {
+                lift: Lift::Left,
+                stars: CameraStars::Given(inside),
+            };
+            greycard_library::held::from_disk_knowing(source, None, fresh, |_, _| None, knows)
+                .sidecar
+        }
+    }
+}
+
+/// Whether the worker reads the position a geotagger put in the XMP
+/// beside the file at `source` (`queue::Frame::read_position`): when
+/// its sidecar would be read, with sidecars on and its root online.
+fn reads_position(st: &State, source: &Path) -> bool {
+    st.window.sidecars().is_some() && crate::rows::offline_root_of(st, source).is_none()
 }
 
 /// The version cell `c` is, as an export names it: none for the file's
@@ -2295,7 +2519,7 @@ fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many files [`shot_of`] has read, the index having no row.
+    /// How many files [`shot_of`] has read for naming.
     pub(crate) static SHOTS_READ: RefCell<usize> = const { RefCell::new(0) };
 }
 
@@ -2303,7 +2527,7 @@ thread_local! {
     /// The [`export_name::Shot`] of each file asked for since the
     /// sheet opened or the last export started: the sheet's line asks
     /// at every keystroke, and the set again as it starts.
-    static SHOTS: RefCell<HashMap<PathBuf, export_name::Shot>> = RefCell::new(HashMap::new());
+    static SHOTS: RefCell<HashMap<(PathBuf, bool), export_name::Shot>> = RefCell::new(HashMap::new());
 }
 
 /// Forget the files' shots: the sheet opened, or a set has its names.
@@ -2332,27 +2556,45 @@ fn any_output_sharpens(st: &State, app: &App) -> bool {
 
 /// What `{date}` and `{camera}` fill from for `source`, file `file` of
 /// the list when it is one: the index's row when it has one, which
-/// asks nothing of the disk, else the file's metadata read from the
-/// pieces of it it is in.
-fn shot_of(st: &State, file: Option<usize>, source: &Path) -> export_name::Shot {
-    if let Some(shot) = SHOTS.with(|s| s.borrow().get(source).cloned()) {
+/// asks nothing of the disk unless milliseconds are needed, else the
+/// file's metadata read from the pieces of it it is in.
+fn shot_of(
+    st: &State,
+    file: Option<usize>,
+    source: &Path,
+    milliseconds: bool,
+) -> export_name::Shot {
+    let key = (source.to_path_buf(), milliseconds);
+    if let Some(shot) = SHOTS.with(|s| s.borrow().get(&key).cloned()) {
         return shot;
     }
     let row = file
         .and_then(|f| st.views.index_ids.get(f).copied().flatten())
         .and_then(|id| st.views.index_reader.as_ref()?.by_id(id).ok().flatten());
-    let shot = match row {
-        Some(row) => export_name::Shot {
+    let shot = match (row, milliseconds) {
+        (Some(row), false) => export_name::Shot {
             taken: row.exif.taken,
+            milliseconds: None,
             camera: row.exif.camera,
         },
-        None => {
+        (row, milliseconds) => {
             #[cfg(test)]
             SHOTS_READ.with(|n| *n.borrow_mut() += 1);
-            export_name::read_shot(source)
+            let read = export_name::read_shot(source);
+            match row {
+                // An offline frame's file will not read, so the read
+                // has no capture time; its index row still holds the
+                // real one, and only the milliseconds are unknown.
+                Some(row) if milliseconds && read.taken.is_none() => export_name::Shot {
+                    taken: row.exif.taken,
+                    milliseconds: None,
+                    camera: row.exif.camera,
+                },
+                _ => read,
+            }
         }
     };
-    SHOTS.with(|s| s.borrow_mut().insert(source.to_path_buf(), shot.clone()));
+    SHOTS.with(|s| s.borrow_mut().insert(key, shot.clone()));
     shot
 }
 
@@ -2378,7 +2620,7 @@ fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name:
         .iter()
         .map(|&source| {
             let file = files.get(source).copied();
-            let shot = shots.then(|| shot_of(st, file, source));
+            let shot = shots.then(|| shot_of(st, file, source, pattern.contains("{ms}")));
             let shift = match file {
                 Some(f) if date => st.sidecars[f].meta.time_shift,
                 _ if date => time_shift_of(st, source),
@@ -2402,36 +2644,6 @@ pub(crate) fn set_stems(st: &State, frames: &SetFrames, pattern: &str) -> Vec<St
     stems
 }
 
-/// The sidecar of the file at `source` as an export reads it: the one
-/// the window holds for a file it lists and has read, and otherwise the
-/// one beside it, since a row standing in for an unread sidecar
-/// carries no records.
-fn with_frame_sidecar<R>(
-    st: &State,
-    source: &Path,
-    f: impl FnOnce(&greycard_edit::Sidecar) -> R,
-) -> Option<R> {
-    let read = |idx: usize| st.from_row.get(idx).is_none_or(|r| r.read);
-    match st.file_by_path(source) {
-        Some(idx) if read(idx) => Some(f(&st.sidecars[idx])),
-        _ => greycard_edit::Sidecar::load_as_file(source)
-            .ok()
-            .flatten()
-            .map(|s| f(&s)),
-    }
-}
-
-/// [`queue::ours`] of the frame of `source` and `version` for `out`.
-fn frame_ours(
-    st: &State,
-    source: &Path,
-    version: Option<&queue::Version>,
-    out: &Path,
-) -> Option<queue::Ours> {
-    let version = version.map(|v| v.id.as_str());
-    with_frame_sidecar(st, source, |s| queue::ours(s, version, out)).flatten()
-}
-
 /// Send `frames` to the worker as a set, into `folder`, or with none
 /// into `sub` under each file's folder or beside each file, each under
 /// its stem of `stems` ([`set_stems`]), and hold the set to cancel it.
@@ -2443,6 +2655,17 @@ pub(crate) fn start_set(
     on_exists: export::OnExists,
 ) -> Option<Arc<queue::Set>> {
     start_set_beside(st, app, set, on_exists, Vec::new())
+}
+
+/// [`queue::ours`] of the frame of `source` and `version` for `out`.
+fn frame_ours(
+    st: &State,
+    source: &Path,
+    version: Option<&queue::Version>,
+    out: &Path,
+) -> Option<queue::Ours> {
+    let version = version.map(|v| v.id.as_str());
+    queue::ours(&frame_sidecar(st, source), version, out)
 }
 
 /// [`start_set`], the files `beside` names written beside what is
@@ -2492,12 +2715,22 @@ fn start_set_beside(
         .zip(outs)
         .map(
             |((source, edit, turn, seed_blend, version), (out, moved_from))| {
+                // Read once: a frame the window never read is read
+                // from disk here.
+                let sidecar = frame_sidecar(st, &source);
                 let ours = (on_exists == export::OnExists::OverwriteIfChanged)
-                    .then(|| frame_ours(st, &source, version.as_ref(), &out))
+                    .then(|| {
+                        let version = version.as_ref().map(|v| v.id.as_str());
+                        queue::ours(&sidecar, version, &out)
+                    })
                     .flatten();
                 queue::Frame {
-                    time_shift: time_shift_of(st, &source),
-                    said: Box::new(said_of(st, &source)),
+                    time_shift: match st.file_by_path(&source) {
+                        Some(f) => st.sidecars[f].meta.time_shift,
+                        None => sidecar.meta.time_shift,
+                    },
+                    said: Box::new(greycard_render::export::said_of(&sidecar.meta)),
+                    read_position: reads_position(st, &source),
                     source,
                     edit,
                     version,
@@ -2534,6 +2767,12 @@ fn start_set_beside(
     app.set_export_running(true);
     app.set_export_stopping(false);
     st.work.exporting = Some(set.clone());
+    st.work.jobs.start(
+        crate::jobs::export_name(&set),
+        frames.len(),
+        crate::jobs::Of::Export(set.clone()),
+    );
+    st.work.jobs.show(app);
     st.work.export_held.extend(
         frames
             .iter()
@@ -2644,7 +2883,7 @@ fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
         2 => (policy, Vec::new()),
         _ => {
             st.work.export_choosing = false;
-            app.set_status(tr!("export canceled").into());
+            crate::panel::plate::say_done(st, app, tr!("export canceled"));
             return;
         }
     };
@@ -2734,6 +2973,18 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
             .unwrap_or_else(|| file_name(path))
     })
     .unwrap_or_default()
+}
+
+/// The file [`name_example`] is of, by its name: the set's first
+/// frame. Empty with no frame.
+pub(crate) fn name_source(st: &State) -> String {
+    chosen_frames(st)
+        .first()
+        .copied()
+        .or(st.current)
+        .and_then(|c| st.path_at(c))
+        .map(|source| file_name(source))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -2943,7 +3194,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 crate::panel::export_queue::stop_look(&mut state.borrow_mut(), &app);
                 return;
             }
-            if let Some(set) = &state.borrow().work.exporting
+            let mut st = state.borrow_mut();
+            if let Some(set) = st.work.exporting.clone()
                 && !set.is_canceled()
             {
                 set.cancel();
@@ -2951,6 +3203,51 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // hand finishes.
                 app.set_export_stopping(true);
                 app.set_export_line(tr!("stopping the export after the frame in hand...").into());
+                if let Some(id) = st.work.jobs.of_set(&set) {
+                    st.work.jobs.stopping(id);
+                    st.work.jobs.show(&app);
+                }
+            }
+        });
+    }
+    // A job's row: its Stop is the work's own Stop.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_job_stopped(move |id| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let ours = {
+                let st = state.borrow();
+                st.work
+                    .exporting
+                    .as_ref()
+                    .is_some_and(|set| st.work.jobs.of_set(set) == Some(id))
+            };
+            if ours {
+                app.invoke_export_stop();
+                return;
+            }
+            let kind = state.borrow().work.jobs.kind(id);
+            match kind {
+                Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
+                Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
+                Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
+                Some(crate::jobs::Kind::Film) => {
+                    crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
+                }
+                _ => {}
+            }
+        });
+    }
+    // A failed job's ×: off the list, which keeps failures until then.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_job_dismissed(move |id| {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                st.work.jobs.dismiss(id);
+                st.work.jobs.show(&app);
             }
         });
     }
@@ -2978,6 +3275,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             },
         );
         app.on_export_name_refused(|pattern| export_name::refused(&pattern));
+    }
+    {
+        let state = state.clone();
+        app.on_export_name_source(move |_name, _index, _count| {
+            // As the Folder row: nothing while the state is lent out.
+            let Ok(st) = state.try_borrow() else {
+                return slint::SharedString::default();
+            };
+            name_source(&st).into()
+        });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -3052,7 +3359,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if sheet::save_as(&mut st.work.export_presets, name, &current) {
                 show_presets_picker(&app, &st.work.export_presets, Some(name));
                 keep_presets(&st, &app);
-                app.set_status(tr!("export preset {name} saved", name = name).into());
+                let said = tr!("export preset {name} saved", name = name);
+                crate::panel::plate::say_done(&mut st, &app, said);
             }
         });
     }
@@ -3077,7 +3385,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if sheet::delete(&mut st.work.export_presets, &name) {
                 show_presets_picker(&app, &st.work.export_presets, None);
                 keep_presets(&st, &app);
-                app.set_status(tr!("export preset {name} deleted", name = name).into());
+                let said = tr!("export preset {name} deleted", name = name);
+                crate::panel::plate::say_done(&mut st, &app, said);
             }
         });
     }

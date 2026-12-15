@@ -1,0 +1,85 @@
+// The browser's filter, which Rust owns. Both bars, the grid header's
+// and the CULLING section's, read it and call back through this
+// global, so we keep one filter and never two that drift; what is a
+// view's own, such as which sections are open, stays on the view.
+
+import { FacetRow, FilterChip } from "../structs.slint";
+import { MenuOption } from "../kit/dropdown.slint";
+
+export global FilterState {
+    /// Rating, flag, and color-label filter chips, exact-rating mode, and
+    /// search text. Applies across the filmstrip, grid, and keyboard navigation
+    /// in both Library and Cull. Rust owns the filter state; Slint reflects it.
+    in property <[FilterChip]> stars: [];
+    in property <[FilterChip]> flags: [];
+    in property <[FilterChip]> labels: [];
+    in property <bool> exact: false;
+    in-out property <string> text: "";
+    /// Whether each section asks something: its toggle shows a dot
+    /// while it is off, so a filter never hides behind a shut section.
+    in property <bool> text-in-force: false;
+    in property <bool> attribute-in-force: false;
+    in property <bool> metadata-in-force: false;
+    /// The Metadata columns shown, each All and then its facet's
+    /// values, and every facet, for a column header's menu.
+    in property <[FacetRow]> columns: [];
+    in property <[FacetRow]> facet-kinds: [];
+    /// The note beside the toggles: how far the index has got, or why
+    /// the columns have no EXIF values yet.
+    in property <string> facet-note: "";
+    /// Count of matching frames and total frames in the current view.
+    in property <int> shown: 0;
+    in property <int> total: 0;
+    /// True when any filter criterion is active.
+    in property <bool> on: false;
+    /// Set by Rust when a shortcut requests focus on the filter text field;
+    /// the active FilterBar focuses its field and resets this to false.
+    in-out property <bool> focus: false;
+    /// A column's facet chosen (its place, the facet's code), a column
+    /// removed or added, and a value clicked (the facet's code, its
+    /// key or empty for All, Ctrl, Shift, Alt).
+    callback column-chosen(int, int);
+    callback column-removed(int);
+    callback column-added();
+    callback value-clicked(int, string, bool, bool, bool);
+    /// A nested value's rows opened or shut (the Date's year or
+    /// month): the facet's code, the value's key.
+    callback value-expanded(int, string);
+    callback star-picked(int);
+    /// Flag or color-label chip toggled (index, excluded via Ctrl).
+    callback flag-toggled(int, bool);
+    callback label-toggled(int, bool);
+    callback exact-toggled();
+    /// Facet chip toggled (facet code, chip value, excluded via Ctrl).
+    callback facet-toggled(int, string, bool);
+    /// The Attribute section's Type menu: the choice in force ("" for
+    /// every file, "raw", "!raw" for every file but a raw, a format's
+    /// kind, or "mixed" for File type chips set in Metadata that are
+    /// none of these), its words, and the formats it offers under the
+    /// line. A pick is one of those keys.
+    in property <string> kind-current: "";
+    in property <string> kind-label: "";
+    in property <[MenuOption]> kind-formats: [];
+    callback kind-picked(string);
+    callback text-edited(string);
+    callback cleared();
+}
+
+// The saved filters, which both bars show through `FilterPresets`.
+export global FilterPresetState {
+    /// "No filter" followed by each saved filter (`id`, `name`).
+    in property <[MenuOption]> options;
+    /// The option checked: "none" with no filter set, a saved filter's
+    /// id when the filter is exactly it, and "" for any other.
+    in property <string> current;
+    /// The dropdown's words: "No filter", the saved filter's name, or
+    /// "Custom filter".
+    in property <string> label;
+    /// What the menu does under the saved filters: save, delete, and
+    /// save as a smart collection.
+    in property <[MenuOption]> actions;
+    /// Whether there is a filter set to save.
+    in property <bool> can-save;
+    callback picked(string);
+    callback action(string);
+}

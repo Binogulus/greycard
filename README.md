@@ -64,16 +64,16 @@ complete, battle-tested editor.
 It opens what [rawler](https://github.com/dnglab/dnglab) decodes
 ([camera list](https://github.com/dnglab/dnglab/blob/main/SUPPORTED_CAMERAS.md)),
 and it's tested on Canon, Fujifilm GFX and X-Trans, Nikon, Sony,
-Panasonic, Olympus and OM System, Pentax, Leica, Ricoh, Samsung, and
-Hasselblad X2D 100C raws.
+Panasonic, Olympus and OM System, Pentax, Leica, Ricoh, Samsung,
+Hasselblad X2D 100C, and GoPro HERO9 Black raws.
 
 ## Not there yet
 
 - Nikon High Efficiency raws only open in a build from source with the
   `nikon-he` feature. The format is licensed, and shipping its decoder
   means royalties. I'm working on it.
-- The Windows installer and zip aren't signed yet, so you have to
-  click past a warning the first time.
+- The Windows installer and zip are signed from 0.14.1, but Windows
+  may still show a warning until the new signature is better known.
 - The Intel Mac build is new, and the generative remove is not
   available on it.
 - There is a Windows on ARM build and installer, though a release
@@ -82,9 +82,9 @@ Hasselblad X2D 100C raws.
   first time you use one, and I haven't run it on an ARM laptop
   myself yet.
 - There is an ARM64 Linux tarball and AppImage, built on a hosted
-  runner, and a release can go out without them too. Its AI features
-  run on the CPU alone, and I haven't run it on an ARM machine, so
-  how its GPU drawing fares on their drivers is unknown.
+  runner. Its AI features run on the CPU alone, and I haven't run it
+  on an ARM machine myself, so how its GPU drawing fares on every
+  driver is unknown.
 
 ## Install
 
@@ -134,15 +134,21 @@ prefilled GitHub issue in your browser and sends nothing itself.
 ## Feedback
 
 Bugs, feature requests, things you love or hate: please tell me. Use
-**Report a problem...** at the bottom of the left panel, or
+**Report a problem...** in the **Help** (**?**) menu at the right of
+the top bar, or
 [open an issue](https://github.com/jessolmstead/greycard/issues/new/choose).
 A raw that renders wrong, with the camera model, is the most useful
 thing you can send.
 
+For questions and chat there is a
+[Discord](https://discord.gg/ug3eJ5a9Jx). Bugs and requests are best
+as GitHub issues, so they don't get lost.
+
 ## Support
 
 greycard is free and stays free. Donations are helpful but never
-expected: [ko-fi.com/jessolmstead](https://ko-fi.com/jessolmstead).
+expected: [GitHub Sponsors](https://github.com/sponsors/jessolmstead)
+or [ko-fi.com/jessolmstead](https://ko-fi.com/jessolmstead).
 
 ## More
 

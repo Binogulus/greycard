@@ -47,8 +47,9 @@ pub struct Sheet {
     /// one folder the sheet's Folder row shows.
     #[serde(rename = "export_subfolder")]
     pub subfolder: String,
-    /// The pattern each file is named by: `{name}`, `{seq}`, `{date}`,
-    /// `{yyyy}`, `{mm}`, `{dd}`, and `{camera}` among literal text.
+    /// The pattern each file is named by: `{name}`, `{num}`, `{seq}`,
+    /// `{date}`, `{yyyy}`, `{mm}`, `{dd}`, `{hours}`, `{mins}`, `{secs}`,
+    /// `{ms}`, and `{camera}` among literal text.
     #[serde(rename = "export_name")]
     pub name: String,
     /// All, No edit or None.
@@ -164,11 +165,17 @@ impl Sheet {
     /// none when the sheet writes to its one folder. Only names
     /// going down are taken (`export`, `export/web`): a path that is
     /// whole or climbs out would land the frames of a set wherever it
-    /// pointed rather than beside each.
+    /// pointed rather than beside each. Name's tokens are refused: a
+    /// Subfolder is a literal folder name.
     pub fn subfolder(&self) -> Result<Option<PathBuf>, String> {
         let typed = self.subfolder.trim();
         if typed.is_empty() {
             return Ok(None);
+        }
+        if typed.contains('{') || typed.contains('}') {
+            return Err(format!(
+                "the subfolder {typed} holds a token; tokens go in Name"
+            ));
         }
         // A `.` is passed over: what is left has to name a folder, so
         // a frame's export never lands on the frame's own name.
@@ -804,6 +811,35 @@ mod tests {
         // A settings file from before the field reads as none.
         let old: Sheet = serde_json::from_str(r#"{"export_format":"PNG"}"#).unwrap();
         assert_eq!(old.subfolder(), Ok(None));
+    }
+
+    #[test]
+    fn a_subfolder_refuses_name_tokens() {
+        let with = |typed: &str| {
+            Sheet {
+                subfolder: typed.into(),
+                ..Sheet::default()
+            }
+            .subfolder()
+        };
+        for typed in ["{yyyy}", "a/{name}", "}"] {
+            assert_eq!(
+                with(typed),
+                Err(format!(
+                    "the subfolder {typed} holds a token; tokens go in Name"
+                ))
+            );
+        }
+        assert_eq!(with("export/web"), Ok(Some(PathBuf::from("export/web"))));
+        // The line under the field names the Name field instead of a
+        // folder the export would not write to.
+        assert_eq!(
+            Sheet::subfolder_shown("{yyyy}"),
+            (
+                String::new(),
+                "The subfolder {yyyy} holds a token; tokens go in Name.".into()
+            )
+        );
     }
 
     #[test]

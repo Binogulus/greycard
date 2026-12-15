@@ -41,7 +41,9 @@ use crate::filter::{Saved, SavedBar};
 use crate::panel::browser::chosen_frames;
 use crate::roots::View;
 use crate::worker::Worker;
-use crate::{App, CollectionChip, CollectionChoice, CollectionHeld, Shared, State, tr};
+use crate::{
+    App, CollectionChip, CollectionChoice, CollectionHeld, FilterState, Shared, State, tr,
+};
 
 /// How many collections Add to collection names; All collections...
 /// reaches the rest.
@@ -90,6 +92,22 @@ pub(crate) enum Asked {
     /// Whether to take these queued frames (by id) out of the export
     /// queue: the sheet lent to the queue's view.
     QueueOut { out: Vec<u64> },
+    /// A name for the filter on show, kept as a saved filter
+    /// (`panel::filter_presets`): the sheet lent to the filter bar.
+    FilterName { filter: Saved },
+    /// Whether to delete saved filter `id`.
+    FilterDelete(String),
+}
+
+/// Ask a name for `filter`, to keep it as a saved filter, on the sheet
+/// a collection's name is asked on.
+pub(crate) fn ask_filter_name(st: &mut State, app: &App, filter: Saved) {
+    ask(st, app, Asked::FilterName { filter });
+}
+
+/// Ask whether to delete saved filter `id`.
+pub(crate) fn ask_filter_delete(st: &mut State, app: &App, id: String) {
+    ask(st, app, Asked::FilterDelete(id));
 }
 
 /// Ask whether to take the queued frames `out` (by id) out of the
@@ -392,7 +410,7 @@ pub(crate) fn members_changed(st: &mut State, app: &App) {
 /// added, moved, brought back or rewrote rows, which is when a row of a
 /// member's hash can have come or gone.
 pub(crate) fn report_landed(st: &mut State, app: &App, report: &greycard_library::Report) {
-    if report.added + report.moved + report.returned + report.missing > 0
+    if report.added + report.moved + report.returned + report.missing + report.forgotten > 0
         || !report.rehashed.is_empty()
     {
         members_changed(st, app);
@@ -749,6 +767,7 @@ fn forget_missing(state: &Rc<Shared>, app: &App, id: &str) {
 
 /// The sheet put up with its question.
 fn ask(st: &mut State, app: &App, asked: Asked) {
+    app.set_collection_sheet_error("".into());
     let (title, note, asks, verb, name) = match &asked {
         Asked::New { add } => (
             tr!("New collection"),
@@ -793,6 +812,27 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
             tr!("Remove"),
             String::new(),
         ),
+        Asked::FilterName { filter } => (
+            tr!("Save filter"),
+            filter.filter().describe(),
+            true,
+            tr!("Save"),
+            String::new(),
+        ),
+        Asked::FilterDelete(id) => (
+            tr!(
+                "Delete saved filter {}?",
+                st.views
+                    .filter_saved
+                    .get(id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default()
+            ),
+            tr!("Your photos will not be affected."),
+            false,
+            tr!("Delete"),
+            String::new(),
+        ),
         // Asked by `panel::versions`, which fills the sheet itself.
         Asked::Version { .. } => return,
     };
@@ -803,6 +843,18 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
     app.set_collection_sheet_name(name.into());
     st.views.collections_held.asked = Some(asked);
     app.set_collection_sheet_open(true);
+}
+
+/// Why `typed` will not do as a saved filter's name: one has it
+/// already. Empty when it will, and for a blank one, which greys the
+/// button by itself.
+fn name_error(st: &State, typed: &str) -> String {
+    if st.views.filter_saved.taken(typed) {
+        // The saved filter sheet: the name typed is another's
+        tr!("Name is already in use by a saved filter.")
+    } else {
+        String::new()
+    }
 }
 
 /// The sheet answered.
@@ -826,6 +878,24 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         app.set_collection_sheet_open(false);
         app.set_collection_sheet_placeholder(tr!("Name, or Set/Name").into());
         crate::panel::versions::renamed(&mut st, app, &path, &id, &typed);
+        return;
+    }
+    // A saved filter's name: any words, no sets, and none another
+    // saved filter has.
+    if let Asked::FilterName { filter } = asked {
+        let error = name_error(&st, &typed);
+        if typed.is_empty() || !error.is_empty() {
+            app.set_collection_sheet_error(error.into());
+            st.views.collections_held.asked = Some(Asked::FilterName { filter });
+            return;
+        }
+        app.set_collection_sheet_open(false);
+        crate::panel::filter_presets::saved(&mut st, app, &typed, filter);
+        return;
+    }
+    if let Asked::FilterDelete(id) = asked {
+        app.set_collection_sheet_open(false);
+        crate::panel::filter_presets::deleted(&mut st, app, &id);
         return;
     }
     if !named && !matches!(asked, Asked::Delete(_) | Asked::QueueOut { .. }) {
@@ -852,16 +922,14 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             }
             st.views.collections.target = Some(id);
             tracing::info!("collection {name} made, {added} frames in it");
-            app.set_status(
-                match added {
-                    0 => tr!("made {name}", name = name),
-                    n => tr!(
-                        "made {name} with {n} frame" | "made {name} with {n} frames" % n,
-                        name = name
-                    ),
-                }
-                .into(),
-            );
+            let said = match added {
+                0 => tr!("made {name}", name = name),
+                n => tr!(
+                    "made {name} with {n} frame" | "made {name} with {n} frames" % n,
+                    name = name
+                ),
+            };
+            crate::panel::plate::say_done(&mut st, app, said);
         }
         Asked::Smart { filter, root } => {
             let mut s = Smart::new(&typed, filter.clone(), root.clone());
@@ -876,7 +944,11 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             st.views.collections.smart.push(s);
             st.views.collections.sort();
             st.views.collections.save(&id);
-            app.set_status(tr!("saved the filter as {name}", name = name).into());
+            crate::panel::plate::say_done(
+                &mut st,
+                app,
+                tr!("saved the filter as {name}", name = name),
+            );
         }
         Asked::Rename(id) => {
             let (set, name) = crate::collections::split_name(&typed);
@@ -887,10 +959,13 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             }
             st.views.collections.sort();
             st.views.collections.save(&id);
-            app.set_status(tr!("renamed {}", name_of(&st, &id)).into());
+            let said = tr!("renamed {}", name_of(&st, &id));
+            crate::panel::plate::say_done(&mut st, app, said);
         }
         // Taken before the match.
         Asked::Version { .. } => {}
+        // Answered above, before the name's sets are read.
+        Asked::FilterName { .. } | Asked::FilterDelete(_) => {}
         Asked::QueueOut { out } => {
             crate::panel::queue_view::take_out(&mut st, app, &out);
             relist_queue = true;
@@ -902,7 +977,8 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
                 // Its order goes with it.
                 st.views.sort.forget(&id);
                 crate::panel::prefs::keep(&st, |s| s.sort.forget(&id));
-                app.set_status(tr!("deleted {name}; no frame was touched", name = name).into());
+                let said = tr!("deleted {name}; no frame was touched", name = name);
+                crate::panel::plate::say_done(&mut st, app, said);
                 if st.views.view.collection() == Some(id.as_str()) {
                     reopen = Some(View::Roots(None));
                 }
@@ -1014,7 +1090,8 @@ fn picked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, id: &str) {
     // A root since taken out of the library: every root instead.
     let view = smart_view(&st, s.root.as_deref());
     st.views.filter = s.filter.opened();
-    app.set_filter_text(st.views.filter.text.as_str().into());
+    app.global::<FilterState>()
+        .set_text(st.views.filter.text.as_str().into());
     tracing::info!(
         "smart collection {}: {}",
         full_name(&s.set, &s.name),
@@ -1120,6 +1197,22 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     Asked::New { add: Vec::new() },
                 );
             }
+        });
+    }
+    {
+        // A saved filter's name checked as it is typed; any other
+        // answer the sheet asks is not.
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_sheet_edited(move |typed| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let st = state.borrow();
+            let error = match st.views.collections_held.asked {
+                Some(Asked::FilterName { .. }) => name_error(&st, &typed),
+                _ => String::new(),
+            };
+            app.set_collection_sheet_error(error.into());
         });
     }
     {

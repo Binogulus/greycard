@@ -101,11 +101,33 @@ pub fn reads_out(folder: &Path) -> bool {
         })
 }
 
+/// The reads given up on under `folder`, above it, or below it, left
+/// behind: a share that answers again while one of them is still out (a
+/// read on a share that went away may never come back, on macOS's SMB
+/// above all) is asked again from here, by passes begun from now. Each
+/// count is put in a new one at nothing; a read left behind that does
+/// come back counts down the old one, which no pass holds, so its late
+/// answer changes nothing. A pass begun before, whose reads hold the old
+/// count, stays held: the caller drops it. How many reads were left.
+pub fn leave_stuck_reads(folder: &Path) -> usize {
+    let mut all = STUCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut left = 0;
+    for (f, n) in all.iter_mut() {
+        if folder.starts_with(&*f) || f.starts_with(folder) {
+            left += n.load(Ordering::SeqCst);
+            *n = Arc::new(AtomicUsize::new(0));
+        }
+    }
+    left
+}
+
 /// One pass's reads over a share. Cloned, it is the same pass: a read
 /// unanswered under one clone holds the others' new reads too.
 #[derive(Debug, Clone)]
 pub(crate) struct Far {
     reads: NetworkReads,
+    /// The folder the pass is over, as its count is kept ([`STUCK`]).
+    folder: PathBuf,
     /// Reads given up on under the pass's own folder, not back yet.
     stuck: Arc<AtomicUsize>,
     /// The same for the folders above it and below it: a pass over a
@@ -178,10 +200,23 @@ impl Far {
                 limit: reads.limit,
                 at_once: reads.at_once.max(1),
             },
+            folder: folder.to_path_buf(),
             stuck,
             kin,
             later: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Reads under the same limit that are not the pass's: a stat of a
+    /// file already given up on. Kept by the pass's folder under a name a
+    /// NUL leads, so no real root is above or below it and its count is
+    /// never one a pass waits on, while one stuck holds the stats of its
+    /// own share, above and below, and no other's: one thread stranded a
+    /// share at most.
+    pub(crate) fn detached(&self) -> Far {
+        let mut name = std::ffi::OsString::from("\u{0}given-up-stat/");
+        name.push(self.folder.as_os_str());
+        Far::new(self.reads, Path::new(&name))
     }
 
     /// Whether a read given up on is still out, so nothing new is asked.
@@ -629,6 +664,36 @@ mod tests {
     fn this_machine_s_mount_points_are_not_bare() {
         let point = mount_point(&std::env::temp_dir()).unwrap().unwrap();
         assert!(!bare(&point).unwrap(), "{}", point.display());
+    }
+
+    /// A read stuck for good, left behind: the folder, and those above and
+    /// below it, are asked again by a pass begun after, and the stuck read
+    /// coming back at last changes nothing.
+    #[test]
+    fn a_read_left_behind_holds_nothing_and_its_late_answer_is_dropped() {
+        let f = far(50, 1, "/far-tests/left");
+        let (let_go, held) = mpsc::channel::<()>();
+        assert!(
+            f.one(move || {
+                let _ = held.recv();
+            })
+            .is_err()
+        );
+        assert!(reads_out(Path::new("/far-tests/left/day")));
+        assert_eq!(leave_stuck_reads(Path::new("/far-tests/left")), 1);
+        assert!(!reads_out(Path::new("/far-tests/left/day")));
+        let fresh = far(5_000, 1, "/far-tests/left/day");
+        assert!(!fresh.stalled());
+        assert_eq!(fresh.one(|| 7).unwrap(), 7);
+        // The stuck read back: the fresh pass's count untouched.
+        let_go.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.stalled() {
+            assert!(Instant::now() < until, "the left read came back");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!fresh.stalled());
+        assert!(!reads_out(Path::new("/far-tests/left")));
     }
 
     /// No more than `at_once` reads are out at a time, and the answers

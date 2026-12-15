@@ -492,7 +492,7 @@ fn the_viewport_texture_holds_the_picture_with_alpha_zero() {
         .expect("a model");
     let (full, full_stats) = ctx.dehaze(&uploaded, &model).expect("runs");
     let full = ctx.download(&full).expect("reads back");
-    let out = ctx.viewport_texture(300, 200);
+    let out = ctx.viewport_texture(300, 200).expect("a viewport texture");
     let stats = ctx
         .dehaze_to_viewport(&uploaded, &model, &out)
         .expect("runs");
@@ -548,7 +548,7 @@ fn a_device_error_is_an_error_not_a_panic() {
         .expect_err("a texture without storage usage is refused");
     println!("caught: {err}");
     assert!(matches!(err, greycard_gpu::Error::Gpu { .. }), "{err}");
-    let small = ctx.viewport_texture(10, 10);
+    let small = ctx.viewport_texture(10, 10).expect("a viewport texture");
     let err = ctx
         .dehaze_to_viewport(&uploaded, &model, &small)
         .expect_err("a texture of another size is refused");
@@ -559,7 +559,7 @@ fn a_device_error_is_an_error_not_a_panic() {
         .err()
         .expect("a model of another size is refused");
     assert!(matches!(err, greycard_gpu::Error::Unsupported(_)), "{err}");
-    let right = ctx.viewport_texture(96, 64);
+    let right = ctx.viewport_texture(96, 64).expect("a viewport texture");
     ctx.dehaze_to_viewport(&uploaded, &model, &right)
         .expect("the context works after a caught error");
 }

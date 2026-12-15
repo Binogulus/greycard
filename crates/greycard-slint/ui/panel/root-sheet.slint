@@ -4,9 +4,9 @@
 // folder's own. The path is shown in full, so two roots named alike
 // can be told apart.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { PanelButton } from "../controls.slint";
+import { PanelButton, TextField } from "../controls.slint";
 
 export component RootSheet inherits Rectangle {
     in-out property <bool> open;
@@ -56,9 +56,9 @@ export component RootSheet inherits Rectangle {
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
-                LineEdit {
+                TextField {
                     // Named by the sheet's heading, which asks for it.
-                    accessible-label: heading.text;
+                    name: heading.text;
                     text <=> root.name;
                     placeholder-text: root.folder;
                     accepted(t) => { root.done(); }

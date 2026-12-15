@@ -100,10 +100,50 @@ pub(crate) fn watch_then_walk(st: &mut State, app: &App, roots: Vec<PathBuf>) {
     watch(st, app);
 }
 
+/// Roots that were offline and answer again (a share mounted again, a
+/// disk plugged back in): the watcher built again, which finds what each
+/// is on now, so a share is on the timer as a share and a disk is
+/// watched; with `walk`, each walked once that is up, for what changed
+/// while it was away. Not on a batch run.
+pub(crate) fn came_back(st: &mut State, app: &App, roots: &[PathBuf], walk: bool) {
+    if st.window.batch || roots.is_empty() {
+        return;
+    }
+    tracing::info!("library: {roots:?} answer again; watched or put on the timer anew");
+    if walk {
+        let now = Instant::now();
+        for root in roots {
+            if !st
+                .views
+                .library
+                .back_after_watch
+                .iter()
+                .any(|(r, _)| r == root)
+            {
+                st.views.library.back_after_watch.push((root.clone(), now));
+            }
+        }
+    }
+    watch_again(st, app);
+}
+
 /// The roots added since the last watcher build, walked again: those
 /// still in the library. A tree pass, not a launch's, so the window
 /// counts no launch pass done for it.
 fn walk_waiting(st: &mut State) {
+    let back: Vec<(PathBuf, Instant)> = std::mem::take(&mut st.views.library.back_after_watch)
+        .into_iter()
+        .filter(|(r, _)| st.views.library.roots.list().contains(r))
+        .collect();
+    if !back.is_empty()
+        && let Some(indexer) = &st.views.index
+    {
+        tracing::info!(
+            "library: {} root(s) back, walked now they are watched unless a walk has read them since",
+            back.len()
+        );
+        indexer.asker().back(back);
+    }
     let waiting = std::mem::take(&mut st.views.library.walk_after_watch);
     let changes: Vec<greycard_library::Change> = waiting
         .into_iter()
@@ -201,6 +241,7 @@ impl Plan {
             keep_poll,
         } = self;
         let list = roots.list().to_vec();
+        super::checks::set_roots(&list);
         let offline = offline_of(&list, ROOT_WAIT);
         let online: Vec<PathBuf> = list
             .iter()
@@ -445,7 +486,10 @@ fn take_launch(st: &mut State, launch: Launch) {
             order.len()
         );
         st.views.library.launch_left = order.len();
-        indexer.launch(order, left_out);
+        indexer.launch(order.clone(), left_out);
+        for root in &order {
+            crate::jobs::index_root_queued(st, root);
+        }
     }
 }
 
@@ -517,21 +561,23 @@ pub(crate) fn take_built(st: &mut State, built: Built) -> bool {
     // A root back after its disk went leaves the network roots' timer
     // running: started over, a disk that comes and goes would put off
     // every pass over the shares.
-    let far: Vec<PathBuf> = st
-        .views
-        .library
-        .remote
-        .iter()
-        .map(|(r, _)| r.clone())
-        .collect();
+    // Which roots are offline, or a disk come and gone, changes the
+    // roots it passes over and not when: a disk flapping across the look
+    // would otherwise put off the shares' pass at every turn.
+    let far = polled(st);
     let kept = keep_poll
+        && !far.is_empty()
         && st
             .views
             .library
             .poll
             .as_ref()
-            .is_some_and(|p| p.roots == far);
-    if !kept {
+            .is_some_and(|p| Some(p.every) == st.views.library.poll_every);
+    if kept {
+        if let Some(poll) = &st.views.library.poll {
+            poll.set_roots(far);
+        }
+    } else {
         restart_poll(st);
     }
     // Watched now: the roots added since the last build walked again.
@@ -539,19 +585,41 @@ pub(crate) fn take_built(st: &mut State, built: Built) -> bool {
     true
 }
 
-/// The timer over the roots on a network mount, as `library.remote`
-/// has them now: none when there are none, when it is off, on a batch
-/// run, and on Windows, where they are watched.
+/// What the timer passes over: the roots on a network mount, as
+/// `library.remote` has them now (none on Windows, where they are
+/// watched), and the roots offline when they were last looked at. A
+/// share away when the watcher was built is in neither `remote` nor the
+/// watch, and the first cut left it there for the session: no tick
+/// looked at it, turning the timer off and on did not either, and its
+/// frames came back only at the next launch. The tick looks at it, as
+/// at every root, and passes over it once it answers; that pass landing
+/// has the watcher built again ([`crate::library::told`]), which finds
+/// what it is on now.
+fn polled(st: &State) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = if WATCH_REMOTE {
+        Vec::new()
+    } else {
+        st.views
+            .library
+            .remote
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect()
+    };
+    for root in st.views.library.roots.list() {
+        if st.views.library.offline.contains(root) && !roots.contains(root) {
+            roots.push(root.clone());
+        }
+    }
+    roots
+}
+
+/// The timer over [`polled`]: none when there is nothing to pass over,
+/// when it is off, and on a batch run.
 pub(crate) fn restart_poll(st: &mut State) {
-    let far: Vec<PathBuf> = st
-        .views
-        .library
-        .remote
-        .iter()
-        .map(|(r, _)| r.clone())
-        .collect();
+    let far = polled(st);
     st.views.library.poll = match (st.views.library.poll_every, &st.views.index) {
-        (Some(every), Some(indexer)) if !far.is_empty() && !st.window.batch && !WATCH_REMOTE => {
+        (Some(every), Some(indexer)) if !far.is_empty() && !st.window.batch => {
             let asker = indexer.asker();
             Poll::start(far, every, move |roots| asker.poll(roots))
         }
@@ -559,10 +627,10 @@ pub(crate) fn restart_poll(st: &mut State) {
     };
     if let (Some(poll), Some(every)) = (&st.views.library.poll, st.views.library.poll_every) {
         tracing::debug!(
-            "library: {} network folder(s) passed over every {} min: {:?}",
-            poll.roots.len(),
+            "library: {} network or offline folder(s) passed over every {} min: {:?}",
+            poll.roots().len(),
             every.as_secs().div_ceil(60),
-            poll.roots
+            poll.roots()
         );
     }
 }
@@ -596,6 +664,7 @@ fn send_build(app: &App, plan: Plan) -> bool {
                     let mut st = state.borrow_mut();
                     f(&mut st);
                     show(&st, &app);
+                    st.work.jobs.show(&app);
                     crate::panel::archive::rejects::run_due(&mut st, &app);
                 });
             };
@@ -625,28 +694,41 @@ fn send_build(_app: &App, plan: Plan) -> bool {
     true
 }
 
-/// A pass over the roots no watcher can see (those on a network mount),
-/// every so often, on a thread of its own, for as long as it is held.
+/// A pass over the roots no watcher can see (those on a network mount,
+/// and those offline when it was started), every so often, on a thread of its own, for as long as it is held.
 /// A root that does not answer is left for the next time, and the
 /// indexer skips a tick for a root whose pass is still waiting or under
 /// way ([`crate::library::Asker::poll`]).
 pub(crate) struct Poll {
     _stop: std::sync::mpsc::Sender<()>,
-    /// The roots it passes over, for the log and the tests.
-    pub(crate) roots: Vec<PathBuf>,
+    /// The roots it passes over, swapped in place when only they change.
+    roots: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    /// How often.
+    every: Duration,
     /// When it was started, for the tests.
     #[cfg(test)]
     pub(crate) started: Instant,
 }
 
 impl Poll {
+    /// The roots it passes over now.
+    pub(crate) fn roots(&self) -> Vec<PathBuf> {
+        self.roots.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The roots it passes over from its next tick, its clock kept.
+    fn set_roots(&self, roots: Vec<PathBuf>) {
+        *self.roots.lock().unwrap_or_else(|e| e.into_inner()) = roots;
+    }
+
     pub(crate) fn start(
         roots: Vec<PathBuf>,
         every: Duration,
         pass: impl Fn(Vec<PathBuf>) + Send + 'static,
     ) -> Option<Poll> {
         let (stop, stopped) = std::sync::mpsc::channel::<()>();
-        let kept = roots.clone();
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(roots));
+        let held = kept.clone();
         let wait = move || {
             matches!(
                 stopped.recv_timeout(every),
@@ -656,12 +738,18 @@ impl Poll {
         let spawned = std::thread::Builder::new()
             .name("greycard roots poll".into())
             .spawn(move || {
-                poll(&roots, wait, |r| offline_of(r, ROOT_WAIT), &pass);
+                poll(
+                    || held.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                    wait,
+                    |r| offline_of(r, ROOT_WAIT),
+                    &pass,
+                );
             });
         match spawned {
             Ok(_) => Some(Poll {
                 _stop: stop,
                 roots: kept,
+                every,
                 #[cfg(test)]
                 started: Instant::now(),
             }),
@@ -677,23 +765,35 @@ impl Poll {
 /// over each of `roots` that answers; until `wait` says to stop. How
 /// many times it asked.
 pub(super) fn poll(
-    roots: &[PathBuf],
+    roots: impl Fn() -> Vec<PathBuf>,
     mut wait: impl FnMut() -> bool,
     offline: impl Fn(&[PathBuf]) -> HashSet<PathBuf>,
     pass: &dyn Fn(Vec<PathBuf>),
 ) -> usize {
     let mut asked = 0;
     while wait() {
-        let away = offline(roots);
+        let roots = roots();
+        let away = offline(&roots);
         let changes: Vec<PathBuf> = roots
             .iter()
             .filter(|r| !away.contains(*r))
             .cloned()
             .collect();
-        tracing::debug!(
-            "library: {} network root(s) passed over by the timer",
-            changes.len()
-        );
+        // Said at info only when a root is away; a walk it starts, or a
+        // tick the indexer skips, is said there.
+        if away.is_empty() {
+            tracing::debug!(
+                "library: the timer's tick: {} root(s) passed over",
+                changes.len()
+            );
+        } else {
+            tracing::info!(
+                "library: the timer's tick: {} root(s) passed over, {} away: {:?}",
+                changes.len(),
+                away.len(),
+                away
+            );
+        }
         if !changes.is_empty() {
             pass(changes);
             asked += 1;

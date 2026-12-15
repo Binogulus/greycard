@@ -11,7 +11,7 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 
 use crate::delete::{self, Deleted, How, Offer, Plan, TRASH_SUPPORTED};
-use crate::panel::browser::{chosen_frames, file_name};
+use crate::panel::browser::chosen_frames;
 use crate::panel::cull::{drop_files, shoot_rejects_dir};
 use crate::panel::edit::{read_edit, save_edit};
 use crate::roots::View;
@@ -194,7 +194,8 @@ fn folders_of(frames: &[PathBuf]) -> Vec<PathBuf> {
 /// What the sheet says will happen, by what it offers.
 pub(crate) fn offer_note(offer: Offer) -> String {
     match (offer.trash, offer.permanent) {
-        (true, false) => tr!("They go to the trash."),
+        // Always "files": a frame goes with its sidecar.
+        (true, false) => tr!("The files go to the system trash, where they can be restored from."),
         (true, true) => tr!("The trash failed here earlier; a permanent delete can't be undone."),
         _ => tr!("No trash here: this is permanent."),
     }
@@ -205,6 +206,10 @@ pub(crate) fn offer_note(offer: Offer) -> String {
 pub(crate) fn ask_delete(st: &mut State, app: &App, which: Which) {
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     // In the export queue's view, Delete takes the chosen frames out of
@@ -511,7 +516,13 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
     let offer = delete::offer(TRASH_SUPPORTED, refused_here);
     let n = planned.len();
     let title = match which {
-        Which::Selection if n == 1 => tr!("Delete {}?", file_name(&planned[0])),
+        Which::Selection if n == 1 => {
+            // The frame by its whole path, which says where it is too.
+            tr!(
+                "Delete {}?",
+                super::name_mark(super::path_end(&shown(&planned[0]), 56))
+            )
+        }
         Which::Selection => tr!("Delete {n} frame?" | "Delete {n} frames?" % n),
         Which::Rejects if folders.len() == 1 => tr!("Delete the rejects folder's {n} frame?"
             | "Delete the rejects folder's {n} frames?" % n),
@@ -528,17 +539,46 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
         }
         many => tr!("{n} folder" | "{n} folders" % many.len()),
     };
-    let mut text = tr!(
-        "{frames}{companions} and {sidecars}, from {place}.",
-        frames = tr!("{n} frame" | "{n} frames" % n),
-        companions = delete::companion_words(plan.companions()),
-        sidecars = tr!("{n} sidecar" | "{n} sidecars" % plan.sidecars()),
-        place = place
+    // What goes, in figures; where from, as a path when it is one
+    // folder and a figure when it is several.
+    let mut facts = vec![super::fact(n, tr!("Frame" | "Frames" % n), false)];
+    if plan.companions() > 0 {
+        facts.push(super::fact(
+            plan.companions(),
+            tr!("count" => "Camera JPEG" | "Camera JPEGs" % plan.companions()),
+            false,
+        ));
+    }
+    facts.push(super::fact(
+        plan.sidecars(),
+        tr!("Sidecar" | "Sidecars" % plan.sidecars()),
+        plan.sidecars() == 0,
+    ));
+    if folders.len() > 1 {
+        facts.push(super::fact(
+            folders.len(),
+            if which == Which::Rejects {
+                tr!("Rejects folders")
+            } else {
+                tr!("Folders")
+            },
+            false,
+        ));
+    }
+    app.set_delete_facts(super::tally(facts));
+    app.set_delete_place(
+        if folders.len() == 1 && n > 1 {
+            place
+        } else {
+            String::new()
+        }
+        .into(),
     );
+    let mut text = String::new();
     if let Some((_, why)) = plan.refused.first() {
         text.push_str(&tr!(
-            " {n} left where it is ({why})."
-                | " {n} left where they are ({why})." % plan.refused.len(),
+            "{n} left where it is ({why})."
+                | "{n} left where they are ({why})." % plan.refused.len(),
             why = why
         ));
     }
@@ -554,7 +594,7 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
         ));
     }
     app.set_delete_title(title.into());
-    app.set_delete_text(text.into());
+    app.set_delete_text(text.trim_start().into());
     app.set_delete_confirm("".into());
     st.sheets.version_delete = None;
     app.set_delete_note(offer_note(offer).into());
@@ -594,6 +634,10 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     }
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     // An edit of the frame on screen still to be written goes to disk
@@ -682,6 +726,9 @@ fn send_off(_app: &App, job: Job) -> bool {
 pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
     st.sheets.deleting = None;
     let gone = &done.deleted.frames;
+    for frame in gone {
+        crate::panel::saves::forget_path(st, frame);
+    }
     // The camera's JPEGs that went with their raws are forgotten with
     // them: a row left standing would be a frame of every listing of
     // the index until a pass found the file gone.
@@ -903,8 +950,11 @@ pub(crate) mod tests {
         assert!(app.get_delete_open());
         assert!(app.get_delete_trash() && app.get_delete_permanent());
         assert_eq!(app.get_delete_title(), "Delete 2 frames?");
-        let text = app.get_delete_text();
-        assert!(text.starts_with("2 frames and 3 sidecars, from "), "{text}");
+        assert_eq!(
+            crate::panel::told(&app.get_delete_facts()),
+            "2 Frames, 3 Sidecars"
+        );
+        assert!(app.get_delete_place().ends_with("shoot"));
         assert!(app.get_delete_note().contains("can't be undone"));
 
         app.invoke_delete_answered(2);
@@ -989,10 +1039,9 @@ pub(crate) mod tests {
         refused(&state, &shoot_dir);
         state.borrow_mut().views.index = Some(indexer);
         app.invoke_delete_asked("selection".into());
-        let text = app.get_delete_text();
-        assert!(
-            text.starts_with("1 frame, 1 camera JPEG and 0 sidecars, from "),
-            "{text}"
+        assert_eq!(
+            crate::panel::told(&app.get_delete_facts()),
+            "1 Frame, 1 Camera JPEG, 0 Sidecars"
         );
         app.invoke_delete_answered(2);
         land_all(&state, &app, &worker);
@@ -1034,11 +1083,17 @@ pub(crate) mod tests {
         assert!(app.get_status().contains("there is no rejects folder"));
         app.invoke_delete_asked("selection".into());
         assert!(app.get_delete_open());
-        assert_eq!(app.get_delete_title(), "Delete a.tif?");
+        // The one frame by its path, which says where it is too.
+        let title = crate::panel::unmarked(app.get_delete_title());
         assert!(
-            app.get_delete_text()
-                .starts_with("1 frame and 0 sidecars, from ")
+            title.starts_with("Delete ") && title.ends_with("a.tif?"),
+            "{title}"
         );
+        assert_eq!(
+            crate::panel::told(&app.get_delete_facts()),
+            "1 Frame, 0 Sidecars"
+        );
+        assert_eq!(app.get_delete_place(), "");
         assert_eq!(app.get_delete_trash(), TRASH_SUPPORTED);
         assert!(!app.get_delete_permanent());
         assert!(app.get_delete_note().contains("trash"));
@@ -1095,12 +1150,20 @@ pub(crate) mod tests {
         assert_eq!(last.accessible_label().as_deref(), Some(title.as_str()));
         last.mock_single_click(PointerEventButton::Left);
         assert!(app.get_delete_open());
-        assert_eq!(app.get_delete_title(), "Delete b.tif?");
+        assert!(
+            crate::panel::unmarked(app.get_delete_title()).ends_with("b.tif?"),
+            "{}",
+            app.get_delete_title()
+        );
         app.invoke_delete_answered(0);
         // The same, by the key.
         press(&app, Key::Delete);
         assert!(app.get_delete_open());
-        assert_eq!(app.get_delete_title(), "Delete b.tif?");
+        assert!(
+            crate::panel::unmarked(app.get_delete_title()).ends_with("b.tif?"),
+            "{}",
+            app.get_delete_title()
+        );
         app.invoke_delete_answered(0);
         assert!(files.iter().all(|f| f.exists()));
 
@@ -1316,10 +1379,12 @@ pub(crate) mod tests {
             app.get_delete_title(),
             "Delete the rejects folder's 2 frames?"
         );
-        assert!(
-            app.get_delete_text()
-                .starts_with("2 frames and 2 sidecars, from ")
+        assert_eq!(
+            crate::panel::told(&app.get_delete_facts()),
+            "2 Frames, 2 Sidecars"
         );
+        let place = app.get_delete_place().to_string();
+        assert_eq!(Path::new(&place).file_name(), rejects.file_name());
         app.invoke_delete_answered(2);
         land_all(&state, &app, &worker);
         assert!(!rejects.exists());
@@ -1384,15 +1449,14 @@ pub(crate) mod tests {
             app.get_status()
         );
         let text = app.get_delete_text().to_string();
-        assert!(
-            text.starts_with("3 frames and 3 sidecars, from 2 rejects folders."),
-            "{text}"
+        assert_eq!(
+            crate::panel::told(&app.get_delete_facts()),
+            "3 Frames, 3 Sidecars, 2 Rejects folders"
         );
         #[cfg(unix)]
-        assert!(
-            text.ends_with(" 1 rejects folder left alone: it is a link."),
-            "{text}"
-        );
+        assert_eq!(text, "1 rejects folder left alone: it is a link.");
+        #[cfg(not(unix))]
+        assert_eq!(text, "");
         app.invoke_delete_answered(2);
         land_all(&state, &app, &worker);
         assert!(!cull::rejects_dir(&one).exists());
@@ -1465,7 +1529,7 @@ pub(crate) mod tests {
         let text = app.get_delete_text().to_string();
         assert!(
             text.ends_with(
-                " 1 frame on an archive left alone: delete it from the archive's own view."
+                "1 frame on an archive left alone: delete it from the archive's own view."
             ),
             "{text}"
         );

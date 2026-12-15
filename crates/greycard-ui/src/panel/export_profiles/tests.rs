@@ -73,7 +73,7 @@ fn a_profile_from_a_file_is_the_sheets_space_and_is_offered_again() {
     assert!(labels(&app).is_empty());
     assert_eq!(
         crate::testing::label_of(&app, "ExportSheet::profile-choose-button"),
-        crate::tr!("From a file...")
+        crate::tr!("Add color profile from a file...")
     );
     CHOSEN.with(|c| *c.borrow_mut() = Some(Some(paper.clone())));
     crate::testing::click_id(&app, "ExportSheet::profile-choose-button");

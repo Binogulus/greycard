@@ -1,9 +1,9 @@
 // The left bar's record of the edit: the snapshots kept by name, and
 // the history's steps.
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
-import { Section, PanelButton, TipArea, ScrollPane } from "../controls.slint";
+import { Section, PanelButton, TipArea, ScrollPane, TextField } from "../controls.slint";
 import { HistoryRow } from "../structs.slint";
 
 /// A snapshot row's icon: its picture, lit under the pointer, and
@@ -156,9 +156,9 @@ export component SnapshotsSection inherits Section {
                         // area sit under it.
                         padding-right: Theme.space-1 + Theme.scrollbar-band;
                         spacing: 0px;
-                        if root.snapshot-editing == i: LineEdit {
+                        if root.snapshot-editing == i: TextField {
                             // The snapshot's name, as it is typed.
-                            accessible-label: @tr("Name");
+                            name: @tr("Name");
                             text: name;
                             font-size: Theme.font-xs;
                             height: snapshot-box.height - 2px;

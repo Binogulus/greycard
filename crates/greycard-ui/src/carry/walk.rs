@@ -449,7 +449,9 @@ fn walks_round(sheet: Sheet, height: f32, short: bool) {
 
 #[test]
 fn tab_walks_the_sync_sheet_round_with_a_ring_on_each_stop() {
-    walks_round(Sheet::Sync, 1100.0, false);
+    // Taller than the preset sheet's: its sections stand on cards,
+    // each with room above its first row.
+    walks_round(Sheet::Sync, 1300.0, false);
 }
 
 #[test]
@@ -516,7 +518,8 @@ fn space_turns_the_focused_check_and_enter_and_escape_are_the_sheet_s() {
 #[test]
 fn the_arrows_move_a_focused_choice_and_a_click_takes_no_keys() {
     for sheet in [Sheet::Sync, Sheet::Preset] {
-        let opened = open(sheet, 1100.0);
+        // Tall enough that the masks' row shows under every section's.
+        let opened = open(sheet, 1200.0);
         let app = &opened.app;
         let names = walk(app, sheet);
         let join_row = || {
@@ -744,18 +747,22 @@ fn a_choice_with_no_option_found_rings_the_row_and_takes_no_arrow() {
 
 /// The files whose choices are the panel's, off the walk, and those
 /// whose choices are a sheet's, on it.
-const PANEL_FILES: [&str; 9] = [
+const PANEL_FILES: [&str; 11] = [
     "app.slint",
+    "panel/crop.slint",
+    "panel/folders.slint",
     "panel/scopes.slint",
     "panel/curve.slint",
     "panel/retouch.slint",
     "panel/display.slint",
     "panel/mask.slint",
     "panel/color.slint",
-    "panel/cull.slint",
+    "panel/view-section.slint",
     "panel/edit.slint",
 ];
-const SHEET_FILES: [&str; 7] = [
+const SHEET_FILES: [&str; 9] = [
+    "panel/lightroom-sheet.slint",
+    "panel/rawtherapee-sheet.slint",
     "panel/carry-list.slint",
     "panel/sync-sheet.slint",
     "panel/match-sheet.slint",
@@ -770,8 +777,10 @@ const SHEET_FILES: [&str; 7] = [
 fn choice_uses() -> Vec<(String, String)> {
     let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../greycard-slint/ui");
     let mut files = vec![ui.join("app.slint")];
-    for e in std::fs::read_dir(ui.join("panel")).unwrap() {
-        files.push(e.unwrap().path());
+    for sub in ["panel", "kit", "widgets"] {
+        for e in std::fs::read_dir(ui.join(sub)).unwrap() {
+            files.push(e.unwrap().path());
+        }
     }
     files.push(ui.join("controls.slint"));
     let mut uses = Vec::new();

@@ -76,28 +76,49 @@ pub struct Fields {
     /// The day it was taken: the EXIF's, or the file's modification
     /// day when the file says none.
     pub day: Day,
+    /// Capture-time milliseconds, or zero when not recorded.
+    pub milliseconds: u16,
     /// The source file's name without its extension.
     pub name: String,
     /// The camera as the panel names it; empty when unknown.
     pub camera: String,
     /// The frame's place in the run, from one.
     pub seq: usize,
+    /// The number of frames planned for the run.
+    pub total: usize,
+    /// The frame's place among imports from this capture date, from one.
+    pub date_seq: u64,
     /// The frame's folder under the import's source, its levels
     /// joined by `/`; empty for a frame in the source itself.
     pub folder: String,
 }
 
 /// The tokens a pattern may hold, for the sheet's hint and the error.
-pub const TOKENS: [&str; 8] = [
-    "{date}", "{yyyy}", "{mm}", "{dd}", "{name}", "{camera}", "{seq}", "{folder}",
+pub const TOKENS: [&str; 15] = [
+    "{date}",
+    "{yyyy}",
+    "{mm}",
+    "{dd}",
+    "{hours}",
+    "{mins}",
+    "{secs}",
+    "{ms}",
+    "{name}",
+    "{num}",
+    "{camera}",
+    "{seq}",
+    "{total}",
+    "{date-seq}",
+    "{folder}",
 ];
 
 /// The tokens an export's Name may hold.
-pub const EXPORT_TOKENS: [&str; 7] = [
-    "{name}", "{seq}", "{date}", "{yyyy}", "{mm}", "{dd}", "{camera}",
+pub const EXPORT_TOKENS: [&str; 13] = [
+    "{name}", "{num}", "{seq}", "{total}", "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}",
+    "{secs}", "{ms}", "{camera}",
 ];
 
-/// What an empty `{folder}` takes with it from beside it: the
+/// What an empty `{folder}` or `{num}` takes with it from beside it: the
 /// characters a pattern puts between its parts.
 const JOINERS: [char; 6] = ['-', '_', ' ', '.', '/', '\\'];
 
@@ -136,7 +157,8 @@ impl std::error::Error for PatternError {}
 /// here; [`file_name`] and [`folders`] do that.
 ///
 /// `{seq:N}` counts from `N` rather than one, at least as wide as `N`
-/// is typed, and `{date:FORMAT}` writes the day by `%Y`, `%y`, `%m`,
+/// is typed; `{date-seq}` is the persistent import count for the
+/// capture day; and `{date:FORMAT}` writes the day by `%Y`, `%y`, `%m`,
 /// and `%d`, and its time by `%H`, `%M`, and `%S` (`%%` for a `%`),
 /// among literal text.
 pub fn expand(pattern: &str, f: &Fields) -> Result<String, PatternError> {
@@ -194,6 +216,11 @@ fn fill(
             return Err(PatternError::Unknown(token.to_string()));
         }
         let unknown = || PatternError::Unknown(token.to_string());
+        let blank = match word {
+            "folder" => f.folder.is_empty(),
+            "num" => number(&f.name).is_empty(),
+            _ => false,
+        };
         let value = match (word, argument) {
             ("seq", argument) => {
                 let start = match argument {
@@ -211,6 +238,8 @@ fn fill(
                 .max(argument.map_or(0, str::len));
                 format!("{at:0width$}")
             }
+            ("date-seq", None) => format!("{:04}", f.date_seq),
+            ("date-seq", Some(_)) => return Err(unknown()),
             ("date", Some(format)) => day_as(f.day, format).ok_or_else(unknown)?,
             (_, Some(_)) => return Err(unknown()),
             (word, None) => match word {
@@ -218,15 +247,22 @@ fn fill(
                 "yyyy" => format!("{:04}", f.day.year),
                 "mm" => format!("{:02}", f.day.month),
                 "dd" => format!("{:02}", f.day.day),
+                "hours" => format!("{:02}", f.day.hour),
+                "mins" => format!("{:02}", f.day.minute),
+                "secs" => format!("{:02}", f.day.second),
+                "ms" => format!("{:03}", f.milliseconds),
                 "name" => f.name.clone(),
+                "num" if !blank => number(&f.name).to_string(),
+                "total" => count.unwrap_or(f.total).to_string(),
                 "camera" if f.camera.trim().is_empty() => "Unknown camera".into(),
                 "camera" => f.camera.trim().to_string(),
                 // Its levels are `/` alone (`import::folder_under` joins
                 // them so on every platform); a `\` is a character of a
                 // folder's name on Linux, and refused as any other is.
                 // Empty, it takes a separator beside it with it, so
-                // `{folder}-{name}` in the source itself is `{name}`.
-                "folder" if f.folder.is_empty() => {
+                // `{folder}-{name}` in the source itself is `{name}`. A
+                // `{num}` of a name with no digits does the same.
+                "folder" | "num" if blank => {
                     rest = &after[close + 1..];
                     match rest.chars().next() {
                         Some(c) if JOINERS.contains(&c) => rest = &rest[c.len_utf8()..],
@@ -255,6 +291,20 @@ fn fill(
     }
     out.push_str(rest);
     Ok(out)
+}
+
+/// The last run of digits in a file's name, as the camera wrote it:
+/// `0042` of `IMG_0042`, `5` of `IMG_0042-5`; empty when it has none.
+fn number(name: &str) -> &str {
+    let end = name
+        .rfind(|c: char| c.is_ascii_digit())
+        .map_or(0, |i| i + 1);
+    let run = name[..end]
+        .bytes()
+        .rev()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    &name[end - run..end]
 }
 
 /// How many digits `n` is written in.
@@ -434,9 +484,12 @@ mod tests {
                 minute: 5,
                 second: 9,
             },
+            milliseconds: 0,
             name: "IMG_0042".into(),
             camera: "Canon EOS R5".into(),
             seq: 7,
+            total: 30,
+            date_seq: 42,
             folder: String::new(),
         }
     }
@@ -449,8 +502,12 @@ mod tests {
         assert_eq!(expand("{mm}", &f).unwrap(), "09");
         assert_eq!(expand("{dd}", &f).unwrap(), "04");
         assert_eq!(expand("{name}", &f).unwrap(), "IMG_0042");
+        assert_eq!(expand("{num}", &f).unwrap(), "0042");
         assert_eq!(expand("{camera}", &f).unwrap(), "Canon EOS R5");
         assert_eq!(expand("{seq}", &f).unwrap(), "0007");
+        assert_eq!(expand("{seq} of {total}", &f).unwrap(), "0007 of 30");
+        assert!(expand("{total:3}", &f).is_err());
+        assert_eq!(expand("{date-seq}", &f).unwrap(), "0042");
         // Literal text between them, as it is.
         assert_eq!(
             expand("{yyyy}{mm}{dd}_{camera} - {name}-{seq}!", &f).unwrap(),
@@ -468,6 +525,19 @@ mod tests {
             ..fields()
         };
         assert_eq!(expand("{camera}", &none).unwrap(), "Unknown camera");
+    }
+
+    #[test]
+    fn time_tokens_name_imports_and_exports() {
+        let pattern = "{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}";
+        let f = fields();
+        assert_eq!(expand(pattern, &f).unwrap(), "20260904-070509-000");
+        assert_eq!(export_stem(pattern, &f, 1).unwrap(), "20260904-070509-000");
+        let f = Fields {
+            milliseconds: 7,
+            ..f
+        };
+        assert_eq!(expand(pattern, &f).unwrap(), "20260904-070509-007");
     }
 
     #[test]
@@ -495,6 +565,7 @@ mod tests {
         assert_eq!(stem("{seq}", 9).unwrap(), "7");
         assert_eq!(stem("{seq}", 12).unwrap(), "07");
         assert_eq!(stem("{seq}", 100).unwrap(), "007");
+        assert_eq!(stem("{seq} of {total}", 12).unwrap(), "07 of 12");
         // From a start, as wide as the last or as typed.
         assert_eq!(stem("{seq:101}", 5).unwrap(), "107");
         assert_eq!(stem("{seq:95}", 10).unwrap(), "101");
@@ -530,12 +601,14 @@ mod tests {
         let f = fields();
         for bad in [
             "{folder}",
+            "{date-seq}",
             "{lens}",
             "{name:x}",
             "{camera:short}",
             "{seq:}",
             "{seq:abc}",
             "{seq:-1}",
+            "{date-seq:5}",
             "{date:%h}",
             "{date:%s}",
             "{date:%z}",
@@ -565,6 +638,76 @@ mod tests {
         assert_eq!(
             expand("{date:%h}", &f),
             Err(PatternError::Unknown("date:%h".into()))
+        );
+    }
+
+    /// `{num}` is the last number in the camera's name, much as
+    /// Lightroom's original number suffix; a name with none takes a
+    /// separator beside it with it, as an empty `{folder}` does.
+    #[test]
+    fn the_num_token_keeps_the_cameras_number() {
+        let named = |name: &str| Fields {
+            name: name.into(),
+            ..fields()
+        };
+        for (name, num) in [
+            // Canon.
+            ("IMG_0042", "0042"),
+            ("_MG_7731", "7731"),
+            // Nikon, a prefix set in the camera too.
+            ("DSC_0042", "0042"),
+            ("_DSC0042", "0042"),
+            ("Z9A_1234", "1234"),
+            ("_Z9A1234", "1234"),
+            // Sony.
+            ("DSC01234", "01234"),
+            // Fujifilm.
+            ("DSCF1234", "1234"),
+            ("_DSF1234", "1234"),
+            // Pentax.
+            ("IMGP0042", "0042"),
+            ("_IGP0042", "0042"),
+            // Sigma, Ricoh, Leica.
+            ("SDIM0042", "0042"),
+            ("R0000042", "0000042"),
+            ("L1000042", "1000042"),
+            // DJI, a letter after the number.
+            ("DJI_20260924143005_0042_D", "0042"),
+            // Olympus, the date before the number; Panasonic, the folder.
+            ("P9240042", "9240042"),
+            ("PA240042", "240042"),
+            ("P1000123", "1000123"),
+            // Copies, a name all digits, and one not in ASCII.
+            ("IMG_0042-5", "5"),
+            ("P1000123 copy", "1000123"),
+            ("7", "7"),
+            ("été2026", "2026"),
+        ] {
+            assert_eq!(expand("{num}", &named(name)).unwrap(), num, "{name}");
+        }
+        assert_eq!(
+            file_name("{date}-{num}", &fields(), "CR3").unwrap(),
+            "2026-09-04-0042.CR3"
+        );
+        assert_eq!(
+            export_stem("Trip {num}", &fields(), 1).unwrap(),
+            "Trip 0042"
+        );
+        let none = named("sunset");
+        assert_eq!(
+            file_name("{date}-{num}", &none, "JPG").unwrap(),
+            "2026-09-04.JPG"
+        );
+        assert_eq!(
+            file_name("{num}_{date}", &none, "JPG").unwrap(),
+            "2026-09-04.JPG"
+        );
+        // Alone, it falls back to the camera's name as any empty
+        // pattern does.
+        assert_eq!(file_name("{num}", &none, "JPG").unwrap(), "sunset.JPG");
+        assert_eq!(
+            expand("{num:4}", &fields()),
+            Err(PatternError::Unknown("num:4".into()))
         );
     }
 

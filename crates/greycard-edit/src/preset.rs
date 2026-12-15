@@ -26,6 +26,8 @@ pub enum Section {
     /// The display curve, per channel or AgX: one switch for the whole
     /// rendering, shown under Light in the panel.
     DisplayCurve,
+    /// The film simulation, in the display curve's place.
+    Film,
     WhiteBalance,
     Noise,
     /// The Detail section: Texture, Clarity, Structure, and Dehaze.
@@ -45,6 +47,13 @@ pub enum Section {
     Lens,
     Vignette,
     Grain,
+    /// The effects, each a section of its own: a lens's glow, a film's
+    /// halation, and a mist filter's diffusion.
+    Bloom,
+    Halation,
+    Diffusion,
+    /// The lens blur, but its Focus, which is the frame's own.
+    LensBlur,
     /// The demosaic and the learned highlight fill: the raw's own
     /// reconstruction, both in camera space before the look.
     Demosaic,
@@ -66,6 +75,7 @@ impl Section {
         Section::WhiteBalance,
         Section::Light,
         Section::DisplayCurve,
+        Section::Film,
         Section::Color,
         Section::Curves,
         Section::Mixer,
@@ -79,6 +89,10 @@ impl Section {
         Section::OutputSharpen,
         Section::Vignette,
         Section::Grain,
+        Section::Bloom,
+        Section::Halation,
+        Section::Diffusion,
+        Section::LensBlur,
         Section::Demosaic,
         Section::Camera,
         Section::Crop,
@@ -90,6 +104,7 @@ impl Section {
         match self {
             Section::Light => "light",
             Section::DisplayCurve => "display-curve",
+            Section::Film => "film",
             Section::WhiteBalance => "white-balance",
             Section::Noise => "noise",
             Section::Detail => "detail",
@@ -105,6 +120,10 @@ impl Section {
             Section::Lens => "lens",
             Section::Vignette => "vignette",
             Section::Grain => "grain",
+            Section::Bloom => "bloom",
+            Section::Halation => "halation",
+            Section::Diffusion => "diffusion",
+            Section::LensBlur => "lens-blur",
             Section::Demosaic => "demosaic",
             Section::Camera => "camera",
             Section::Crop => "crop",
@@ -117,6 +136,7 @@ impl Section {
         match self {
             Section::Light => "Light",
             Section::DisplayCurve => "Display curve",
+            Section::Film => "Film",
             Section::WhiteBalance => "White balance",
             Section::Noise => "Noise",
             Section::Detail => "Detail",
@@ -132,6 +152,10 @@ impl Section {
             Section::Lens => "Lens",
             Section::Vignette => "Vignette",
             Section::Grain => "Grain",
+            Section::Bloom => "Bloom",
+            Section::Halation => "Halation",
+            Section::Diffusion => "Diffusion",
+            Section::LensBlur => "Lens blur",
             Section::Demosaic => "Demosaic",
             Section::Camera => "Camera profile",
             Section::Crop => "Crop",
@@ -189,6 +213,9 @@ impl Section {
             // laid on.
             Section::Light => onto.light = from.light,
             Section::DisplayCurve => onto.display_curve = from.display_curve,
+            // Whole: the stocks with the base recorded for them, so a
+            // frame laid on prints as the one it came from.
+            Section::Film => onto.film = from.film.clone(),
             Section::WhiteBalance => onto.white_balance = from.white_balance.clone(),
             // The profiled denoiser only: `learned` and
             // `learned_strength` are the file's own, defaulted from
@@ -212,6 +239,12 @@ impl Section {
             Section::Lens => onto.lens = from.lens.clone(),
             Section::Vignette => onto.vignette = from.vignette,
             Section::Grain => onto.grain = from.grain,
+            Section::Bloom => onto.effects.bloom = from.effects.bloom,
+            Section::Halation => onto.effects.halation = from.effects.halation,
+            Section::Diffusion => onto.effects.diffusion = from.effects.diffusion,
+            // The Focus goes back to Auto on the frame laid on: where
+            // one picture's subject stands is not the next one's.
+            Section::LensBlur => onto.lens_blur = from.lens_blur.carried(),
             Section::Demosaic => {
                 onto.demosaic = from.demosaic;
                 onto.highlight_fill = from.highlight_fill.clone();
@@ -224,6 +257,7 @@ impl Section {
                 onto.geometry.crop = from.geometry.crop;
                 onto.geometry.aspect = from.geometry.aspect;
                 onto.geometry.portrait = from.geometry.portrait;
+                onto.geometry.past_edge = from.geometry.past_edge;
                 onto.geometry.angle = from.geometry.angle;
             }
             Section::Adjustments => {
@@ -253,6 +287,7 @@ impl Section {
                 a == b
             }
             Section::DisplayCurve => a.display_curve == b.display_curve,
+            Section::Film => a.film == b.film,
             Section::WhiteBalance => a.white_balance == b.white_balance,
             // As `copy`: the learned tier and its blend are not part
             // of what a preset carries or compares.
@@ -274,6 +309,11 @@ impl Section {
             Section::Lens => a.lens == b.lens,
             Section::Vignette => a.vignette == b.vignette,
             Section::Grain => a.grain == b.grain,
+            Section::Bloom => a.effects.bloom == b.effects.bloom,
+            Section::Halation => a.effects.halation == b.effects.halation,
+            Section::Diffusion => a.effects.diffusion == b.effects.diffusion,
+            // As `copy` lays it, the Focus each frame's own.
+            Section::LensBlur => a.lens_blur.carried() == b.lens_blur.carried(),
             Section::Demosaic => a.demosaic == b.demosaic && a.highlight_fill == b.highlight_fill,
             // As `copy` would lay it (`Camera::take`).
             Section::Camera => b.camera.has(&a.camera),
@@ -718,6 +758,46 @@ fn known_parts<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Ve
     Ok(parts)
 }
 
+/// A preset from the day the effects were one section, `effects`, and
+/// each effect one of its parts, `effects.bloom`, read as the sections
+/// each is now: the whole the three, a part its effect. Within version
+/// 10: it never shipped.
+fn effects_split(obj: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    let mut whole: Vec<&str> = Vec::new();
+    if let Some(Value::Array(sections)) = obj.get_mut("sections") {
+        if sections.iter().any(|s| s == "effects") {
+            whole.extend(["bloom", "halation", "diffusion"]);
+        }
+        sections.retain(|s| s != "effects");
+    }
+    if let Some(Value::Array(parts)) = obj.get_mut("parts") {
+        for (part, section) in [
+            ("effects.bloom", "bloom"),
+            ("effects.halation", "halation"),
+            ("effects.diffusion", "diffusion"),
+        ] {
+            if parts.iter().any(|p| p == part) {
+                whole.push(section);
+            }
+        }
+        parts.retain(|p| !p.as_str().is_some_and(|p| p.starts_with("effects.")));
+    }
+    if whole.is_empty() {
+        return;
+    }
+    let sections = obj
+        .entry("sections")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Value::Array(sections) = sections {
+        for name in whole {
+            if !sections.iter().any(|s| s == name) {
+                sections.push(name.into());
+            }
+        }
+    }
+}
+
 /// A preset's sections as its file has them: those a file may carry.
 fn sections_in_presets<S: serde::Serializer>(
     sections: &[Section],
@@ -992,6 +1072,7 @@ impl Preset {
                 out.edit.geometry.crop = g.crop;
                 out.edit.geometry.aspect = g.aspect;
                 out.edit.geometry.portrait = g.portrait;
+                out.edit.geometry.past_edge = g.past_edge;
                 out.edit.geometry.angle = g.angle;
             }
             None => out.sections.retain(|s| *s != Section::Crop),
@@ -1093,6 +1174,7 @@ impl Preset {
         let Some(obj) = value.as_object_mut() else {
             return Err(refused("a preset is an object"));
         };
+        effects_split(obj);
         let version = obj.get("version").cloned();
         if let Some(mut edit) = obj.remove("edit") {
             // The edit's own version is the file's.
@@ -2654,6 +2736,9 @@ mod tests {
         from.grain.size = 40.0;
         from.grain.roughness = 0.9;
         from.grain.kind = crate::grain::Kind::Tabular;
+        from.effects.bloom.amount = 0.3;
+        from.effects.halation.hue = 10.0;
+        from.effects.diffusion.radius = 0.9;
         let plain = Edit::default();
         // The vignette's amount takes where it acts with it.
         let mut laid = plain.clone();
@@ -2684,7 +2769,8 @@ mod tests {
             s.copy(&from, &mut whole);
             assert_eq!(laid, whole, "{s:?}'s parts are not the section");
         }
-        // The sections without parts are the ones that are one choice.
+        // The sections without parts are the ones that are one choice:
+        // an effect goes whole, as it did when it was a part.
         let none: Vec<Section> = Section::ALL
             .iter()
             .copied()
@@ -2696,16 +2782,135 @@ mod tests {
                 Section::Look,
                 Section::WhiteBalance,
                 Section::DisplayCurve,
+                Section::Film,
                 Section::Tint,
                 Section::Noise,
                 Section::Sharpen,
                 Section::OutputSharpen,
+                Section::Bloom,
+                Section::Halation,
+                Section::Diffusion,
+                Section::LensBlur,
                 Section::Demosaic,
                 Section::Camera,
                 Section::Crop,
                 Section::Adjustments,
             ]
         );
+    }
+
+    /// A preset of the effects' sections, each its own, round trips
+    /// through its file and lays only the sections it carries, each
+    /// with its switch.
+    #[test]
+    fn a_preset_carries_each_effect_as_its_own_section() {
+        let mut from = Edit::default();
+        from.light.exposure = 1.0;
+        from.effects.bloom.amount = 0.4;
+        from.effects.halation.amount = 0.2;
+        from.effects.halation.hue = 15.0;
+        from.effects.halation.enabled = false;
+        from.effects.diffusion.radius = 0.8;
+        let mut onto = Edit::default();
+        onto.effects.diffusion.amount = 0.3;
+        let all = [Section::Bloom, Section::Halation, Section::Diffusion];
+        let whole = Preset::from_edit("Glow", &from, &all);
+        let back = Preset::from_json(&whole.to_json()).unwrap();
+        assert_eq!(back, whole);
+        let laid = back.applied(&onto);
+        assert_eq!(laid.effects, from.effects);
+        assert_eq!(laid.light, onto.light);
+        assert!(back.is_applied(&laid));
+
+        let one = Preset::from_edit("Red", &from, &[Section::Halation]);
+        let json = one.to_json();
+        assert!(json.contains("\"halation\""), "{json}");
+        let laid = Preset::from_json(&json).unwrap().applied(&onto);
+        assert_eq!(laid.effects.halation, from.effects.halation);
+        assert!(!laid.effects.halation.enabled, "its switch goes with it");
+        assert_eq!(laid.effects.diffusion, onto.effects.diffusion);
+        assert_eq!(laid.effects.bloom, onto.effects.bloom);
+    }
+
+    /// A preset saved while the effects were one section, `effects`,
+    /// carries the three; one of its parts, `effects.halation`, carries
+    /// that effect's section.
+    #[test]
+    fn a_preset_of_the_one_effects_section_reads_as_the_three() {
+        let old = r#"{"version": 10, "name": "Glow", "sections": ["light", "effects"],
+            "edit": {"effects": {"enabled": false, "bloom": {"amount": 0.4}}}}"#;
+        let p = Preset::from_json(old).unwrap();
+        assert_eq!(
+            p.sections,
+            [
+                Section::Light,
+                Section::Bloom,
+                Section::Halation,
+                Section::Diffusion
+            ]
+        );
+        assert!(p.parts.is_empty());
+        assert_eq!(p.edit.effects.bloom.amount, 0.4);
+        assert!(!p.edit.effects.bloom.enabled && !p.edit.effects.diffusion.enabled);
+        let old = r#"{"version": 10, "name": "Red", "sections": [],
+            "parts": ["effects.halation", "light.exposure"],
+            "edit": {"effects": {"halation": {"amount": 0.2}}}}"#;
+        let p = Preset::from_json(old).unwrap();
+        assert_eq!(p.sections, [Section::Halation]);
+        assert_eq!(p.parts, [Part::LightExposure]);
+        assert_eq!(p.edit.effects.halation.amount, 0.2);
+    }
+
+    /// A preset of the LENS BLUR section round trips through its file
+    /// and lays everything but the Focus, which goes back to Auto on the
+    /// frame laid on; the frame's own Focus moved after does not make the
+    /// preset any less applied.
+    #[test]
+    fn a_preset_carries_the_lens_blur_but_its_focus() {
+        let mut from = Edit::default();
+        from.lens_blur.enabled = true;
+        from.lens_blur.amount = 0.8;
+        from.lens_blur.focus = Some(0.6);
+        from.lens_blur.range = 0.25;
+        from.lens_blur.boost = 0.5;
+        let whole = Preset::from_edit("Shallow", &from, &[Section::LensBlur]);
+        let back = Preset::from_json(&whole.to_json()).unwrap();
+        assert_eq!(back, whole);
+        let mut onto = Edit::default();
+        onto.lens_blur.focus = Some(0.2);
+        let mut laid = back.applied(&onto);
+        assert_eq!(laid.lens_blur.focus, None, "Auto");
+        assert_eq!(laid.lens_blur, from.lens_blur.carried());
+        assert!(back.is_applied(&laid));
+        laid.lens_blur.focus = Some(0.9);
+        assert!(back.is_applied(&laid));
+        laid.lens_blur.boost = 0.1;
+        assert!(!back.is_applied(&laid));
+    }
+
+    /// A preset of the FILM section round trips through its file and
+    /// lays the film whole, its stocks and recorded base with it.
+    #[test]
+    fn a_preset_carries_the_film_whole() {
+        let mut from = Edit::default();
+        from.light.exposure = 1.0;
+        from.film.enabled = true;
+        from.film.negative = "kodak_gold_200".into();
+        from.film.paper = "kodak_portra_endura".into();
+        from.film.base = Some(-0.3);
+        from.film.exposure = 0.5;
+        from.film.grain = false;
+        let whole = Preset::from_edit("Gold", &from, &[Section::Film]);
+        let back = Preset::from_json(&whole.to_json()).unwrap();
+        assert_eq!(back, whole);
+        let onto = Edit::default();
+        let mut laid = back.applied(&onto);
+        assert_eq!(laid.film, from.film);
+        assert_eq!(laid.light, onto.light);
+        assert!(back.is_applied(&laid));
+        laid.film.exposure = 0.0;
+        assert!(!back.is_applied(&laid));
+        assert!(Section::Film.by_default());
     }
 
     #[test]
@@ -3001,7 +3206,7 @@ mod tests {
             );
         }
         let on: Vec<_> = Section::ALL.iter().filter(|s| s.by_default()).collect();
-        assert_eq!(on.len(), 15);
+        assert_eq!(on.len(), 20);
         // A film preset is a look and a strength, so the look comes
         // across by default as the rest of the look does.
         assert!(on.contains(&&Section::Look));

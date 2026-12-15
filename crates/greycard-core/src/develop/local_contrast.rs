@@ -7,7 +7,8 @@
 //! is the fine band: the log less an edge-preserving base of it from
 //! a guided filter (He, Sun and Tang, "Guided Image Filtering", ECCV
 //! 2010, self-guided) at a few pixels of radius on a full-size
-//! picture, grain included. Clarity is the band between that radius
+//! picture, grain included, taken through a soft knee so a glint is
+//! not lifted as hard as it is bright. Clarity is the band between that radius
 //! and a fraction of the long edge: the log low-passed at the fine
 //! radius, less the guided filter of that at the coarse one. The
 //! lower bound is a plain low-pass, a box twice, and not the fine
@@ -99,7 +100,15 @@ pub const COARSE_STEP: usize = 4;
 /// depends on it (92 percent here); what a larger epsilon buys is
 /// more lift on structures of a stop or two (71 and 40 percent here),
 /// at the price of that halo.
-pub const TEXTURE_EPSILON: f32 = 0.05;
+///
+/// Texture's was 0.05, a fifth of a stop of standard deviation, and
+/// that held back the detail the slider is for: fur, feathers, grass,
+/// and needles at 1:1 have a third of a stop of it in a window of the
+/// fine radius, so the filter took them for edges and let a third of
+/// them into the band, while flat grain went in whole. At 0.25 two
+/// thirds go in, and the soft knee ([`TEXTURE_KNEE`]) holds what an
+/// edge or a glint leaks into the band.
+pub const TEXTURE_EPSILON: f32 = 0.25;
 pub const CLARITY_EPSILON: f32 = 0.25;
 /// Structure's epsilon, in stops squared, a fifth of Clarity's: at a
 /// window this wide nearly every one that holds an edge holds a stop
@@ -117,6 +126,13 @@ pub const STRUCTURE_EPSILON: f32 = 0.05;
 /// middle one, which lost the fine energy the first cut let it keep,
 /// so it is set above one to read about as it did.
 pub const TEXTURE_GAIN: f32 = 1.0;
+/// The soft knee Texture's band is taken through, in stops, as
+/// Structure's is. At the wider epsilon an isolated point is fine
+/// detail the filter no longer protects. A pixel three stops over its
+/// field, at +1: at a radius of 2, 0.36 stops under the old epsilon,
+/// 1.21 at this one without the knee, 0.49 with it; at a 45 MP frame's
+/// radius of 4, 0.93, 2.06, and 0.50. Hard edges barely touch it.
+pub const TEXTURE_KNEE: f32 = 0.5;
 pub const CLARITY_GAIN: f32 = 1.5;
 /// Structure at +1 adds this much of its band, after the knee: half
 /// as much again, as Clarity's, for the band its small epsilon keeps
@@ -243,6 +259,13 @@ pub fn structure_band(top: f32, base: f32) -> f32 {
     STRUCTURE_KNEE * (x / STRUCTURE_KNEE).clamp(-9.0, 9.0).tanh()
 }
 
+/// Texture's band from the log and its guided base, in stops, through
+/// the soft knee; the tanh's argument held to nine as Structure's is.
+#[inline]
+pub fn texture_band(u: f32, base: f32) -> f32 {
+    TEXTURE_KNEE * ((u - base) / TEXTURE_KNEE).clamp(-9.0, 9.0).tanh()
+}
+
 /// Apply the local contrast in place. `clip_level` is the value at
 /// or above which a channel counts as clipped, the develop's, as the
 /// sharpen takes it; the gain fades to nothing there. Infinite for a
@@ -303,7 +326,8 @@ pub(crate) fn local_contrast_with_steps(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bands {
     /// Texture's band: the log luminance less its guided base at the
-    /// texture radius. The global puts on `k * texture` stops.
+    /// texture radius, through the soft knee ([`texture_band`]). The
+    /// global puts on `k * texture` stops.
     pub texture: Option<Vec<f32>>,
     /// Clarity's band: the low-passed log less its guided base at the
     /// clarity radius, times the mid-tone weight of that base. The
@@ -414,14 +438,14 @@ fn run_bands(
         {
             let k = amounts.texture.clamp(-1.0, 1.0) * TEXTURE_GAIN;
             apply_shift(image, &log, &scratch.a, *clip_level, |clip, u, b| {
-                clip * k * (u - b)
+                clip * k * texture_band(u, b)
             });
         }
         if wanted.texture {
             bands.texture = Some(
                 log.par_iter()
                     .zip(scratch.a.par_iter())
-                    .map(|(&u, &b)| u - b)
+                    .map(|(&u, &b)| texture_band(u, b))
                     .collect(),
             );
         }
@@ -1092,6 +1116,56 @@ mod tests {
         local_contrast(&mut image, &texture(-1.0), NO_CLIP);
         let down = spread(&image, h / 2, 20, 76);
         assert!(down < before * 0.5, "{before} -> {down}");
+    }
+
+    /// Fur and grass at 1:1: a grating of a stop and a half peak to
+    /// trough, period 6, a third of a stop and more of standard
+    /// deviation in a window of the fine radius. Texture +1 lifts it by
+    /// over a third (it took 15 percent under the old epsilon), and -1
+    /// takes detail away without turning the grating over.
+    #[test]
+    fn texture_lifts_strong_fine_detail_too() {
+        let strong = |x: usize, _: usize| {
+            0.18 * (0.75 * (x as f32 * std::f32::consts::TAU / 6.0).sin()).exp2()
+        };
+        let (w, h) = (96, 32);
+        let row = |image: &WorkingImage| row_stops(image, h / 2)[20..76].to_vec();
+        let image = grey(w, h, strong);
+        let before = row(&image);
+        let amplitude = |r: &[f32]| {
+            let m = r.iter().sum::<f32>() / r.len() as f32;
+            (r.iter().map(|v| (v - m) * (v - m)).sum::<f32>() / r.len() as f32).sqrt()
+        };
+        let mut up = image.clone();
+        local_contrast(&mut up, &texture(1.0), NO_CLIP);
+        let lifted = amplitude(&row(&up)) / amplitude(&before);
+        assert!(lifted > 1.35, "lifted {lifted}");
+
+        let mut down = image.clone();
+        local_contrast(&mut down, &texture(-1.0), NO_CLIP);
+        let d = row(&down);
+        let kept = amplitude(&d) / amplitude(&before);
+        assert!(kept < 0.8, "kept {kept}");
+        // Still in phase with the grating where it peaks.
+        let corr: f32 = d.iter().zip(&before).map(|(a, b)| a * b).sum();
+        assert!(corr > 0.0, "turned over: {corr}");
+    }
+
+    /// A glint, one pixel three stops over a flat field, is lifted by no
+    /// more than the knee lets it: 0.49 stops at +1 here (radius 2),
+    /// where without the knee it gains 1.21 (and 0.36 under the old
+    /// epsilon).
+    #[test]
+    fn texture_holds_a_glint_to_its_knee() {
+        let (w, h) = (64, 32);
+        let mut image = grey(w, h, |x, y| if (x, y) == (32, h / 2) { 1.44 } else { 0.18 });
+        let before = row_stops(&image, h / 2)[32];
+        local_contrast(&mut image, &texture(1.0), NO_CLIP);
+        let after = row_stops(&image, h / 2);
+        let lift = after[32] - before;
+        assert!(lift > 0.2 && lift < 0.65, "lift {lift}");
+        let ring = after[26..31].iter().cloned().fold(f32::INFINITY, f32::min);
+        assert!(ring > -0.12, "ring {ring}");
     }
 
     #[test]

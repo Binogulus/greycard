@@ -184,8 +184,12 @@ fn the_rounding_is_the_half_crates() {
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let stored = ctx.viewport_texture(WIDTH, rows);
-    let bare = ctx.viewport_texture(WIDTH, rows);
+    let stored = ctx
+        .viewport_texture(WIDTH, rows)
+        .expect("a viewport texture");
+    let bare = ctx
+        .viewport_texture(WIDTH, rows)
+        .expect("a viewport texture");
     let view = |t: &wgpu::Texture| t.create_view(&Default::default());
     let (stored_view, bare_view) = (view(&stored), view(&bare));
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -367,7 +371,9 @@ fn the_viewport_halves_round_to_nearest() {
     };
     let image = scene(W, H);
     let uploaded = ctx.upload(&image).expect("uploads");
-    let out = ctx.viewport_texture(W as u32, H as u32);
+    let out = ctx
+        .viewport_texture(W as u32, H as u32)
+        .expect("a viewport texture");
     let read = |t: &wgpu::Texture| halves_of(&ctx.read_viewport_rows(t, 0, H as u32).unwrap());
     let mut results = Vec::new();
 
@@ -472,7 +478,9 @@ fn the_viewport_ops_at_24_mp() {
     let (w, h) = (6000, 4000);
     let image = scene(w, h);
     let uploaded = ctx.upload(&image).expect("uploads");
-    let out = ctx.viewport_texture(w as u32, h as u32);
+    let out = ctx
+        .viewport_texture(w as u32, h as u32)
+        .expect("a viewport texture");
     let median = |run: &mut dyn FnMut()| {
         run();
         let mut t: Vec<f64> = (0..5)

@@ -8,7 +8,7 @@ use greycard_edit::mixer::BANDS;
 use greycard_edit::{Edit, LocalWhite, Tint, WhiteBalance, WhiteShift};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::worker::Worker;
+use crate::worker::{WhiteBase, Worker};
 use crate::{App, Shared, State, finish, wheel};
 
 /// The panel's white balance key for an edit's white balance.
@@ -655,14 +655,37 @@ pub(crate) fn white_profile(st: &mut State) -> Option<CameraProfile> {
 }
 
 pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
-    const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    if open_is_picture(st) {
+        return white_from(st, panel, st.develop.base_white);
+    }
+    // Before the cache: resolving the profile is what notices a change
+    // of profile, and that empties the cache.
+    if white_profile(st).is_none() {
+        return IDENTITY;
+    }
+    if let Some((key, m)) = st.develop.white_cache
+        && key == panel
+    {
+        return m;
+    }
+    let m = white_from(st, panel, st.develop.base_white);
+    st.develop.white_cache = Some((panel, m));
+    m
+}
+
+const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// The matrix the viewport draws a develop made at the white `base`
+/// through, to show the white the sliders' `panel` names: the edit's
+/// develop's ([`preview_white`]), and the Original's beside it
+/// (`beside`), one arithmetic for both, so where the two are of one
+/// white the two matrices are one to the bit.
+pub(crate) fn white_from(st: &mut State, panel: WhiteKey, base: Option<WhiteBase>) -> Matrix3 {
     // A picture, by its name: from the light it was developed at to
     // the one the sliders name, with no profile in it; nothing until
     // its own develop has said what that light was.
     if open_is_picture(st) {
-        return st
-            .develop
-            .base_white
+        return base
             .and_then(|b| b.picture)
             .and_then(|(own, shown)| {
                 greycard_edit::white::picture_light(&panel_white(panel, true), own)
@@ -670,21 +693,14 @@ pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
             })
             .unwrap_or(IDENTITY);
     }
-    // Before the cache: resolving the profile is what notices a change
-    // of profile, and that empties the cache.
     let Some(profile) = white_profile(st) else {
         return IDENTITY;
     };
-    if let Some((key, m)) = st.develop.white_cache
-        && key == panel
-    {
-        return m;
-    }
-    let (Some(base), Some((frame, _))) = (st.develop.base_white, st.develop.frame.as_ref()) else {
+    let (Some(base), Some((frame, _))) = (base, st.develop.frame.as_ref()) else {
         return IDENTITY;
     };
     let white = panel_white(panel, false);
-    let m = match resolve_white_balance(frame, &profile, white.white_point()) {
+    match resolve_white_balance(frame, &profile, white.white_point()) {
         // The arithmetic a mask's own white balance is made with too,
         // so the preview and a local cannot read one white two ways.
         // The matrix to a resolved white reads no temperature; the
@@ -709,9 +725,7 @@ pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
             tracing::debug!("preview white balance: {e}; identity");
             IDENTITY
         }
-    };
-    st.develop.white_cache = Some((panel, m));
-    m
+    }
 }
 
 /// What the masks' own white balances are made matrices from: the

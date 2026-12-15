@@ -93,7 +93,7 @@ pub(crate) use self::{
         On, loading_words, open_listing, open_nothing, open_view, open_view_on, read_view_now,
         refresh_view,
     },
-    watcher::{poll_every, restart_poll, start, watch_again},
+    watcher::{came_back, poll_every, restart_poll, start, watch_again},
 };
 use crate::worker::Worker;
 use crate::{App, RootChip, Shared, chooser, tr};
@@ -145,6 +145,9 @@ pub(crate) struct Library {
     /// Roots added this session whose second walk waits for the watcher
     /// over them to be up ([`watcher::watch_then_walk`]).
     pub(crate) walk_after_watch: Vec<PathBuf>,
+    /// Roots found back online, with when, whose walk waits for the
+    /// watcher over them as the added roots' does ([`watcher::came_back`]).
+    pub(crate) back_after_watch: Vec<(PathBuf, Instant)>,
     /// The launch's look at the roots is out, and the launch pass not
     /// asked for yet.
     pub(crate) starting: bool,
@@ -415,31 +418,6 @@ pub(crate) struct OnScreen {
 }
 
 impl OnScreen {
-    /// The frame at `path` looked at: one stat, and the index asked
-    /// where its row went only when the file is not there.
-    pub(crate) fn look(
-        path: PathBuf,
-        id: Option<i64>,
-        index: Option<&greycard_library::Library>,
-    ) -> Self {
-        if path.exists() {
-            return OnScreen {
-                path: Some(path),
-                there: true,
-                moved_to: None,
-            };
-        }
-        let moved_to = id
-            .zip(index)
-            .and_then(|(id, lib)| lib.found_at(&[id]).ok()?.remove(&id))
-            .filter(|p| p.is_file());
-        OnScreen {
-            path: Some(path),
-            there: false,
-            moved_to,
-        }
-    }
-
     /// Whether `path` is the frame looked at, and its file was gone.
     fn gone(&self, path: &Path) -> bool {
         !self.there && self.path.as_deref() == Some(path)
@@ -525,21 +503,164 @@ type Answer = Arc<(Mutex<Option<bool>>, Condvar)>;
 /// own: on a loaded machine a root just added is looked at by the
 /// watcher's build and the indexer a moment apart, and the indexer took
 /// the build's look, still out, for a root that does not answer.
+///
+/// A look out longer than [`LOOK_STALE`] is left behind, and a fresh one
+/// made: a stat on a share that went away may never come back (macOS's
+/// SMB), and the first cut kept the root offline for the session behind
+/// it, the share back or not.
+///
+/// Fresh looks go by ladders, one fresh look a ladder at each step, each
+/// step twice the last: one ladder for each library root
+/// ([`Checks::set_roots`]), so a root's turn never waits on its share's
+/// other folders, and one for every other path a mount holds (a recent
+/// folder, a collection's), so those take turns rather than each climbing
+/// a ladder of its own. A ladder starts over only when a fresh look it
+/// granted answers that its path is there: an answer that it is not, a
+/// look left behind that comes back late, or another path's answer (a
+/// share's root answering from the client's cache while its folders hang)
+/// changes nothing, and nothing is looked at because another path
+/// answered.
+///
+/// So each ladder costs at most `1 + log2(t / LOOK_STALE)` threads over
+/// `t` between two of its fresh looks answering there, a dozen over a
+/// day; a mount with `r` library roots on it has `r + 1` ladders.
 pub(crate) struct Checks {
-    /// Each root's last look, with when it was asked.
-    out: Mutex<HashMap<PathBuf, (Answer, Instant)>>,
+    /// Each path's last look.
+    out: Mutex<HashMap<PathBuf, RootLook>>,
+    /// By ladder (a root, or a mount for its other paths): how many fresh
+    /// looks it has granted since it last started over, and when the last.
+    ladders: Mutex<HashMap<Ladder, (u32, Instant)>>,
+    /// Each path's ladder, resolved once, before any lock is taken.
+    ladder_of: Mutex<HashMap<PathBuf, Ladder>>,
+    /// The library's roots, each on a ladder of its own.
+    roots: Mutex<HashSet<PathBuf>>,
+    /// The paths whose look went unanswered and was said, until one
+    /// answers: said once, not at every tick.
+    said: Mutex<HashSet<PathBuf>>,
     look: fn(&Path) -> bool,
+    /// How long a look is out before it is left behind.
+    stale: Duration,
+    /// The time the ladders go by: a test's own clock.
+    clock: fn() -> Instant,
+    /// The mount a path is on.
+    mount: fn(&Path) -> PathBuf,
     /// Threads started, for the log and the tests.
     started: AtomicUsize,
 }
 
+/// A ladder of fresh looks: a library root's own, or the one a mount's
+/// other paths share. Apart even for a root at its share's mount point
+/// (`/Volumes/NAS`), which would otherwise take turns with the folders
+/// under it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Ladder {
+    Root(PathBuf),
+    Mount(PathBuf),
+}
+
+/// One path's look, out or answered.
+struct RootLook {
+    answer: Answer,
+    /// When it was asked, by the real clock, for a read's wait.
+    since: Instant,
+    /// When it was asked, by `clock`, for the ladders.
+    asked: Instant,
+    /// Granted by its ladder, the look before it left behind.
+    granted: bool,
+}
+
+/// How long a root's look may be out before the next read leaves it
+/// behind and looks afresh: the network timer's shortest tick, and the
+/// indexer's look again.
+const LOOK_STALE: Duration = Duration::from_secs(60);
+
+/// The mount a path is on, by the system's list of mounts; the path
+/// itself when the list cannot tell.
+fn mount_of_path(path: &Path) -> PathBuf {
+    greycard_ui::mounts::mount_point_of(path).unwrap_or_else(|| path.to_path_buf())
+}
+
 impl Checks {
     pub(crate) fn new(look: fn(&Path) -> bool) -> Checks {
+        Checks::with(look, LOOK_STALE, Instant::now, mount_of_path)
+    }
+
+    /// [`Checks::new`], a look left behind after `stale` by `clock`, and
+    /// paths' ladders by `mount`.
+    pub(crate) fn with(
+        look: fn(&Path) -> bool,
+        stale: Duration,
+        clock: fn() -> Instant,
+        mount: fn(&Path) -> PathBuf,
+    ) -> Checks {
         Checks {
             out: Mutex::new(HashMap::new()),
+            ladders: Mutex::new(HashMap::new()),
+            ladder_of: Mutex::new(HashMap::new()),
+            roots: Mutex::new(HashSet::new()),
+            said: Mutex::new(HashSet::new()),
             look,
+            stale,
+            clock,
+            mount,
             started: AtomicUsize::new(0),
         }
+    }
+
+    /// The library's roots, all of them: each on a ladder of its own. A
+    /// root taken out has its ladder dropped, and its paths' ladders are
+    /// resolved again.
+    pub(crate) fn set_roots(&self, roots: &[PathBuf]) {
+        let now: HashSet<PathBuf> = roots.iter().cloned().collect();
+        let mut was = self.roots.lock().unwrap_or_else(|e| e.into_inner());
+        if *was == now {
+            return;
+        }
+        let gone: Vec<PathBuf> = was.difference(&now).cloned().collect();
+        *was = now;
+        drop(was);
+        let mut ladders = self.ladders.lock().unwrap_or_else(|e| e.into_inner());
+        for root in gone {
+            ladders.remove(&Ladder::Root(root));
+        }
+        drop(ladders);
+        // Resolved again at the next read, as a root or as its mount's.
+        self.ladder_of
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// Each of `paths`' ladder known, resolved with no lock held: the
+    /// list of mounts read once a path.
+    fn resolve_ladders(&self, paths: &[PathBuf]) {
+        let unknown: Vec<PathBuf> = {
+            let known = self.ladder_of.lock().unwrap_or_else(|e| e.into_inner());
+            paths
+                .iter()
+                .filter(|p| !known.contains_key(*p))
+                .cloned()
+                .collect()
+        };
+        if unknown.is_empty() {
+            return;
+        }
+        let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let resolved: Vec<(PathBuf, Ladder)> = unknown
+            .into_iter()
+            .map(|p| {
+                let ladder = if roots.contains(&p) {
+                    Ladder::Root(p.clone())
+                } else {
+                    Ladder::Mount((self.mount)(&p))
+                };
+                (p, ladder)
+            })
+            .collect();
+        self.ladder_of
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(resolved);
     }
 
     /// Which of `roots` are offline: each root with no look out gets
@@ -562,20 +683,57 @@ impl Checks {
         roots: &[PathBuf],
         wait: Duration,
     ) -> HashMap<PathBuf, Option<bool>> {
+        self.resolve_ladders(roots);
+        let ladder_of = self
+            .ladder_of
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let mut answers = HashMap::new();
         let mut asked: Vec<(PathBuf, Answer, Instant)> = Vec::new();
         {
             let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ladders = self.ladders.lock().unwrap_or_else(|e| e.into_inner());
+            let now = (self.clock)();
             for root in roots {
-                if let Some((answer, since)) = out.get(root) {
-                    let answered = *answer.0.lock().unwrap_or_else(|e| e.into_inner());
-                    if answered.is_none() {
-                        if since.elapsed() < wait {
-                            asked.push((root.clone(), answer.clone(), *since + wait));
-                        } else {
-                            answers.insert(root.clone(), None);
+                let ladder = ladder_of
+                    .get(root)
+                    .cloned()
+                    .unwrap_or_else(|| Ladder::Mount(root.clone()));
+                let mut granted = false;
+                if let Some(look) = out.get(root) {
+                    let answered = *look.answer.0.lock().unwrap_or_else(|e| e.into_inner());
+                    match answered {
+                        // A fresh look its ladder granted found it there:
+                        // the ladder starts over.
+                        Some(true) if look.granted => {
+                            ladders.remove(&ladder);
                         }
-                        continue;
+                        Some(_) => {}
+                        None => {
+                            if look.since.elapsed() < wait {
+                                asked.push((root.clone(), look.answer.clone(), look.since + wait));
+                                continue;
+                            }
+                            let (behind, last) = ladders
+                                .get(&ladder)
+                                .map_or((0, None), |(n, last)| (*n, Some(*last)));
+                            let step = self.stale.saturating_mul(1 << behind.min(16));
+                            let due = now.saturating_duration_since(look.asked) >= self.stale
+                                && last.is_none_or(|l| now.saturating_duration_since(l) >= step);
+                            if !due {
+                                answers.insert(root.clone(), None);
+                                continue;
+                            }
+                            tracing::info!(
+                                "library: {}'s look has been out {:.0} s; left behind, and looked \
+                                 at afresh",
+                                root.display(),
+                                now.saturating_duration_since(look.asked).as_secs_f64()
+                            );
+                            ladders.insert(ladder.clone(), (behind + 1, now));
+                            granted = true;
+                        }
                     }
                 }
                 let answer: Answer = Arc::new((Mutex::new(None), Condvar::new()));
@@ -594,9 +752,17 @@ impl Checks {
                     continue;
                 }
                 self.started.fetch_add(1, Ordering::Relaxed);
-                let now = Instant::now();
-                out.insert(root.clone(), (answer.clone(), now));
-                asked.push((root.clone(), answer, now + wait));
+                let since = Instant::now();
+                out.insert(
+                    root.clone(),
+                    RootLook {
+                        answer: answer.clone(),
+                        since,
+                        asked: now,
+                        granted,
+                    },
+                );
+                asked.push((root.clone(), answer, since + wait));
             }
         }
         for (root, answer, until) in asked {
@@ -612,14 +778,19 @@ impl Checks {
                     .unwrap_or_else(|e| e.into_inner())
                     .0;
             }
-            if there.is_none() {
+            let answer = *there;
+            drop(there);
+            let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+            if answer.is_some() {
+                said.remove(&root);
+            } else if said.insert(root.clone()) {
                 tracing::warn!(
                     "library: {} did not answer in {} s; offline until it does",
                     root.display(),
                     wait.as_secs()
                 );
             }
-            answers.insert(root, *there);
+            answers.insert(root, answer);
         }
         answers
     }
@@ -729,7 +900,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     };
                     match chosen {
                         Ok(Some(dir)) => add(&state, &app, &worker, &dir),
-                        Ok(None) => app.set_status(tr!("nothing added").into()),
+                        Ok(None) => crate::panel::plate::say_done(
+                            &mut state.borrow_mut(),
+                            &app,
+                            tr!("nothing added"),
+                        ),
                         Err(e) => {
                             tracing::warn!("file chooser: {e:#}");
                             app.set_status(chooser::chooser_failed(&e).into());
