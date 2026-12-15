@@ -38,7 +38,10 @@ impl TileKey {
     fn url(self) -> String {
         match self.style {
             MapStyle::Dark | MapStyle::Osm => {
-                format!("https://tile.openstreetmap.org/{}/{}/{}.png", self.z, self.x, self.y)
+                format!(
+                    "https://tile.openstreetmap.org/{}/{}/{}.png",
+                    self.z, self.x, self.y
+                )
             }
             MapStyle::Satellite => format!(
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{}/{}/{}",
@@ -71,11 +74,13 @@ struct FetchQueue {
     closed: bool,
 }
 
+type IncomingTiles = Arc<Mutex<Vec<(TileKey, SharedPixelBuffer<Rgba8Pixel>)>>>;
+
 /// Shared tile cache + background HTTP fetcher pool.
 pub struct TileManager {
     cache_dir: Option<PathBuf>,
     images: HashMap<TileKey, CachedImage>,
-    incoming: Arc<Mutex<Vec<(TileKey, SharedPixelBuffer<Rgba8Pixel>)>>>,
+    incoming: IncomingTiles,
     queue: Arc<(Mutex<FetchQueue>, Condvar)>,
     version: Arc<AtomicU64>,
     tick: u64,
@@ -91,8 +96,7 @@ impl TileManager {
     /// repaint on the Slint event loop).
     pub fn new(on_tile_ready: Arc<dyn Fn() + Send + Sync>) -> Self {
         let cache_dir = dirs::cache_dir().map(|d| d.join("greycard").join("map-tiles"));
-        let incoming: Arc<Mutex<Vec<(TileKey, SharedPixelBuffer<Rgba8Pixel>)>>> =
-            Arc::new(Mutex::new(Vec::new()));
+        let incoming: IncomingTiles = Arc::new(Mutex::new(Vec::new()));
         let version = Arc::new(AtomicU64::new(0));
         let queue = Arc::new((
             Mutex::new(FetchQueue {
@@ -419,7 +423,9 @@ fn load_or_fetch_tile(
         apply_dark_osm_filter(&mut rgba);
     }
 
-    Some(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, 256, 256))
+    Some(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &rgba, 256, 256,
+    ))
 }
 
 /// Applies the CSS `invert(100%) hue-rotate(180deg) brightness(85%)` filter

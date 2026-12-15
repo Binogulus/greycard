@@ -10075,3 +10075,171 @@ msgstr ""
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Close map view"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "{} / {} with GPS coordinates"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Click on the map to place photo"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Press ESC to cancel"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "No GPS coordinates"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "None of the photos in this folder contain geographic information in EXIF metadata."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Open panel to place them"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Unlocated photos panel"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Undo GPS change (Ctrl+Z)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "No GPS changes to undo"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Fit all photos in view"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Photo thumbnail cards active (click for compact pins)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Compact pins active (click for photo cards)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Select map style"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Zoom in"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Zoom out"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "MAP STYLE"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Open in Develop"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Revert to camera GPS"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Remove GPS"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Unlocated"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Drag onto map to geotag"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Deselect all"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Select all"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "Close panel"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "All photos have GPS coordinates"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/map.slint
+msgid "{} photos"
+msgstr ""
+
+#: crates/greycard-slint/ui/widgets/view-switch.slint
+msgid "Map View"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Photo repositioned successfully"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "{} photos repositioned successfully"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Photo geotagged successfully"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Successfully geotagged {} photos"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "GPS coordinates removed"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "GPS coordinates removed for {} photos"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Restored original camera GPS coordinates"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Restored original camera GPS coordinates for {} photos"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "GPS change undone"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Cleared GPS coordinates (no original camera GPS)"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Reposition 1 photo here"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Reposition {} photos here"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Place 1 photo here"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/map.rs
+msgid "Place {} photos here"
+msgstr ""

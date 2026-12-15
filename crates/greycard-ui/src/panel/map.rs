@@ -463,7 +463,11 @@ fn exif_summary_for_file(st: &State, file_idx: usize) -> String {
     let Ok(Some(row)) = reader.by_id(*id) else {
         return String::new();
     };
-    let exposure = row.exif.shot().summary(&row.exif.make, &row.exif.model).exposure;
+    let exposure = row
+        .exif
+        .shot()
+        .summary(&row.exif.make, &row.exif.model)
+        .exposure;
     if !exposure.is_empty() {
         return exposure;
     }
@@ -665,7 +669,8 @@ fn refresh_all(st: &mut State, app: &App, rt: &mut MapRuntime, allow_initial_fit
         }
     }
     while rt.unlocated_model.row_count() > new_len {
-        rt.unlocated_model.remove(rt.unlocated_model.row_count() - 1);
+        rt.unlocated_model
+            .remove(rt.unlocated_model.row_count() - 1);
     }
 
     render_map_and_pins(st, app, rt);
@@ -938,7 +943,10 @@ fn apply_gps_to_files(
                 if count == 1 {
                     tr!("Restored original camera GPS coordinates")
                 } else {
-                    tr!("Restored original camera GPS coordinates for {} photos", count)
+                    tr!(
+                        "Restored original camera GPS coordinates for {} photos",
+                        count
+                    )
                 }
             }
         }
@@ -1173,7 +1181,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         app.on_map_pan_by(move |dx, dy| {
             {
                 let mut rt_ref = rt.borrow_mut();
-                let (cx, cy) = lat_lon_to_world_px(rt_ref.center_lat, rt_ref.center_lon, rt_ref.zoom);
+                let (cx, cy) =
+                    lat_lon_to_world_px(rt_ref.center_lat, rt_ref.center_lon, rt_ref.zoom);
                 let (nlat, nlon) =
                     world_px_to_lat_lon(cx - f64::from(dx), cy - f64::from(dy), rt_ref.zoom);
                 rt_ref.center_lat = clamp_lat(nlat);
@@ -1270,12 +1279,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let mut st = state.borrow_mut();
+            let st = state.borrow();
             let mut rt = rt.borrow_mut();
             rt.style = MapStyle::parse(style_str.as_str());
             app.set_map_tile_style(SharedString::from(rt.style.as_str()));
             app.set_map_attribution(SharedString::from(rt.style.attribution()));
-            persist_settings(&mut st, &rt);
+            persist_settings(&st, &rt);
             render_map_and_pins(&st, &app, &mut rt);
         });
     }
@@ -1286,11 +1295,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let mut st = state.borrow_mut();
+            let st = state.borrow();
             let mut rt = rt.borrow_mut();
             rt.show_thumbnails = !rt.show_thumbnails;
             app.set_map_show_thumbnails(rt.show_thumbnails);
-            persist_settings(&mut st, &rt);
+            persist_settings(&st, &rt);
             render_map_and_pins(&st, &app, &mut rt);
         });
     }
@@ -1301,10 +1310,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let mut st = state.borrow_mut();
+            let st = state.borrow();
             let mut rt = rt.borrow_mut();
             rt.dock_open = !rt.dock_open;
-            persist_settings(&mut st, &rt);
+            persist_settings(&st, &rt);
             app.set_map_dock_open(rt.dock_open);
         });
     }
@@ -1312,10 +1321,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
     {
         let (state, rt) = (state.clone(), rt.clone());
         app.on_map_dock_width_committed(move |w| {
-            let mut st = state.borrow_mut();
+            let st = state.borrow();
             let mut rt = rt.borrow_mut();
             rt.dock_width = w.clamp(120.0, 440.0);
-            persist_settings(&mut st, &rt);
+            persist_settings(&st, &rt);
         });
     }
 
@@ -1411,7 +1420,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 }
                 let n = cluster.members.len();
                 let step: isize = if delta > 0.0 { 1 } else { -1 };
-                let next_idx = ((cluster.active_idx as isize + step).rem_euclid(n as isize)) as usize;
+                let next_idx =
+                    ((cluster.active_idx as isize + step).rem_euclid(n as isize)) as usize;
                 cluster.active_idx = next_idx;
                 let first_member = cluster.members[0];
                 let active_member = cluster.members[next_idx];
@@ -1990,7 +2000,8 @@ mod tests {
     fn dragging_unlocated_photo_from_strip_onto_map_geotags_it() {
         crate::testing::backend();
         let app = App::new().expect("App::new");
-        app.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1200.0, 800.0));
 
         let files = vec![PathBuf::from("/tmp/greycard-test-unlocated.arw")];
         let mut st = State::empty(files, &app);
@@ -2006,15 +2017,19 @@ mod tests {
         app.invoke_map_opened();
 
         // Trigger initial layout so map-area and strip-scroll have geometry.
-        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
-            size: slint::LogicalSize::new(1200.0, 800.0),
-        });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: slint::LogicalSize::new(1200.0, 800.0),
+            });
         assert_eq!(app.get_map_unlocated_count(), 1);
         assert_eq!(app.get_map_geotagged_count(), 0);
 
         // Strip is at the bottom (height ~190px -> y from 610 to 800, header 32px -> cards at y ~650..790).
         // Drag the first unlocated card upward and diagonally into the map (y = 300).
-        crate::testing::drag(&app, &[(60.0, 720.0), (80.0, 680.0), (200.0, 500.0), (450.0, 300.0)]);
+        crate::testing::drag(
+            &app,
+            &[(60.0, 720.0), (80.0, 680.0), (200.0, 500.0), (450.0, 300.0)],
+        );
 
         assert_eq!(
             app.get_map_geotagged_count(),
@@ -2028,7 +2043,8 @@ mod tests {
     fn dragging_from_large_virtualized_strip_with_sidebar_open() {
         crate::testing::backend();
         let app = App::new().expect("App::new");
-        app.window().set_size(slint::LogicalSize::new(1400.0, 800.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1400.0, 800.0));
 
         let files: Vec<PathBuf> = (0..100)
             .map(|i| PathBuf::from(format!("/tmp/greycard-test-unlocated-{i:03}.arw")))
@@ -2045,9 +2061,10 @@ mod tests {
         app.set_map_open(true);
         app.invoke_map_opened();
 
-        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
-            size: slint::LogicalSize::new(1400.0, 800.0),
-        });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: slint::LogicalSize::new(1400.0, 800.0),
+            });
         assert_eq!(app.get_map_unlocated_count(), 100);
         assert_eq!(app.get_map_geotagged_count(), 0);
 
@@ -2056,7 +2073,12 @@ mod tests {
         // then drag up onto the map at x=650, y=300.
         crate::testing::drag(
             &app,
-            &[(340.0, 720.0), (390.0, 720.0), (450.0, 560.0), (650.0, 300.0)],
+            &[
+                (340.0, 720.0),
+                (390.0, 720.0),
+                (450.0, 560.0),
+                (650.0, 300.0),
+            ],
         );
 
         assert_eq!(
@@ -2087,7 +2109,8 @@ mod tests {
             .expect("write existing .gcd");
 
         let app = App::new().expect("App::new");
-        app.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1200.0, 800.0));
 
         let files = vec![new_raw.clone(), existing_raw.clone()];
         let mut st = State::empty(files, &app);
@@ -2106,9 +2129,10 @@ mod tests {
         app.set_grid_open(true);
         app.set_map_open(true);
         app.invoke_map_opened();
-        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
-            size: slint::LogicalSize::new(1200.0, 800.0),
-        });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: slint::LogicalSize::new(1200.0, 800.0),
+            });
 
         assert_eq!(app.get_map_unlocated_count(), 2);
         assert_eq!(app.get_map_geotagged_count(), 0);
@@ -2142,7 +2166,8 @@ mod tests {
     fn dragging_map_pin_onto_unlocated_strip_removes_gps() {
         crate::testing::backend();
         let app = App::new().expect("App::new");
-        app.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+        app.window()
+            .set_size(slint::LogicalSize::new(1200.0, 800.0));
 
         let files = vec![PathBuf::from("/tmp/greycard-test-pin-to-strip.arw")];
         let mut st = State::empty(files, &app);
@@ -2157,9 +2182,10 @@ mod tests {
         app.set_grid_open(true);
         app.set_map_open(true);
         app.invoke_map_opened();
-        app.window().dispatch_event(slint::platform::WindowEvent::Resized {
-            size: slint::LogicalSize::new(1200.0, 800.0),
-        });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: slint::LogicalSize::new(1200.0, 800.0),
+            });
 
         assert_eq!(app.get_map_geotagged_count(), 1);
         assert_eq!(app.get_map_unlocated_count(), 0);
@@ -2216,7 +2242,8 @@ mod tests {
     #[test]
     fn persists_zoom_and_centers_on_selected_photo_across_restart() {
         crate::testing::backend();
-        let dir = std::env::temp_dir().join(format!("greycard-map-zoom-focus-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("greycard-map-zoom-focus-{}", std::process::id()));
         crate::testing::remove_dir_retry(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let settings_path = dir.join("settings.json");

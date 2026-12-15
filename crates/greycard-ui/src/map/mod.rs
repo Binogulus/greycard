@@ -230,18 +230,9 @@ pub fn cluster_markers(
     let mut projected: Vec<(usize, f64, f64)> = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         let (sx, sy) = lat_lon_to_screen(
-            item.lat,
-            item.lon,
-            center_lat,
-            center_lon,
-            zoom,
-            viewport_w,
-            viewport_h,
+            item.lat, item.lon, center_lat, center_lon, zoom, viewport_w, viewport_h,
         );
-        if sx >= -margin
-            && sx <= viewport_w + margin
-            && sy >= -margin
-            && sy <= viewport_h + margin
+        if sx >= -margin && sx <= viewport_w + margin && sy >= -margin && sy <= viewport_h + margin
         {
             projected.push((i, sx, sy));
         }
@@ -249,7 +240,10 @@ pub fn cluster_markers(
 
     let cell_size = radius.max(1.0);
     let cell_of = |x: f64, y: f64| -> (i32, i32) {
-        ((x / cell_size).floor() as i32, (y / cell_size).floor() as i32)
+        (
+            (x / cell_size).floor() as i32,
+            (y / cell_size).floor() as i32,
+        )
     };
     let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     let mut clusters: Vec<(f64, f64, Vec<usize>)> = Vec::new();
@@ -428,11 +422,7 @@ impl NativeGpsCache {
     /// Read `.gcd` sidecars in parallel on a background thread for library rows
     /// whose sidecars haven't been lazily loaded into `State::sidecars` yet.
     /// Calls `on_done` if any sidecar carried a non-empty GPS override.
-    pub fn probe_sidecar_gps(
-        &self,
-        paths: Vec<PathBuf>,
-        on_done: Arc<dyn Fn() + Send + Sync>,
-    ) {
+    pub fn probe_sidecar_gps(&self, paths: Vec<PathBuf>, on_done: Arc<dyn Fn() + Send + Sync>) {
         if paths.is_empty() {
             return;
         }
@@ -489,11 +479,7 @@ impl NativeGpsCache {
                     let entries_map = entries.lock().unwrap();
                     paths
                         .iter()
-                        .filter_map(|p| {
-                            entries_map
-                                .get(p)
-                                .map(|c| (p.clone(), (c.size, c.mtime)))
-                        })
+                        .filter_map(|p| entries_map.get(p).map(|c| (p.clone(), (c.size, c.mtime))))
                         .collect()
                 };
 
@@ -594,7 +580,7 @@ mod tests {
         let (clat, clon, zoom) = fit_bounds(&pts, 1000.0, 800.0, 50.0, 16.0);
         assert!((clat - 45.5).abs() < 1e-6);
         assert!((clon - 9.5).abs() < 1e-6);
-        assert!(zoom >= 6.0 && zoom <= 12.0);
+        assert!((6.0..=12.0).contains(&zoom));
     }
 
     #[test]
@@ -641,16 +627,7 @@ mod tests {
         assert_eq!(merged[0].active_idx, 1);
 
         let split = cluster_markers(
-            &items,
-            45.46425,
-            9.19145,
-            17.0,
-            1000.0,
-            800.0,
-            &empty_sel,
-            None,
-            None,
-            &empty_rem,
+            &items, 45.46425, 9.19145, 17.0, 1000.0, 800.0, &empty_sel, None, None, &empty_rem,
         );
         assert_eq!(split.len(), 2);
 
