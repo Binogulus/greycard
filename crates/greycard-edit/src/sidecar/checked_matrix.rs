@@ -44,6 +44,7 @@ fn base(ev: f32, crop: [f32; 4]) -> Edit {
     e.geometry.vertical = 0.1;
     e.geometry.stretch = 5.0;
     e.geometry.shear = -1.0;
+    e.geometry.strength = 80.0;
     e.light.tone.contrast = 0.2;
     e.look_lut.lut = crate::look::LutChoice::Named("Glow".into());
     e.adjustments.push(crate::Adjustment {
@@ -99,6 +100,7 @@ fn fp(e: &Edit) -> Vec<f32> {
         e.geometry.horizontal,
         e.geometry.stretch,
         e.geometry.shear,
+        e.geometry.strength,
         e.geometry.turns as f32,
     ]);
     for a in &e.adjustments {
@@ -541,7 +543,7 @@ fn other_ops() -> Vec<(&'static str, OtherOp, bool)> {
 
 /// The window's sidecar: four states, a redo of none, a snapshot, a
 /// virtual copy, written and read.
-fn start(name: &str) -> (PathBuf, PathBuf, Sidecar, Vec<u8>) {
+fn start(name: &str) -> (greycard_core::testing::Scratch, PathBuf, Sidecar, Vec<u8>) {
     let dir = scratch(name);
     let raw = dir.join("IMG_0001.CR3");
     let mut s = Sidecar::default();

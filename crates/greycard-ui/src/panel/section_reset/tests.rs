@@ -43,6 +43,12 @@ fn moved() -> Edit {
     e.curves.rgb = vec![[0.0, 0.1], [1.0, 1.0]];
     e.mixer.hue[0] = 0.2;
     e.bw.enabled = !e.bw.enabled;
+    e.negative.enabled = true;
+    e.negative.base = [0.7, 0.4, 0.25];
+    e.negative.base_source = greycard_edit::BaseSource::Sampled;
+    e.negative.exposure = 0.5;
+    e.negative.balance = [0.2, 0.0, -0.1];
+    e.negative.auto_black_white = false;
     e.grading.balance = -0.3;
     e.tint.amount = 0.25;
     e.detail.texture = 0.3;
@@ -319,6 +325,83 @@ fn resets_through_the_window(
     assert!(live(app, name), "{title}: lit again");
 }
 
+/// LOOK's switch takes the look off the picture and keeps the table and
+/// its strength, its rows deaf meanwhile; its header's reset puts
+/// back no look at full strength, switched on.
+#[test]
+fn the_look_switches_off_and_resets_through_its_header() {
+    use greycard_edit::look::{LookLut, LutChoice, NONE};
+    let mut edit = Edit {
+        look_lut: LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Slide".into()),
+            strength: 0.6,
+        },
+        ..Edit::default()
+    };
+    edit.light.exposure = 0.5;
+    let (app, state) = open_with(edit.clone());
+    assert!(app.get_look_enabled());
+    app.set_look_enabled(false);
+    app.invoke_view_changed();
+    save(&app, &state);
+    let mut off = edit;
+    off.look_lut.enabled = false;
+    assert_eq!(current(&state), off, "the look and its strength kept");
+    assert_eq!(panel(&app, &state), off);
+
+    let row = crate::testing::keyed(&app, "LookSection::look-row", NONE).expect("None's row");
+    row.invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    assert_eq!(
+        app.get_look_name(),
+        "Slide",
+        "a row picks nothing while off"
+    );
+
+    let mut expect = off;
+    expect.look_lut = LookLut::default();
+    resets_through_the_window(&app, &state, "LookSection", "look", &expect);
+    assert!(!app.get_look_enabled(), "the undo brought the switch back");
+}
+
+/// LOOK's list put up again before the panel has rested leaves a switch
+/// and a strength just moved as they were set: the section unfolded
+/// right after its header's switch, or the picture's curve changed.
+#[test]
+fn a_look_switched_off_stays_off_as_its_list_is_put_up_again() {
+    use greycard_edit::look::{LookLut, LutChoice};
+    let edit = Edit {
+        look_lut: LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Slide".into()),
+            strength: 0.6,
+        },
+        ..Edit::default()
+    };
+    let (app, state) = open_with(edit.clone());
+    let mut off = edit;
+    off.look_lut.enabled = false;
+    off.look_lut.strength = 0.25;
+    for what in ["unfolded", "the curve"] {
+        app.set_look_enabled(false);
+        app.set_look_strength(0.25);
+        app.invoke_view_changed();
+        assert!(
+            state.borrow().develop.edit.look_lut.enabled,
+            "{what}: the panel has not rested"
+        );
+        if what == "unfolded" {
+            app.invoke_looks_wanted();
+        } else {
+            app.invoke_look_curve_changed();
+        }
+        assert_eq!(panel(&app, &state), off, "{what}");
+    }
+    save(&app, &state);
+    assert_eq!(current(&state), off, "and is what is saved");
+}
+
 #[test]
 fn light_resets_through_its_header() {
     let mut edit = Edit::default();
@@ -331,6 +414,25 @@ fn light_resets_through_its_header() {
     let mut expect = edit.clone();
     expect.light = Default::default();
     resets_through_the_window(&app, &state, "LightSection", "light", &expect);
+}
+
+#[test]
+fn negative_resets_through_its_header() {
+    let mut edit = Edit::default();
+    edit.negative.enabled = true;
+    edit.negative.base = [0.7, 0.4, 0.25];
+    edit.negative.base_source = greycard_edit::BaseSource::Sampled;
+    edit.negative.exposure = 0.5;
+    edit.negative.balance = [0.2, 0.0, -0.1];
+    edit.negative.black = [0.05; 3];
+    edit.negative.white = [1.9; 3];
+    edit.negative.auto_black_white = false;
+    let (app, state) = open_with(edit.clone());
+    // NEGATIVE is the Film tab's.
+    app.set_panel_tab("Film".into());
+    let mut expect = edit.clone();
+    expect.negative = Default::default();
+    resets_through_the_window(&app, &state, "NegativeSection", "negative", &expect);
 }
 
 #[test]
@@ -948,10 +1050,10 @@ fn review_rotate_property() {
     for crop in crops {
         for aspect in aspects {
             for portrait in [false, true] {
-                for (v, h, stretch, shear) in [
-                    (0.0f32, 0.0f32, 0.0f32, 0.0f32),
-                    (4.0, -3.0, 0.0, 0.0),
-                    (4.0, -3.0, 12.0, -2.0),
+                for (v, h, stretch, shear, strength) in [
+                    (0.0f32, 0.0f32, 0.0f32, 0.0f32, 100.0f32),
+                    (4.0, -3.0, 0.0, 0.0, 60.0),
+                    (4.0, -3.0, 12.0, -2.0, 100.0),
                 ] {
                     for angle in [0.0f32, 3.5] {
                         for ot in 0..4u8 {
@@ -967,6 +1069,7 @@ fn review_rotate_property() {
                                     horizontal: h,
                                     stretch,
                                     shear,
+                                    strength,
                                     crop,
                                     aspect,
                                     portrait,
@@ -997,6 +1100,7 @@ fn review_rotate_property() {
                                         && (r.horizontal - base.horizontal).abs() < 1e-6
                                         && r.stretch == base.stretch
                                         && r.shear == base.shear
+                                        && r.strength == base.strength
                                         && near(r.crop, base.crop)
                                         && r.aspect == base.aspect
                                         && r.portrait == base.portrait;
@@ -1016,8 +1120,19 @@ fn review_rotate_property() {
                                             bad.push("perspective moved the crop".into());
                                         }
                                         if other == "crop"
-                                            && (r2.vertical, r2.horizontal, r2.stretch, r2.shear)
-                                                != (g.vertical, g.horizontal, g.stretch, g.shear)
+                                            && (
+                                                r2.vertical,
+                                                r2.horizontal,
+                                                r2.stretch,
+                                                r2.shear,
+                                                r2.strength,
+                                            ) != (
+                                                g.vertical,
+                                                g.horizontal,
+                                                g.stretch,
+                                                g.shear,
+                                                g.strength,
+                                            )
                                         {
                                             bad.push("crop moved the perspective".into());
                                         }
@@ -1025,6 +1140,9 @@ fn review_rotate_property() {
                                             && (r2.stretch, r2.shear) != (0.0, 0.0)
                                         {
                                             bad.push("perspective left a stretch".into());
+                                        }
+                                        if other == "perspective" && r2.strength != 100.0 {
+                                            bad.push("perspective left a strength".into());
                                         }
                                     }
                                 }

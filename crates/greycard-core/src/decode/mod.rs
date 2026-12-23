@@ -17,8 +17,10 @@ mod pef;
 mod rating;
 pub mod rawler_backend;
 mod sequence;
+mod sony;
 mod sparse;
 pub mod style;
+pub(crate) mod tiff_budget;
 mod transparency;
 pub mod xmp_crop;
 
@@ -42,7 +44,7 @@ pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
 pub use style::{
-    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, IfdFacts, Maker, MapFacts,
+    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, DngStart, IfdFacts, Maker, MapFacts,
     dng_facts_stream, exposure_lift_path, exposure_lift_stream,
     focal_length_35mm_path as focal_length_35mm, style_debug_path, style_debug_stream,
 };
@@ -309,6 +311,13 @@ fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> s
     }
 }
 
+/// [`probe_path`] from the pieces of the file its metadata is in, the
+/// same answer for a few hundred KB of a raw, and the bytes read; see
+/// `rawler_backend::probe_pieces_counted`.
+pub fn probe_pieces_counted(path: impl AsRef<Path>) -> Result<(Probe, u64)> {
+    rawler_backend::probe_pieces_counted(path.as_ref())
+}
+
 /// What the library's index reads of a raw, its probe, its kind of
 /// mosaic, and its maker's style, from the pieces of the file they are
 /// in; see `rawler_backend::index_read_path`.
@@ -320,8 +329,9 @@ pub fn index_read_path(path: impl AsRef<Path>) -> Result<rawler_backend::IndexRe
 /// for a reader that has not the index's read of it: from the pieces a
 /// metadata read on this thread kept ([`crate::kept`]), and otherwise
 /// from the file, its head and the few pieces the rating is in. The
-/// packet a JPEG or a TIFF picture embeds is read the same way, for the
-/// words another program wrote into it ([`embeds_packet`]). Nothing for
+/// packet a JPEG, a TIFF, or a PNG picture embeds is read the same way,
+/// for the words another program wrote into it and the mark of an export
+/// of ours ([`embeds_packet`]). Nothing for
 /// any other file, or one that will not open.
 pub fn camera_rating_path(path: impl AsRef<Path>) -> CameraRating {
     camera_rating_read(path).unwrap_or_default()
@@ -360,12 +370,12 @@ pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRatin
 }
 
 /// Whether the file at `path` may embed an XMP packet where
-/// [`camera_rating_read`] looks: a raw, a JPEG, or a TIFF picture. A
-/// PNG's `iTXt` chunk and a HEIF's item are not read.
+/// [`camera_rating_read`] looks: a raw, a JPEG, a TIFF, or a PNG
+/// picture. A HEIF's item is not read.
 pub fn embeds_packet(path: &Path) -> bool {
     is_raw_path(path)
         || path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-            ["jpg", "jpeg", "tif", "tiff"].contains(&e.to_ascii_lowercase().as_str())
+            ["jpg", "jpeg", "tif", "tiff", "png"].contains(&e.to_ascii_lowercase().as_str())
         })
 }
 
@@ -397,16 +407,25 @@ pub fn merge_tag_path(path: impl AsRef<Path>) -> Result<Option<crate::merge::Tag
 /// phone's DNG. False for any other file, which is not opened, and for
 /// one that will not read (said in the log).
 pub fn own_render_path(path: impl AsRef<Path>) -> bool {
+    dng_start_path(path).own_render
+}
+
+/// What the file at `path` says toward a new edit's start
+/// ([`DngStart`]): whether it carries its own render, its maker's
+/// `BaselineExposure`, and the body it names, read from its IFD 0 with
+/// no decode. Nothing for any other file, which is not opened, and for
+/// one that will not read (said in the log).
+pub fn dng_start_path(path: impl AsRef<Path>) -> DngStart {
     let path = path.as_ref();
     if !may_be_dng(path) {
-        return false;
+        return DngStart::default();
     }
-    let read = || -> Result<bool> {
-        style::own_render_stream(std::io::BufReader::new(std::fs::File::open(path)?))
+    let read = || -> Result<DngStart> {
+        style::dng_start_stream(std::io::BufReader::new(std::fs::File::open(path)?))
     };
     read().unwrap_or_else(|e| {
-        log::debug!("{}: its own render not read: {e}", path.display());
-        false
+        log::debug!("{}: its start not read: {e}", path.display());
+        DngStart::default()
     })
 }
 
@@ -510,11 +529,38 @@ pub fn may_be_dng(path: &Path) -> bool {
 /// levels, 2026-11-19.
 /// 2: a monochrome plane's `FixBadPixelsConstant` and
 /// `FixBadPixelsList` repaired, before the masks' tap, 2026-11-24.
-pub const DNG_DECODE: &str = "dng-decode-2";
+/// 3: `OpcodeList3`'s gain maps applied after the demosaic, so a
+/// file's lens profile vignetting stands down, 2026-12-17; and with the
+/// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
+/// unreleased between the two, so one version.
+pub const DNG_DECODE: &str = "dng-decode-3";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:
 /// the names of the fills kept under them, for their removal.
-pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1"];
+pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2"];
+
+/// Whether the file at `path` is a Sony ARW, by its name alone: what
+/// the keys of the pictures kept of a frame take [`SONY_DECODE`] in by,
+/// since they are made without a decode. Every ARW, though only the M
+/// and S sizes read otherwise: the size is in the file, not its name.
+pub fn may_be_arw(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("arw"))
+}
+
+/// How a Sony ARW's samples are read that no other file's are, for the
+/// keys of whatever is kept of a frame [`may_be_arw`]: raise it when
+/// that changes, and the pictures, fills, and mask bases kept of every
+/// ARW are made again, those of every other file found again as they
+/// were, as with [`DNG_DECODE`].
+/// 1: the camera's gains read from SR2 and taken as the analog balance
+/// of an M or S size raw, which rawler hands out balanced, 2026-12-19.
+pub const SONY_DECODE: &str = "sony-decode-1";
+
+/// What [`SONY_DECODE`] was called at each earlier version, 1 first:
+/// the names of the fills kept under them, for their removal.
+pub const EARLIER_SONY_DECODES: &[&str] = &[];
 
 /// Whether the file at `path` is of a kind [`camera_frame_path`] can
 /// find a frame in, by its name alone: what spares every other file a
@@ -947,6 +993,64 @@ pub fn stance_path_unmapped(path: impl AsRef<Path>) -> Result<Stance> {
     stance_path(path)
 }
 
+/// A DNG's raw image's width, height, and samples a pixel from its
+/// tags alone; see `rawler_backend::dng_shape_path`.
+pub fn dng_shape_path(path: impl AsRef<Path>) -> Result<rawler_backend::DngShape> {
+    rawler_backend::dng_shape_path(path.as_ref())
+}
+
+/// [`dng_shape_path`] of a DNG's bytes, a panic not caught (the fuzz
+/// target's).
+pub fn dng_shape_from(
+    file: impl std::io::Read + std::io::Seek,
+) -> Result<rawler_backend::DngShape> {
+    rawler_backend::dng_shape_from(file)
+}
+
+/// Whether a raw's bytes look half-copied, and in what words; see
+/// `rawler_backend::half_copied_bytes`. For the fuzz target.
+pub fn half_copied_from(bytes: &[u8]) -> Option<&'static str> {
+    rawler_backend::half_copied_bytes(bytes)
+}
+
+/// A DNG's preview found in its pieces from `file`, `len` bytes long,
+/// and the bytes read; `None` for a file read whole instead. A panic
+/// not caught (the fuzz target's); see
+/// `rawler_backend::dng_preview_in_pieces_from`.
+pub fn dng_preview_in_pieces_from(
+    file: impl std::io::Read + std::io::Seek,
+    len: u64,
+    want: rawler_backend::PreviewSize,
+) -> std::io::Result<(Option<rawler_backend::Preview>, u64)> {
+    rawler_backend::dng_preview_in_pieces_from(file, len, want)
+}
+
+/// The preview a raw's whole bytes give, as the preview read takes it
+/// from a file read whole: the one the pieces must match. A panic not
+/// caught (the fuzz target's).
+pub fn preview_whole_from(
+    bytes: &[u8],
+    want: rawler_backend::PreviewSize,
+) -> Result<Option<(image::RgbImage, Orientation)>> {
+    rawler_backend::preview_whole_from(bytes, want)
+}
+
+/// [`stance_path_unmapped`] without ever reading a raw whole: from its
+/// pieces and its ends alone, an error where those do not say. See
+/// `rawler_backend::stance_without_whole_read`.
+pub fn stance_without_whole_read(path: impl AsRef<Path>) -> Result<Stance> {
+    let path = path.as_ref();
+    if is_raw_path(path) && !crate::picture::is_picture_path(path) {
+        let (orientation, size, mosaic) = rawler_backend::stance_without_whole_read(path)?;
+        return Ok(Stance {
+            orientation,
+            size,
+            mosaic,
+        });
+    }
+    stance_path(path)
+}
+
 /// Count from now, on every thread, the raws under `dir` memory-mapped:
 /// for a test that a read meant for a volume that can go away
 /// ([`probe_and_stance_counted`], [`probe_ends_path`], what the index
@@ -1149,6 +1253,31 @@ mod tests {
             assert!(!super::may_have_headroom(&p), "{name}");
         }
         assert!(!super::is_raw_path(Path::new("/shoot/GOPR0001.GPR.xmp")));
+    }
+
+    /// Sony's `.ARW` is an ARW in any case to the keys, and no other
+    /// raw is.
+    #[test]
+    fn only_an_arw_may_be_an_arw() {
+        for name in ["DSC00001.ARW", "dsc00001.arw", "DSC00001.Arw"] {
+            let p = Path::new("/shoot").join(name);
+            assert!(super::is_raw_path(&p), "{name}");
+            assert!(super::may_be_arw(&p), "{name}");
+            assert!(!super::may_be_dng(&p), "{name}");
+            assert!(!super::may_have_headroom(&p), "{name}");
+        }
+        for name in [
+            "a.DNG",
+            "a.CR3",
+            "a.NEF",
+            "a.RAF",
+            "a.SR2",
+            "a.ARW.xmp",
+            "a.jpg",
+            "ARW",
+        ] {
+            assert!(!super::may_be_arw(Path::new(name)), "{name}");
+        }
     }
 
     /// Canon's `.CRW` is a raw in any case and an ordinary one; a

@@ -10,7 +10,7 @@ use crate::{App, Shared, State, Thumb, grid, install_callbacks};
 mod by_label;
 
 // The helpers the render crate's tests share with these.
-pub(crate) use greycard_engine::testing::{linear_dng, monochrome_dng, scratch_dir};
+pub(crate) use greycard_engine::testing::{Scratch, linear_dng, monochrome_dng, scratch_dir};
 pub(crate) use greycard_render::testing::{bar_png, remove_dir_retry};
 
 thread_local! {
@@ -134,6 +134,9 @@ pub(crate) const TOP_BAR: f32 = 40.0;
 /// Height of Library's toolbar with no filter section open.
 pub(crate) const LIBRARY_BAR: f32 = 40.0;
 
+/// Height of the filmstrip header bar.
+pub(crate) const STRIP_BAR: f32 = 34.0;
+
 /// An App with a folder of eleven frames on it, shown and
 /// focused, on a backend that opens no window.
 pub(crate) fn window(count: usize) -> App {
@@ -147,6 +150,9 @@ pub(crate) fn window(count: usize) -> App {
     // of its own among them.
     crate::panel::pop_menu::install(&app);
     crate::panel::wire_globals(&app);
+    // Hide the drawn menu bar in tests so layout coordinates match macOS/Windows.
+    // Menu shortcuts are still matched by Slint.
+    app.set_menu_bar_drawn(false);
     // English, whatever the machine's locale, which Slint would pick
     // for its bundled catalogs on its own. `GREYCARD_TEST_LANG` names a
     // catalog to run the suite in instead: what fails then is a test
@@ -160,6 +166,8 @@ pub(crate) fn window(count: usize) -> App {
     let thumbs: Vec<Thumb> = (0..count)
         .map(|i| Thumb {
             name: format!("f{i:02}.CR3").into(),
+            stem: format!("f{i:02}").into(),
+            kind: "CR3".into(),
             image: slint::Image::default(),
             ..Default::default()
         })
@@ -173,6 +181,9 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::strip_layout(&app);
     app.on_grid_tiles_top(grid::tiles_top);
     app.on_grid_common_pitch(grid::common_pitch);
+    app.on_elide_name(|name, avail, full| {
+        crate::panel::browser::middle_elide_name(name.as_str(), avail, full).into()
+    });
     app.on_lightbox_cell(crate::lightbox::cell);
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
@@ -272,6 +283,12 @@ pub(crate) fn press(app: &App, key: impl Into<slint::SharedString>) {
     // Flush Slint `changed` handlers (used by menu keyboard navigation)
     // without advancing mock time so timers do not fire early.
     slint::platform::update_timers_and_animations();
+}
+
+/// A new mask with a Linear in hand on the Masks tab, the next drag
+/// placing it, as Shift+M makes one with a Radial.
+pub(crate) fn linear_in_hand(app: &App) {
+    app.invoke_mask_with("Linear".into());
 }
 
 /// `key` pressed with Ctrl held (Cmd on a Mac).
@@ -741,6 +758,23 @@ pub(crate) fn menu_entry_foot(app: &App, e: &i_slint_backend_testing::ElementHan
     y + e.size().height - top
 }
 
+/// Open `section`'s `+` menu by clicking its button and activate `msgid`
+/// with keyboard navigation (the testing backend positions popup items
+/// outside normal pointer hit coordinates).
+pub(crate) fn choose_add(app: &App, section: &str, msgid: &str) {
+    use slint::platform::Key;
+    let (at, size) = section_bounds(app, section, "Section::add-button");
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    settle(app);
+    let title = crate::i18n::text(msgid);
+    let downs = downs_to(app, &title, &format!("{section}'s + menu"));
+    for _ in 0..downs {
+        press(app, Key::DownArrow);
+    }
+    press(app, Key::Return);
+    settle(app);
+}
+
 /// How many entries of the menus up have a title starting `prefix`:
 /// a list's, whose names the test made.
 pub(crate) fn menu_entries_starting(app: &App, prefix: &str) -> usize {
@@ -966,10 +1000,9 @@ pub(crate) fn strip_cell(app: &App, i: usize) -> (f32, f32) {
         .height;
     (
         left + width / 2.0 - app.get_strip_scroll(),
-        height - app.get_strip_h()
-            + crate::strip::PAD
-            + crate::strip::RING
-            + app.get_strip_photo() / 2.0,
+        // The room over the cells, a cell's top line and its gap, then
+        // the ring.
+        height - app.get_strip_h() + 6.0 + 18.0 + crate::strip::RING + app.get_strip_photo() / 2.0,
     )
 }
 
@@ -1155,6 +1188,27 @@ pub(crate) fn slider_field(app: &App, id: &str) -> (slint::LogicalPosition, slin
         .unwrap_or_else(|| panic!("{id} has its value field"))
 }
 
+/// One end's handle of the panel range slider `id` (as
+/// `AdjustmentsSection::depth-slider`), `low` or `high`, scrolled
+/// into the panel's view: what a screen reader meets as a slider of
+/// its own, and where a press grabs that end.
+pub(crate) fn range_end(app: &App, id: &str, end: &str) -> i_slint_backend_testing::ElementHandle {
+    by_id(app, id);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
+        .find_map(|e| {
+            e.query_descendants()
+                .match_id(format!("RangeSlider::{end}-handle"))
+                .find_first()
+        })
+        .unwrap_or_else(|| panic!("{id} has its {end} handle"))
+}
+
+/// The middle of [`range_end`]'s handle.
+pub(crate) fn range_end_at(app: &App, id: &str, end: &str) -> (f32, f32) {
+    let (at, size) = bounds_of(&range_end(app, id, end));
+    (at.x + size.width / 2.0, at.y + size.height / 2.0)
+}
+
 /// A point on the label of the panel slider `id`, scrolled into the
 /// panel's view: a press there focuses it and moves nothing.
 pub(crate) fn slider_label(app: &App, id: &str) -> (f32, f32) {
@@ -1298,4 +1352,23 @@ pub(crate) fn count_id(app: &App, id: &str) -> usize {
         position: slint::LogicalPosition::new(0.0, 0.0),
     });
     i_slint_backend_testing::ElementHandle::find_by_element_id(app, id).count()
+}
+
+/// The newest toast's words, empty with none up: where a finished
+/// action's words are said (`panel::plate`).
+pub(crate) fn toast(app: &App) -> String {
+    use slint::Model;
+    let items = app.global::<crate::ToastState>().get_items();
+    let last = items.row_count().checked_sub(1);
+    last.and_then(|row| items.row_data(row))
+        .map(|t| t.text.to_string())
+        .unwrap_or_default()
+}
+
+/// The newest toast's kind, None with none up.
+pub(crate) fn toast_kind(app: &App) -> Option<crate::ToastKind> {
+    use slint::Model;
+    let items = app.global::<crate::ToastState>().get_items();
+    let last = items.row_count().checked_sub(1)?;
+    items.row_data(last).map(|t| t.kind)
 }

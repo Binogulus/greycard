@@ -24,7 +24,7 @@ brightest frame and the highlights of the darkest.
 - It opens looking as the middle exposure did, with that frame's edit
   (its exposure left at zero), and the highlights the middle frame
   lost are there to bring down with **Highlights** or the exposure.
-  **Highlights** at −100 brings the brightest of them just under
+  **Highlights** at −2 EV brings the brightest of them just under
   white.
 - A frame that moved between shots, by a hand's shift, turn, or
   lean-in, is put back in place, and the log says how far. When one
@@ -42,14 +42,14 @@ IMG_0003.CR3`, with `--reference` to pick the frame the others are put
 on (counting from 0), `--out` to name the file, and `--on-exists` for
 when that name is taken.
 
-## Merge to Panorama
+## Merge to panorama
 
 Frames shot turning the camera, each overlapping the next, can be
 stitched into one wide frame.
 
 - Select the frames, two or more, of one camera, one size, and one
   focal length, in the order you shot them, and choose **Merge to
-  Panorama** on the frame menu. The status line says each frame as it
+  panorama** on the frame menu. The status line says each frame as it
   is read, then as it is blended in.
 - The frames' lens is corrected first, from its profile, as the
   develop would correct it, and the develop does not correct the
@@ -86,13 +86,13 @@ turned onto (counting from 0), `--out` to name the file, and
 `--on-exists` for when that name is taken. A second merge to a file
 that one is still writing is refused.
 
-## Merge to Focus stack
+## Merge to focus stack
 
 Frames of one subject shot at several focus distances can be merged
 into one frame that is sharp everywhere.
 
 - Select the frames, two or more, of one camera and one size, in focus
-  order, and choose **Merge to Focus stack** on the frame menu. The
+  order, and choose **Merge to focus stack** on the frame menu. The
   status line says each frame as it is read. Frames are read one at a
   time, so a long stack needs no more memory than a short one. If too
   little memory is free, the merge is refused: close other programs and
@@ -105,7 +105,8 @@ into one frame that is sharp everywhere.
   a stack with its frames, as a merge to HDR is. It opens with the
   middle frame's edit, its exposure kept, less the learned denoiser.
 - Each frame is developed as the editor develops it, with its
-  chromatic aberration corrected, before the frames are merged.
+  chromatic aberration corrected, before the frames are merged; not
+  when the middle frame's edit has it at **Manual**.
 - A focus stack keeps its recipe, as a merge to HDR does, so it can be
   made again from the Noise section with the frames denoised.
 

@@ -417,7 +417,10 @@ fn the_editors_switches_sit_where_their_rows_ask() {
     );
     assert_eq!((picks.get(), app.get_as_shot()), (1, was), "Neutral");
 
+    // FOLDERS is Library's.
     app.set_folder_tree_shown(true);
+    app.set_grid_open(true);
+    crate::testing::settle(&app);
     let sub = crate::testing::toggle_by_id(&app, "FoldersSection::subfolders-toggle");
     assert_eq!(left(sub.switch), right(sub.label) + GAP, "{sub:?}");
     assert!(right(sub.switch) < right(sub.row) - 40.0, "{sub:?}");
@@ -435,8 +438,12 @@ fn the_editors_switches_sit_where_their_rows_ask() {
         "Space after the row's empty right"
     );
 
+    app.set_grid_open(false);
+    crate::testing::settle(&app);
     crate::testing::click_switch_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
     assert_eq!(app.get_as_shot(), !was);
+    app.set_grid_open(true);
+    crate::testing::settle(&app);
     let sub = crate::testing::toggle_by_id(&app, "FoldersSection::subfolders-toggle");
     let was = was_sub;
     click(&app, left(sub.label) + 4.0, middle_y(sub.row));
@@ -501,11 +508,7 @@ fn the_develop_switches_start_at_the_tracks() {
             "SharpenSection::auto-threshold-toggle",
             "SharpenSection::show-mask-toggle",
             "LensSection::profile-toggle",
-            "LensSection::distortion-switch",
-            "LensSection::ca-switch",
-            "LensSection::vignetting-switch",
-            "LensSection::auto-scale-toggle",
-            "LensSection::defringe-toggle",
+            "LensSection::scale-toggle",
         ] {
             let t = crate::testing::toggle_by_id(&app, id);
             assert_eq!(left(t.label), left(t.row), "{id}, wide {wide}: {t:?}");
@@ -513,18 +516,6 @@ fn the_develop_switches_start_at_the_tracks() {
                 left(t.switch),
                 left(t.row) + column,
                 "{id}, wide {wide}: {t:?}"
-            );
-        }
-        // The longest label wraps onto a second line, whole, at the
-        // default panel, where the column is narrowest: it keeps to its
-        // column, a gap short of the switch, and the row is as tall as
-        // its lines, which in a small face is the row's own height.
-        if !wide {
-            let ca = crate::testing::toggle_by_id(&app, "LensSection::ca-switch");
-            assert!(ca.row.1.height >= ROW_H, "Chromatic aberration: {ca:?}");
-            assert!(
-                right(ca.label) + GAP <= left(ca.switch),
-                "Chromatic aberration: {ca:?}"
             );
         }
     }
@@ -548,7 +539,7 @@ fn rest_at(b: &Bench, x: f32) {
 /// when the pointer leaves.
 #[test]
 fn a_greyed_switch_says_its_tip_and_still_flips_nothing() {
-    const WHY: &str = "Not in the lens profile.";
+    const WHY: &str = "Not in the lens profile";
     let b = bench("Vignetting", false);
     b.set_enabled(false);
     let p = parts(&b);
@@ -580,7 +571,7 @@ fn a_greyed_switch_says_its_tip_and_still_flips_nothing() {
 /// switch has already is what it says, cut or not.
 #[test]
 fn a_cut_label_comes_up_whole_unless_a_tip_speaks() {
-    const WHY: &str = "Not in the lens profile.";
+    const WHY: &str = "Not in the lens profile";
     let b = bench(LONG, false);
     b.set_row_width(160.0);
     let p = parts(&b);

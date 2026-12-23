@@ -9,7 +9,6 @@ use std::time::Instant;
 use greycard_core::CameraProfile;
 use greycard_core::color::{as_shot_temp_tint, profile_from_frame};
 use greycard_core::develop::dehaze::DehazeStats;
-use greycard_core::develop::lens::LensCorrection;
 use greycard_core::develop::local_contrast::LocalContrastStats;
 use greycard_core::develop::sharpen::SharpenStats;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, Prepared, develop};
@@ -26,10 +25,18 @@ mod depth_tests;
 mod develop;
 mod engine;
 mod export;
+#[cfg(test)]
+mod film_drag_tests;
+#[cfg(test)]
+mod film_keep_tests;
 mod handle;
+mod held;
+#[cfg(test)]
+mod held_tests;
 #[cfg(test)]
 mod highlight_rounds;
 mod keep;
+mod let_go;
 mod masks;
 // One measurement, read from /proc: Linux only, its helpers with it.
 #[cfg(all(test, target_os = "linux"))]
@@ -61,11 +68,12 @@ use self::decode::open;
 #[cfg(test)]
 use self::develop::develop_job;
 use self::{
-    base::{FrameKept, KeptMaskPicture, Stages, WorkerModels, timed, window_steps},
-    decode::{lens_report, open_told, timed_open},
+    base::{FrameKept, KeptMaskPicture, Stages, WorkerModels, spent, timed, window_steps},
+    decode::{kept_open, lens_report, open_told, timed_open},
     develop::{Round, develop_aside, develop_round},
     engine::{left_out_of, left_out_words, run},
     export::{Written, export_open, export_other, seeded, walk_for_export},
+    held::{Held, develop_held},
     keep::keep_open,
     masks::{MasksMade, learned_masks, masks_for, person_on},
     thumbs::{cached_thumbnail_noting, thumb_lookup},
@@ -78,12 +86,11 @@ pub use self::thumbs::{
     THUMB_RECIPE, THUMB_WIDTH, count_thumb_cache, earlier_recipe, thumb_recipe,
 };
 pub use self::{
-    decode::correct_lens_of,
     handle::order_thumbnails,
     prefetch::{DEEPEST, Depth, Heading, Neighbor, ReadFirst, RemoteFs, STREAK_FOR_ONE, Side},
     seen::Seen,
     shelf::FileNow,
-    thumbs::{file_stat, thumb_key, thumb_tag, thumbnail},
+    thumbs::{file_stat, thumb_key, thumb_tag, thumbnail, thumbnail_of_raw},
 };
 
 /// A developed picture for the viewport: half floats for it to
@@ -92,13 +99,24 @@ pub use self::{
 pub enum Developed {
     Halves(Arc<Halves>),
     Texture(greycard_gpu::wgpu::Texture),
+    /// A held slider's picture ([`Job::DevelopHeld`]): a texture on the
+    /// device reduced by a whole factor from a develop of `full`, which
+    /// it is drawn over the frame of. Never the edit's picture at rest,
+    /// nor kept as one: the release's develop takes its place.
+    Reduced {
+        texture: greycard_gpu::wgpu::Texture,
+        full: (u32, u32),
+    },
 }
 
+/// The size of the develop the picture is of: for one reduced, that of
+/// the whole one it stands for.
 impl Developed {
     pub fn width(&self) -> u32 {
         match self {
             Developed::Halves(h) => h.width,
             Developed::Texture(t) => t.width(),
+            Developed::Reduced { full, .. } => full.0,
         }
     }
 
@@ -106,6 +124,7 @@ impl Developed {
         match self {
             Developed::Halves(h) => h.height,
             Developed::Texture(t) => t.height(),
+            Developed::Reduced { full, .. } => full.1,
         }
     }
 }
@@ -164,6 +183,21 @@ pub enum Job {
         /// frame still waits becomes that open (`handle::into_slot`).
         /// None for one the worker makes itself.
         of: Option<DevelopOf>,
+    },
+    /// A develop of the open frame for the screen alone, while Texture,
+    /// Clarity, Structure, or Dehaze is held at fit: reduced by `factor`
+    /// ([`crate::stages::held_factor`]) from what the frame keeps, with
+    /// no capture sharpen, and answered with [`Developed::Reduced`].
+    /// The window sends the develop itself after it. Where the frame
+    /// keeps nothing to start from, or there is no device, it is
+    /// that develop, answered as one.
+    DevelopHeld {
+        edit: Edit,
+        generation: u64,
+        turn: u8,
+        /// As a develop's.
+        of: Option<DevelopOf>,
+        factor: u32,
     },
     /// Another edit of the open frame developed beside its own, as a
     /// before and after shows it: answered as a develop of
@@ -289,6 +323,7 @@ impl Job {
         match self {
             Job::Open { .. } => "an open",
             Job::Develop { .. } => "a develop",
+            Job::DevelopHeld { .. } => "a held slider's develop",
             Job::DevelopAside { .. } => "the Original's develop",
             Job::Fill { .. } => "a fill",
             Job::Settle { .. } => "the whole sharpen",
@@ -356,6 +391,8 @@ pub struct FillReport {
     /// Patches made up this develop, and the seconds they took together.
     pub made: Vec<String>,
     pub seconds: f64,
+    /// The seconds of the fills whose model ran and failed.
+    pub failed_seconds: f64,
     /// Patches left as they were, and the model each waits on: it is
     /// not in the store.
     pub missing: Vec<(String, &'static greycard_ai::Model)>,
@@ -437,8 +474,9 @@ pub struct WhiteBase {
     /// The same white as a temperature and tint, what a mask's offset
     /// is from; none for a picture already in the working space.
     pub temp_tint: Option<greycard_core::TempTint>,
-    /// A picture's own white and the light its white balance showed it
-    /// at; none for a raw.
+    /// The white stage's own white and the light it showed the
+    /// picture at: a picture's, or a converting Negative's positive.
+    /// None where no white stage ran.
     pub picture: Option<(greycard_core::TempTint, greycard_core::TempTint)>,
 }
 
@@ -579,7 +617,8 @@ pub enum Outcome {
         /// the settle, the whole picture, follows under the same
         /// generation, unless a newer develop takes its place. Not the
         /// edit's picture at rest until then: not kept as its pictures,
-        /// nor put back after the Original.
+        /// nor put back after the Original. So is a held slider's
+        /// reduced picture, which the window's next develop follows.
         settles: bool,
     },
     /// Whether the merge of ours just opened, one that keeps its recipe,
@@ -815,6 +854,15 @@ pub enum Outcome {
     /// (camera thumbnails, local previews, the edit's pictures): how
     /// many are left, or that it has nothing left in hand.
     Making(crate::thumbpool::Making),
+    /// The masks of frames not open (`Job::MasksFor`): how many frames
+    /// still wait on theirs, the one in hand among them, and whether
+    /// they are held back, a frame being open in the editor or a
+    /// develop or a save asked for. Said as the worker takes a frame
+    /// up and as it puts one down; no frames once the last is made.
+    MasksWaiting {
+        frames: usize,
+        held: bool,
+    },
 }
 
 impl Queue {
@@ -865,6 +913,12 @@ impl Queue {
         let taken = match self.develop.take() {
             Some(
                 Job::Develop {
+                    edit,
+                    generation,
+                    turn,
+                    ..
+                }
+                | Job::DevelopHeld {
                     edit,
                     generation,
                     turn,
@@ -1247,9 +1301,10 @@ struct InHand<'a> {
 pub struct FrameDevelop {
     image: Arc<WorkingImage>,
     input: crate::finish::FinishInput,
-    /// The frame's capture lift (`greycard_edit::baseline::lift` of
-    /// `Shot::exposure_lift`), carried into the finish by the camera
-    /// match and baseline measures.
+    /// The lift the frame gives a new edit of it
+    /// (`greycard_edit::baseline::FrameStart::of_frame`: its capture's
+    /// and its DNG's own `BaselineExposure`'s), carried into the finish
+    /// by the camera match and baseline measures.
     lift: Option<f32>,
     /// What of the develop's edit was left out, said with each finish.
     left_out: Vec<String>,
@@ -1269,7 +1324,7 @@ impl FrameDevelop {
         let Input::Raw(ref raw) = input else {
             return Err("not a raw".into());
         };
-        let lift = greycard_edit::baseline::lift(raw.shot.exposure_lift);
+        let lift = greycard_edit::baseline::FrameStart::of_frame(raw).lift;
         let mut ai = Ai::new();
         let deliver: Deliver = Arc::new(|_| {});
         let (image, input, left_out) = walk_for_export(
@@ -1343,10 +1398,34 @@ impl FrameDevelop {
         self.input.kind
     }
 
-    /// The stops the frame's capture lifts its meant brightness by
-    /// (`greycard_edit::baseline::lift` of `Shot::exposure_lift`).
+    /// The stops the frame lifts its meant brightness by
+    /// (`greycard_edit::baseline::FrameStart::of_frame`).
     pub fn lift(&self) -> Option<f32> {
         self.lift
+    }
+
+    /// Reduce the developed picture once in linear light to `long_edge`,
+    /// using the same filter [`Self::finish`] uses for `settings.long_edge`.
+    /// Callers that finish one develop at several exposures at that edge
+    /// avoid repeating the full-size resize on each pass. Nothing
+    /// changes when the picture already fits.
+    ///
+    /// The finish places masks and reads the guide by the source's
+    /// size, so the source becomes the reduced picture's. The guide
+    /// plane's cells and the masks' detail bands were made on the
+    /// full-size develop and cannot be carried to the reduced grid, so
+    /// they go: a tone shift then reads each pixel's own luminance, as
+    /// it does where no plane was made, and a mask's detail is left
+    /// out. The full develop's size (`full`) stays what it was, as it
+    /// does for a binned develop.
+    pub(crate) fn fit_long_edge(&mut self, long_edge: u32) {
+        let Some(fitted) = greycard_render::export::fit(&self.image, Some(long_edge)) else {
+            return;
+        };
+        self.input.source = (fitted.width as u32, fitted.height as u32);
+        self.input.guide = None;
+        self.input.planes = None;
+        self.image = Arc::new(fitted);
     }
 
     /// The developed picture finished under `edit` (whose develop is
@@ -1407,6 +1486,7 @@ impl Blame {
         match job {
             Job::Open { generation, .. }
             | Job::Develop { generation, .. }
+            | Job::DevelopHeld { generation, .. }
             | Job::DevelopAside { generation, .. }
             | Job::Fill { generation }
             | Job::Settle { generation } => Blame::Develop(*generation),
@@ -1506,19 +1586,11 @@ impl Input {
     }
 }
 
-/// Where a develop's dehaze ran, as [`DetailRan`] says it of the
-/// local contrast, for the log.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum DehazeRan {
-    Cpu,
-    Gpu,
-    Kept,
-}
-
 /// Where a develop's local contrast ran: on the CPU, in so many
 /// seconds; on the GPU, where the time to submit is not the time it
 /// takes, so none is given (as for the sharpen); or not in this
 /// develop, the picture after it kept from the last.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DetailRan {
     Cpu(f64),

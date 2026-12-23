@@ -51,7 +51,6 @@ export component RetouchSection inherits Section {
     callback patch-settled();
 
     title: @tr("RETOUCH");
-    icon: @image-url("../icons/bandage.svg");
     collapsed <=> root.collapsed-retouch;
     switchable: true;
     on <=> root.retouch-enabled;
@@ -251,7 +250,7 @@ export component RetouchSection inherits Section {
                         if root.patch-missed[i] == 3: here-sign := Rectangle {
                             width: Theme.control-height - 4px;
                             accessible-role: text;
-                            accessible-label: @tr("This fill cannot be made on this machine.");
+                            accessible-label: @tr("This fill cannot be made on this machine");
                             accessible-id: i;
                             Path {
                                 width: Theme.icon;
@@ -267,7 +266,7 @@ export component RetouchSection inherits Section {
                                 stroke-line-join: round;
                             }
                             TipArea {
-                                words: @tr("This fill cannot be made on this machine.");
+                                words: @tr("This fill cannot be made on this machine");
                             }
                         }
                         if on && root.patch-varies: PanelButton {

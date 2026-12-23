@@ -10,7 +10,10 @@
 //! `model/couplers.py` (`compute_dir_couplers_matrix`,
 //! `compute_density_curves_before_dir_couplers`,
 //! `compute_exposure_correction_dir_couplers` without its spatial
-//! diffusion), `runtime/params_builder.py` (`_apply_film_specifics`),
+//! diffusion; and, from `experimental` at `28bf883`,
+//! `langmuir_donor_params`, `receiver_langmuir_params`,
+//! `langmuir_donor`, `receiver_langmuir`),
+//! `runtime/params_builder.py` (`_apply_film_specifics`),
 //! and `utils/morph_curves.py` (`_evaluate_fitted_density`), copyright
 //! 2026 Andrea Volpato, GPL-3.0-or-later as the project's CITATION.cff
 //! states it.
@@ -167,6 +170,12 @@ pub struct Couplers {
     pub b_to_rg: [f64; 2],
     pub inhibition_samelayer: f64,
     pub inhibition_interlayer: f64,
+    /// Upstream `experimental` (`28bf883`, `model/couplers.py`) Langmuir
+    /// saturation: unitless knee defaults `langmuir_donor_k_rgb =
+    /// langmuir_receiver_k_rgb = [1.0; 3]`, scaled to `K = d_max` (at
+    /// `D_ref = 0.5 * d_max`) donor-side for negatives and `Kr = 2 *
+    /// c_ref` (at `c_ref = D_ref · M_unit`) receiver-side for positives.
+    pub langmuir: bool,
 }
 
 impl Couplers {
@@ -204,14 +213,41 @@ impl Couplers {
             b_to_rg,
             inhibition_samelayer: 1.0,
             inhibition_interlayer: 1.0,
+            langmuir: false,
         }
     }
 
-    /// The matrix, times the amount.
-    pub fn matrix(&self) -> [[f64; 3]; 3] {
+    /// A stock's gammas: [`Couplers::for_film`]'s, and for a black and
+    /// white stock its one emulsion's ([`Couplers::single_emulsion`]).
+    pub fn for_profile(p: &crate::pack::Profile) -> Self {
+        let c = Self::for_film(&p.id, p.polarity);
+        if p.is_bw() { c.single_emulsion() } else { c }
+    }
+
+    /// One emulsion widened to three identical channels: its own
+    /// inhibition alone, the first layer's on each channel, nothing
+    /// between them. Upstream models a black and white stock as one
+    /// channel, whose coupler matrix is the 1 by 1 of
+    /// `gamma_samelayer_rgb[0]` (`compute_dir_couplers_matrix` fills the
+    /// interlayer terms only for three); read across three identical
+    /// channels, a full matrix would give each the sum of its column,
+    /// and the three would differ. As darktable's `spektra_sim.c` does
+    /// for its widened B&W stock.
+    pub fn single_emulsion(self) -> Self {
+        Self {
+            samelayer: [self.samelayer[0]; 3],
+            r_to_gb: [0.0; 2],
+            g_to_rb: [0.0; 2],
+            b_to_rg: [0.0; 2],
+            ..self
+        }
+    }
+
+    /// The matrix before `amount` scaling (donor rows, receiver columns).
+    pub fn unit_matrix(&self) -> [[f64; 3]; 3] {
         let s = self.inhibition_samelayer;
         let i = self.inhibition_interlayer;
-        let m = [
+        [
             [
                 self.samelayer[0] * s,
                 self.r_to_gb[0] * i,
@@ -227,8 +263,35 @@ impl Couplers {
                 self.b_to_rg[1] * i,
                 self.samelayer[2] * s,
             ],
-        ];
-        m.map(|r| r.map(|v| v * self.amount))
+        ]
+    }
+
+    /// The matrix, times the amount.
+    pub fn matrix(&self) -> [[f64; 3]; 3] {
+        self.unit_matrix().map(|r| r.map(|v| v * self.amount))
+    }
+}
+
+/// Amplitude-matched Langmuir saturation per channel:
+/// `S(x) = x * (k + x_ref) / (k + x)`. `S(x_ref) = x_ref`, so the
+/// calibrated operating point is unchanged; non-positive or non-finite
+/// `k` stays linear (`S(x) = x`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Langmuir {
+    pub k: [f64; 3],
+    pub x_ref: [f64; 3],
+}
+
+impl Langmuir {
+    pub fn apply(&self, v: [f64; 3]) -> [f64; 3] {
+        std::array::from_fn(|c| {
+            let k = self.k[c];
+            if k.is_finite() && k > 0.0 {
+                v[c] * (k + self.x_ref[c]) / (k + v[c])
+            } else {
+                v[c]
+            }
+        })
     }
 }
 
@@ -251,21 +314,30 @@ fn correction(silver: [f64; 3], m: &[[f64; 3]; 3]) -> [f64; 3] {
 
 /// The curves before the couplers: those that, with the couplers'
 /// inhibition taken out of the exposure, give the profile's own curves
-/// back on a grey ramp. A NaN in the curves stays NaN at its own point,
-/// and is left out of the other channels' axes it would spoil (its
-/// row's inhibition is NaN for all three), as [`Curves::new`] leaves
-/// such points out.
+/// back on a grey ramp. With optional Langmuir saturation: donor-side
+/// for negatives (`!positive`), receiver-side for positives. A NaN in
+/// the curves stays NaN at its own point, and is left out of the other
+/// channels' axes it would spoil (its row's inhibition is NaN for all
+/// three), as [`Curves::new`] leaves such points out.
 pub fn curves_before_couplers(
     log_exposure: &[f64],
     curves: &[[f64; 3]],
     m: &[[f64; 3]; 3],
+    langmuir: Option<&Langmuir>,
     positive: bool,
 ) -> Vec<[f64; 3]> {
     let dmax = nanmax(curves);
     let n = log_exposure.len().min(curves.len());
     let le0: Vec<[f64; 3]> = (0..n)
         .map(|j| {
-            let c = correction(silver(curves[j], dmax, positive), m);
+            let mut s = silver(curves[j], dmax, positive);
+            if !positive && let Some(lm) = langmuir {
+                s = lm.apply(s);
+            }
+            let mut c = correction(s, m);
+            if positive && let Some(lm) = langmuir {
+                c = lm.apply(c);
+            }
             std::array::from_fn(|ch| log_exposure[j] - c[ch])
         })
         .collect();
@@ -289,13 +361,21 @@ pub fn curves_before_couplers(
     out
 }
 
+#[derive(Debug, Clone)]
+struct DevelopCouplers {
+    before: Curves,
+    matrix: [[f64; 3]; 3],
+    dmax: [f64; 3],
+    langmuir: Option<Langmuir>,
+}
+
 /// The film's development, per pixel: the density the normalized
 /// curves give, the couplers' inhibition of it taken from the log
 /// exposure, and the density the curves before couplers give there.
 #[derive(Debug, Clone)]
 pub struct FilmDevelop {
     curves: Curves,
-    couplers: Option<(Curves, [[f64; 3]; 3], [f64; 3])>,
+    couplers: Option<DevelopCouplers>,
     positive: bool,
 }
 
@@ -311,9 +391,36 @@ impl FilmDevelop {
         let norm = normalized(curves);
         let plain = Curves::new(log_exposure, &norm, gamma);
         let couplers = couplers.map(|c| {
-            let m = c.matrix();
-            let before = curves_before_couplers(log_exposure, &norm, &m, positive);
-            (Curves::new(log_exposure, &before, gamma), m, nanmax(&norm))
+            let dmax = nanmax(&norm);
+            let m_unit = c.unit_matrix();
+            let matrix = m_unit.map(|r| r.map(|v| v * c.amount));
+            let langmuir = c.langmuir.then(|| {
+                let d_ref = dmax.map(|d| 0.5 * d);
+                if positive {
+                    let c_ref: [f64; 3] = std::array::from_fn(|col| {
+                        d_ref[0] * m_unit[0][col]
+                            + d_ref[1] * m_unit[1][col]
+                            + d_ref[2] * m_unit[2][col]
+                    });
+                    Langmuir {
+                        k: c_ref.map(|r| 2.0 * r),
+                        x_ref: c_ref,
+                    }
+                } else {
+                    Langmuir {
+                        k: dmax,
+                        x_ref: d_ref,
+                    }
+                }
+            });
+            let before =
+                curves_before_couplers(log_exposure, &norm, &matrix, langmuir.as_ref(), positive);
+            DevelopCouplers {
+                before: Curves::new(log_exposure, &before, gamma),
+                matrix,
+                dmax,
+                langmuir,
+            }
         });
         Self {
             curves: plain,
@@ -326,15 +433,13 @@ impl FilmDevelop {
     pub(crate) fn baked(&self) -> crate::baked::Develop {
         crate::baked::Develop {
             plain: self.curves.clone(),
-            couplers: self
-                .couplers
-                .as_ref()
-                .map(|(before, matrix, dmax)| crate::baked::Couplers {
-                    before: before.clone(),
-                    matrix: *matrix,
-                    dmax: *dmax,
-                    positive: self.positive,
-                }),
+            couplers: self.couplers.as_ref().map(|c| crate::baked::Couplers {
+                before: c.before.clone(),
+                matrix: c.matrix,
+                dmax: c.dmax,
+                positive: self.positive,
+                langmuir: c.langmuir,
+            }),
         }
     }
 
@@ -346,28 +451,43 @@ impl FilmDevelop {
     }
 
     /// The couplers' inhibition of each layer's log exposure: the
-    /// silver the plain curves develop at `log_raw`, through the
-    /// coupler matrix. Zero without couplers. Upstream blurs this
-    /// before taking it from the exposure (its spatial diffusion),
-    /// so it is a step of its own.
+    /// silver the plain curves develop at `log_raw` (with donor
+    /// Langmuir saturation for negatives), through the coupler matrix.
+    /// Zero without couplers. Upstream blurs this before taking it from
+    /// the exposure (its spatial diffusion), so it is a step of its own.
     pub fn correction(&self, log_raw: [f64; 3]) -> [f64; 3] {
         match &self.couplers {
             None => [0.0; 3],
-            Some((_, m, dmax)) => {
+            Some(c) => {
                 let d = self.curves.density(log_raw);
-                correction(silver(d, *dmax, self.positive), m)
+                let mut s = silver(d, c.dmax, self.positive);
+                if !self.positive
+                    && let Some(lm) = &c.langmuir
+                {
+                    s = lm.apply(s);
+                }
+                correction(s, &c.matrix)
             }
         }
     }
 
     /// The density the curves before couplers give at `log_raw` less
-    /// the inhibition `correction`. Without couplers, the plain
-    /// curves' density, the correction (zero) not read.
+    /// the inhibition `correction` (with receiver Langmuir saturation
+    /// for positives). Without couplers, the plain curves' density, the
+    /// correction (zero) not read.
     pub fn develop_corrected(&self, log_raw: [f64; 3], correction: [f64; 3]) -> [f64; 3] {
         match &self.couplers {
             None => self.curves.density(log_raw),
-            Some((before, _, _)) => {
-                before.density(std::array::from_fn(|ch| log_raw[ch] - correction[ch]))
+            Some(c) => {
+                let corr = if self.positive
+                    && let Some(lm) = &c.langmuir
+                {
+                    lm.apply(correction)
+                } else {
+                    correction
+                };
+                c.before
+                    .density(std::array::from_fn(|ch| log_raw[ch] - corr[ch]))
             }
         }
     }
@@ -474,7 +594,7 @@ mod tests {
         // numbers elsewhere.
         let m = Couplers::for_film("x", Polarity::Negative).matrix();
         for positive in [false, true] {
-            let before = curves_before_couplers(&le, &curves, &m, positive);
+            let before = curves_before_couplers(&le, &curves, &m, None, positive);
             assert!(before[1][0].is_nan() && before[2][1].is_nan());
             assert!(before[0].iter().all(|v| v.is_finite()), "{before:?}");
             assert!(before[3].iter().all(|v| v.is_finite()), "{before:?}");
@@ -547,6 +667,27 @@ mod tests {
     }
 
     #[test]
+    fn one_emulsions_couplers_are_its_first_layers_alone() {
+        for polarity in [Polarity::Negative, Polarity::Positive] {
+            let c = Couplers::for_film("x", polarity);
+            let m = c.single_emulsion().matrix();
+            for (i, row) in m.iter().enumerate() {
+                for (j, v) in row.iter().enumerate() {
+                    let want = if i == j { c.samelayer[0] } else { 0.0 };
+                    assert_eq!(*v, want, "{polarity:?} {i} {j}");
+                }
+            }
+        }
+        // A black and white profile takes them; a color one keeps its own.
+        let pack = crate::testing::synthetic_pack_bw();
+        let bw = Couplers::for_profile(&pack.profiles["test_bw"]);
+        assert_eq!(bw.matrix()[0][1], 0.0);
+        assert_eq!(bw.samelayer, [0.336; 3]);
+        let color = Couplers::for_profile(&pack.profiles["test_film"]);
+        assert_eq!(color, Couplers::for_film("test_film", Polarity::Negative));
+    }
+
+    #[test]
     fn a_positive_develops_thinner_with_light_and_its_couplers_hold_grey() {
         // A slide: density falls as exposure rises. Its couplers act on
         // silver (the maximum less the density), and give its curves
@@ -599,5 +740,52 @@ mod tests {
         // The distribution function against its known values.
         assert!((norm_cdf(1.0) - 0.841_344_746_068_542_9).abs() < 1e-15);
         assert!((norm_cdf(-3.0) - 0.001_349_898_031_630_094_6).abs() < 1e-16);
+    }
+
+    #[test]
+    fn langmuir_couplers_hold_the_grey_ramp_for_negatives_and_slides() {
+        let lm = Langmuir {
+            k: [2.0, 1.5, 3.0],
+            x_ref: [1.0, 0.75, 1.5],
+        };
+        // Operating point is fixed: S(x_ref) == x_ref.
+        let at_ref = lm.apply(lm.x_ref);
+        for c in 0..3 {
+            assert!((at_ref[c] - lm.x_ref[c]).abs() < 1e-12);
+        }
+        let le: Vec<f64> = (0..256).map(|i| -3.0 + 7.0 * i as f64 / 255.0).collect();
+        // Negative (donor saturation) and positive (receiver saturation)
+        // both reproduce the profile's own curves on a grey ramp.
+        for pol in [Polarity::Negative, Polarity::Positive] {
+            let curves: Vec<[f64; 3]> = le
+                .iter()
+                .map(|&x| {
+                    let s = if pol == Polarity::Positive { -1.0 } else { 1.0 };
+                    std::array::from_fn(|c| 0.2 + 2.5 * norm_cdf(s * (x - 0.1 * c as f64) / 0.9))
+                })
+                .collect();
+            let mut c = Couplers::for_film("x", pol);
+            c.langmuir = true;
+            let dev = FilmDevelop::new(&le, &curves, 1.0, Some(&c), pol);
+            let plain = FilmDevelop::new(&le, &curves, 1.0, None, pol);
+            for i in 0..50 {
+                let x = -2.0 + 0.1 * i as f64;
+                let a = dev.develop([x; 3]);
+                let b = plain.develop([x; 3]);
+                for ch in 0..3 {
+                    assert!((a[ch] - b[ch]).abs() < 3e-3, "{pol:?} {x}: {a:?} {b:?}");
+                }
+            }
+            // Off the grey ramp, Langmuir saturation differs from linear.
+            let mut lin = c;
+            lin.langmuir = false;
+            let dev_lin = FilmDevelop::new(&le, &curves, 1.0, Some(&lin), pol);
+            let sat = dev.develop([-1.0, 0.2, 0.8]);
+            let un = dev_lin.develop([-1.0, 0.2, 0.8]);
+            assert!(
+                (0..3).any(|ch| (sat[ch] - un[ch]).abs() > 1e-3),
+                "{pol:?}: {sat:?} vs {un:?}"
+            );
+        }
     }
 }

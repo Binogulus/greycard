@@ -827,7 +827,9 @@ pub struct Settings {
     /// enlarges.
     pub long_edge: Option<u32>,
     pub space: Output,
-    /// Write the space's ICC profile into the file.
+    /// Write the space's ICC profile into the file. Only an sRGB file
+    /// may go without one: any other space writes it whatever this
+    /// says ([`Settings::embeds_profile`]).
     pub embed_profile: bool,
     /// Sharpening after the resize; nothing without one.
     pub sharpen: Sharpen,
@@ -1238,7 +1240,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .take(finish::MAX_LOCALS)
         .map(|a| {
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
-            let mut local = finish::Local::of(a, rasters, white).with_depth(learned.depth.as_ref());
+            let mut local =
+                finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
@@ -1542,7 +1545,7 @@ pub fn reads_guide(edit: &greycard_edit::Edit) -> bool {
 
 /// The image no larger than `long_edge` on its long side, in linear
 /// light, Lanczos; none when it already fits.
-pub(crate) fn fit(image: &WorkingImage, long_edge: Option<u32>) -> Option<WorkingImage> {
+pub fn fit(image: &WorkingImage, long_edge: Option<u32>) -> Option<WorkingImage> {
     let (w, h) = fit_size(image.width, image.height, long_edge)?;
     fit_exact(image, w, h)
 }
@@ -1668,25 +1671,45 @@ pub struct Origin {
 
 /// What a frame's meta says for its exports: its title, its caption,
 /// and its location, as [`Rights::with_frame`] reads them, its
-/// keywords ([`Rights::with_keywords`]), and its
-/// stars and its label's name as the sidecar's XMP writes them
-/// ([`Rights::with_marks`]). A reject is not said, nor written as the
-/// sidecar's `-1`: as with Lightroom, a flag stays with the catalog.
+/// keywords as flat words ([`Rights::with_keywords`], every part of a
+/// path, as Lightroom exports its parents) with their paths beside
+/// them in Lightroom's form ([`Rights::with_hierarchy`]), its stars and
+/// its label's name as the sidecar's XMP writes them
+/// ([`Rights::with_marks`]), and its position, for the GPS directory
+/// ([`Rights::with_position`]), or its position withheld, which leaves
+/// the camera's out ([`Rights::with_position_withheld`]). A reject is
+/// not said, nor written as the sidecar's `-1`: as with Lightroom, a
+/// flag stays with the catalog. With nothing said of the position here,
+/// the worker reads another tool's from the XMP beside the frame
+/// (`queue::Frame::take_position`).
 /// The author and the copyright are the settings'.
 pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
     let label = match meta.label {
         greycard_edit::meta::Label::None => "",
         l => l.name(),
     };
-    Rights::default()
+    let said = Rights::default()
         .with_frame(
             &meta.title,
             &meta.caption,
             [&meta.sublocation, &meta.city, &meta.state, &meta.country],
         )
-        .with_keywords(meta.keywords.iter().map(String::as_str))
+        .with_keywords(
+            greycard_edit::meta::flat_words(&meta.keywords)
+                .iter()
+                .map(String::as_str),
+        )
+        .with_hierarchy(
+            greycard_edit::meta::lightroom_paths(&meta.keywords)
+                .iter()
+                .map(String::as_str),
+        )
         .with_marks(meta.rating, label)
-        .with_gps(meta.gps.to_override())
+        .with_gps(meta.gps.to_override());
+    match meta.position {
+        Some(greycard_edit::meta::Place::Withheld) => said.with_position_withheld(),
+        place => said.with_position(place.and_then(|p| p.at()).map(Into::into)),
+    }
 }
 
 impl Settings {
@@ -1721,6 +1744,16 @@ impl Settings {
         }
     }
 
+    /// Whether the file carries its profile: always but in sRGB, where
+    /// the switch decides. A file in any other space without its
+    /// profile is read as sRGB by every viewer, flat and washed out,
+    /// so the switch's off is taken only where nothing is lost. The
+    /// space is the file's ([`Settings::file_space`]): a grey WebP is
+    /// sRGB's.
+    pub fn embeds_profile(&self) -> bool {
+        self.embed_profile || self.file_space() != Space::Srgb
+    }
+
     /// What the sheet asked for, in words, for the export's XMP.
     pub fn describe(&self) -> String {
         let mut s = self.format.name().to_string();
@@ -1732,7 +1765,7 @@ impl Settings {
             None => s.push_str(", full size"),
         }
         s.push_str(&format!(", {}", self.space.name()));
-        if !self.embed_profile {
+        if !self.embeds_profile() {
             s.push_str(" without its profile");
         }
         if self.sharpen != Sharpen::Off && self.long_edge.is_some() {
@@ -1815,7 +1848,7 @@ pub fn write_seen(
     } else {
         ExtendedColorType::Rgb8
     };
-    let icc = if settings.embed_profile {
+    let icc = if settings.embeds_profile() {
         Some(settings.space.icc()?)
     } else {
         None
@@ -1931,9 +1964,51 @@ pub fn write_seen(
     if !matches!(tags, Tags::Nothing) && matches!(settings.format, Format::Jpeg | Format::Png) {
         bytes = exif::with_packet(bytes, |limit| packet(limit).unwrap_or_default());
     }
-    std::fs::write(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+    land(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
     seen(&bytes);
     Ok(())
+}
+
+/// An export's bytes put at `path` whole: written and synced under a
+/// temporary name beside it and renamed over it, as a sidecar is
+/// ([`greycard_edit::Staged`]), so a quit, a crash, or a full disk
+/// leaves the file that was there, or none, and never a cut-off one.
+///
+/// What a write into the file itself kept is kept: a link stays a link
+/// and the file it names is the one replaced, the file's permissions
+/// stay, and a file that may not be written is refused, which a rename
+/// alone would replace. What is no plain file (`/dev/stdout`, a pipe)
+/// has nothing to replace and is written straight.
+fn land(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let there = match std::fs::metadata(path) {
+        Ok(m) => m,
+        // Nothing there; a link to nothing is written through, as the
+        // file it names has yet to be made.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return if path.is_symlink() {
+                std::fs::write(path, bytes)
+            } else {
+                greycard_edit::replace_synced(path, bytes)
+            };
+        }
+        Err(e) => return Err(e),
+    };
+    if !there.is_file() {
+        return std::fs::write(path, bytes);
+    }
+    // Opened for writing and not cut: only whether it may be.
+    drop(std::fs::OpenOptions::new().write(true).open(path)?);
+    let target = if path.is_symlink() {
+        std::fs::canonicalize(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let staged = greycard_edit::Staged::write(&target, bytes)?;
+    // A volume with no permissions to set still takes the export.
+    if let Err(e) = std::fs::set_permissions(staged.temp(), there.permissions()) {
+        tracing::debug!("{}: its permissions not kept: {e}", target.display());
+    }
+    staged.commit()
 }
 
 /// The longest side a WebP export may have: libwebp's
@@ -1946,7 +2021,6 @@ pub const SOFTWARE: &str = concat!("greycard ", env!("CARGO_PKG_VERSION"));
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// A frame too large to hold is cut at twice the export's size, or
     /// as near it as the limit allows, always larger than the export
@@ -2056,6 +2130,7 @@ mod tests {
                     tone_curve: curve,
                 },
                 look_lut: LookLut {
+                    enabled: true,
                     lut: look.map_or(LutChoice::None, |n| LutChoice::Named(n.into())),
                     strength: 1.0,
                 },
@@ -2402,6 +2477,82 @@ mod tests {
             t.transform_pixels(&[[finish::encode(0.18); 3]], &mut out);
             assert!((out[0][1] - 0.18).abs() < 1.0 / 4096.0, "{space:?} {out:?}");
         }
+    }
+
+    /// The profile a written file carries, read as the format allows:
+    /// the image crate reads none out of a TIFF, whose bytes hold it
+    /// whole, so there it is looked for among them.
+    pub(super) fn embedded(path: &Path, format: Format, want: &[u8]) -> Option<Vec<u8>> {
+        match format {
+            Format::Tiff | Format::Tiff8 => {
+                let bytes = std::fs::read(path).unwrap();
+                bytes
+                    .windows(want.len())
+                    .any(|b| b == want)
+                    .then(|| want.to_vec())
+            }
+            _ => {
+                let mut decoder = image::ImageReader::open(path)
+                    .unwrap()
+                    .into_decoder()
+                    .unwrap();
+                image::ImageDecoder::icc_profile(&mut decoder).unwrap()
+            }
+        }
+    }
+
+    /// With the switch off, a file in any space but sRGB still carries
+    /// its profile, in every format: without it every viewer reads the
+    /// values as sRGB's. An sRGB file goes without.
+    #[test]
+    fn only_an_srgb_file_goes_without_its_profile() {
+        let (w, h) = (8usize, 6usize);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.2; w * h * 3],
+        };
+        let dir = scratch("embed-off");
+        for space in Space::ALL.into_iter().chain(Space::GREY) {
+            for format in Format::ALL {
+                let settings = Settings {
+                    format,
+                    space: space.into(),
+                    embed_profile: false,
+                    ..Settings::default()
+                };
+                let rendered = render(
+                    &image,
+                    &greycard_edit::Edit::default(),
+                    &greycard_edit::NoStores,
+                    (w as u32, h as u32),
+                    &settings,
+                    &Default::default(),
+                    1.0,
+                    None,
+                    finish::Source::SCENE,
+                    None,
+                    None,
+                );
+                let path = dir.join(format!("off.{}", format.extension()));
+                write(&rendered, &settings, &path, None, &Origin::default()).unwrap();
+                let wrote = settings.file_space();
+                let icc = wrote.icc().unwrap();
+                let what = format!("{} {}", space.name(), format.name());
+                if wrote == Space::Srgb {
+                    assert!(!settings.embeds_profile(), "{what}");
+                    assert_eq!(embedded(&path, format, &icc), None, "{what}");
+                    assert!(settings.describe().contains("without its profile"));
+                } else {
+                    assert!(settings.embeds_profile(), "{what}");
+                    assert_eq!(embedded(&path, format, &icc), Some(icc), "{what}");
+                    assert!(!settings.describe().contains("without its profile"));
+                }
+                // The stored switch is not rewritten.
+                assert!(!settings.embed_profile);
+            }
+        }
+        crate::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -2905,6 +3056,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.2, 0.0],
                         to: [0.6, 0.0],
+                        curvature: 0.0,
                     },
                     ..Component::default()
                 }],
@@ -3070,7 +3222,7 @@ mod tests {
         let mut after = before.clone();
         greycard_core::develop::dehaze::dehaze(
             &mut after,
-            &greycard_core::develop::dehaze::DehazeOptions { amount: 0.6 },
+            &greycard_core::develop::dehaze::DehazeOptions::new(0.6),
         );
         let (low, high) = (0.55, 0.75);
         let mut edit = greycard_edit::Edit::default();
@@ -3523,7 +3675,7 @@ mod tests {
                 Metadata::NoEdit => assert!(camera && source && !recipe, "{what}"),
                 Metadata::None => assert!(!camera && !source && !recipe, "{what}"),
             }
-            // The profile is the embed toggle's, whatever the policy.
+            // The profile is written whatever the policy.
             // A PNG's is compressed, so the decoder reads it; the image
             // crate reads none out of a TIFF, whose bytes hold it whole.
             let icc = settings.space.icc().unwrap();
@@ -4024,6 +4176,57 @@ mod tests {
 
         let (packet, _) = packet_of(meta(&[]), "none.jpg");
         assert!(!packet.contains("subject"), "{packet}");
+
+        // A path goes in as its flat words, every part, with
+        // Lightroom's paths beside them in the XMP.
+        let items_of = |packet: &str, prop: &str| -> Vec<String> {
+            let (open, close) = (format!("<{prop}>"), format!("</{prop}>"));
+            let inner = packet
+                .split_once(open.as_str())
+                .and_then(|(_, rest)| rest.split_once(close.as_str()))
+                .map(|(s, _)| s)
+                .unwrap_or_else(|| panic!("no {prop}: {packet}"));
+            inner
+                .split("<rdf:li>")
+                .skip(1)
+                .map(|li| li.split_once("</rdf:li>").unwrap().0.to_string())
+                .collect()
+        };
+        let paths = meta(&["Places/Scotland/Skye", "Sea"]);
+        let (packet, exif) = packet_of(paths.clone(), "paths.jpg");
+        assert_eq!(
+            items_of(&packet, "dc:subject"),
+            ["Places", "Scotland", "Skye", "Sea"]
+        );
+        assert_eq!(
+            items_of(&packet, "lr:hierarchicalSubject"),
+            ["Places|Scotland|Skye", "Sea"]
+        );
+        assert!(packet.contains(r#"xmlns:lr="http://ns.adobe.com/lightroom/1.0/""#));
+        let xp: Vec<u8> = "Places;Scotland;Skye;Sea\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(exif.windows(xp.len()).any(|w| w == xp), "XPKeywords");
+        // Plain words make no paths.
+        let (packet, _) = packet_of(meta(&["Sea", "Rocks"]), "plain.jpg");
+        assert!(!packet.contains("hierarchicalSubject"), "{packet}");
+
+        // And under no metadata, none of them.
+        let bare = Settings {
+            metadata: Metadata::None,
+            ..settings.clone()
+        };
+        let path = dir.join("bare.jpg");
+        let origin = Origin {
+            said: paths,
+            ..Default::default()
+        };
+        write(&rendered, &bare, &path, Some(&metadata), &origin).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        for word in [&b"hierarchicalSubject"[..], b"Scotland"] {
+            assert!(!bytes.windows(word.len()).any(|w| w == word));
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -4058,6 +4261,28 @@ mod tests {
                 assert_eq!(name, label.name());
             }
         }
+    }
+
+    /// A frame's position is said for its GPS directory; withheld, none
+    /// is said and the camera's is left out; with neither, nothing is
+    /// said of where.
+    #[test]
+    fn a_frames_position_is_said_or_withheld() {
+        use greycard_edit::meta::{Place, Position};
+        let here = Position::new(50.829612, -0.857104, Some(3.2));
+        let placed = greycard_edit::Meta {
+            position: here.map(Place::At),
+            ..Default::default()
+        };
+        assert_eq!(said_of(&placed).position, here.map(Into::into));
+        assert!(said_of(&placed).says_where());
+        let withheld = said_of(&greycard_edit::Meta {
+            position: Some(Place::Withheld),
+            ..Default::default()
+        });
+        assert!(withheld.position.is_none() && withheld.position_withheld);
+        assert!(withheld.says_where());
+        assert!(!said_of(&greycard_edit::Meta::default()).says_where());
     }
 
     /// A frame's title, caption, and location in every format, under
@@ -4227,6 +4452,109 @@ mod tests {
             assert!(!seen.is_empty(), "{}", format.name());
             assert!(std::fs::read(&path).unwrap() == seen, "{}", format.name());
         }
+    }
+
+    /// A small grey-ramp JPEG exported to `path`.
+    fn export_small(path: &Path) -> Result<()> {
+        let rendered = Rendered {
+            width: 4,
+            height: 2,
+            pixels: Pixels::Eight((0..24).map(|i| i * 9).collect()),
+            picture: None,
+        };
+        write(
+            &rendered,
+            &Settings::default(),
+            path,
+            None,
+            &Origin::default(),
+        )
+    }
+
+    /// The names in `dir`, sorted.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// An export over an older one never writes into the older file: a
+    /// second name of it (a hard link) still reads the old bytes whole
+    /// after, so a write cut short could not have cut it. No temporary
+    /// file is left.
+    #[test]
+    fn an_export_replaces_the_file_there_whole() {
+        let dir = scratch("lands-whole");
+        let (path, old) = (dir.join("a.jpg"), dir.join("old.jpg"));
+        std::fs::write(&path, b"the export before").unwrap();
+        std::fs::hard_link(&path, &old).unwrap();
+        export_small(&path).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"the export before");
+        image::open(&path).unwrap();
+        assert_eq!(names_in(&dir), ["a.jpg", "old.jpg"]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export that cannot be put in place says so and leaves no
+    /// temporary file.
+    #[test]
+    fn an_export_that_fails_leaves_nothing_behind() {
+        let dir = scratch("lands-nowhere");
+        std::fs::create_dir(dir.join("a.jpg")).unwrap();
+        let e = export_small(&dir.join("a.jpg")).unwrap_err();
+        assert!(format!("{e:#}").starts_with("writing "), "{e:#}");
+        assert_eq!(names_in(&dir), ["a.jpg"]);
+        assert!(export_small(&dir.join("gone").join("a.jpg")).is_err());
+        assert_eq!(names_in(&dir), ["a.jpg"]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export to a link writes the file the link names, there or yet
+    /// to be made, and the link stays; the file's permissions stay too.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_keeps_a_link_and_the_files_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = scratch("lands-linked");
+        let real = dir.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("a.jpg"), b"before").unwrap();
+        let mode = std::fs::Permissions::from_mode(0o640);
+        std::fs::set_permissions(real.join("a.jpg"), mode).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            let link = dir.join(name);
+            symlink(Path::new("real").join(name), &link).unwrap();
+            export_small(&link).unwrap();
+            assert!(link.is_symlink(), "{name}");
+            image::open(real.join(name)).unwrap();
+        }
+        let kept = std::fs::metadata(real.join("a.jpg")).unwrap();
+        assert_eq!(kept.permissions().mode() & 0o777, 0o640);
+        assert_eq!(names_in(&real), ["a.jpg", "b.jpg"]);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A read-only file is refused and stays as it was, though a rename
+    /// could replace it. Root may write one, so there it is not asked.
+    #[test]
+    fn an_export_over_a_read_only_file_is_refused() {
+        let dir = scratch("lands-read-only");
+        let path = dir.join("a.jpg");
+        std::fs::write(&path, b"kept").unwrap();
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&path, locked).unwrap();
+        if std::fs::OpenOptions::new().write(true).open(&path).is_err() {
+            assert!(export_small(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"kept");
+            assert_eq!(names_in(&dir), ["a.jpg"]);
+        }
+        std::fs::set_permissions(&path, writable).unwrap();
+        crate::testing::remove_dir_retry(&dir);
     }
 
     /// A WebP is lossless: every 8-bit value comes back as written,
@@ -4577,12 +4905,9 @@ mod tests {
 
     use greycard_core::output::Resolved;
 
-    /// A directory of this test's own, emptied first.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("greycard-{name}-{}", std::process::id()));
-        crate::testing::remove_dir_retry(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A directory of this test's own, removed when the guard drops.
+    fn scratch(name: &str) -> greycard_core::testing::Scratch {
+        greycard_core::testing::Scratch::new(name)
     }
 
     fn touch(path: &Path) {

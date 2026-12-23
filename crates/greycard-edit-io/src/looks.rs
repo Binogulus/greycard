@@ -110,9 +110,7 @@ fn path_in(dir: &Path, name: &str) -> PathBuf {
 /// it, from the look directory `dir`: [`LookLut::look_under`] with the
 /// look directory there.
 pub fn look_under_in(dir: &Path, look: &LookLut, curve: DisplayCurve) -> Option<lut::Look> {
-    let LutChoice::Named(name) = &look.lut else {
-        return None;
-    };
+    let name = look.acting()?;
     under_in(dir, name, look.strength, curve)
 }
 
@@ -456,6 +454,7 @@ mod tests {
         );
         let under = |curve| {
             let look = LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Film/Kodak/Portra".into()),
                 strength: 1.0,
             };
@@ -464,11 +463,18 @@ mod tests {
         assert_eq!(under(DisplayCurve::Channels), Some([1.0, 0.0, 0.0]));
         assert_eq!(under(DisplayCurve::Agx), Some([0.0, 1.0, 0.0]));
         let look = LookLut {
+            enabled: true,
             lut: LutChoice::Named("Film/Kodak/Portra".into()),
             strength: 1.0,
         };
         assert!(is_there_in(&dir, &look));
-        greycard_core::testing::remove_dir_retry(&dir);
+        // Switched off, there and not applied.
+        let off = LookLut {
+            enabled: false,
+            ..look
+        };
+        assert!(is_there_in(&dir, &off));
+        assert!(look_under_in(&dir, &off, DisplayCurve::Channels).is_none());
     }
 
     /// A header is read once and kept while the file stands; a file
@@ -522,7 +528,6 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(list_in(&dir).is_empty());
         assert!(!HEADERS.lock().unwrap().contains_key(&path));
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The walk's bounds hold for looks: no deeper, and no more kept.
@@ -548,7 +553,6 @@ mod tests {
             })
             .is_empty()
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A name no edit may hold is not listed, at the top or in a folder.
@@ -562,7 +566,6 @@ mod tests {
         }
         let names: Vec<String> = list_in(&dir).into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["v1.2/D"]);
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A pipe named like a table is never opened: reading one would
@@ -584,7 +587,6 @@ mod tests {
             assert!(load(&dir.join("Pipe.cube")).is_none());
             assert!(info(&dir.join("Pipe.cube")).is_none());
         }
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The cache is one static for the whole process, and these tests
@@ -592,11 +594,8 @@ mod tests {
     /// alongside each other.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-    fn scratch(what: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("greycard-look-{what}-{}", std::process::id()));
-        greycard_core::testing::remove_dir_retry(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(what: &str) -> greycard_core::testing::Scratch {
+        greycard_core::testing::Scratch::new(&format!("look-{what}"))
     }
 
     #[test]
@@ -614,7 +613,6 @@ mod tests {
         assert!(!Arc::ptr_eq(&table, &again));
         forget();
         assert!(!Arc::ptr_eq(&again, &load(&path).unwrap()));
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -626,7 +624,6 @@ mod tests {
         assert!(load(&path).is_none());
         // Twice: the second answer comes from the cache.
         assert!(load(&path).is_none());
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -642,7 +639,6 @@ mod tests {
         assert!(load(&path).is_none());
         std::fs::write(&path, flat_cube([0.5, 0.5, 0.5])).unwrap();
         assert!(load(&path).is_some());
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// On disk: a look's own file and its AgX variant beside it, each
@@ -676,6 +672,7 @@ mod tests {
         );
         let under = |name: &str, curve| {
             let look = LookLut {
+                enabled: true,
                 lut: LutChoice::Named(name.into()),
                 strength: 1.0,
             };
@@ -691,6 +688,7 @@ mod tests {
         // Whether a look is there at all agrees with the listing: a
         // variant counts only when it declares its curve.
         let named = |name: &str| LookLut {
+            enabled: true,
             lut: LutChoice::Named(name.into()),
             strength: 1.0,
         };
@@ -705,7 +703,6 @@ mod tests {
         assert_eq!(table_for(&entries, "R6", Agx).unwrap().variant, Some(Agx));
         assert!(table_for(&entries, "R5", Agx).is_none());
         assert!(entries.iter().any(|e| e.name == "R5.agx"));
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The directory the panel lists, and what a header read gives it.
@@ -722,6 +719,5 @@ mod tests {
         // A header read keeps nothing: the table is only built for the
         // one that is chosen.
         assert!(!CACHE.lock().unwrap().contains_key(&listed[0].path));
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

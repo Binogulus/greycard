@@ -151,17 +151,35 @@ const fn shown(
 
 /// The pointer's own, which the sheet lists among the keys since a
 /// Lightroom hand looks for them there: not chords, and bound by the
-/// strip's and the grid's cells rather than the key handler.
+/// strip's and the grid's cells, the viewport's wheel, and the
+/// window's own events rather than the key handler.
 const POINTER: &[Binding] = &[
     shown(
         &[],
         "Ctrl+click",
-        marked::tr!("Add a frame to the selection, or take it out"),
+        marked::tr!("Add a frame to the selection, or remove it"),
     ),
     shown(
         &[],
         "Shift+click",
         marked::tr!("Select every frame from the open one to this one (with Ctrl, added)"),
+    ),
+    // Alt with the wheel over the picture, and Alt with the side
+    // buttons anywhere (`panel::side_buttons`), step as the arrows do.
+    shown(
+        &[],
+        "Alt+wheel",
+        // Keys sheet: Alt and the wheel, or Alt and the side buttons
+        marked::tr!(
+            "In the Loupe, Compare, and Develop, previous or next frame (with Shift, added)"
+        ),
+    ),
+    shown(
+        &[],
+        "Alt+side buttons",
+        marked::tr!(
+            "In the Loupe, Compare, and Develop, previous or next frame (with Shift, added)"
+        ),
     ),
 ];
 
@@ -195,12 +213,12 @@ pub(crate) const TABLE: &[Group] = &[
             // Lightroom's Compare keys, with the photo C pinned.
             line(
                 &["Down"],
-                marked::tr!("In Compare, swap the pinned photo with the one beside it"),
+                marked::tr!("In Compare, swap the pinned frame with the one beside it"),
             ),
             line(
                 &["Up"],
                 marked::tr!(
-                    "In Compare, pin the photo on the right in place of the left one, and bring in the next"
+                    "In Compare, pin the frame on the right in place of the left one, and bring in the next"
                 ),
             ),
             shown(
@@ -218,14 +236,15 @@ pub(crate) const TABLE: &[Group] = &[
                 "Home, End",
                 marked::tr!("The first or the last frame (with Shift, added)"),
             ),
-            // The mouse's back and forward side buttons over the grid
-            // (`panel::visited`). Not Cmd+[ and Cmd+] on a Mac as well:
-            // Ctrl+[ and Ctrl+] are the brush's opacity.
+            // Back and forward through the screens shown, in every
+            // module (`panel::visited`). Cmd+[ and Cmd+] are not added
+            // on a Mac because Ctrl+[ and Ctrl+] set the brush's
+            // opacity.
             pair(
                 ["visit-back", "visit-forward"],
                 &["Alt+Left", "Alt+Right"],
                 "Alt+← →",
-                marked::tr!("In the grid, back or forward through the folders visited"),
+                marked::tr!("Go back or forward"),
             ),
             act(
                 "select-all",
@@ -236,7 +255,7 @@ pub(crate) const TABLE: &[Group] = &[
     },
     Group {
         // Keys sheet: a heading
-        title: marked::tr!("Views"),
+        title: marked::tr!("Modules and views"),
         lines: &[
             act(
                 "library",
@@ -246,7 +265,7 @@ pub(crate) const TABLE: &[Group] = &[
             act(
                 "loupe",
                 &["E"],
-                marked::tr!("In Library, the Loupe on one frame; in Develop, the Edit tool"),
+                marked::tr!("In Library, the Loupe on one frame; in Develop, the Edit tab"),
             ),
             act(
                 "develop",
@@ -287,7 +306,7 @@ pub(crate) const TABLE: &[Group] = &[
                 &["Return"],
                 "Enter",
                 marked::tr!(
-                    "Open the frame chosen in the grid or the lightbox; from the Loupe, Develop"
+                    "Open the frame selected in the grid or the lightbox; from the Loupe, Develop"
                 ),
             ),
             shown(
@@ -301,22 +320,47 @@ pub(crate) const TABLE: &[Group] = &[
             line(
                 &["Tab"],
                 marked::tr!(
-                    "Hide the panels and the filmstrip, and bring them back (in the grid, the sidebars; in the lightbox, the left pane)"
+                    "Hide the panels, the filmstrip, the top bar, and the side strips, and bring them back (in the lightbox, the left panel)"
                 ),
             ),
+            act("top-bar", &["F5"], marked::tr!("Toggle top bar")),
             shown(
                 &["F6", "F7", "F8"],
                 "F6, F7, F8",
-                marked::tr!("The filmstrip, the left pane or the develop panel alone"),
+                marked::tr!("The filmstrip, the left panel, or the develop panel alone"),
             ),
+            act("side-strips", &["F9"], marked::tr!("Toggle side strips")),
             // Not on a Mac (`NOT_MAC`).
             line(&["F11"], marked::tr!("Full screen, and back")),
+            // Linux only (`LINUX_ONLY`).
+            line(
+                &["Ctrl+M"],
+                marked::tr!("Hide the menu bar, and bring it back"),
+            ),
             act("zoom-1to1", &["Space"], marked::tr!("Fit or 1:1")),
             act("zoom-3to1", &["Z"], marked::tr!("Fit or 3:1")),
             act(
                 "mat",
                 &["F"],
                 marked::tr!("A mat of the canvas around the picture at Fit, or none"),
+            ),
+            // The canvas's shades, as MONITOR's swatches set them; the
+            // grid keeps its own ground. L is the lightbox's, so the
+            // round is on Shift+L; white on darktable's Ctrl+B.
+            act(
+                "canvas-next",
+                &["Shift+L"],
+                marked::tr!("The next canvas: black, the three greys, or white"),
+            ),
+            act(
+                "canvas-white",
+                &["Ctrl+B"],
+                marked::tr!("A white canvas, and back to the one before"),
+            ),
+            act(
+                "canvas-black",
+                &["Ctrl+Shift+B"],
+                marked::tr!("A black canvas, and back to the one before"),
             ),
             act(
                 "overlays",
@@ -325,7 +369,7 @@ pub(crate) const TABLE: &[Group] = &[
             ),
             line(
                 &["Shift+I"],
-                marked::tr!("Fold or show the frame details and scopes"),
+                marked::tr!("Fold or unfold the frame details and scopes"),
             ),
             act(
                 "peaking",
@@ -362,7 +406,7 @@ pub(crate) const TABLE: &[Group] = &[
                 &["6", "7", "8", "9"],
                 // Keys sheet: the key column for the label keys
                 marked::tr!("6 to 9"),
-                marked::tr!("Red, yellow, green or blue label (again to clear)"),
+                marked::tr!("Red, yellow, green, or blue label (again to clear)"),
             ),
             pair(
                 ["turn-left", "turn-right"],
@@ -373,7 +417,7 @@ pub(crate) const TABLE: &[Group] = &[
             act(
                 "collection",
                 &["B"],
-                marked::tr!("Add the selected frames to a collection, or take them out"),
+                marked::tr!("Add the selected frames to a collection, or remove them"),
             ),
             act(
                 "stack",
@@ -384,7 +428,7 @@ pub(crate) const TABLE: &[Group] = &[
             shown(
                 &["S", "Shift+S"],
                 "S, Shift+S",
-                marked::tr!("In the grid, open or close a stack; make the frame its top"),
+                marked::tr!("In the grid, fold or unfold a stack; make the frame its top"),
             ),
             // A brace is Shift and a bracket on most boards.
             shown(
@@ -436,7 +480,7 @@ pub(crate) const TABLE: &[Group] = &[
                 &["C", "R"],
                 "C or R",
                 marked::tr!(
-                    "In Library, Compare with the open photo pinned; in Compare, unpin or pin it"
+                    "In Library, Compare with the open frame pinned; in Compare, unpin or pin it"
                 ),
             ),
             acts(
@@ -463,14 +507,20 @@ pub(crate) const TABLE: &[Group] = &[
                 marked::tr!("White balance from a neutral patch: the pipette"),
             ),
             act(
-                "linear-mask",
+                "masks-panel",
                 &["M"],
-                marked::tr!("New mask with a Linear, placed by the next drag"),
+                marked::tr!("Show or hide the Masks tab"),
             ),
             act(
                 "radial-mask",
                 &["Shift+M"],
                 marked::tr!("New mask with a Radial, placed by the next drag"),
+            ),
+            line(
+                &["Delete", "Backspace"],
+                marked::tr!(
+                    "On the Masks tab, remove the selected shape, or a mask with no shapes"
+                ),
             ),
             // The brush in hand's, as its sliders: the brackets size
             // Lightroom's brush, and Shift and one feather it. The
@@ -522,12 +572,12 @@ pub(crate) const TABLE: &[Group] = &[
             act(
                 "original",
                 &["\\"],
-                marked::tr!("In Compare, open the pinned photo or the one beside it"),
+                marked::tr!("In Compare, open the pinned frame or the one beside it"),
             ),
             act(
                 "before-after",
                 &["Y"],
-                marked::tr!("Show the Original beside the edit, and back"),
+                marked::tr!("Show the original beside the edit, and back"),
             ),
             act(
                 "before-after-layout",
@@ -560,12 +610,12 @@ pub(crate) const TABLE: &[Group] = &[
     },
     Group {
         // Keys sheet: a heading
-        title: marked::tr!("Files, sheets and help"),
+        title: marked::tr!("Files, menus, and help"),
         lines: &[
             shown(
                 &["Ctrl+F", "/"],
                 "Ctrl+F or /",
-                marked::tr!("Filter the folder by rating, flag, label or words"),
+                marked::tr!("Filter the folder by rating, flag, label, name, or keyword"),
             ),
             act("open", &["Ctrl+O"], marked::tr!("Open a folder")),
             act(
@@ -580,13 +630,13 @@ pub(crate) const TABLE: &[Group] = &[
                 marked::tr!("Export with the last settings"),
             ),
             act("settings", &["Ctrl+,"], marked::tr!("Settings")),
-            act("keys", &["?"], marked::tr!("The keys sheet")),
+            act("keys", &["?"], marked::tr!("The list of keys")),
             // Not on a Mac (`NOT_MAC`).
             line(&["Ctrl+Q"], marked::tr!("Quit")),
             line(
                 &["Esc"],
                 marked::tr!(
-                    "Close a sheet, put a tool down, leave the crop, let go of a set, or go back to one frame"
+                    "Close a menu, put a tool down, leave the crop, let go of a selection, or go back to one frame"
                 ),
             ),
         ],
@@ -603,8 +653,15 @@ const MAC_ONLY: &[&str] = &["Backspace"];
 /// these alone is not on a Mac's sheet.
 const NOT_MAC: &[&str] = &["F11", "Ctrl+Q"];
 
+/// Chords bound only where Slint draws the menu bar in the window (Linux).
+/// On macOS and Windows the OS owns the menu bar, and Cmd+M minimizes on macOS.
+const LINUX_ONLY: &[&str] = &["Ctrl+M"];
+
 /// Whether a chord is bound on this platform.
 fn here(chord: &str, mac: bool) -> bool {
+    if LINUX_ONLY.contains(&chord) && (mac || !crate::window_fit::menu_bar::DRAWN) {
+        return false;
+    }
     if mac {
         !NOT_MAC.contains(&chord)
     } else {
@@ -728,7 +785,8 @@ const LOUPE: View = View {
 
 /// A line's own keys in the window's words: two chords either of
 /// which does it joined by "or", the chords as they are; a click's
-/// chord with the word after it; the rest translated as one.
+/// chord, the wheel's, or the side buttons' with the word after it;
+/// the rest translated as one.
 fn shown_words(s: &str) -> String {
     if let Some((a, b)) = s.split_once(" or ") {
         // Keys sheet: two keys that do the same
@@ -737,6 +795,10 @@ fn shown_words(s: &str) -> String {
     match s.rsplit_once('+') {
         // The pointer's word, after its chord: "Ctrl+click".
         Some((mods, "click")) => format!("{mods}+{}", tr!("click")),
+        // The mouse wheel's word, after its chord: "Alt+wheel".
+        Some((mods, "wheel")) => format!("{mods}+{}", tr!("wheel")),
+        // A mouse's back and forward buttons, after a chord.
+        Some((mods, "side buttons")) => format!("{mods}+{}", tr!("side buttons")),
         _ => text(s),
     }
 }
@@ -863,6 +925,7 @@ impl Keymap {
     pub(crate) fn from_saved(saved: &BTreeMap<String, String>) -> Self {
         let mut map = Self::default();
         for (id, text) in saved {
+            let id = renamed(id);
             let taken = if text.trim().is_empty() {
                 map.clear(id)
             } else {
@@ -1317,7 +1380,7 @@ pub(crate) fn rows(query: &str, mac: bool) -> Vec<KeyRow> {
 /// The sheet's rows for a search: each group's heading over its
 /// lines, a line kept when its keys or its words hold `query` (case
 /// aside), a group kept when a line of it is or its title holds it.
-/// The pointer's two go under the first group. An empty query keeps
+/// The pointer's lines go under the first group. An empty query keeps
 /// everything.
 fn rows_in(map: &Keymap, query: &str, mac: bool) -> Vec<KeyRow> {
     let q = query.trim().to_lowercase();
@@ -1454,8 +1517,15 @@ fn show(app: &App, query: &str) {
 
 /// Put the Settings sheet's Keys rows up, as bound now.
 fn show_bindings(app: &App) {
-    let rows = with_map(|m| binding_rows(m, cfg!(target_os = "macos")));
+    let mac = cfg!(target_os = "macos");
+    let rows = with_map(|m| binding_rows(m, mac));
     app.set_key_bindings(ModelRc::from(Rc::new(VecModel::from(rows))));
+    let key = |id: &str| match bound_now(id) {
+        k if k.is_empty() => String::new(),
+        k => platform(&k, mac),
+    };
+    app.set_visit_back_key(key("visit-back").into());
+    app.set_visit_forward_key(key("visit-forward").into());
 }
 
 /// Each conflict, to the log.
@@ -1470,6 +1540,18 @@ fn log_conflicts(map: &Keymap) {
     }
 }
 
+/// Legacy action ids from older settings files mapped to their current ids.
+/// If both exist in settings, the current id takes precedence.
+const RENAMED: &[(&str, &str)] = &[("linear-mask", "masks-panel")];
+
+/// Resolve a potentially legacy action id to its current id in `TABLE`.
+fn renamed(id: &str) -> &str {
+    RENAMED
+        .iter()
+        .find(|(old, _)| *old == id)
+        .map_or(id, |(_, new)| *new)
+}
+
 /// The bindings settings.json keeps, put in force and on both sheets.
 pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
     let map = Keymap::from_saved(saved);
@@ -1481,6 +1563,104 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
     show(app, "");
     show_bindings(app);
     crate::sidebars::show(app);
+    app.set_keys_rev(app.get_keys_rev() + 1);
+}
+
+/// Return the Slint shortcut for the action whose default chord is `default`.
+///
+/// Only modifier chords (`Ctrl`/`Cmd`, `Alt`, `Meta`) plus bare `Tab` and
+/// function keys (`F1`–`F24`) are returned. Other bare single keys stay in
+/// the window key handler. Returns empty when `live` is false (e.g., while a
+/// text field or shortcut recorder has focus), when the action is unbound, or
+/// when another action has been rebound onto the same chord.
+pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
+    menu_keys_on(default, live, cfg!(target_os = "macos"))
+}
+
+/// [`menu_keys`] on a Mac or not: a chord bound everywhere but a Mac
+/// (F11) gives none there, so the menu never shows a key that does
+/// nothing. Nor does a bare key (Tab, F7): the Mac's menu takes it
+/// ahead of the window, which then never hears that it is held, so
+/// each repeat would run the item again. The window's key handler
+/// does it there, once.
+fn menu_keys_on(default: &str, live: bool, mac: bool) -> slint::Keys {
+    if !live {
+        return slint::Keys::default();
+    }
+    let now = with_map(|m| {
+        let Some(a) = actions().iter().find(|a| a.default == default) else {
+            return Some(default.to_string());
+        };
+        let chord = m.chord_of(a).to_string();
+        let taken = !m.moved.contains_key(a.id)
+            && actions()
+                .iter()
+                .any(|b| b.id != a.id && m.moved.contains_key(b.id) && m.holds(b, &chord));
+        (!taken).then_some(chord)
+    });
+    now.filter(|c| !(mac && (NOT_MAC.contains(&c.as_str()) || is_menu_bare_key(c))))
+        .and_then(|c| menu_chord_keys(&c))
+        .unwrap_or_default()
+}
+
+/// Whether `key` is safe as a menu shortcut without a `Ctrl`/`Alt`/`Meta`
+/// modifier: `Tab` and function keys (`F1`–`F24`).
+fn is_menu_bare_key(key: &str) -> bool {
+    key == "Tab"
+        || key
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=24).contains(&n))
+}
+
+/// Parse a chord string (e.g. `"Ctrl+Shift+E"`, `"F5"`, `"Tab"`) into
+/// `slint::Keys` if it includes a menu-eligible modifier (`Control`, `Alt`, or
+/// `Meta`) or is a menu-eligible bare key (`Tab`, `F1`–`F24`).
+/// Slint maps `Control` to `Cmd` on macOS.
+fn menu_chord_keys(chord: &str) -> Option<slint::Keys> {
+    if chord.is_empty() {
+        return None;
+    }
+    // The key is what follows the last `+`, itself a `+` for "Ctrl++",
+    // or the whole chord when there is no modifier.
+    let (mods, key) = match chord.strip_suffix("++") {
+        Some(mods) => (Some(mods), "+"),
+        None => match chord.rsplit_once('+') {
+            Some((mods, key)) => (Some(mods), key),
+            None => (None, chord),
+        },
+    };
+    if key.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if let Some(mods) = mods {
+        for m in mods.split('+') {
+            parts.push(match m {
+                "Ctrl" => "Control",
+                "Shift" => "Shift",
+                "Alt" => "Alt",
+                "Meta" => "Meta",
+                _ => return None,
+            });
+        }
+    }
+    let has_menu_mod = parts
+        .iter()
+        .any(|p| matches!(*p, "Control" | "Alt" | "Meta"));
+    if !has_menu_mod && !is_menu_bare_key(key) {
+        return None;
+    }
+    // Map chord names that differ from Slint's `Key` variant names.
+    parts.push(match key {
+        "Esc" => "Escape",
+        "Left" => "LeftArrow",
+        "Right" => "RightArrow",
+        "Up" => "UpArrow",
+        "Down" => "DownArrow",
+        key => key,
+    });
+    slint::Keys::from_parts(parts).ok()
 }
 
 /// The bindings changed from the Settings sheet: logged, written to
@@ -1494,6 +1674,7 @@ fn changed(app: &App, state: &Rc<Shared>) {
     show(app, "");
     show_bindings(app);
     crate::sidebars::show(app);
+    app.set_keys_rev(app.get_keys_rev() + 1);
 }
 
 /// Current chord bound to the action with id `action_id`, or empty if unbound or unknown.
@@ -1513,6 +1694,7 @@ pub(crate) fn bound_now(action_id: &str) -> String {
 /// The Settings sheet's Keys section: a press taken as an action's
 /// new chord, and Reset to defaults.
 pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
+    app.on_menu_key(|default, _, live| menu_keys(&default, live));
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         // True when the press ends the listening: a chord, taken or
@@ -1551,6 +1733,12 @@ pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
             KEYMAP.with(|m| m.borrow_mut().reset());
             tracing::info!("keys: every binding back to its default");
             changed(&app, &state);
+            // The mouse side buttons row is on the same page, so it
+            // resets too.
+            if app.get_side_buttons() != crate::settings::SIDE_BUTTONS[0] {
+                app.set_side_buttons(crate::settings::SIDE_BUTTONS[0].into());
+                app.invoke_side_buttons_changed();
+            }
         });
     }
 }
@@ -1561,6 +1749,7 @@ pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
 /// defaults; [`load`] puts settings.json's in.
 pub(crate) fn install(app: &App) {
     KEYMAP.with(|m| m.borrow_mut().reset());
+    app.on_menu_chord_repeat(|chord| menu_repeat::ran(&chord));
     {
         // The Loupe's keys whenever the grid (the lightbox's too) is
         // not up; the brush's as the handler's tools have it, in
@@ -1635,6 +1824,8 @@ pub(crate) fn install(app: &App) {
         });
     }
 }
+
+pub(crate) mod menu_repeat;
 
 #[cfg(test)]
 mod tests;

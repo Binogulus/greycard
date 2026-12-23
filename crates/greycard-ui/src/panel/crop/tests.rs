@@ -2121,13 +2121,102 @@ fn straighten_levels_the_line_where_it_lies() {
     assert!((app.get_geo_angle() - first).abs() < 0.1);
 }
 
-/// A crop the view's whole width has its side handles at the
-/// view's edges, where the Hide panel arrows sit, and one its whole
-/// height its bottom handle under the strip's: with the crop in
-/// hand the arrows move off them, so a press there is the handle's,
-/// and the arrow still works where it went.
+/// Auto perspective reads the picture's upright and level lines and
+/// sets what made them lean: a facade's uprights and courses drawn
+/// through a turn of 2 and a vertical tilt of 12 stand true again. A
+/// second press changes nothing, and a picture with no lines sets
+/// nothing and says so.
 #[test]
-fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
+fn auto_perspective_stands_a_facade_up() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let (w, h) = (600usize, 400usize);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (w as u32, h as u32);
+        st.develop.shown_size = (w as u32, h as u32);
+        st.develop.shown_turn = Some((0, crate::panel::edit::current_turn(&st)));
+    }
+    let leaning = greycard_edit::geometry::Geometry {
+        angle: 2.0,
+        vertical: 12.0,
+        ..Default::default()
+    };
+    let (fw, fh) = (w as f32, h as f32);
+    // Lines straight on the plane, taken to the source.
+    let mut lines = Vec::new();
+    for x in [90.0, 210.0, 390.0, 510.0] {
+        lines.push([(x, 20.0), (x, 380.0)]);
+    }
+    for y in [60.0, 200.0, 340.0] {
+        lines.push([(20.0, y), (580.0, y)]);
+    }
+    let lines: Vec<[(f32, f32); 2]> = lines
+        .iter()
+        .map(|l| l.map(|p| leaning.to_source(p, fw, fh)))
+        .collect();
+    // Dark bars three pixels wide on a light ground.
+    let picture: Vec<[f32; 3]> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            let mut v = 0.6f32;
+            for [(x0, y0), (x1, y1)] in &lines {
+                let (dx, dy) = (x1 - x0, y1 - y0);
+                let t = (((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                let d = (x - x0 - t * dx).hypot(y - y0 - t * dy);
+                v -= 0.5 / (1.0 + ((d - 1.5) / 0.4).exp());
+            }
+            [v.max(0.02); 3]
+        })
+        .collect();
+    let wait = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ))
+    };
+    wait();
+    let steps = state.borrow().sidecars[0].history.len();
+    let press = |picture: Vec<[f32; 3]>| {
+        super::STRAIGHTEN_PICTURE.with(|p| *p.borrow_mut() = Some((picture, w)));
+        app.invoke_perspective_auto();
+        wait();
+    };
+    press(picture.clone());
+    let got = [
+        app.get_geo_angle(),
+        app.get_geo_vertical(),
+        app.get_geo_horizontal(),
+        app.get_geo_shear(),
+    ];
+    for (got, want) in got.iter().zip([2.0, 12.0, 0.0, 0.0]) {
+        assert!((got - want).abs() < 0.3, "{got:?}, not {want}");
+    }
+    // The uprights stand on one plane x, end to end.
+    let geometry = super::read_geometry(&app);
+    for [a, b] in &lines[..4] {
+        let (a, b) = (geometry.to_plane(*a, fw, fh), geometry.to_plane(*b, fw, fh));
+        assert!((a.0 - b.0).abs() < 1.5, "{a:?} {b:?}");
+    }
+    assert_eq!(state.borrow().sidecars[0].history.len(), steps + 1);
+    press(picture);
+    assert_eq!(state.borrow().sidecars[0].history.len(), steps + 1);
+    app.invoke_undo();
+    assert_eq!(app.get_geo_vertical(), 0.0);
+    press(vec![[0.2; 3]; w * h]);
+    assert_eq!(app.get_geo_vertical(), 0.0);
+    assert!(
+        app.get_status().starts_with("perspective not set"),
+        "{}",
+        app.get_status()
+    );
+}
+
+/// A crop the view's whole width has its side handles at the view's
+/// edges, and one its whole height its bottom handle over the strip's
+/// bar. Nothing lies over them, so a press there is the handle's.
+#[test]
+fn a_crops_edge_handles_take_their_presses() {
     let app = window(1);
     let (_state, _worker) = retouch_state(&app);
     let view = ElementHandle::find_by_element_type_name(&app, "Viewport")
@@ -2151,12 +2240,9 @@ fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
         assert_eq!(*pressed.borrow(), [id], "the side handle at {x}");
     }
     assert!(!app.get_left_hidden());
-    let (at, arrow) = crate::testing::by_id(&app, "App::left-arrow");
-    crate::testing::click(&app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    assert!(app.get_left_hidden(), "the arrow, moved, still works");
-    // A crop the view's whole height: its bottom handle is under
-    // the strip's arrow, which moves along the foot the same way.
-    app.set_left_hidden(false);
+    // A crop the view's whole height: its bottom handle is unobstructed
+    // because the filmstrip collapse control sits in StripBar (and the
+    // expand handle sits below the viewport).
     app.set_crop_left(size.width / 2.0 - 100.0);
     app.set_crop_top(0.0);
     app.set_crop_width(200.0);
@@ -2165,12 +2251,10 @@ fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
     crate::testing::click(&app, base.x + size.width / 2.0, base.y + size.height - 5.0);
     assert_eq!(*pressed.borrow(), [5], "the bottom handle");
     assert!(!app.get_strip_hidden());
-    let (at, arrow) = crate::testing::by_id(&app, "App::strip-arrow");
-    crate::testing::click(&app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    assert!(
-        app.get_strip_hidden(),
-        "the strip's arrow, moved, still works"
-    );
+    crate::testing::click_id(&app, "StripBar::strip-collapse");
+    assert!(app.get_strip_hidden(), "the strip bar hides the strip");
+    crate::testing::click_id(&app, "App::bottom-strip");
+    assert!(!app.get_strip_hidden(), "the bottom handle restores it");
 }
 
 /// One frame of a 4:3 source, sidecars written, in the Crop tab
@@ -2183,7 +2267,7 @@ fn four_three(
     App,
     Rc<crate::Shared>,
     std::path::PathBuf,
-    std::path::PathBuf,
+    crate::testing::Scratch,
 ) {
     let dir = crate::testing::scratch_dir(name);
     let raw = dir.join("P1010001.ORF");
@@ -2525,6 +2609,33 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     }
 }
 
+/// The Strength slider shows the frame's strength; the wheel sets the
+/// geometry's and lays the grid until the slider rests, and Reset all
+/// puts it back at full.
+#[test]
+fn the_strength_slider_sets_the_geometry_and_lays_the_grid() {
+    use greycard_edit::geometry::FULL_STRENGTH;
+    let (app, _state, _worker) = crop_tab();
+    let mut g = super::read_geometry(&app);
+    assert_eq!(g.strength, FULL_STRENGTH, "a new edit's");
+    g.vertical = 15.0;
+    g.strength = 50.0;
+    super::show_geometry(&g, &app);
+    assert_eq!(app.get_geo_strength(), 50.0);
+    let id = "PerspectiveSection::strength";
+    wheel(&app, id, App::get_geo_strength);
+    assert_eq!(grids(&app), 1, "the grid while it moves");
+    let read = super::read_geometry(&app);
+    assert!(
+        read.strength > 50.0 && read.strength <= FULL_STRENGTH && read.vertical == 15.0,
+        "{read:?}"
+    );
+    wait(2500);
+    assert_eq!(grids(&app), 0, "the grid goes when it rests");
+    app.invoke_geometry_reset();
+    assert_eq!(super::read_geometry(&app).strength, FULL_STRENGTH);
+}
+
 /// One perspective slider resting while another still moves leaves
 /// the grid on; it goes when both rest.
 #[test]
@@ -2649,91 +2760,19 @@ fn a_turn_slider_dropped_mid_move_leaves_no_grid() {
     }
 }
 
-/// A drag of the crop's bottom handle down past the strip's arrow
-/// leaves the arrow where it was until the handle is let go: the
-/// arrow steps off the handles by where the crop is, and read live
-/// it hopped aside and back each time the moving edge crossed its
-/// band. Once the handle is down, it steps off as before.
-#[test]
-fn the_strip_arrow_stays_put_while_a_crop_handle_is_held() {
-    use slint::platform::{PointerEventButton, WindowEvent};
-    let app = window(1);
-    let (_state, _worker) = retouch_state(&app);
-    let view = ElementHandle::find_by_element_type_name(&app, "Viewport")
-        .next()
-        .expect("the viewport is on screen");
-    let (base, size) = (view.absolute_position(), view.size());
-    app.set_crop_mode(true);
-    app.set_crop_left(size.width / 2.0 - 100.0);
-    app.set_crop_top(0.0);
-    app.set_crop_width(200.0);
-    let start = size.height - 100.0;
-    app.set_crop_height(start);
-    // The crop follows the handle, as the render step would set it.
-    {
-        let weak = app.as_weak();
-        app.on_crop_dragged(move |i, _dx, dy| {
-            assert_eq!(i, 5, "the bottom handle is the one dragged");
-            let app = weak.upgrade().unwrap();
-            app.set_crop_height((start + dy).min(size.height));
-        });
-    }
-    app.on_crop_pressed(|_| {});
-    app.on_crop_released(|| {});
-    let arrow_x = || {
-        ElementHandle::find_by_element_id(&app, "App::strip-arrow")
-            .next()
-            .expect("the strip's arrow is on screen")
-            .absolute_position()
-            .x
-    };
-    let rest = arrow_x();
-    let x = base.x + size.width / 2.0;
-    let at = |y: f32| slint::LogicalPosition::new(x, base.y + y);
-    let button = PointerEventButton::Left;
-    app.window().dispatch_event(WindowEvent::PointerMoved {
-        position: at(start),
-    });
-    app.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at(start),
-        button,
-    });
-    // Down past the foot and back up over it, through the band where
-    // the arrow steps aside, a few pixels at a time.
-    let mut path: Vec<f32> = (0..=30).map(|k| start + 4.0 * k as f32).collect();
-    path.extend((0..=20).map(|k| size.height + 20.0 - 4.0 * k as f32));
-    path.extend((0..=10).map(|k| size.height - 60.0 + 6.0 * k as f32));
-    for &y in &path {
-        app.window()
-            .dispatch_event(WindowEvent::PointerMoved { position: at(y) });
-        assert_eq!(arrow_x(), rest, "the arrow held still at y {y}");
-    }
-    let last = *path.last().unwrap();
-    app.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at(last),
-        button,
-    });
-    assert!(
-        (app.get_crop_height() - size.height).abs() < 1.0,
-        "the drag ended at the foot"
-    );
-    assert_ne!(arrow_x(), rest, "let go, the arrow steps off the handle");
-}
-
 /// The handles taken away mid-drag, by the camera's JPEG standing in
-/// or by the Original key, end the drag as a release would: the
-/// held handle is gone and hears no release, and the arrows were
-/// left reading the crop at the press for good. With the handles
-/// back, the strip's arrow steps off the crop as it stands.
+/// or by the Original key, end the drag as a release would: the held
+/// handle is gone and hears no release, so the drop is said once, with
+/// the handles, and nothing is left waiting on it.
 #[test]
-fn a_crop_drag_the_camera_jpeg_ends_lets_the_arrows_go() {
+fn a_crop_drag_the_camera_jpeg_ends_is_dropped_once() {
     handles_leave_mid_drag("placeholder");
 }
 
-/// [`a_crop_drag_the_camera_jpeg_ends_lets_the_arrows_go`] under the
+/// [`a_crop_drag_the_camera_jpeg_ends_is_dropped_once`] under the
 /// Original key.
 #[test]
-fn a_crop_drag_the_original_ends_lets_the_arrows_go() {
+fn a_crop_drag_the_original_ends_is_dropped_once() {
     handles_leave_mid_drag("original");
 }
 
@@ -2762,14 +2801,6 @@ fn handles_leave_mid_drag(trigger: &str) {
         app.on_crop_released(move || *released.borrow_mut() += 1);
     }
     app.on_crop_dragged(|_, _, _| {});
-    let arrow_x = || {
-        ElementHandle::find_by_element_id(&app, "App::strip-arrow")
-            .next()
-            .expect("the strip's arrow is on screen")
-            .absolute_position()
-            .x
-    };
-    let rest = arrow_x();
     let gone = |on: bool| match trigger {
         "placeholder" => app.set_placeholder(on),
         _ => app.set_original_on(on),
@@ -2795,13 +2826,6 @@ fn handles_leave_mid_drag(trigger: &str) {
         *released.borrow(),
         1,
         "{trigger}: the drag ended once, with the handles"
-    );
-    // The crop's foot onto the strip's arrow: it steps aside.
-    app.set_crop_height(size.height);
-    assert_ne!(
-        arrow_x(),
-        rest,
-        "{trigger}: the arrow reads the crop as it stands"
     );
 }
 
@@ -3079,23 +3103,23 @@ fn the_orientation_row_says_what_it_does() {
     app.set_panel_tab("Crop".into());
     let tip = orientation_tip;
     pick(&app, "Free");
-    assert_eq!(tip(&app), "Pick a ratio to turn it upright.");
+    assert_eq!(tip(&app), "Pick a ratio to turn it upright");
     pick(&app, "1:1");
     assert!(
         !app.get_portrait_live(),
         "a square is the same either way up"
     );
-    assert_eq!(tip(&app), "A square is the same either way up.");
+    assert_eq!(tip(&app), "A square is the same either way up");
     pick(&app, "5:4");
-    assert_eq!(tip(&app), "Stands 5:4 up as 4:5.");
+    assert_eq!(tip(&app), "Stands 5:4 up as 4:5");
     click_portrait(&app);
-    assert_eq!(tip(&app), "Lays 4:5 down as 5:4.");
+    assert_eq!(tip(&app), "Lays 4:5 down as 5:4");
     pick(&app, "7:5");
-    assert_eq!(tip(&app), "Lays 5:7 down as 7:5.");
+    assert_eq!(tip(&app), "Lays 5:7 down as 7:5");
     click_portrait(&app);
-    assert_eq!(tip(&app), "Stands 7:5 up as 5:7.");
+    assert_eq!(tip(&app), "Stands 7:5 up as 5:7");
     pick(&app, "Custom");
-    assert_eq!(tip(&app), "Stands the crop up, or lays it down.");
+    assert_eq!(tip(&app), "Stands the crop up, or lays it down");
 }
 
 /// Under 1:1 the switch is greyed, so a flag left on there said

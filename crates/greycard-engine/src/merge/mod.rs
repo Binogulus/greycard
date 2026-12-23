@@ -128,6 +128,17 @@ impl CaFits {
         }
     }
 
+    /// The fit a merge under `edit` makes: this, or none where the
+    /// edit's Lens section leaves the aberration unmeasured, so the
+    /// recipe says what ran.
+    pub fn under(self, edit: &Edit) -> CaFits {
+        if edit.lens.measures_ca() {
+            self
+        } else {
+            CaFits::Off
+        }
+    }
+
     /// The fit of that name.
     pub fn named(name: &str) -> Option<CaFits> {
         [CaFits::Once, CaFits::PerFrame, CaFits::Off]
@@ -655,6 +666,8 @@ pub fn hdr_of(
         of
     ];
 
+    let fits = options.ca.under(edit);
+
     // The reference, walked first and held.
     progress.step(Step::Frame { index: 1, of });
     let t = Instant::now();
@@ -666,7 +679,7 @@ pub fn hdr_of(
             white: None,
             reconstruct: reference == darkest,
             denoiser: options.denoiser,
-            ca: match options.ca {
+            ca: match fits {
                 CaFits::Once => MergeCa::Make,
                 CaFits::PerFrame => MergeCa::Own,
                 CaFits::Off => MergeCa::Off,
@@ -690,7 +703,7 @@ pub fn hdr_of(
     let ref_mask = r.mask;
     // Every other frame takes the reference's CA fit; where the
     // reference made none, as the reference was asked.
-    let ca = match (r.ca_fit, options.ca) {
+    let ca = match (r.ca_fit, fits) {
         (Some(fit), _) => MergeCa::Take(CaFitRef(fit)),
         (None, CaFits::Off) => MergeCa::Off,
         (None, _) => MergeCa::Own,
@@ -971,7 +984,7 @@ pub fn hdr_of(
         wholes,
         unread: None,
         recipe: Some(Recipe {
-            ca: options.ca.name().into(),
+            ca: fits.name().into(),
             // The tier that ran: one asked that stood down did not.
             denoise: options
                 .denoiser
@@ -1197,8 +1210,9 @@ pub fn can_denoise_again(file: &Path, tag: &merge::Tag) -> bool {
 /// were. The new file is written as a merge's is, under the hidden
 /// folder that holds the name, and renamed over the old one at the end;
 /// nothing else of it changes.
-/// `edit` is what the frames are walked under (their demosaic and
-/// CA), as the merge's caller gave it.
+/// `edit` is what the frames are walked under (their demosaic), as the
+/// merge's caller gave it; their CA is the recipe's, fitted or not,
+/// whatever `edit` says of it now.
 pub fn again(
     file: &Path,
     overrides: &Overrides,
@@ -1259,6 +1273,11 @@ pub fn again(
     };
     let ca = CaFits::named(&recipe.ca)
         .with_context(|| format!("the recipe's CA fit, {}, is not one we know", recipe.ca))?;
+    // The frames' edit may have had its aberration's mode changed since
+    // the merge: the recipe says what ran, so the edit is made to agree.
+    let mut edit = edit.clone();
+    edit.lens.ca_mode = (ca == CaFits::Off).then_some(greycard_edit::LensMode::Manual);
+    let edit = &edit;
     // A bracket written before the setting was kept was not deghosted:
     // read as off, so it is made again as it was.
     let deghost = match recipe.deghost.as_deref() {
@@ -1362,7 +1381,8 @@ pub fn hold(sources: &dyn Sources, out: &Path, on_exists: OnExists) -> Result<Re
 /// finds the lock held and is refused, rather than writing over the
 /// first's. A folder whose lock is free was left by a merge cut short
 /// (killed, or the window quit): its files are cleared and the folder
-/// taken over. It holds the file until its rename and a panorama's
+/// taken over. A link or a file at the folder's name is refused, never
+/// followed. It holds the file until its rename and a panorama's
 /// spilled frames, and is removed with all in it however the merge
 /// ends, the lock let go first, since Windows removes no open file.
 pub struct Reserved {
@@ -1388,6 +1408,13 @@ impl Reserved {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(writing(e)),
+        }
+        // A link at the name would have the folder it points to emptied.
+        if !std::fs::symlink_metadata(&dir).map_err(writing)?.is_dir() {
+            bail!(
+                "{} is not a folder: a merge's work folder is never a link or a file; remove it",
+                dir.display()
+            );
         }
         let lock = std::fs::OpenOptions::new()
             .create(true)
@@ -1419,8 +1446,11 @@ impl Reserved {
     }
 
     /// Everything in the folder but the lock removed; whether there
-    /// was anything.
+    /// was anything. Nothing is removed through a link.
     fn clear(&self) -> bool {
+        if !std::fs::symlink_metadata(&self.dir).is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return false;
         };
@@ -1846,6 +1876,40 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A link where the folder goes, as one in a folder unpacked from an
+    /// archive can be, is refused, naming it, and the folder it points
+    /// to is left as it was; nor is anything cleared through one when
+    /// a name held is let go.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_folders_place_is_refused() {
+        let dir = scratch("linked");
+        let elsewhere = scratch("linked-elsewhere");
+        let kept = elsewhere.join("kept.txt");
+        std::fs::write(&kept, b"kept").unwrap();
+        let folder = dir.join(".merged.dng.merging");
+        let _ = std::fs::remove_file(&folder);
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        let held = hold(&Files(&[]), &dir.join("merged.dng"), OnExists::Overwrite);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+        assert!(!elsewhere.join(LOCK).exists());
+        assert_eq!(
+            held.map(|_| ()).unwrap_err().to_string(),
+            format!(
+                "{} is not a folder: a merge's work folder is never a link or a file; remove it",
+                folder.display()
+            )
+        );
+        drop(Reserved {
+            dir: folder.clone(),
+            lock: None,
+            out: dir.join("merged.dng"),
+        });
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+        greycard_core::testing::remove_dir_retry(&dir);
+        greycard_core::testing::remove_dir_retry(&elsewhere);
+    }
+
     /// The file lands beside the first frame as `<stem>-HDR.dng`, a
     /// number after it when the name is taken; it is a float linear
     /// DNG of the reference's body and lens, its exposures measured
@@ -2132,6 +2196,41 @@ mod tests {
             .filter(|n| n.starts_with('.') || n.ends_with("-1.dng"))
             .collect();
         assert!(hidden.is_empty(), "{hidden:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A bracket merged with the aberration by hand measures none, as its
+    /// recipe says, and is made again as it was under an edit at Auto;
+    /// one that measured it is made again so under an edit at Manual.
+    #[test]
+    fn a_bracket_made_again_keeps_its_recipes_ca() {
+        let (dir, files) = bracket("again-ca", [0; 3]);
+        let mut manual = Edit::default();
+        manual.lens.ca_mode = Some(greycard_edit::LensMode::Manual);
+        let auto = Edit::default();
+        for (made, since, ca) in [(&manual, &auto, "off"), (&auto, &manual, "once")] {
+            let report = hdr(
+                &files,
+                made,
+                &Options::default(),
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (before, tag) = samples_and_tag(&report.out);
+            assert_eq!(tag.recipe.as_ref().unwrap().ca, ca);
+            again(
+                &report.out,
+                &Overrides::default(),
+                since,
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (after, tag_after) = samples_and_tag(&report.out);
+            assert_eq!(tag_after, tag);
+            assert!(before == after, "{ca}");
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -3446,7 +3545,7 @@ mod tests {
         // where the merge's reads.
         let frame = greycard_core::decode::decode_path(&report.out).unwrap();
         let headroom = greycard_edit::baseline::headroom(&frame);
-        let body = greycard_edit::baseline::for_frame(&frame);
+        let body = greycard_edit::baseline::for_make_model(&frame.make, &frame.model);
         assert!(headroom > 2.0, "{headroom}");
         let mut scene = developed(&report.out);
         let brightened = (body + headroom).exp2();

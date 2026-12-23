@@ -16,7 +16,7 @@ fn sized(app: &App, w: f32, h: f32) {
 fn loupe() -> App {
     let app = window(40);
     sized(&app, W, H);
-    app.set_library_right_away(false);
+    crate::panes::set_library_right_away(&app, false);
     app
 }
 
@@ -90,7 +90,7 @@ fn the_defaults_are_the_windows() {
     // The edges sit inside the panes, along their lines.
     assert_eq!(line(&app, "left-edge"), el + LEFT);
     assert_eq!(line(&app, "right-edge"), W - er - RIGHT);
-    assert_eq!(line(&app, "strip-edge"), H - app.get_strip_h());
+    assert_eq!(line(&app, "strip-edge"), H - app.get_strip_room());
     assert_eq!(view(&app).0, W - el - er - LEFT - RIGHT);
 }
 
@@ -119,14 +119,17 @@ fn the_left_edge_drags_the_pane_within_its_range() {
 #[test]
 fn the_left_edge_drags_over_the_grid_too() {
     let app = loupe();
-    app.set_library_right_away(true);
+    crate::panes::set_library_right_away(&app, true);
     app.set_grid_open(true);
     settle(&app);
     assert!(
         at(&app, "right-edge").is_none(),
         "the grid covers the panel"
     );
-    assert!(at(&app, "strip-edge").is_none(), "and the strip");
+    assert!(
+        at(&app, "strip-edge").is_some(),
+        "the strip stays under the grid"
+    );
     drag_by(&app, "left-edge", 40.0, 0.0);
     assert_eq!(app.get_left_size(), 280.0);
 }
@@ -252,7 +255,7 @@ fn a_hidden_pane_comes_back_at_its_size() {
     for id in ["left-edge", "right-edge", "strip-edge"] {
         assert!(at(&app, id).is_none(), "{id} goes with its pane");
     }
-    assert_eq!(view(&app).0, W - el - er);
+    assert_eq!(view(&app).0, W - app.get_edge_l() - app.get_edge_r());
     app.set_left_hidden(false);
     app.set_right_hidden(false);
     app.set_strip_hidden(false);
@@ -453,9 +456,8 @@ fn a_taller_strip_asks_for_larger_pictures() {
         .map(|e| e.size().height)
         .collect();
     assert!(!rings.is_empty());
-    let band = app.global::<crate::Theme>().get_space_1();
     for h in rings {
-        assert_eq!(h, 160.0 + band + 2.0 * crate::strip::RING);
+        assert_eq!(h, 160.0 + 2.0 * crate::strip::RING);
     }
     double_click(&app, "strip-edge");
     assert_eq!(state.borrow().views.thumb_want, crate::worker::THUMB_WIDTH);

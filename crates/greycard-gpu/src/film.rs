@@ -14,7 +14,8 @@
 //! error against the exact sums.
 //!
 //! The tables are uploaded once a model ([`FilmTables`]); a render
-//! reads them with the picture.
+//! reads them with the picture, in bands of rows, each submission held
+//! to [`crate::SUBMIT_BUDGET`] ([`Paced`]).
 //!
 //! [`Path::Folded`]: greycard_film::Path::Folded
 
@@ -25,6 +26,7 @@ use greycard_film::Model;
 use greycard_film::baked::{Baked, Table3};
 use greycard_film::curves::Curves;
 
+use crate::pace::{Paced, PacedRun};
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, SAMPLED, STORAGE_BUFFER_READ, groups, layout, picture_texture,
     picture_view, pipeline, uniform,
@@ -39,6 +41,8 @@ struct Params {
     input: [[f32; 4]; 3],
     coupler: [[f32; 4]; 3],
     dmax: [f32; 4],
+    langmuir_k: [f32; 4],
+    langmuir_ref: [f32; 4],
     logs: [f32; 4],
     enl_min: [f32; 4],
     enl_scale: [f32; 4],
@@ -46,14 +50,16 @@ struct Params {
     scan_scale: [f32; 4],
     curve_at: [[u32; 4]; 3],
     curve_len: [[u32; 4]; 3],
+    band: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 304);
+const _: () = assert!(std::mem::size_of::<Params>() == 352);
 
 const COUPLERS: u32 = 1;
 const POSITIVE: u32 = 2;
 const PRINTED: u32 = 4;
 const SHAPED: u32 = 8;
+const LANGMUIR: u32 = 16;
 
 /// The most points a curve may have: the shader's sixteen halvings.
 const MAX_CURVE_POINTS: usize = 1 << 16;
@@ -61,7 +67,7 @@ const MAX_CURVE_POINTS: usize = 1 << 16;
 /// The shader's workgroup edge.
 const GROUP: u32 = 16;
 
-const VOLUME: wgpu::BindingType = wgpu::BindingType::Texture {
+pub(crate) const VOLUME: wgpu::BindingType = wgpu::BindingType::Texture {
     sample_type: wgpu::TextureSampleType::Float { filterable: false },
     view_dimension: wgpu::TextureViewDimension::D3,
     multisampled: false,
@@ -107,24 +113,32 @@ impl Pipelines {
 
 /// A 3D table as the shader reads it: its nodes' four slabs (values,
 /// then the slopes along each axis) and its cells' two (least, most).
-struct Volume {
-    nodes: wgpu::Texture,
-    cells: wgpu::Texture,
+pub(crate) struct Volume {
+    pub(crate) nodes: wgpu::Texture,
+    pub(crate) cells: wgpu::Texture,
 }
 
 /// A film model's tables on the GPU, for [`Context::film`]: made once
 /// a model, read by every render of it.
 pub struct FilmTables {
-    params: wgpu::Buffer,
-    tc: wgpu::Texture,
+    /// The uniform, written for each band of a render.
+    params: Params,
+    pub(crate) tc: wgpu::Texture,
     /// None when the film is scanned; the scanner's stands in.
-    enlarger: Option<Volume>,
-    scanner: Volume,
-    curves: wgpu::Buffer,
+    pub(crate) enlarger: Option<Volume>,
+    pub(crate) scanner: Volume,
+    pub(crate) curves: wgpu::Buffer,
     bytes: u64,
+    /// The film's gain, which the frame's exposure is multiplied by.
+    pub(crate) gain: f64,
 }
 
 impl FilmTables {
+    /// The tables' uniform, its band at zero.
+    pub(crate) fn params_bytes(&self) -> Vec<u8> {
+        bytemuck::bytes_of(&self.params).to_vec()
+    }
+
     /// The bytes the tables take on the device.
     pub fn bytes(&self) -> u64 {
         self.bytes
@@ -242,10 +256,17 @@ impl Context {
         let mut flags = 0;
         let mut coupler = [[0f32; 4]; 3];
         let mut dmax = [0f32; 4];
+        let mut langmuir_k = [0f32; 4];
+        let mut langmuir_ref = [0f32; 4];
         if let Some(c) = &b.develop.couplers {
             flags |= COUPLERS;
             if c.positive {
                 flags |= POSITIVE;
+            }
+            if let Some(lm) = &c.langmuir {
+                flags |= LANGMUIR;
+                langmuir_k = row(lm.k);
+                langmuir_ref = row(lm.x_ref);
             }
             coupler = c.matrix.map(row);
             dmax = row(c.dmax);
@@ -273,6 +294,8 @@ impl Context {
             input: b.input.map(row),
             coupler,
             dmax,
+            langmuir_k,
+            langmuir_ref,
             logs: [
                 b.gain.log10() as f32,
                 log_factor as f32,
@@ -285,12 +308,8 @@ impl Context {
             scan_scale,
             curve_at,
             curve_len,
+            band: [0; 4],
         };
-        let params = self.film_buffer(
-            "film params",
-            bytemuck::bytes_of(&params),
-            wgpu::BufferUsages::UNIFORM,
-        );
         Ok(FilmTables {
             params,
             tc,
@@ -298,6 +317,7 @@ impl Context {
             scanner,
             curves,
             bytes,
+            gain: b.gain,
         })
     }
 
@@ -338,7 +358,12 @@ impl Context {
         texture
     }
 
-    fn film_buffer(&self, label: &str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    pub(crate) fn film_buffer(
+        &self,
+        label: &str,
+        data: &[u8],
+        usage: wgpu::BufferUsages,
+    ) -> wgpu::Buffer {
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: (data.len() as u64).max(16),
@@ -386,10 +411,6 @@ impl Context {
             let output = picture_view(&texture);
             let mut entries = vec![
                 wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: tables.params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&input),
                 },
@@ -408,19 +429,39 @@ impl Context {
                 binding: 8,
                 resource: tables.curves.as_entire_binding(),
             });
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("film"),
-                layout: &p.layout,
-                entries: &entries,
-            });
-            let mut encoder = self.encoder("film");
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&p.render);
-                pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(groups(w, GROUP), groups(h, GROUP), 1);
-            }
-            self.queue.submit(Some(encoder.finish()));
+            let mut paced = Paced::new(self, "film", &self.film_pace, 1, 1);
+            paced.rows(
+                0,
+                groups(h, GROUP),
+                f64::from(groups(w, GROUP) * GROUP * GROUP),
+                &mut |encoder, _, first, count| {
+                    // A uniform of its own a band: the film's is over a
+                    // slot of the run's.
+                    let params = self.film_buffer(
+                        "film params",
+                        bytemuck::bytes_of(&Params {
+                            band: [first * GROUP, 0, 0, 0],
+                            ..tables.params
+                        }),
+                        wgpu::BufferUsages::UNIFORM,
+                    );
+                    let mut entries = entries.clone();
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: params.as_entire_binding(),
+                    });
+                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("film"),
+                        layout: &p.layout,
+                        entries: &entries,
+                    });
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&p.render);
+                    pass.set_bind_group(0, &group, &[]);
+                    pass.dispatch_workgroups(groups(w, GROUP), count, 1);
+                },
+            )?;
+            paced.submit();
             Ok(Image {
                 texture,
                 width: w,
@@ -428,6 +469,21 @@ impl Context {
                 threshold: OnceLock::new(),
             })
         })
+    }
+
+    /// Every band of the film's dispatch `rows` rows of workgroups,
+    /// each alone in its submission (none: as many as
+    /// [`crate::SUBMIT_BUDGET`] holds), for a test: the picture must not
+    /// depend on them.
+    #[doc(hidden)]
+    pub fn film_rows_a_submission(&self, rows: Option<u32>) {
+        self.film_pace.force_rows(rows);
+    }
+
+    /// How the film's runs since the last call were split.
+    #[doc(hidden)]
+    pub fn take_film_run(&self) -> PacedRun {
+        self.film_pace.take_run()
     }
 
     /// The model on a working image in place: uploads, runs, and reads
@@ -477,6 +533,8 @@ mod tests {
             ("input", offset_of!(Params, input)),
             ("coupler", offset_of!(Params, coupler)),
             ("dmax", offset_of!(Params, dmax)),
+            ("langmuir_k", offset_of!(Params, langmuir_k)),
+            ("langmuir_ref", offset_of!(Params, langmuir_ref)),
             ("logs", offset_of!(Params, logs)),
             ("enl_min", offset_of!(Params, enl_min)),
             ("enl_scale", offset_of!(Params, enl_scale)),
@@ -484,12 +542,96 @@ mod tests {
             ("scan_scale", offset_of!(Params, scan_scale)),
             ("curve_at", offset_of!(Params, curve_at)),
             ("curve_len", offset_of!(Params, curve_len)),
+            ("band", offset_of!(Params, band)),
         ] {
             let member = members
                 .iter()
                 .find(|m| m.name.as_deref() == Some(field))
                 .unwrap_or_else(|| panic!("Params.{field}"));
             assert_eq!(member.offset as usize, offset, "Params.{field}");
+        }
+    }
+
+    /// CPU vs GPU parity with `presets/couplers.toml` and Langmuir DIR
+    /// saturation enabled for both a negative (donor saturation) and a
+    /// slide (receiver saturation).
+    #[test]
+    fn langmuir_couplers_match_cpu_on_gpu() {
+        let ctx = match crate::Context::own() {
+            Ok(c) => c,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "the GPU film has nothing to run on ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("skipping GPU film Langmuir test: {e}");
+                return;
+            }
+        };
+        let mut pack = greycard_film::testing::synthetic_pack_for_frames();
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+gamma_interlayer_r_to_gb = [0.2, 0.1]
+gamma_interlayer_g_to_rb = [0.1, 0.2]
+gamma_interlayer_b_to_rg = [0.1, 0.3]
+
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+gamma_interlayer_r_to_gb = [0.3, 0.2]
+gamma_interlayer_g_to_rb = [0.2, 0.3]
+gamma_interlayer_b_to_rg = [0.1, 0.2]
+
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
+
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
+"#;
+        pack.couplers = Some(greycard_film::pack::CouplersPresets::from_toml(toml).unwrap());
+        // Both take the presets here, the negative too, though no
+        // negative of the packs does: the donor side is checked as well.
+        pack.preset_stocks = ["test_film", "test_slide"].map(String::from).into();
+        let samples = [
+            [0.02f32, 0.02, 0.02],
+            [0.18, 0.18, 0.18],
+            [0.8, 0.2, 0.1],
+            [0.1, 0.6, 0.9],
+            [1.4, 0.9, 0.4],
+            [0.3, 0.05, 0.5],
+        ];
+        for (film, scan) in [("test_film", false), ("test_slide", true)] {
+            let params = greycard_film::Params {
+                scan_film: scan,
+                ..greycard_film::Params::new()
+            };
+            assert!(pack.couplers_for(&pack.profiles[film]).langmuir, "{film}");
+            let model = greycard_film::Model::new(&pack, film, "test_paper", &params).unwrap();
+            let mut img = greycard_core::WorkingImage::new(samples.len(), 1);
+            for (x, s) in samples.iter().enumerate() {
+                img.data[x * 3] = s[0];
+                img.data[x * 3 + 1] = s[1];
+                img.data[x * 3 + 2] = s[2];
+            }
+            ctx.film_image(&mut img, &model).unwrap();
+            for (x, s) in samples.iter().enumerate() {
+                let cpu = model.render(
+                    [s[0] as f64, s[1] as f64, s[2] as f64],
+                    greycard_film::Path::Folded,
+                );
+                let gpu = [
+                    img.data[x * 3] as f64,
+                    img.data[x * 3 + 1] as f64,
+                    img.data[x * 3 + 2] as f64,
+                ];
+                for c in 0..3 {
+                    assert!(
+                        (cpu[c] - gpu[c]).abs() < 2e-3,
+                        "{film} px {x} ch {c}: cpu={cpu:?} gpu={gpu:?}"
+                    );
+                }
+            }
         }
     }
 }

@@ -456,7 +456,7 @@ fn a_copy_a_newer_build_saved_is_left_and_so_is_ours() {
     land_sent(&state, &app, &worker);
     let copy = nas.join("shoot").join("a.tif");
     let path = Sidecar::find(&copy).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 22}, "current": {"version": 22, "light": {"exposure": -1.0}}, "saved": 99}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35, "light": {"exposure": -1.0}}, "saved": 99}"#;
     std::fs::write(&path, newer).unwrap();
     save(&state, 2.0);
     land_sent(&state, &app, &worker);
@@ -1170,16 +1170,17 @@ fn a_followed_frames_save_at_the_quit_reaches_its_copy() {
         vec![(copy.as_path(), "saved as the window closed")]
     );
     // The older save's job ends; the quit's write goes after it, so
-    // the copy ends on the newer save and it is recorded.
+    // the copy ends on the newer save and it is recorded. The writer
+    // records the write, then clears its row: two steps, so it waits
+    // for both, or a slow disk asks for the row between them.
     land_sent(&state, &app, &worker);
     let start = std::time::Instant::now();
-    while recorded() != latest(&state) {
+    while recorded() != latest(&state) || !pending_for(&db, &nas).is_empty() {
         assert!(start.elapsed() < Duration::from_secs(20), "never written");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(on_copy().current().light.exposure, 1.4);
     assert!(exposures_of(&on_copy()).contains(&1.2));
-    assert!(pending_for(&db, &nas).is_empty());
     // Another machine saved the copy meanwhile: the quit's save is
     // joined with it, and neither edit is lost.
     laptop_saves(&copy, -2.0);
@@ -1524,7 +1525,7 @@ fn a_frames_unknown_copy_row_is_not_cleared_by_another_frames_write() {
     );
     assert_eq!(
         app.get_sync_note(),
-        "1 edit waiting for Archive; 1 can't tell which copy is its own"
+        "1 edit waiting for Archive; 1 cannot tell which copy is its own"
     );
     state.borrow_mut().current = Some(0);
     save(&state, 1.0);

@@ -1160,7 +1160,7 @@ fn every_open_asks_for_the_learned_rasters_again() {
     };
     let open = |st: &mut State, version: Option<&str>| {
         st.cells[0].version = version.map(Arc::from);
-        let _ = crate::panel::browser::open_job(st, 0, edit.clone());
+        let _ = crate::panel::browser::open_job(st, &app, 0, edit.clone());
         (st.develop.learned.len(), st.develop.asked.len())
     };
     open(st, Some("a"));
@@ -1624,7 +1624,7 @@ fn a_sky_comes_from_its_button_and_takes_picks() {
         assert!(st.develop.placing.is_none());
     }
     assert_eq!(app.get_component_kind(), "Sky");
-    assert_eq!(app.get_status(), "finding the sky");
+    assert_eq!(app.get_status(), "finding the sky...");
 
     app.invoke_add_shape("Sky".into(), "Add".into());
     assert_eq!(app.get_placing(), "Sky");
@@ -2622,9 +2622,10 @@ fn the_shape_buttons_and_new_mask_each_appear_once() {
 fn the_mode_row_is_hidden_until_the_mask_has_a_shape() {
     let empty = window(1);
     // The tall desktop window the test was written at.
-    empty
-        .window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    empty.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        950.0 + crate::testing::STRIP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&empty, Vec::new());
     empty.set_panel_tab("Masks".into());
     empty.invoke_new_mask();
@@ -2635,9 +2636,10 @@ fn the_mode_row_is_hidden_until_the_mask_has_a_shape() {
 
     let with_shape = window(1);
     // The tall desktop window the test was written at.
-    with_shape
-        .window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    with_shape.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        950.0 + crate::testing::STRIP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&with_shape, Vec::new());
     with_shape.set_panel_tab("Masks".into());
     with_shape.invoke_new_mask();
@@ -2779,6 +2781,7 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear);
     let press = shown_at(&app, &state, base, 0.15, 0.375);
@@ -2787,7 +2790,7 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
         &app,
         &[press, (press.0, press.1 + 10.0), (press.0, press.1 + 40.0)],
     );
-    let Shape::Linear { from, to } = the_shape(&state) else {
+    let Shape::Linear { from, to, .. } = the_shape(&state) else {
         panic!("still a linear");
     };
     // Forty view pixels at zoom one on a 400 wide source.
@@ -2801,6 +2804,216 @@ fn a_drag_on_a_linears_band_moves_the_gradient() {
         was_center,
         "the picture panned"
     );
+}
+
+/// The wheel at `at` in the window, `delta` of it, with Shift held or
+/// not.
+fn wheel(app: &App, at: (f32, f32), delta: (f32, f32), shift: bool) {
+    use slint::platform::{Key, WindowEvent};
+    let text: slint::SharedString = Key::Shift.into();
+    if shift {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    }
+    app.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(at.0, at.1),
+        delta_x: delta.0,
+        delta_y: delta.1,
+    });
+    if shift {
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+}
+
+/// The wheel over a linear's middle handle and its Curvature slider are
+/// one value, read into the mask: a click a step, Shift's a finer one
+/// (sideways too, as a Mac sends it), a touchpad's small deltas added
+/// up, held at the ends. Over an end handle the wheel is the picture's,
+/// and choosing the shape again shows its curvature on the slider.
+#[test]
+fn the_wheel_on_a_linears_middle_handle_bends_it_with_the_slider() {
+    let linear = Shape::Linear {
+        from: [0.5, 0.2],
+        to: [0.5, 0.55],
+        curvature: 0.0,
+    };
+    let (app, state, _worker, base) = body_setup(linear);
+    {
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    let read = || {
+        let st = state.borrow();
+        let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+        let Shape::Linear { curvature, .. } = edit.adjustments[0].mask.components[0].shape else {
+            panic!("still a linear");
+        };
+        assert_eq!(curvature, app.get_mask_curvature(), "the slider's value");
+        curvature
+    };
+    let near = |want: f32| {
+        let got = read();
+        assert!((got - want).abs() < 1e-5, "{got} for {want}");
+    };
+    assert_eq!(app.get_component_kind(), "Linear");
+    assert_eq!(read(), 0.0);
+    let middle = shown_at(&app, &state, base, 0.5, 0.375);
+    wheel(&app, middle, (0.0, 60.0), false);
+    near(0.1);
+    assert_eq!(state.borrow().develop.zoom, 1.0, "and not a zoom too");
+    wheel(&app, middle, (0.0, 60.0), true);
+    near(0.12);
+    wheel(&app, middle, (60.0, 0.0), true);
+    near(0.14);
+    // With Alt held too, which steps the frames over the picture.
+    let steps = Rc::new(Cell::new(0));
+    let counted = steps.clone();
+    app.on_step(move |by, _| counted.set(counted.get() + by));
+    let alt: slint::SharedString = slint::platform::Key::Alt.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: alt.clone() });
+    wheel(&app, middle, (0.0, 60.0), false);
+    near(0.24);
+    wheel(&app, middle, (0.0, -60.0), false);
+    near(0.14);
+    assert_eq!(steps.get(), 0, "Alt over the handle steps no frame");
+    let beside = shown_at(&app, &state, base, 0.25, 0.7);
+    wheel(&app, beside, (0.0, -60.0), false);
+    assert_eq!(steps.get(), 1, "and beside it does");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: alt });
+    near(0.14);
+    wheel(&app, middle, (0.0, -15.0), false);
+    wheel(&app, middle, (0.0, -15.0), false);
+    near(0.14);
+    wheel(&app, middle, (0.0, -15.0), false);
+    near(0.04);
+    // As many steps back as out end at zero itself: straight.
+    wheel(&app, middle, (0.0, -60.0), true);
+    wheel(&app, middle, (0.0, -60.0), true);
+    for way in [60.0, -60.0] {
+        for _ in 0..7 {
+            wheel(&app, middle, (0.0, way), false);
+        }
+    }
+    assert_eq!(read(), 0.0, "not a hair off it");
+    for _ in 0..30 {
+        wheel(&app, middle, (0.0, -60.0), false);
+    }
+    near(-greycard_edit::mask::MAX_CURVATURE);
+    let end = shown_at(&app, &state, base, 0.5, 0.2);
+    wheel(&app, end, (0.0, 60.0), false);
+    near(-greycard_edit::mask::MAX_CURVATURE);
+    assert!(
+        state.borrow().develop.zoom > 1.0,
+        "an end handle's wheel is the picture's"
+    );
+    // The slider's side of it, and the shape shown again from the edit.
+    app.set_mask_curvature(0.6);
+    app.invoke_view_changed();
+    near(0.6);
+    let mut edit = {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, st.develop.target)
+    };
+    app.set_mask_curvature(0.0);
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert_eq!(app.get_mask_curvature(), 0.6, "shown from the mask");
+    edit.adjustments[0].mask.components[0].shape = a_radial(0.2, 0.1);
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert_eq!(app.get_mask_curvature(), 0.0, "another shape has none");
+}
+
+/// A slider let go where it shows 0, a hair off it, makes a straight
+/// gradient, not one curved by nothing anybody sees; a value that small
+/// in a file is no edit by being looked at.
+#[test]
+fn a_curvature_moved_to_where_it_shows_zero_is_zero() {
+    let bent = |curvature: f32| Shape::Linear {
+        from: [0.5, 0.2],
+        to: [0.5, 0.55],
+        curvature,
+    };
+    let (app, state, _worker, _base) = body_setup(bent(0.5));
+    let shown = |curvature: f32| {
+        state.borrow_mut().develop.edit.adjustments[0]
+            .mask
+            .components[0]
+            .shape = bent(curvature);
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    };
+    let read = || {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, st.develop.target).adjustments[0]
+            .mask
+            .components[0]
+            .shape
+            .clone()
+    };
+    shown(0.5);
+    for (moved, want) in [(-1.2e-7, 0.0), (0.009, 0.0), (0.02, 0.02), (-0.02, -0.02)] {
+        app.set_mask_curvature(moved);
+        assert_eq!(read(), bent(want), "moved to {moved}");
+        assert_eq!(read().is_curved(), want != 0.0);
+    }
+    shown(0.005);
+    assert_eq!(read(), bent(0.005), "as the file has it");
+}
+
+/// A curved linear's guide is three curves where the mask is level, on
+/// the view, through its handles; a straight one's is its lines as
+/// ever, with no curve.
+#[test]
+fn a_curved_linears_guide_is_three_curves_through_its_handles() {
+    let shape = |curvature: f32| Shape::Linear {
+        from: [0.5, 0.3],
+        to: [0.5, 0.45],
+        curvature,
+    };
+    let (app, state, _worker, _base) = body_setup(shape(0.0));
+    app.set_mask_line_curves(ModelRc::from(
+        state.borrow().develop.mask_line_curves.clone(),
+    ));
+    let show = |curvature: f32| {
+        state.borrow_mut().develop.edit.adjustments[0]
+            .mask
+            .components[0]
+            .shape = shape(curvature);
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+        app.get_mask_line_curves().iter().collect::<Vec<_>>()
+    };
+    assert!(show(0.0).is_empty(), "straight");
+    for case in GEOMETRIES {
+        set_geometry(&app, &state, case);
+        for curvature in [0.4, -2.0] {
+            let curves = show(curvature);
+            assert_eq!(curves.len(), 3, "{case:?}");
+            let bent = shape(curvature);
+            for (curve, want) in curves.iter().zip([0.5, 1.0, 0.0]) {
+                // Every end of a stretch, back from the view.
+                let ends: Vec<(f32, f32)> = curve
+                    .split(['M', 'Q'])
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| {
+                        let n: Vec<f32> =
+                            s.split_whitespace().map(|n| n.parse().unwrap()).collect();
+                        (n[n.len() - 2], n[n.len() - 1])
+                    })
+                    .collect();
+                assert!(ends.len() > 8, "{case:?}: {curve}");
+                for (x, y) in ends {
+                    let (u, v) = view_to_source(&state.borrow(), &app, x, y);
+                    let got = bent.at(u, v, 0.75);
+                    assert!((got - want).abs() < 0.02, "{case:?}: {got} for {want}");
+                }
+            }
+        }
+    }
+    assert!(show(0.0).is_empty(), "straight again");
 }
 
 /// The angle on the view, degrees modulo a half turn, from `a` to `b`.
@@ -2836,7 +3049,7 @@ fn lines_drawn_level(app: &App, state: &Rc<Shared>, shape: &Shape, case: &str) -
         .components[0]
         .shape = shape.clone();
     show_shape(&state.borrow(), app, &state.borrow().develop.edit);
-    let Shape::Linear { from, to } = *shape else {
+    let Shape::Linear { from, to, .. } = *shape else {
         unreachable!()
     };
     let map = ViewMap::of(&state.borrow(), app);
@@ -2846,7 +3059,9 @@ fn lines_drawn_level(app: &App, state: &Rc<Shared>, shape: &Shape, case: &str) -
     let drawn = app.get_mask_line_angles();
     assert_eq!(drawn.row_count(), 3, "{case}");
     let mut out = Vec::new();
-    for (i, h) in shape.handles().iter().enumerate() {
+    // The three handles a line goes through. The fourth, the turn
+    // handle, has none.
+    for (i, h) in shape.handles().iter().take(3).enumerate() {
         let level = view_angle(map.to_view(h.0, h.1), map.to_view(h.0 + n.0, h.1 + n.1));
         let line = drawn.row_data(i).unwrap();
         assert!(
@@ -2864,7 +3079,7 @@ fn half_upright_through(app: &App, state: &Rc<Shared>, shape: &Shape, mid: (f32,
     let (mx, my) = source_to_view(&state.borrow(), app, mid.0, mid.1);
     for dy in [-80.0, -30.0, 30.0, 80.0] {
         let (u, v) = view_to_source(&state.borrow(), app, mx, my + dy);
-        let value = shape.at(u, v);
+        let value = shape.at(u, v, 1.0);
         assert!(
             (value - 0.5).abs() < 2e-3,
             "{case}: {value} at {dy} view pixels from the middle"
@@ -2906,6 +3121,7 @@ fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     for g in GEOMETRIES {
@@ -2923,6 +3139,7 @@ fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
         let held = Shape::Linear {
             from: [2.0 * mid.0 - p.0, 2.0 * mid.1 - p.1],
             to: [p.0, p.1],
+            curvature: 0.0,
         };
         half_upright_through(&app, &state, &held, mid, &case);
         let drawn = lines_drawn_level(&app, &state, &held, &case);
@@ -2938,6 +3155,7 @@ fn a_linear_on_a_keystoned_picture_shows_its_lines_where_it_acts() {
         let shape = Shape::Linear {
             from: [0.6, 0.1],
             to: [far, 0.1],
+            curvature: 0.0,
         };
         lines_drawn_level(&app, &state, &shape, &format!("40 degrees, to {far}"));
     }
@@ -2952,6 +3170,7 @@ fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     for g in GEOMETRIES {
@@ -2968,6 +3187,7 @@ fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
         let placed = Shape::Linear {
             from: [from.0, from.1],
             to: [to.0, to.1],
+            curvature: 0.0,
         };
         let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
         half_upright_through(&app, &state, &placed, mid, &format!("{case} placed"));
@@ -2977,7 +3197,7 @@ fn shift_holds_a_linears_middle_line_placing_and_dragging_alike() {
             let dragged = placed.dragged_held(2, to, alt, |a, q| {
                 on_view_step(&state.borrow(), &app, a, q, !alt)
             });
-            let Shape::Linear { from: f, to: t } = dragged else {
+            let Shape::Linear { from: f, to: t, .. } = dragged else {
                 unreachable!()
             };
             assert!(
@@ -2999,6 +3219,7 @@ fn shift_on_a_flat_picture_steps_as_it_always_has() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     for g in GEOMETRIES.into_iter().filter(|g| g.3 == 0.0 && g.4 == 0.0) {
@@ -3033,6 +3254,7 @@ fn shift_on_a_strong_keystone_keeps_the_end_near_the_pointer() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     let draws = [
@@ -3092,7 +3314,9 @@ fn a_radials_outline_runs_through_its_handles_under_a_stretch_and_a_shear() {
         app.set_geo_stretch(stretch);
         app.set_geo_shear(shear);
         show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
-        let handles: Vec<Pt> = app.get_mask_handles().iter().collect();
+        // The center and the four axis ends: the handles after them,
+        // on the feather's ring and past the ends, are off the outline.
+        let handles: Vec<Pt> = app.get_mask_handles().iter().take(5).collect();
         assert_eq!(handles.len(), 5);
         let (rx, ry) = (app.get_mask_rx(), app.get_mask_ry());
         let (s, c) = app.get_mask_angle().to_radians().sin_cos();
@@ -3118,6 +3342,7 @@ fn a_linear_of_no_length_draws_its_lines_upright() {
     let linear = Shape::Linear {
         from: [0.4, 0.3],
         to: [0.4, 0.3],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     show_shape(&state.borrow(), &app, &state.borrow().develop.edit);
@@ -3137,6 +3362,7 @@ fn a_linears_lines_shown_again_unchanged_keep_their_model() {
     let linear = Shape::Linear {
         from: [0.2, 0.3],
         to: [0.3, 0.35],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     app.set_geo_vertical(15.0);
@@ -3410,7 +3636,7 @@ fn shift_on_a_placed_shapes_handle_holds_it() {
     assert_eq!(held[0], held[1], "a circle: {held:?}");
 
     let degrees = |s: &Shape| {
-        let Shape::Linear { from, to } = *s else {
+        let Shape::Linear { from, to, .. } = *s else {
             panic!("{s:?}")
         };
         (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees()
@@ -3422,16 +3648,18 @@ fn shift_on_a_placed_shapes_handle_holds_it() {
     let linear = Shape::Linear {
         from: [0.4, 0.3],
         to: [0.6, 0.45],
+        curvature: 0.0,
     };
     assert!(off_step(degrees(&linear)) > 1.0, "placed off a step");
-    let held = run(linear.clone(), 2, (17.0, -6.0), true);
-    assert_ne!(held, linear, "the end moved");
+    // The turn handle held steps the angle. Free, it does not.
+    let held = run(linear.clone(), 3, (17.0, -6.0), true);
+    assert_ne!(held, linear, "it turned");
     assert!(off_step(degrees(&held)) < 1e-3, "{held:?}");
-    let free = run(linear.clone(), 2, (17.0, -6.0), false);
+    let free = run(linear.clone(), 3, (17.0, -2.0), false);
     assert!(off_step(degrees(&free)) > 1.0, "{free:?}");
-    // The other end too.
-    let held = run(linear, 1, (-11.0, 9.0), true);
-    assert!(off_step(degrees(&held)) < 1e-3, "{held:?}");
+    // An end, held or not, spreads and never turns.
+    let end = run(linear.clone(), 2, (17.0, -6.0), true);
+    assert!((degrees(&end) - degrees(&linear)).abs() < 1e-3, "{end:?}");
 }
 
 /// Off the body a drag still pans, and the shape stays put.
@@ -3455,6 +3683,7 @@ fn a_drag_off_the_body_still_pans() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear.clone());
     let press = shown_at(&app, &state, base, 0.15, 0.6);
@@ -3579,6 +3808,7 @@ fn the_grey_around_the_picture_is_not_the_body() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear.clone());
     state.borrow_mut().develop.zoom = 0.25;
@@ -3627,8 +3857,10 @@ fn placed_id(app: &App, id: &str) -> Vec<(slint::LogicalPosition, slint::Logical
 fn the_adjustments_list_stays_in_reach_from_far_down_the_tab() {
     let app = window(1);
     // Tall enough for all three rows in sight.
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 900.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        900.0 + crate::testing::STRIP_BAR,
+    ));
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
     app.set_panel_tab("Masks".into());
     app.invoke_new_mask();
@@ -3676,8 +3908,10 @@ fn a_long_adjustments_list_scrolls_inside_itself() {
     let app = window(1);
     // A tall desktop window, the whole of the mask's section on it
     // with Refine edge under the toggles.
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 1000.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        1000.0 + crate::testing::STRIP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
     app.set_panel_tab("Masks".into());
     settle_layout(&app);
@@ -3766,14 +4000,14 @@ fn the_folded_adjustments_list_names_the_chosen_row() {
     );
 }
 
-/// Where the bottom of the panel's footer (Export) is: its Export
-/// button's top.
+/// Where the panel's view ends: what a list in the panel would push
+/// down past the window's foot.
 fn footer_y(app: &App) -> f32 {
-    placed_id(app, "App::export-button")
+    let (at, size) = placed_id(app, "App::panel-view")
         .last()
-        .expect("the footer")
-        .0
-        .y
+        .copied()
+        .expect("the panel's view");
+    at.y + size.height
 }
 
 /// In a short window, or under a tall scope, the list gives up
@@ -3863,8 +4097,11 @@ fn the_masks_sections_keep_their_room_under_the_list() {
         app.invoke_target_changed(1);
         for height in [720.0, 768.0, 800.0, 900.0, 1000.0] {
             let what = format!("{masks} masks at {height} px");
-            app.window()
-                .set_size(slint::LogicalSize::new(1500.0, height));
+            // The panel's room at each height, the strip's bar added.
+            app.window().set_size(slint::LogicalSize::new(
+                1500.0,
+                height + crate::testing::STRIP_BAR,
+            ));
             app.set_panel_scroll(0.0);
             settle_layout(&app);
             let one = |id: &str| {
@@ -4012,6 +4249,219 @@ fn the_chosen_row_is_in_sight_when_the_list_comes_back() {
     let head = mask_row(&app, 0);
     assert_eq!(head.len(), 1, "Global in sight");
     assert_eq!(head[0].0.y, global.y, "Global at the head");
+}
+
+/// In a window short enough for a one-row list, the wheel moves the
+/// list a row a notch, so every row is in reach: with two masks and the
+/// last chosen, a notch up shows Mask 1, which Slint's 60 px notch
+/// stepped over. With three masks too, each row in turn on the way up
+/// and back down.
+#[test]
+fn a_one_row_list_reaches_every_row_by_the_wheel() {
+    use i_slint_backend_testing::ElementHandle;
+    for masks in [2usize, 3] {
+        let app = window(1);
+        app.window().set_size(slint::LogicalSize::new(
+            1500.0,
+            720.0 + crate::testing::STRIP_BAR,
+        ));
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.set_panel_tab("Masks".into());
+        for _ in 0..masks {
+            app.invoke_new_mask();
+        }
+        settle_layout(&app);
+        let frame = ElementHandle::find_by_element_id(&app, "AdjustmentsList::frame")
+            .next()
+            .expect("the list");
+        assert!(
+            (frame.size().height - 32.0).abs() < 0.5,
+            "{masks} masks: one row, not {}",
+            frame.size().height
+        );
+        let (at, size) = (frame.absolute_position(), frame.size());
+        let shown = |app: &App| {
+            (0..=masks)
+                .filter(|i| !mask_row(app, *i).is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&app), vec![masks], "the new mask in sight");
+        let notch = |app: &App, dy: f32| {
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(
+                        at.x + size.width / 2.0,
+                        at.y + size.height / 2.0,
+                    ),
+                    delta_x: 0.0,
+                    delta_y: dy,
+                });
+            settle_layout(app);
+        };
+        // Up a row a notch to Global, and down again to the last.
+        for row in (0..masks).rev() {
+            notch(&app, 60.0);
+            assert_eq!(shown(&app), vec![row], "{masks} masks: up to row {row}");
+        }
+        for row in 1..=masks {
+            notch(&app, -60.0);
+            assert_eq!(shown(&app), vec![row], "{masks} masks: down to row {row}");
+        }
+        // A touchpad's small deltas add up to a notch before a row
+        // moves, and it lands on the row.
+        for _ in 0..3 {
+            notch(&app, 20.0);
+        }
+        assert_eq!(
+            shown(&app),
+            vec![masks - 1],
+            "{masks} masks: a touchpad's notch"
+        );
+    }
+}
+
+/// The bar's thumb in a one-row list is half its track, so it can be
+/// dragged, and a drag lands the list on a whole row.
+#[test]
+fn a_one_row_lists_thumb_drags_a_row_at_a_time() {
+    use crate::testing::drag;
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        720.0 + crate::testing::STRIP_BAR,
+    ));
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    for _ in 0..3 {
+        app.invoke_new_mask();
+    }
+    app.invoke_target_changed(0);
+    settle_layout(&app);
+    let frame = ElementHandle::find_by_element_id(&app, "AdjustmentsList::frame")
+        .next()
+        .expect("the list");
+    let (at, size) = (frame.absolute_position(), frame.size());
+    assert!((size.height - 32.0).abs() < 0.5, "one row");
+    let shown = |app: &App| {
+        (0..=3)
+            .filter(|i| !mask_row(app, *i).is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&app), vec![0]);
+    // Four rows over a 30 px view: a track of 22 px, a thumb of 11 from
+    // 4 px down, 11 px of travel for 90 px of scroll.
+    let x = at.x + size.width - 4.0;
+    let thumb = at.y + 1.0 + 4.0 + 5.5;
+    drag(&app, &[(x, thumb), (x, thumb + 2.0), (x, thumb + 4.0)]);
+    settle_layout(&app);
+    assert_eq!(shown(&app), vec![1], "4 px of thumb, 33 px: row 1");
+    // From row 1's place, 30 px of 90 along: on to the foot.
+    let thumb = at.y + 1.0 + 4.0 + 11.0 * 30.0 / 90.0 + 5.5;
+    drag(&app, &[(x, thumb), (x, thumb + 10.0), (x, thumb + 20.0)]);
+    settle_layout(&app);
+    assert_eq!(shown(&app), vec![3], "the thumb to the end: the last row");
+}
+
+/// A drag on the list's foot sets how many rows show, a row at a time,
+/// and the count is kept for the next start; a click's wobble sets
+/// nothing, a drag brought back leaves the count as it was, a drag far
+/// down stops short of squeezing the sections, and a double-click on
+/// the foot hands the count back to the window. The foot takes presses
+/// below the list's bottom line as well as above it.
+#[test]
+fn the_lists_foot_sets_its_rows_and_they_are_kept() {
+    use crate::testing::drag;
+    use i_slint_backend_testing::ElementHandle;
+    let short = |app: &App| {
+        app.window().set_size(slint::LogicalSize::new(
+            1500.0,
+            800.0 + crate::testing::STRIP_BAR,
+        ));
+        app.set_panel_tab("Masks".into());
+        for _ in 0..5 {
+            app.invoke_new_mask();
+        }
+        settle_layout(app);
+    };
+    let rows = |app: &App| {
+        let frame = ElementHandle::find_by_element_id(app, "AdjustmentsList::frame")
+            .next()
+            .expect("the list");
+        ((frame.size().height - 2.0) / 30.0).round() as i32
+    };
+    // Where on the foot: 0 its top, 1 its bottom, inside it.
+    let foot = |app: &App, at: f32| {
+        let e = ElementHandle::find_by_element_id(app, "AdjustmentsList::foot-edge")
+            .next()
+            .expect("the list's foot");
+        let (p, s) = (e.absolute_position(), e.size());
+        (p.x + s.width / 2.0, p.y + 0.5 + (s.height - 1.0) * at)
+    };
+    let frame_foot = |app: &App| {
+        let e = ElementHandle::find_by_element_id(app, "AdjustmentsList::frame")
+            .next()
+            .expect("the list");
+        e.absolute_position().y + e.size().height
+    };
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    short(&app);
+    assert_eq!(rows(&app), 1, "one row in a short window");
+    assert_eq!(crate::panel::sizes::mask_rows(&app), None);
+    // A click that wobbles a pixel sets nothing.
+    let (x, y) = foot(&app, 0.5);
+    drag(&app, &[(x, y), (x, y + 1.0), (x, y + 1.0)]);
+    settle_layout(&app);
+    assert_eq!(rows(&app), 1, "a wobble: still the window's row");
+    assert_eq!(app.get_mask_rows(), 0);
+    assert_eq!(crate::panel::startup::remember(&app).mask_rows, None);
+    // Pressed below the list's bottom line.
+    let (x, y) = foot(&app, 1.0);
+    assert!(y > frame_foot(&app), "{y} under the list's foot");
+    drag(&app, &[(x, y), (x, y + 30.0), (x, y + 62.0)]);
+    settle_layout(&app);
+    assert_eq!(rows(&app), 3, "two rows more");
+    assert!(
+        mask_row(&app, 5).len() == 1,
+        "the chosen row still in sight"
+    );
+    let kept = crate::panel::startup::remember(&app);
+    assert_eq!(kept.mask_rows, Some(3));
+    let text = serde_json::to_string(&kept).unwrap();
+    let read_back: crate::settings::Settings = serde_json::from_str(&text).unwrap();
+    let next = window(1);
+    let (_state, _worker) = crate::testing::state_for(&next, Vec::new());
+    crate::panel::sizes::show(&next, &read_back);
+    short(&next);
+    assert_eq!(rows(&next), 3, "three rows at the next start");
+
+    // Up a row and back in one drag: the count kept as it was.
+    let (x, y) = foot(&next, 0.5);
+    drag(&next, &[(x, y), (x, y - 30.0), (x, y - 2.0)]);
+    settle_layout(&next);
+    assert_eq!(rows(&next), 3, "a drag brought back");
+    assert_eq!(crate::panel::startup::remember(&next).mask_rows, Some(3));
+
+    // Far down: the sections keep a view of 120 px.
+    let (x, y) = foot(&next, 0.5);
+    drag(&next, &[(x, y), (x, y + 300.0), (x, y + 900.0)]);
+    settle_layout(&next);
+    let view = ElementHandle::find_by_element_id(&next, "App::panel-view")
+        .next()
+        .expect("the sections' view")
+        .size()
+        .height;
+    assert!(rows(&next) > 3, "more rows");
+    assert!(view >= 119.5, "a view of {view} under {} rows", rows(&next));
+
+    // A double-click: the window's count again, and none kept.
+    let (x, y) = foot(&next, 1.0);
+    click(&next, x, y);
+    click(&next, x, y);
+    settle_layout(&next);
+    assert_eq!(rows(&next), 1, "the window's one row");
+    assert_eq!(crate::panel::sizes::mask_rows(&next), None);
 }
 
 /// A mask's bin, a picture and no text, says "Remove" at the
@@ -4329,6 +4779,7 @@ fn a_straightened_frame_draws_its_linear_only_once_its_size_is_known() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(linear);
     {
@@ -4355,7 +4806,8 @@ fn a_straightened_frame_draws_its_linear_only_once_its_size_is_known() {
     assert_eq!(app.get_mask_kind(), "Linear");
     assert!(app.get_mask_angle().is_finite());
     let handles = state.borrow().develop.mask_handles.clone();
-    assert_eq!(handles.row_count(), 3);
+    // The middle, the two ends and the turn handle.
+    assert_eq!(handles.row_count(), 4);
     assert!(handles.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
     rest();
 }
@@ -4371,6 +4823,7 @@ fn esc_puts_a_shapes_handles_down_and_its_row_brings_them_back() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, base) = body_setup(linear);
     {
@@ -4423,6 +4876,74 @@ fn esc_puts_a_shapes_handles_down_and_its_row_brings_them_back() {
     assert!(app.get_handles_down(), "the next Esc is the handles'");
 }
 
+/// With no tool in hand and the handles already down (or on a shape
+/// with no handles), Esc steps out of the chosen mask back to Global,
+/// staying on the Masks tab. A held repeat is ignored so putting a
+/// tool or the handles down does not skip straight to Global.
+#[test]
+fn esc_steps_out_of_a_mask_to_global() {
+    use crate::testing::press;
+    use slint::platform::{Key, WindowEvent};
+    let shape = Shape::Linear {
+        from: [0.5, 0.3],
+        to: [0.5, 0.45],
+        curvature: 0.0,
+    };
+    let (app, state, _worker, _base) = body_setup(shape.clone());
+    {
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    }
+    let esc = slint::SharedString::from(Key::Escape);
+    draw_handles(&app, &state, &shape);
+    app.set_mask_kind("Linear".into());
+    assert_eq!(app.get_target(), 1);
+
+    // First Esc puts handles down; a held repeat stays on the mask.
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    assert!(app.get_handles_down(), "first Esc put the handles down");
+    assert_eq!(app.get_target(), 1, "still on the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: esc.clone() });
+    assert_eq!(app.get_target(), 1, "repeat did not leave the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc.clone() });
+
+    // Second Esc leaves the mask for Global, staying on the Masks tab.
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "second Esc stepped out to Global");
+    assert_eq!(state.borrow().develop.target, None);
+    assert_eq!(app.get_panel_tab(), "Masks");
+    assert!(!app.get_handles_down());
+
+    // A mask whose chosen shape has no handles exits on a single Esc.
+    app.invoke_target_changed(1);
+    assert_eq!(app.get_target(), 1);
+    app.set_mask_handles(ModelRc::new(VecModel::default()));
+    app.set_mask_kind("Subject".into());
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "single Esc left a handleless mask");
+
+    // Putting a tool down and holding Esc does not leave the mask either.
+    app.invoke_target_changed(1);
+    app.set_mask_handles(ModelRc::new(VecModel::default()));
+    app.set_mask_kind("Brush".into());
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    assert_eq!(app.get_placing(), "", "Esc put the brush down");
+    assert_eq!(app.get_target(), 1, "still on the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: esc.clone() });
+    assert_eq!(app.get_target(), 1, "repeat did not leave the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc });
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "next fresh Esc left the mask");
+}
+
 /// The view points of `shape`'s handles, as the render step draws
 /// them.
 fn draw_handles(app: &App, state: &Rc<Shared>, shape: &Shape) {
@@ -4449,6 +4970,7 @@ fn a_drag_on_a_shapes_body_pans_once_esc_put_its_handles_down() {
     let linear = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     for (shape, on_body) in [
         (linear, [(0.15, 0.375), (0.5, 0.375)]),
@@ -4529,8 +5051,10 @@ fn a_hovered_masks_row_lights_its_mask() {
     use slint::platform::WindowEvent;
     let app = window(1);
     // Tall enough for all three rows in sight.
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 900.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        900.0 + crate::testing::STRIP_BAR,
+    ));
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
     {
         let mut st = state.borrow_mut();
@@ -4704,7 +5228,7 @@ fn a_shift_drag_holds_a_linear_to_steps_and_a_radial_to_a_circle() {
         (placed, shape(), steps)
     };
     let degrees = |s: &Shape| {
-        let Shape::Linear { from, to } = *s else {
+        let Shape::Linear { from, to, .. } = *s else {
             panic!("{s:?}")
         };
         (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees()
@@ -4768,12 +5292,7 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
         a.id
     };
     assert_eq!(app.get_component_kind(), "Depth");
-    for slider in [
-        "near-slider",
-        "near-fade-slider",
-        "far-slider",
-        "far-fade-slider",
-    ] {
+    for slider in ["depth-slider", "near-fade-slider", "far-fade-slider"] {
         crate::testing::by_id(&app, &format!("AdjustmentsSection::{slider}"));
     }
     let read = |app: &App| {
@@ -4962,6 +5481,114 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The Depth shape's Range, one slider with Near and Far its ends: a
+/// screen reader meets each end as a slider of its own; an end dragged
+/// past the other pushes it along, either way; the keys step the
+/// focused end, and pushing works the same from them; and the edit
+/// reads the two ends as the two sliders wrote them, Near and Far.
+#[test]
+fn the_depth_range_pushes_one_end_along_the_other() {
+    use crate::testing::{click_id, press, press_shift, range_end, range_end_at};
+    use i_slint_backend_testing::{AccessibleRole, mock_elapsed_time};
+    use slint::platform::Key;
+    const RANGE: &str = "AdjustmentsSection::depth-slider";
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.set_depth_offered(true);
+    click_id(&app, "AdjustmentsSection::depth-button");
+    assert_eq!(app.get_component_kind(), "Depth");
+    let read = |app: &App| {
+        let st = state.borrow();
+        let Shape::Depth { near, far, .. } = read_edit(app, &st.develop.edit, st.develop.target)
+            .adjustments[0]
+            .mask
+            .components[0]
+            .shape
+        else {
+            panic!("a Depth shape")
+        };
+        (near, far)
+    };
+    let ends = || (app.get_depth_near(), app.get_depth_far());
+    let close =
+        |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 1e-4 && (b - d).abs() < 1e-4;
+    let set = |near: f32, far: f32| {
+        app.set_depth_near(near);
+        app.set_depth_far(far);
+        // A press now is never the second of a double-click.
+        mock_elapsed_time(std::time::Duration::from_secs(2));
+    };
+    // A new shape's window, read as it is.
+    assert_eq!(ends(), (0.0, 0.3));
+    assert_eq!(read(&app), (0.0, 0.3));
+
+    // Each end a slider to a screen reader, named and valued as the
+    // two sliders were.
+    set(0.2, 0.6);
+    for (end, label, value) in [("low", "Near", "20"), ("high", "Far", "60")] {
+        let e = range_end(&app, RANGE, end);
+        assert_eq!(e.accessible_role(), Some(AccessibleRole::Slider), "{end}");
+        assert_eq!(e.accessible_label().as_deref(), Some(label));
+        assert_eq!(e.accessible_value().as_deref(), Some(value));
+        assert_eq!(e.accessible_value_minimum(), Some(0.0));
+        assert_eq!(e.accessible_value_maximum(), Some(1.0));
+        assert_eq!(e.accessible_value_step(), Some(0.01));
+        assert_eq!(e.accessible_enabled(), Some(true));
+    }
+    range_end(&app, RANGE, "high").invoke_accessible_increment_action();
+    assert!(close(ends(), (0.2, 0.61)), "{:?}", ends());
+    range_end(&app, RANGE, "low").invoke_accessible_decrement_action();
+    assert!(close(ends(), (0.19, 0.61)), "{:?}", ends());
+
+    // Near dragged past Far, to the track's far end: Far goes with it.
+    let (at, size) = crate::testing::by_id(&app, RANGE);
+    set(0.2, 0.6);
+    let (x, y) = range_end_at(&app, RANGE, "low");
+    crate::testing::drag(
+        &app,
+        &[(x, y), (x + 10.0, y), (at.x + size.width + 20.0, y)],
+    );
+    assert_eq!(ends(), (1.0, 1.0));
+    assert_eq!(read(&app), (1.0, 1.0));
+    // Far dragged past Near, to the start: Near goes with it.
+    set(0.4, 0.6);
+    let (x, y) = range_end_at(&app, RANGE, "high");
+    crate::testing::drag(&app, &[(x, y), (x - 10.0, y), (at.x - 20.0, y)]);
+    assert_eq!(ends(), (0.0, 0.0));
+    assert_eq!(read(&app), (0.0, 0.0));
+
+    // The keys: a press on Near's handle gives it them, moving nothing.
+    set(0.2, 0.6);
+    let (x, y) = range_end_at(&app, RANGE, "low");
+    click(&app, x, y);
+    assert_eq!(ends(), (0.2, 0.6));
+    // At Far, a step up pushes it; a step down leaves it.
+    app.set_depth_near(0.6);
+    press(&app, Key::UpArrow);
+    assert!(close(ends(), (0.61, 0.61)), "{:?}", ends());
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (0.6, 0.61)), "{:?}", ends());
+    press_shift(&app, Key::UpArrow);
+    assert!(close(ends(), (0.7, 0.7)), "{:?}", ends());
+    press(&app, "-");
+    assert!(close(ends(), (0.69, 0.7)), "{:?}", ends());
+    // Period gives Far the keys: a step down at Near pushes it down.
+    press(&app, ".");
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (0.69, 0.69)), "{:?}", ends());
+    press_shift(&app, Key::DownArrow);
+    assert!(close(ends(), (0.59, 0.59)), "{:?}", ends());
+    press(&app, "+");
+    assert!(close(ends(), (0.59, 0.6)), "{:?}", ends());
+    // Comma gives them back to Near.
+    press(&app, ",");
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (0.58, 0.6)), "{:?}", ends());
+    assert!(close(read(&app), ends()), "{:?}", read(&app));
+}
+
 /// A window holding `store` and the open edit's masks of `shapes`,
 /// one shape a mask, at keys `(7, 0)`, `(8, 0)` and on, asked for
 /// once: the window, its state, the keys, and the worker kept alive.
@@ -5092,7 +5719,7 @@ fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
 fn a_subject_added_and_declined(
     name: &str,
     more: &[&str],
-) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+) -> Option<(App, Rc<Shared>, crate::testing::Scratch)> {
     let (app, state, dir) = a_mask_with_no_models(name)?;
     for kind in more {
         app.invoke_add_shape((*kind).into(), "Add".into());
@@ -5249,7 +5876,7 @@ fn a_declined_download_leaves_the_mask_its_other_shapes() {
 /// A window on the Masks tab with a new mask chosen and no model in
 /// the store, for a shape's button to be pressed in. Nothing where the
 /// runtime cannot be had at all.
-fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, crate::testing::Scratch)> {
     let dir = crate::testing::scratch_dir(name);
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
@@ -5622,7 +6249,7 @@ fn a_depth_shape_with_no_store_is_offered_its_model() {
         st.sheets.fetch,
         Some(crate::Fetch::Model(&greycard_ai::DEPTH))
     );
-    assert!(app.get_fetch_text().contains("no cache directory"));
+    assert!(app.get_fetch_text().contains("no cache folder"));
     assert!(!st.develop.masks_failed.contains_key(&keys[0]));
     assert!(!st.develop.asked.contains_key(&keys[0]));
     assert!(!app.get_status().contains("not downloaded"));
@@ -5785,7 +6412,7 @@ fn a_text_field_has_its_menu_and_its_cross() {
     click(&app, middle.0, middle.1);
     crate::testing::settle(&app);
     app.set_adjustment_name("Sky".into());
-    const ITEMS: [&str; 6] = ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"];
+    const ITEMS: [&str; 6] = ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"];
     let before = ITEMS.map(|item| crate::testing::count_menu_entries(&app, item));
     crate::testing::click_with(&app, PointerEventButton::Right, middle.0, middle.1);
     for (item, before) in ITEMS.iter().zip(before) {
@@ -5811,4 +6438,1081 @@ fn a_text_field_has_its_menu_and_its_cross() {
         "Sea",
         "the keys are still its own"
     );
+}
+
+/// How long the window takes over one move of a slider inside a mask
+/// of many brush strokes: the whole of `view_changed`, from the panel
+/// read to the save's timer set going, each mask of `STROKES` strokes
+/// of `POINTS` points. Two runs: one slider moved at every change (a
+/// drag, keys, the wheel), and two sliders in turn (each change another
+/// setting than the last), each `MOVES` times past `WARM`; and two
+/// sliders four moves in turn, a hand going between them within the
+/// rest. Not a check, a measure: ignored, and run by
+/// hand, in release, single-threaded so the runs do not share the CPU:
+///
+/// cargo nextest run --release -p greycard-ui --run-ignored only \
+///   -E 'test(a_move_in_a_mask_of_many_strokes_timed)' --no-capture
+#[test]
+#[ignore = "a measure, run by hand in release"]
+fn a_move_in_a_mask_of_many_strokes_timed() {
+    const STROKES: [usize; 4] = [10, 100, 1000, 3000];
+    const POINTS: usize = 50;
+    const WARM: usize = 20;
+    const MOVES: usize = 200;
+
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    // Median, 90th percentile, mean and max, in microseconds.
+    let summary = |mut us: Vec<f64>| {
+        us.sort_by(f64::total_cmp);
+        let at = |q: f64| us[((us.len() - 1) as f64 * q).round() as usize];
+        let mean = us.iter().sum::<f64>() / us.len() as f64;
+        (at(0.5), at(0.9), mean, *us.last().unwrap())
+    };
+    println!(
+        "{:>7} {:>11} {:>10} {:>10} {:>10} {:>10} {:>10}",
+        "strokes", "run", "median µs", "p90 µs", "mean µs", "max µs", "rest µs"
+    );
+    for strokes in STROKES {
+        let app = window(1);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+        app.invoke_select(0);
+        app.set_panel_tab("Masks".into());
+        app.invoke_new_mask();
+        app.invoke_target_changed(1);
+        {
+            let mut st = state.borrow_mut();
+            let brush = Component {
+                shape: Shape::Brush {
+                    strokes: (0..strokes)
+                        .map(|s| greycard_edit::brush::Stroke {
+                            points: (0..POINTS)
+                                .map(|p| {
+                                    let t = (s * POINTS + p) as f32 * 0.618;
+                                    [t.sin().abs(), t.cos().abs()]
+                                })
+                                .collect(),
+                            radius: 0.02,
+                            feather: 0.5,
+                            flow: 1.0,
+                            op: Default::default(),
+                        })
+                        .collect(),
+                },
+                ..Component::default()
+            };
+            st.develop.edit.adjustments[0].mask.components = vec![brush];
+        }
+        // The mask recorded with its strokes, as a painted mask is.
+        app.set_exposure(0.05);
+        app.invoke_view_changed();
+        rest();
+        assert_eq!(
+            state.borrow().develop.edit.adjustments[0]
+                .mask
+                .components
+                .len(),
+            1
+        );
+        let mut value = 0.1f32;
+        let mut timed = |two: bool, warm: usize, moves: usize| {
+            let mut us = Vec::with_capacity(moves);
+            for i in 0..warm + moves {
+                value += 0.001;
+                if two && i % 2 == 1 {
+                    app.set_contrast(value);
+                } else {
+                    app.set_exposure(value);
+                }
+                let at = std::time::Instant::now();
+                app.invoke_view_changed();
+                let took = at.elapsed().as_secs_f64() * 1e6;
+                if i >= warm {
+                    us.push(took);
+                }
+            }
+            // The step the rest records, after the run.
+            let at = std::time::Instant::now();
+            rest();
+            (summary(us), at.elapsed().as_secs_f64() * 1e6)
+        };
+        for (name, two, warm, moves) in [
+            // First, on a short history, as a hand coming to the mask.
+            ("four turns", true, 0, 4),
+            ("one slider", false, WARM, MOVES),
+            ("two sliders", true, WARM, MOVES),
+        ] {
+            let ((median, p90, mean, max), rested) = timed(two, warm, moves);
+            println!(
+                "{strokes:>7} {name:>11} {median:>10.1} {p90:>10.1} {mean:>10.1} {max:>10.1} {rested:>10.1}"
+            );
+        }
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        let last = line.current().adjustments[0].mask.components.len();
+        assert_eq!(last, 1, "the strokes are in the recorded state");
+    }
+}
+
+/// A radial's handles on the picture: a feather handle dragged out
+/// sets the feather, and a turn handle dragged round turns the ellipse
+/// and keeps its radii. The panel's Feather slider follows.
+#[test]
+fn a_radials_feather_and_turn_handles_drag_on_the_picture() {
+    let run = |shape: Shape, h: usize, (dx, dy): (f32, f32)| {
+        let (app, state, _worker, base) = body_setup(shape.clone());
+        let pts: Vec<Pt> = shape
+            .handles()
+            .into_iter()
+            .map(|(u, v)| {
+                let (x, y) = source_to_view(&state.borrow(), &app, u, v);
+                Pt { x, y }
+            })
+            .collect();
+        app.set_mask_handles(ModelRc::new(VecModel::from(pts)));
+        let (u, v) = shape.handles()[h];
+        let at = shown_at(&app, &state, base, u, v);
+        crate::testing::drag(
+            &app,
+            &[
+                at,
+                (at.0 + dx / 2.0, at.1 + dy / 2.0),
+                (at.0 + dx, at.1 + dy),
+            ],
+        );
+        (the_shape(&state), app)
+    };
+    let Shape::Radial { feather: was, .. } = a_radial(0.2, 0.1) else {
+        panic!()
+    };
+    // The +x feather handle out toward the edge: less fade.
+    let (shape, app) = run(a_radial(0.2, 0.1), 5, (25.0, 0.0));
+    let Shape::Radial {
+        feather, radius, ..
+    } = shape
+    else {
+        panic!("{shape:?}")
+    };
+    assert!(feather < was, "{feather} after {was}");
+    // And as a frame reads the edit back from the panel: the Feather
+    // slider moved with it, so the next frame does not undo the drag.
+    assert!(
+        (app.get_mask_feather() - feather).abs() < 1e-6,
+        "the slider"
+    );
+    assert_eq!(radius, [0.2, 0.1], "the radii kept");
+    // The +x turn handle down: turned, the radii kept.
+    let (shape, _app) = run(a_radial(0.2, 0.1), 9, (0.0, 80.0));
+    let Shape::Radial { angle, radius, .. } = shape else {
+        panic!("{shape:?}")
+    };
+    assert!(angle > 5.0 && angle < 90.0, "{angle}");
+    assert_eq!(radius, [0.2, 0.1]);
+}
+
+/// At no feather and at full feather the dots stand clear of the axis
+/// ends and the center, so a press on each handle drags that handle.
+#[test]
+fn feather_dots_can_be_grabbed_at_both_extremes() {
+    // The shape after handle `h`, pressed where it is drawn, goes `dx`
+    // pixels along the +x axis.
+    let run = |feather: f32, h: usize, dx: f32| {
+        let mut shape = a_radial(0.2, 0.2);
+        if let Shape::Radial { feather: f, .. } = &mut shape {
+            *f = feather;
+        }
+        let (app, state, _worker, base) = body_setup(shape);
+        app.set_mask_feather(feather);
+        {
+            let st = state.borrow();
+            show_shape(&st, &app, &st.develop.edit);
+        }
+        crate::testing::settle(&app);
+        let pt = app.get_mask_handles().row_data(h).expect("the handle");
+        let at = (base.x + pt.x, base.y + pt.y);
+        crate::testing::drag(&app, &[at, (at.0 + dx / 2.0, at.1), (at.0 + dx, at.1)]);
+        let Shape::Radial {
+            center,
+            radius,
+            feather,
+            ..
+        } = the_shape(&state)
+        else {
+            panic!("a radial")
+        };
+        (center, radius, feather)
+    };
+    let (center, radius) = ([0.5, 0.375], [0.2, 0.2]);
+    // Radii of 80 pixels: 8 pixels are a tenth of the feather.
+    let (c, r, f) = run(0.0, 5, -8.0);
+    assert_eq!((c, r), (center, radius), "the dot at no feather");
+    assert!((f - 0.1).abs() < 0.01, "no jump at the press: {f}");
+    let (c, r, f) = run(1.0, 5, 8.0);
+    assert_eq!((c, r), (center, radius), "the dot at full feather");
+    assert!((f - 0.9).abs() < 0.01, "no jump at the press: {f}");
+    // In past the center there is no more feather to give.
+    assert_eq!(run(1.0, 5, -8.0).2, 1.0);
+
+    let (c, r, f) = run(0.0, 1, 8.0);
+    assert_eq!((c, f), (center, 0.0), "the axis end at no feather");
+    assert!(r[0] > 0.21, "{r:?}");
+    let (c, r, f) = run(1.0, 0, 8.0);
+    assert_eq!((r, f), (radius, 1.0), "the center at full feather");
+    assert!(c[0] > 0.51, "{c:?}");
+}
+
+/// On an axis too short for both gaps a dot sits halfway along it, and
+/// between the extremes it stays on the fade's inner edge.
+#[test]
+fn feather_dots_stay_on_their_axes() {
+    let dots = |length: f32, inner: f32| {
+        let pt = |x: f32, y: f32| Pt { x, y };
+        let ring = |r: f32| [pt(r, 0.0), pt(-r, 0.0), pt(0.0, r), pt(0.0, -r)];
+        let mut all = vec![pt(0.0, 0.0)];
+        all.extend(ring(length));
+        all.extend(ring(length * inner));
+        all.extend(ring(length * 1.2));
+        space_feather_dots(&mut all);
+        [all[5].x, all[6].x, all[7].y, all[8].y]
+    };
+    assert_eq!(dots(100.0, 0.5), [50.0, -50.0, 50.0, -50.0]);
+    assert_eq!(dots(100.0, 1.0), [80.0, -80.0, 80.0, -80.0]);
+    assert_eq!(dots(100.0, 0.0), [20.0, -20.0, 20.0, -20.0]);
+    assert_eq!(dots(30.0, 1.0), [15.0, -15.0, 15.0, -15.0]);
+    assert_eq!(dots(0.0, 1.0), [0.0, 0.0, 0.0, 0.0]);
+}
+
+/// A radial's Feather moved on the panel and then a handle dragged:
+/// the feather is the slider's, on the panel and in the shape, not the
+/// one the last save held.
+#[test]
+fn a_feather_set_on_the_panel_survives_a_handle_drag() {
+    let (app, state, _worker, _base) = body_setup(a_radial(0.1, 0.1));
+    app.set_mask_feather(0.9);
+    app.invoke_mask_grabbed(0, false);
+    app.invoke_mask_dragged(0, 20.0, 10.0, false, false);
+    assert!((app.get_mask_feather() - 0.9).abs() < 1e-6, "on the panel");
+    app.invoke_mask_dropped();
+    let Shape::Radial { feather, .. } = the_shape(&state) else {
+        panic!("a radial");
+    };
+    assert!((feather - 0.9).abs() < 1e-6, "{feather}");
+}
+
+/// A linear's turn handle on the picture, past its far end: dragged
+/// round, it turns the gradient about its middle and keeps its width.
+/// An end dragged off the axis moves along it alone, the other end
+/// held.
+#[test]
+fn a_linears_turn_handle_turns_it_and_an_end_holds_the_other() {
+    let line = Shape::Linear {
+        from: [0.4, 0.5],
+        to: [0.6, 0.5],
+        curvature: 0.0,
+    };
+    let run = |h: usize, (dx, dy): (f32, f32)| {
+        let (app, state, _worker, base) = body_setup(line.clone());
+        let pts: Vec<Pt> = line
+            .handles()
+            .into_iter()
+            .map(|(u, v)| {
+                let (x, y) = source_to_view(&state.borrow(), &app, u, v);
+                Pt { x, y }
+            })
+            .collect();
+        assert_eq!(pts.len(), 4, "the middle, the two ends and the turn");
+        app.set_mask_handles(ModelRc::new(VecModel::from(pts)));
+        let (u, v) = line.handles()[h];
+        let at = shown_at(&app, &state, base, u, v);
+        crate::testing::drag(
+            &app,
+            &[
+                at,
+                (at.0 + dx / 2.0, at.1 + dy / 2.0),
+                (at.0 + dx, at.1 + dy),
+            ],
+        );
+        the_shape(&state)
+    };
+    let len = |f: [f32; 2], t: [f32; 2]| (t[0] - f[0]).hypot(t[1] - f[1]);
+    let Shape::Linear { from, to, .. } = run(3, (0.0, 80.0)) else {
+        panic!("a linear")
+    };
+    assert!(to[1] > 0.5 + 1e-3, "turned toward the pointer: {to:?}");
+    assert!((len(from, to) - 0.2).abs() < 1e-4, "the width kept");
+    let mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+    assert!(
+        (mid.0 - 0.5).abs() < 1e-4 && (mid.1 - 0.5).abs() < 1e-4,
+        "{mid:?}"
+    );
+    let Shape::Linear { from, to, .. } = run(2, (30.0, 40.0)) else {
+        panic!("a linear")
+    };
+    assert_eq!(from, [0.4, 0.5], "the far end held");
+    assert!(to[0] > 0.6 && (to[1] - 0.5).abs() < 1e-5, "{to:?}");
+}
+
+/// Alt on an end's drag spreads the gradient about its middle, and so
+/// does Ctrl+Alt, for the desktops that keep Alt and a drag to
+/// themselves.
+#[test]
+fn ctrl_alt_spreads_a_linear_as_alt_does() {
+    use slint::platform::{Key, WindowEvent};
+    let line = Shape::Linear {
+        from: [0.4, 0.5],
+        to: [0.6, 0.5],
+        curvature: 0.0,
+    };
+    let run = |keys: &[Key]| {
+        let (app, state, _worker, base) = body_setup(line.clone());
+        {
+            let st = state.borrow();
+            show_shape(&st, &app, &st.develop.edit);
+        }
+        crate::testing::settle(&app);
+        let at = shown_at(&app, &state, base, 0.6, 0.5);
+        for &key in keys {
+            app.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        }
+        crate::testing::drag(&app, &[at, (at.0 + 10.0, at.1), (at.0 + 20.0, at.1)]);
+        for &key in keys {
+            app.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+        }
+        let Shape::Linear { from, to, .. } = the_shape(&state) else {
+            panic!("a linear")
+        };
+        (from[0], to[0])
+    };
+    // 20 pixels of a picture 400 wide.
+    let near = |got: (f32, f32), want: (f32, f32)| {
+        assert!(
+            (got.0 - want.0).abs() < 1e-4 && (got.1 - want.1).abs() < 1e-4,
+            "{got:?} for {want:?}"
+        );
+    };
+    near(run(&[]), (0.4, 0.65));
+    near(run(&[Key::Alt]), (0.35, 0.65));
+    near(run(&[Key::Control, Key::Alt]), (0.35, 0.65));
+}
+
+/// Delete on the Masks tab takes the chosen shape out alone, then,
+/// on a mask with no shape, the mask. Off the Masks tab it asks to
+/// delete the selected frames, as ever.
+#[test]
+fn delete_on_the_masks_tab_takes_out_the_chosen_shape() {
+    use slint::platform::Key;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_add_shape("Luminance".into(), "Subtract".into());
+    let modes = |state: &Rc<Shared>| -> Vec<Mode> {
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .iter()
+            .map(|c| c.mode)
+            .collect()
+    };
+    assert_eq!(modes(&state), [Mode::Add, Mode::Subtract]);
+    app.invoke_component_changed(0);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::Delete);
+    assert_eq!(modes(&state), [Mode::Subtract], "the chosen one alone");
+    assert!(!app.get_delete_open());
+    crate::testing::settle(&app);
+    // Backspace is the Mac's delete key, and nobody's elsewhere.
+    crate::testing::press(&app, Key::Backspace);
+    if !cfg!(target_os = "macos") {
+        assert_eq!(modes(&state), [Mode::Subtract], "Backspace off a Mac");
+        crate::testing::press(&app, Key::Delete);
+    }
+    {
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.adjustments.len(), 1, "the mask stays");
+        assert!(st.develop.edit.adjustments[0].mask.components.is_empty());
+    }
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::Delete);
+    assert!(
+        state.borrow().develop.edit.adjustments.is_empty(),
+        "then the mask"
+    );
+    assert!(!app.get_delete_open());
+    // Off the Masks tab, Delete leaves the chosen mask's shapes alone.
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.set_panel_tab("Develop".into());
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::Delete);
+    assert_eq!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .len(),
+        1,
+        "the Develop tab's Delete is not the mask's"
+    );
+}
+
+/// Each ask of the frames' delete, by its kind, in place of the sheet
+/// (which needs an index the window tests do not open).
+fn delete_asks(app: &App) -> Rc<std::cell::RefCell<Vec<String>>> {
+    let asks = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = asks.clone();
+    app.on_delete_asked(move |kind| seen.borrow_mut().push(kind.to_string()));
+    asks
+}
+
+/// Delete on the Masks tab with Global chosen does nothing, twice:
+/// no mask goes, and the frames' delete is not asked, as it was once
+/// Delete had taken out an empty mask and left Global chosen.
+#[test]
+fn delete_on_the_masks_tab_with_global_does_nothing() {
+    use slint::platform::Key;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_new_mask();
+    crate::testing::settle(&app);
+    let asks = delete_asks(&app);
+    // The empty mask goes, and Global is chosen.
+    crate::testing::press(&app, Key::Delete);
+    crate::testing::settle(&app);
+    assert_eq!(state.borrow().develop.edit.adjustments.len(), 1);
+    assert_eq!(state.borrow().develop.target, None, "Global");
+    for _ in 0..2 {
+        crate::testing::press(&app, Key::Delete);
+        crate::testing::settle(&app);
+        assert!(asks.borrow().is_empty(), "not the frames' delete");
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.adjustments.len(), 1, "the mask stays");
+        assert_eq!(st.develop.edit.adjustments[0].mask.components.len(), 1);
+    }
+}
+
+/// With the right panel put away (F8), Delete takes nothing out of a
+/// Masks tab out of sight: it is the frames' delete, which asks.
+#[test]
+fn delete_with_the_panel_away_leaves_the_masks() {
+    use slint::platform::Key;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_component_changed(0);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::F8);
+    crate::testing::settle(&app);
+    assert!(app.get_right_hidden());
+    let asks = delete_asks(&app);
+    crate::testing::press(&app, Key::Delete);
+    crate::testing::settle(&app);
+    {
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.adjustments.len(), 1, "the mask stays");
+        assert_eq!(st.develop.edit.adjustments[0].mask.components.len(), 1);
+    }
+    assert_eq!(*asks.borrow(), ["selection"], "the frames' delete asks");
+}
+
+/// Off the Masks tab, Delete asks to delete the frames, a mask chosen
+/// or not.
+#[test]
+fn delete_off_the_masks_tab_asks_for_the_frames() {
+    use slint::platform::Key;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.set_panel_tab("Develop".into());
+    crate::testing::settle(&app);
+    let asks = delete_asks(&app);
+    crate::testing::press(&app, Key::Delete);
+    crate::testing::settle(&app);
+    assert_eq!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .len(),
+        1
+    );
+    assert_eq!(*asks.borrow(), ["selection"], "the frames' delete asks");
+}
+
+/// Four masks, the last chosen and holding a shape, Show mask on: its
+/// switch turns that mask off, and its overlay goes with it. A hover
+/// on its row still lights it, and switching it back on brings both
+/// back.
+#[test]
+fn a_chosen_mask_switched_off_leaves_show_mask() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.set_panel_tab("Masks".into());
+    for _ in 0..4 {
+        app.invoke_new_mask();
+        crate::testing::settle(&app);
+    }
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.set_show_mask(true);
+    crate::testing::settle(&app);
+    let target = state.borrow().develop.target;
+    assert_eq!(target, Some(3));
+    assert_eq!(shown_mask(&app, target), Some(3));
+    let on = |state: &Rc<Shared>| -> Vec<bool> {
+        state
+            .borrow()
+            .develop
+            .edit
+            .adjustments
+            .iter()
+            .map(|a| a.enabled)
+            .collect()
+    };
+    app.invoke_adjustment_toggled(3);
+    crate::testing::settle(&app);
+    assert_eq!(on(&state), [true, true, true, false]);
+    assert_eq!(shown_mask(&app, target), None, "an off mask is not painted");
+    app.set_mask_lit(3);
+    assert_eq!(
+        shown_mask(&app, target),
+        Some(3),
+        "its row's hover still lights it"
+    );
+    app.set_mask_lit(-1);
+    app.invoke_adjustment_toggled(3);
+    crate::testing::settle(&app);
+    assert_eq!(on(&state), [true; 4]);
+    assert_eq!(shown_mask(&app, target), Some(3));
+}
+
+/// A mask switched off reads as off in the list: its name drawn
+/// fainter than another mask's that is on and not chosen.
+#[test]
+fn an_off_masks_name_is_dimmed() {
+    crate::testing::drawing_backend();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 900.0));
+    app.global::<crate::Theme>().set_name("Charcoal".into());
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_new_mask();
+    let ink = |app: &App| -> u64 {
+        for _ in 0..8 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(200));
+            crate::testing::settle(app);
+        }
+        // Row 0 is Global, always on: the first mask's row is keyed 1.
+        let name = crate::testing::keyed(app, "AdjustmentsList::mask-item", 1)
+            .and_then(|row| {
+                row.query_descendants()
+                    .match_id("AdjustmentsList::mask-name")
+                    .find_first()
+            })
+            .expect("the first mask's name");
+        let (at, size) = (name.absolute_position(), name.size());
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        let (w, px) = (shot.width() as usize, shot.as_bytes());
+        let lum = |x: usize, y: usize| {
+            let p = &px[(y * w + x) * 4..][..3];
+            p.iter().map(|&v| u64::from(v)).sum::<u64>() / 3
+        };
+        let (x0, y0) = (at.x as usize, at.y as usize);
+        let (x1, y1) = ((at.x + size.width) as usize, (at.y + size.height) as usize);
+        let ground = lum(x0, y0);
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| lum(x, y).saturating_sub(ground))
+            .sum()
+    };
+    assert_eq!(app.get_target(), 2, "the second chosen, the first not");
+    let on = ink(&app);
+    assert!(on > 0, "the name is drawn");
+    app.invoke_adjustment_toggled(0);
+    let off = ink(&app);
+    assert!((off as f64) < 0.7 * on as f64, "off {off} against on {on}");
+}
+
+/// How each shape of the first mask joins, by row.
+fn joins(state: &Rc<Shared>) -> Vec<(&'static str, Mode)> {
+    state.borrow().develop.edit.adjustments[0]
+        .mask
+        .components
+        .iter()
+        .map(|c| (c.shape.name(), c.mode))
+        .collect()
+}
+
+/// A mask of three shapes on a photo of two, on the Masks tab: a
+/// radial drawn first, a Luminance and a Color, the Color chosen.
+fn three_shapes() -> (App, Rc<Shared>, Rc<crate::worker::Worker>) {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_add_shape("Color".into(), "Add".into());
+    rest();
+    // A radial drawn first, as its release would leave it.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments[0].mask.components.insert(
+            0,
+            Component {
+                shape: Shape::Radial {
+                    center: [0.4, 0.3],
+                    radius: [0.1, 0.1],
+                    angle: 0.0,
+                    feather: 0.5,
+                },
+                ..Default::default()
+            },
+        );
+        app.set_component(2);
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    }
+    crate::testing::settle(&app);
+    (app, state, worker)
+}
+
+/// The chosen mask's shapes are pinned over the picture, one each: a
+/// radial at its center, a shape with no place of its own along the
+/// top. A pin's press chooses its shape, and Delete then takes that
+/// shape alone. No pins off the Masks tab or with a tool in hand.
+#[test]
+fn the_chosen_masks_shapes_are_pinned_over_the_picture() {
+    let (app, state, _worker) = three_shapes();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+    }
+    let masks = app.global::<crate::MasksState>();
+    let pins = || {
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+        masks.get_pins().iter().collect::<Vec<_>>()
+    };
+    let shown = pins();
+    assert_eq!(
+        shown.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(),
+        ["Radial", "Luminance", "Color"]
+    );
+    assert_eq!(
+        shown.iter().map(|p| p.icon).collect::<Vec<_>>(),
+        [
+            crate::PinIcon::Radial,
+            crate::PinIcon::Luminance,
+            crate::PinIcon::Color
+        ]
+    );
+    assert_eq!(
+        shown.iter().map(|p| p.index).collect::<Vec<_>>(),
+        [0, 1, 2],
+        "each pin says its shape's row"
+    );
+    assert_eq!(
+        shown.iter().map(|p| p.chosen).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    let center = match &state.borrow().develop.edit.adjustments[0].mask.components[0].shape {
+        Shape::Radial { center, .. } => *center,
+        other => panic!("not a radial: {other:?}"),
+    };
+    let at = source_to_view(&state.borrow(), &app, center[0], center[1]);
+    assert!((shown[0].x - at.0).abs() < 0.5 && (shown[0].y - at.1).abs() < 0.5);
+    assert!(shown[1].x < shown[2].x, "the placeless ones side by side");
+
+    // The Luminance's pin, the second by row, pressed as a screen
+    // reader would.
+    crate::testing::settle(&app);
+    let pin = crate::testing::all_by_id(&app, "Viewport::mask-pin")
+        .into_iter()
+        .nth(1)
+        .expect("the Luminance's pin");
+    pin.invoke_accessible_default_action();
+    assert_eq!(app.get_component(), 1);
+    assert!(pins()[1].chosen);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, slint::platform::Key::Delete);
+    assert_eq!(
+        joins(&state).iter().map(|j| j.0).collect::<Vec<_>>(),
+        ["Radial", "Color"],
+        "the pinned shape alone"
+    );
+    assert_eq!(
+        pins().iter().map(|p| p.index).collect::<Vec<_>>(),
+        [0, 1],
+        "the rows after it renumbered"
+    );
+
+    app.set_panel_tab("Develop".into());
+    assert!(pins().is_empty(), "none off the Masks tab");
+    app.set_panel_tab("Masks".into());
+    assert_eq!(pins().len(), 2);
+    app.invoke_add_shape("Linear".into(), "Add".into());
+    assert!(pins().is_empty(), "none with a tool in hand");
+}
+
+/// The pins and the chosen shape's handles fade out when the pointer
+/// leaves the picture's view, and back when it returns.
+#[test]
+fn the_pins_and_handles_show_only_with_the_pointer_over_the_view() {
+    let (app, state, _worker) = three_shapes();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+    }
+    app.set_component(0);
+    {
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    let shown = |id: &str| {
+        crate::testing::all_by_id(&app, id)
+            .iter()
+            .filter(|e| e.size().width > 0.0)
+            .count()
+    };
+    let masks = app.global::<crate::MasksState>();
+    let settle = || {
+        for _ in 0..4 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(200));
+            crate::testing::settle(&app);
+        }
+    };
+    app.set_mask_handles(ModelRc::from(state.borrow().develop.mask_handles.clone()));
+    settle();
+    assert!(masks.get_pointer_in(), "shown where no pointer is told of");
+    assert!(shown("Viewport::mask-pin") > 0);
+    assert!(shown("Viewport::grip") > 0);
+    let opacity = |app: &App| -> Vec<f32> {
+        crate::testing::all_by_id(app, "Viewport::mask-pin")
+            .iter()
+            .chain(crate::testing::all_by_id(app, "Viewport::grip").iter())
+            .map(|e| e.computed_opacity())
+            .collect()
+    };
+    assert!(
+        opacity(&app).iter().all(|&o| o > 0.99),
+        "{:?}",
+        opacity(&app)
+    );
+    masks.set_pointer_in(false);
+    settle();
+    assert!(
+        opacity(&app).iter().all(|&o| o < 0.01),
+        "{:?}",
+        opacity(&app)
+    );
+    masks.set_pointer_in(true);
+    settle();
+    assert!(
+        opacity(&app).iter().all(|&o| o > 0.99),
+        "{:?}",
+        opacity(&app)
+    );
+}
+
+/// The brush is in hand while a brush is the chosen shape, with no
+/// word on the status line and nothing to finish: choosing the brush's
+/// row takes it up for more strokes into that brush, and another
+/// shape, or another mask, puts it down.
+#[test]
+fn the_brush_is_in_hand_while_its_shape_is_chosen() {
+    let (app, state, _worker) = three_shapes();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments[0]
+            .mask
+            .components
+            .push(Component {
+                shape: Shape::Brush {
+                    strokes: vec![stroke_from(&app, (0.2, 0.2))],
+                },
+                ..Default::default()
+            });
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    }
+    assert_eq!(app.get_placing(), "");
+    app.set_status("".into());
+    app.invoke_component_changed(3);
+    assert_eq!(app.get_placing(), "Brush", "taken up by the choice");
+    assert_eq!(app.get_status(), "", "and nothing said");
+    {
+        let st = state.borrow();
+        let placing = st.develop.placing.as_ref().expect("in hand");
+        assert_eq!(placing.component, Some(3), "for more strokes into it");
+    }
+    assert_eq!(joins(&state).len(), 4, "no brush added beside it");
+    // Its pins stay, to choose another shape by.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+    }
+    {
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    assert_eq!(
+        app.global::<crate::MasksState>().get_pins().iter().count(),
+        4
+    );
+    app.invoke_component_changed(1);
+    assert_eq!(app.get_placing(), "", "put down by another shape");
+    assert!(state.borrow().develop.placing.is_none());
+    app.invoke_component_changed(3);
+    assert_eq!(app.get_placing(), "Brush");
+    app.invoke_new_mask();
+    assert_eq!(app.get_placing(), "", "and by another mask");
+}
+
+/// A learned shape's pin is at the middle of what its model found, and
+/// follows the raster when the shape is made again, however the
+/// allocator places the new one. A shape that is gone leaves nothing
+/// cached behind.
+#[test]
+fn a_learned_shapes_pin_follows_its_raster() {
+    let (app, state, _worker) = three_shapes();
+    let id = {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+        let a = &mut st.develop.edit.adjustments[0];
+        a.mask.components[0].shape = Shape::Subject {};
+        a.id
+    };
+    // What the model found: one column, at the left or at the right.
+    let found = |col: usize| {
+        let mut data = vec![0u8; 16 * 12];
+        for row in 0..12 {
+            data[row * 16 + col] = 255;
+        }
+        Arc::new(Raster::from_data(0.75, 16, data))
+    };
+    let pin_x = |col: usize| {
+        let mut st = state.borrow_mut();
+        st.develop
+            .learned
+            .insert((id, 0), (Shape::Subject {}, found(col)));
+        let st = &*st;
+        show_shape(st, &app, &st.develop.edit);
+        app.global::<crate::MasksState>()
+            .get_pins()
+            .row_data(0)
+            .expect("the subject's pin")
+            .x
+    };
+    let left = pin_x(1);
+    let right = pin_x(14);
+    assert!(
+        right > left + 1.0,
+        "made again, the pin moved: {left} then {right}"
+    );
+    assert_eq!(pins::cached(), 1);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.learned.clear();
+        let st = &*st;
+        show_shape(st, &app, &st.develop.edit);
+    }
+    assert_eq!(pins::cached(), 0, "nothing kept for a shape that is gone");
+}
+
+/// The chosen brush's pin sits where its first stroke began. A press
+/// there paints, rather than choosing the brush it already is.
+#[test]
+fn the_chosen_brush_paints_over_its_own_pin() {
+    let (app, state, _worker) = three_shapes();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+        st.develop.edit.adjustments[0]
+            .mask
+            .components
+            .push(Component {
+                shape: Shape::Brush {
+                    strokes: vec![stroke_from(&app, (0.5, 0.4))],
+                },
+                ..Default::default()
+            });
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    }
+    app.invoke_component_changed(3);
+    assert_eq!(app.get_placing(), "Brush");
+    {
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    crate::testing::settle(&app);
+    let pin = app
+        .global::<crate::MasksState>()
+        .get_pins()
+        .iter()
+        .find(|p| p.index == 3)
+        .expect("the brush's pin");
+    assert!(pin.chosen);
+    let strokes =
+        |state: &Rc<Shared>| match &state.borrow().develop.edit.adjustments[0].mask.components[3]
+            .shape
+        {
+            Shape::Brush { strokes } => strokes.len(),
+            other => panic!("not a brush: {other:?}"),
+        };
+    let before = strokes(&state);
+    let base = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("the viewport")
+        .absolute_position();
+    let (x, y) = (base.x + pin.x, base.y + pin.y);
+    crate::testing::drag(&app, &[(x, y), (x + 6.0, y + 6.0)]);
+    assert_eq!(app.get_component(), 3);
+    assert_eq!(strokes(&state), before + 1, "the press painted");
+}
+
+/// The view numbers a shape's handles as `greycard_edit` does.
+#[test]
+fn the_view_numbers_handles_as_the_shapes_do() {
+    use greycard_edit::mask::handles;
+    let app = window(1);
+    let view = app.global::<crate::MaskHandles>();
+    let n = |v: usize| i32::try_from(v).unwrap();
+    assert_eq!(view.get_linear_count(), n(handles::LINEAR_COUNT));
+    assert_eq!(view.get_linear_turn(), n(handles::LINEAR_TURN));
+    assert_eq!(view.get_radial_count(), n(handles::RADIAL_COUNT));
+    assert_eq!(view.get_radial_ends(), n(*handles::RADIAL_ENDS.start()));
+    assert_eq!(
+        view.get_radial_feathers(),
+        n(*handles::RADIAL_FEATHERS.start())
+    );
+    assert_eq!(view.get_radial_turns(), n(*handles::RADIAL_TURNS.start()));
+    assert_eq!(*handles::RADIAL_TURNS.end() + 1, handles::RADIAL_COUNT);
+}
+
+/// A turn handle has no system cursor that says "turn", so the view
+/// draws a curved arrow at the pointer over one, and only over one.
+#[test]
+fn a_turn_handle_draws_the_rotate_cursor() {
+    use i_slint_backend_testing::ElementHandle;
+    let (app, state, _worker) = three_shapes();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+        // Large enough that the turn handles sit clear of the axis ends.
+        if let Shape::Radial { radius, .. } =
+            &mut st.develop.edit.adjustments[0].mask.components[0].shape
+        {
+            *radius = [0.3, 0.3];
+        }
+    }
+    app.set_component(0);
+    {
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    app.set_mask_handles(ModelRc::from(state.borrow().develop.mask_handles.clone()));
+    crate::testing::settle(&app);
+    let base = ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("the viewport")
+        .absolute_position();
+    let at = |n: usize| {
+        let h = app.get_mask_handles().row_data(n).expect("the handle");
+        slint::LogicalPosition::new(base.x + h.x, base.y + h.y)
+    };
+    let drawn = || ElementHandle::find_by_element_id(&app, "Viewport::turn-cursor").count();
+    let hover = |p: slint::LogicalPosition| {
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved { position: p });
+    };
+    let turn = *greycard_edit::mask::handles::RADIAL_TURNS.start();
+    hover(at(turn));
+    assert_eq!(drawn(), 1, "over a turn handle");
+    hover(at(*greycard_edit::mask::handles::RADIAL_ENDS.start()));
+    assert_eq!(drawn(), 0, "not over an axis end");
+}
+
+/// A shape waits on its model while its mask is asked for and not
+/// answered: not once it failed, not for a quiet ask, and not for
+/// another shape asked at its place.
+#[test]
+fn a_shape_is_pending_while_its_mask_is_asked_and_unanswered() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let mut st = state.borrow_mut();
+    let subject = Shape::Subject {};
+    let sky = Shape::Sky { picks: Vec::new() };
+    assert!(!pending(&st, (1, 0), &subject), "not asked");
+    assert!(!finding(&st));
+    st.develop.asked.insert((1, 0), subject.clone());
+    assert!(pending(&st, (1, 0), &subject));
+    assert!(finding(&st));
+    assert!(!pending(&st, (1, 1), &subject), "another place");
+    assert!(!pending(&st, (1, 0), &sky), "another shape there");
+    // Failed: its row's warning says so, not the ring.
+    st.develop
+        .masks_failed
+        .insert((1, 0), (subject.clone(), None));
+    assert!(!pending(&st, (1, 0), &subject));
+    assert!(!finding(&st));
+    st.develop.masks_failed.clear();
+    // A quiet ask shows nothing.
+    st.develop.quiet.insert((1, 0));
+    assert!(!pending(&st, (1, 0), &subject));
+    assert!(!finding(&st));
+    st.develop.quiet.clear();
+    assert!(pending(&st, (1, 0), &subject));
+}
+
+/// Every Depth shape waits while the frame's one map is asked for,
+/// whichever shape asked and whatever its own window.
+#[test]
+fn every_depth_shape_is_pending_while_the_map_is_asked() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let mut st = state.borrow_mut();
+    let far = Shape::Depth {
+        near: 0.6,
+        far: 1.0,
+        near_feather: 0.1,
+        far_feather: 0.0,
+    };
+    assert!(!pending(&st, (2, 0), &far));
+    st.develop.asked.insert((1, 0), Shape::DEPTH);
+    assert!(pending(&st, (1, 0), &Shape::DEPTH));
+    assert!(pending(&st, (2, 0), &far), "asked by another shape");
+    assert!(!pending(&st, (2, 1), &Shape::Subject {}), "not a Depth");
+    st.develop.masks_failed.insert((1, 0), (Shape::DEPTH, None));
+    assert!(!pending(&st, (2, 0), &far), "the map failed");
 }

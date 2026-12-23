@@ -1506,6 +1506,10 @@ pub(crate) fn starting_edit(raw: &Path) -> (Edit, Option<String>) {
 struct FrameRead {
     starting: Edit,
     camera: Option<String>,
+    /// The stops the file's own `BaselineExposure` puts its start over
+    /// its body's (`baseline::file_lift`), which the Lightroom mapper's
+    /// offset takes off ([`lightroom::frame_offset`]).
+    file_lift: Option<f32>,
     taken: Option<String>,
     stance: Option<greycard_core::decode::Stance>,
     /// Bytes of a raw read for it; none counted for a picture.
@@ -1535,6 +1539,7 @@ impl FrameRead {
             let read = FrameRead {
                 starting: Edit::for_picture(),
                 camera: None,
+                file_lift: None,
                 taken: probe.and_then(|p| p.taken),
                 stance,
                 bytes: 0,
@@ -1575,6 +1580,7 @@ impl FrameRead {
         let read = FrameRead {
             starting,
             camera,
+            file_lift: greycard_edit_io::on_disk::file_lift_of(probe.as_ref()),
             taken: probe.and_then(|p| p.taken),
             stance,
             bytes,
@@ -1702,14 +1708,20 @@ pub fn turn_onto(
 /// became of the crop, the Transform and the turn. An image never
 /// developed takes only its turn and its crop, when it has them (a
 /// crop is no develop adjustment to Lightroom: [`crop_of`]); there is
-/// no edit when it has neither or the settings will not read.
+/// no edit when it has neither or the settings will not read. `offset`
+/// is the Exposure slider's for an edit at the frame's start, whose
+/// lift is `start` stops ([`lightroom::frame_offset`]); over a base
+/// with another lift (an edit made before the frame's start had one)
+/// the slider takes the difference too, so the import lands at the
+/// same stops over the scene whatever it is laid on.
 fn developed(
     image: &Image,
     base: &Edit,
     stance: Option<&greycard_core::decode::Stance>,
-    camera: Option<&str>,
+    (offset, start): (f32, f32),
     turn: u8,
 ) -> (Option<Edit>, Cropped, Transformed, Turned) {
+    let offset = offset + start - base.lift_stops();
     let mut edit = base.clone();
     if !image.edited {
         let turned = turn_onto(&mut edit, stance, &image.shape, turn);
@@ -1744,7 +1756,7 @@ fn developed(
     let Some(imported) = image
         .develop
         .as_deref()
-        .and_then(|s| lightroom::read_table_for(s, "", camera).ok())
+        .and_then(|s| lightroom::read_table_with(s, "", &lightroom::Scales::DEFAULT, offset).ok())
     else {
         return (None, Cropped::None, Transformed::None, Turned::Same);
     };
@@ -1799,10 +1811,11 @@ pub fn imported_edit_with(
     let FrameRead {
         starting,
         camera,
+        file_lift,
         stance,
         ..
     } = FrameRead::of(raw);
-    let offset = lightroom::body_offset(camera.as_deref());
+    let offset = lightroom::frame_offset(camera.as_deref(), file_lift);
     let imported = lightroom::read_table_with(settings, "", scales, offset)?;
     let mut edit = imported.preset.applied(&starting);
     let mut unmapped = imported.unmapped;
@@ -2074,6 +2087,7 @@ fn write_frame(
         FrameRead {
             starting,
             camera,
+            file_lift,
             taken,
             stance,
             bytes,
@@ -2190,6 +2204,10 @@ fn write_frame(
     drop(kept);
     let label = greycard_edit::history::import_label("Lightroom");
     let turn = sidecar.turn;
+    let at_start = (
+        lightroom::frame_offset(camera.as_deref(), file_lift),
+        starting.lift_stops(),
+    );
     let mut tally = |cropped: Cropped, transformed: Transformed, turned: Turned| {
         written.crops_past_edge += usize::from(cropped.past_edge());
         match cropped {
@@ -2220,7 +2238,7 @@ fn write_frame(
         sidecar.line = greycard_edit::Line::start(starting.clone(), turn)
             .expect("a fresh edit waits on no shape");
         let (edit, cropped, transformed, turned) =
-            developed(image, &starting, stance, camera.as_deref(), turn);
+            developed(image, &starting, stance, at_start, turn);
         tally(cropped, transformed, turned);
         if let Some(edit) = edit {
             sidecar.record_as(edit, Some(label.clone()));
@@ -2229,7 +2247,7 @@ fn write_frame(
         changed |= sidecar.line != before;
     } else {
         let (edit, cropped, transformed, turned) =
-            developed(image, sidecar.current(), stance, camera.as_deref(), turn);
+            developed(image, sidecar.current(), stance, at_start, turn);
         tally(cropped, transformed, turned);
         if let Some(edit) = edit {
             changed |= sidecar.record_as(edit, Some(label.clone()));
@@ -2258,7 +2276,7 @@ fn write_frame(
         };
         if let Some(mut line) = sidecar.line_mut(Some(&id)) {
             let (edit, cropped, transformed, turned) =
-                developed(copy, line.current(), stance, camera.as_deref(), turn);
+                developed(copy, line.current(), stance, at_start, turn);
             tally(cropped, transformed, turned);
             if let Some(edit) = edit {
                 changed |= line.record_as(edit, Some(label.clone()));
@@ -3725,7 +3743,9 @@ fn keyword_paths(db: &Connection) -> rusqlite::Result<HashMap<i64, String>> {
             at = *parent;
         }
         chain.reverse();
-        out.insert(id, chain.join("/"));
+        // A slash in one of the catalog's names is a slash within it,
+        // kept escaped as the meta keeps one.
+        out.insert(id, greycard_edit::meta::join_parts(chain));
     }
     Ok(out)
 }
@@ -4493,12 +4513,36 @@ pub(crate) mod tests {
         out
     }
 
+    /// A catalog being written, in one transaction, committed when this
+    /// is dropped: a statement outside one is a commit of its own, each
+    /// a wait on the disk. Drop it before the catalog is read by path.
+    pub(crate) struct Building(Connection);
+
+    impl std::ops::Deref for Building {
+        type Target = Connection;
+
+        fn deref(&self) -> &Connection {
+            &self.0
+        }
+    }
+
+    impl Drop for Building {
+        fn drop(&mut self) {
+            let committed = self.0.execute_batch("COMMIT;");
+            // A second panic would hide the test's own.
+            if !std::thread::panicking() {
+                committed.expect("the test's catalog committed");
+            }
+        }
+    }
+
     /// A catalog of the tables the import reads, in their columns, at
-    /// `schema`, empty.
-    pub(crate) fn empty_catalog(path: &Path, schema: &str) -> Connection {
-        let db = Connection::open(path).unwrap();
+    /// `schema`, empty, and open to be written.
+    pub(crate) fn empty_catalog(path: &Path, schema: &str) -> Building {
+        let db = Building(Connection::open(path).unwrap());
         db.execute_batch(
-            "CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
+            "BEGIN;
+             CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
              CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, id_global,
                  absolutePath, name, relativePathFromCatalog);
              CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, id_global, parentId,
@@ -4668,7 +4712,7 @@ pub(crate) mod tests {
     }
 
     struct Setup {
-        dir: PathBuf,
+        dir: greycard_core::testing::Scratch,
         catalog: PathBuf,
         here: PathBuf,
         options: Options,
@@ -5496,11 +5540,15 @@ pub(crate) mod tests {
              INSERT INTO AgLibraryKeyword VALUES (2, 'a', 'People', 1);
              INSERT INTO AgLibraryKeyword VALUES (3, 'b', 'Family', 2);
              INSERT INTO AgLibraryKeyword VALUES (4, 'c', 'Ana', 3);
-             INSERT INTO AgLibraryKeyword VALUES (5, 'd', 'Dusk', 1);",
+             INSERT INTO AgLibraryKeyword VALUES (5, 'd', 'Dusk', 1);
+             INSERT INTO AgLibraryKeyword VALUES (6, 'e', 'Music', 1);
+             INSERT INTO AgLibraryKeyword VALUES (7, 'f', 'AC/DC', 6);",
         )
         .unwrap();
         let paths = keyword_paths(&db).unwrap();
         assert_eq!(paths.get(&4).map(String::as_str), Some("People/Family/Ana"));
+        // A slash in a name is a slash within it, not a level.
+        assert_eq!(paths.get(&7).map(String::as_str), Some(r"Music/AC\/DC"));
         assert_eq!(paths.get(&5).map(String::as_str), Some("Dusk"));
         assert!(!paths.contains_key(&1), "the tree's root is no keyword");
         drop(db);
@@ -5807,7 +5855,10 @@ pub(crate) mod tests {
     /// the develop settings given, written by an import: where it is,
     /// where its frames are, and the report. Large enough that a 5
     /// degree turn of the whole frame runs well past the edge.
-    fn past_edge_shoot(what: &str, frames: &[(&str, String)]) -> (PathBuf, PathBuf, Report) {
+    fn past_edge_shoot(
+        what: &str,
+        frames: &[(&str, String)],
+    ) -> (greycard_core::testing::Scratch, PathBuf, Report) {
         let dir = scratch(&format!("lrcat-{what}"));
         let catalog = dir.join("Past.lrcat");
         let here = dir.join("photos");
@@ -6069,6 +6120,57 @@ pub(crate) mod tests {
         rest.geometry = start.geometry.clone();
         assert_eq!(rest, start, "the settings not mapped");
         greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A catalog's edit of an Adobe DNG of a measured body (a GFX's,
+    /// its tag the body's own -0.01) lands where an import of the
+    /// body's raw lands, at the same stops over the scene, whether it is
+    /// laid over the frame's start (which carries the file's lift) or
+    /// over an edit of ours made before the start had one.
+    #[test]
+    fn a_catalog_edit_of_a_measured_bodys_dng_lands_where_its_raw_does() {
+        use greycard_edit::baseline::{file_lift, for_make_model};
+        let (make, model, gfx) = ("FUJIFILM", "GFX100S II", "Fujifilm GFX 100S II");
+        let body = for_make_model(make, model);
+        let lift = file_lift(Some(-0.01), make, model);
+        assert!(lift.is_some_and(|l| l < 0.0), "{lift:?}");
+        let image = Image {
+            id: 1,
+            file: 1,
+            root: 1,
+            relative: "a.dng".into(),
+            master: None,
+            copy_name: None,
+            meta: Default::default(),
+            rated: false,
+            odd_label: None,
+            develop: Some("s = { Exposure2012 = 0.5 }".into()),
+            process: None,
+            edited: true,
+            shape: Default::default(),
+            size: None,
+            captured: None,
+        };
+        let stops = |base: &Edit, at: (f32, f32)| {
+            let (edit, ..) = developed(&image, base, None, at, 0);
+            let edit = edit.unwrap();
+            body + edit.lift_stops() + edit.light.exposure
+        };
+        let raw = stops(
+            &Edit::default(),
+            (lightroom::frame_offset(Some(gfx), None), 0.0),
+        );
+        let start = Edit {
+            lift,
+            ..Edit::default()
+        };
+        let at = (lightroom::frame_offset(Some(gfx), lift), start.lift_stops());
+        let mut old = Edit::default();
+        old.light.tone.contrast = 1.1;
+        for base in [&start, &old] {
+            let dng = stops(base, at);
+            assert!((dng - raw).abs() < 1e-5, "{dng} against {raw}");
+        }
     }
 
     /// A catalog's edit of a phone's DNG, and a RawTherapee profile's,

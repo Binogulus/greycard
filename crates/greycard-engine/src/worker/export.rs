@@ -217,11 +217,14 @@ pub(super) fn seeded(edit: &Edit, seed: bool, input: Option<&Input>) -> Edit {
 /// `path`, the open file's base and learned pair left as they were for
 /// the next develop. The edit it is written under, the file to write,
 /// and what of the edit was left out. With `gpu`, its device stages run
-/// there.
+/// there. `others`, the worker's other models, let go what a film's
+/// print does not fit beside, with the open frame's `open_beside` bytes
+/// held too.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn export_other(
     frame: &crate::queue::Frame,
     ai: &mut Ai,
+    (others, open_beside): (Vec<&mut Ai>, u64),
     cache: Option<&greycard_ai::DenoiseCache>,
     lenses: Option<&greycard_lens::Database>,
     gpu: &mut Option<greycard_gpu::Context>,
@@ -237,7 +240,10 @@ pub(super) fn export_other(
     let developed = crate::memory::pixels(&input.walked().facts(frame.turn % 4));
     // A set frame is no develop of the window's: its fills are said
     // under the generation no develop has.
-    let mut models = WorkerModels::new(ai, cache, deliver, 0).with_stop(stop.clone());
+    let mut models = WorkerModels::new(ai, cache, deliver, 0)
+        .with_stop(stop.clone())
+        .with_others(others)
+        .with_open_beside(open_beside);
     let (rendered, mut left_out) = walk_export(
         input,
         &edit,
@@ -448,22 +454,21 @@ pub(super) fn walk_for_export(
     };
     // The develop's line, its denoiser and fills in its words.
     super::develop::warn_failed_fills(&fills);
-    let parts: Vec<String> = super::develop::learned_part(&learned)
+    let parts: Vec<String> = super::develop::learned_part(&learned, &walked.seconds)
         .into_iter()
-        .chain(
-            walked
-                .seconds
-                .iter()
-                .map(|(stage, s)| format!("{stage} {s:.2} s")),
-        )
+        .chain(walked.seconds.iter().map(|t| t.to_string()))
         .chain(super::develop::fill_parts(&fills))
         .collect();
     tracing::info!(
-        "developed {}x{} for the export: {}, total {:.2} s",
+        "developed {}x{} for the export: {}; {}",
         image.width,
         image.height,
         parts.join(", "),
-        started.elapsed().as_secs_f64()
+        super::base::spent(
+            &walked.seconds,
+            fills.seconds + fills.failed_seconds,
+            started.elapsed().as_secs_f64()
+        )
     );
     Ok((image, finish, left_out))
 }

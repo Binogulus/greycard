@@ -23,13 +23,17 @@ on:
   # Branches only: a tag's push runs this through release.yml instead,
   # which publishes nothing until it is green.
   # A push that changes only the docs runs nothing: no job here reads
-  # them but the layering test, which reads docs/architecture.md.
+  # them but the layering test, which reads docs/architecture.md, and
+  # greycard-edit's census, which reads two guide pages
+  # (tools/affected/rules.toml keeps the list).
   push:
     branches: ['**']
     paths:
       - '**'
       - '!docs/**'
       - 'docs/architecture.md'
+      - 'docs/guide/preset-format.md'
+      - 'docs/guide/presets-and-history.md'
       - '!README.md'
   pull_request:
   workflow_call:
@@ -60,6 +64,7 @@ env:
   # leaves them at 0 for a quick build at a desk: a leg is an hour of
   # tests running to four minutes of them building, and with the
   # dependencies already at 2 the loops left are ours (issue 359).
+  # greycard-slint alone stays at 0, by its own profile in Cargo.toml.
   # Debug assertions and overflow checks belong to the dev profile and
   # not to the level, so they stay on. Set for the whole workflow, so
   # clippy, the ONNX Runtime step and the tests share one build of
@@ -67,12 +72,75 @@ env:
   CARGO_PROFILE_DEV_OPT_LEVEL: 1
 
 jobs:
-  check:
+  # The tests a change reaches, as a nextest filterset for the check
+  # job (docs/notes/choosing-the-tests-from-the-diff.md). A pull
+  # request is compared with the branch it goes into, a branch's push
+  # with where it left the default branch; the default branch itself,
+  # a tag's release and anything else run every test, so whatever a
+  # selection missed is still caught at the merge. tools/affected's own
+  # tests check its rules against the tree first: a file no rule
+  # covers, or a file a crate reads from outside its folder that does
+  # not reach that crate, fails here.
+  select:
     if: github.event_name != 'schedule'
+    name: choose the tests
+    runs-on: ubuntu-24.04
+    outputs:
+      filterset: ${{ steps.pick.outputs.filterset }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Both ends of the comparison, and the default branch.
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/affected
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: The rules against the tree
+        run: cargo test --locked --release --manifest-path tools/affected/Cargo.toml
+
+      - name: Choose
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          # A pull request's checkout is the merge of its head into the
+          # base branch, whose first parent is the base.
+          case "$EVENT:$REF" in
+            pull_request:*) base=HEAD^1 ;;
+            push:refs/heads/"$DEFAULT") base= ;;
+            push:refs/heads/*) base=$(git merge-base "origin/$DEFAULT" HEAD) ;;
+            *) base= ;;
+          esac
+          filterset='all()'
+          if [ -n "$base" ]; then
+            cargo build --locked --release --manifest-path tools/affected/Cargo.toml
+            tools/affected/target/release/greycard-affected --format json "$base" HEAD
+            filterset=$(tools/affected/target/release/greycard-affected "$base" HEAD)
+          fi
+          echo "filterset=$filterset" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Tests::$filterset"
+
+  check:
+    # After the choice, and still when it failed: then every test runs.
+    needs: select
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     name: fmt, clippy, test (${{ matrix.os }})
     # A run takes 70 to 100 minutes; a hung test would otherwise hold
     # the runner for GitHub's six hours.
     timeout-minutes: 150
+    env:
+      # none() skips the build and the tests; clippy still runs.
+      FILTERSET: ${{ needs.select.outputs.filterset || 'all()' }}
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +157,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: The runner's machine
         # A hosted runner of one label is not always the same machine:
@@ -171,12 +239,13 @@ jobs:
         # static build into target/debug beside Dawn, so the tests that
         # open a model (a missing file on each provider, the record's
         # build fingerprint) run here as they did when it was linked in.
+        if: env.FILTERSET != 'none()'
         run: scripts/ort-dylib.sh debug
 
       # A prebuilt binary at a pinned version, a few seconds; built
       # from source it is minutes of every run.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-nextest@0.9.152
 
@@ -184,7 +253,8 @@ jobs:
         # The workspace's own crates cached by a hash of what goes into
         # each compile, in the Actions cache: rust-cache keeps only the
         # dependencies, and without this every run compiles every crate
-        # of ours, greycard-slint's 8 to 19 minutes among them (#359).
+        # of ours, greycard-slint among them: 4 minutes by itself on
+        # Linux and 11 on the Mac (#359).
         # Libraries only; anything linked (test binaries, a library's
         # test build) can't be cached. Written from master only, like
         # rust-cache: a pull request reads master's entries. Only the
@@ -204,7 +274,12 @@ jobs:
         # opt-level 1 the workspace's own crates build on every run,
         # since rust-cache keeps only the dependencies (issue 359). The
         # same command and environment as the run, so nothing builds
-        # twice.
+        # twice. Every test binary is built whatever the selection: a -p
+        # list would unify features over fewer packages and miss
+        # master's sccache entries, and a selection with greycard-ui in
+        # it (nearly all) waits on greycard-slint and builds the rest
+        # beside it anyway.
+        if: env.FILTERSET != 'none()'
         env:
           GREYCARD_REQUIRE_ORT: '1'
           GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
@@ -213,7 +288,7 @@ jobs:
           SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/master' && 'READ_WRITE' || 'READ_ONLY' }}
           SCCACHE_IDLE_TIMEOUT: '0'
           RUSTC_WRAPPER: sccache
-        run: cargo nextest run --locked --profile ci --no-run --timings
+        run: cargo nextest run --locked --profile ci -E "$FILTERSET" --no-run --timings
 
       - name: sccache's hits
         # What came from the cache and what could not, in the log.
@@ -222,7 +297,7 @@ jobs:
 
       - name: The build's timings
         if: success() || failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cargo-timings-${{ matrix.os }}
           path: target/cargo-timings/cargo-timing.html
@@ -244,7 +319,8 @@ jobs:
         # run red instead of leaving the runtime paths unchecked.
         # Under nextest, a process a test over all the binaries at once
         # (.config/nextest.toml), where cargo test ran the
-        # binaries in turn.
+        # binaries in turn. Only the tests the select job chose.
+        if: env.FILTERSET != 'none()'
         env:
           GREYCARD_REQUIRE_ORT: '1'
           GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
@@ -253,11 +329,12 @@ jobs:
           SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/master' && 'READ_WRITE' || 'READ_ONLY' }}
           SCCACHE_IDLE_TIMEOUT: '0'
           RUSTC_WRAPPER: sccache
-        run: cargo nextest run --locked --profile ci
+        run: cargo nextest run --locked --profile ci -E "$FILTERSET"
 
       - name: cargo test --doc
         # nextest runs no doctests. The workspace has none today, and
         # this is seconds on the build above; one added later runs here.
+        if: env.FILTERSET != 'none()'
         run: cargo test --locked --doc
 
   # clippy for aarch64-apple-darwin, on Linux: the macOS-only code is
@@ -271,7 +348,7 @@ jobs:
     name: clippy for macOS, on Linux
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -306,13 +383,34 @@ jobs:
     name: translation catalogs
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The words' check compares with the commit before: on a pull
+          # request the merge commit's first parent, the base branch.
+          fetch-depth: 2
 
       - name: The check's own cases
         run: python3 scripts/translations-check.py --self-test
 
+      # A pull request leaves the template alone (CONTRIBUTING.md), so a
+      # string it adds or drops is a note there, and on master too: the
+      # template is refreshed in batches, not at every merge. A release
+      # branch or a tag fails on a template that is behind, so no
+      # release ships one.
       - name: The catalogs against the source
-        run: python3 scripts/translations-check.py
+        run: python3 scripts/translations-check.py ${{ !(startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release-')) && '--template-behind' || '' }}
+
+      - name: The comment guard's rules
+        run: python3 scripts/comment-guard.py --self-test
+
+      # The window's strings that a pull request adds or changes, against
+      # docs/ui-words.md: an error fails, a warning is an annotation.
+      # Pull requests only, so a push never fails on strings already in.
+      - name: The window's words
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/ui-words-check.py --self-test
+          python3 scripts/ui-words-check.py --base HEAD^1
 
   # The fuzz targets in fuzz/ still build against the crates they
   # read: a workspace of their own, which nothing above compiles, run
@@ -324,7 +422,7 @@ jobs:
     name: fuzz targets build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -350,7 +448,7 @@ jobs:
     name: third-party notices
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -367,7 +465,7 @@ jobs:
       # master's copy serves the release's Linux leg.
       - name: cargo-about from the cache
         id: cargo-about
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/cargo-about
@@ -393,7 +491,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked --version 0.22.2
@@ -417,7 +515,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked --version 0.22.2

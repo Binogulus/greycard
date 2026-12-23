@@ -76,7 +76,7 @@ fn a_picture_in_full_floats_is_three_planes() {
     let model = ctx
         .dehaze_reduced(&up)
         .unwrap()
-        .model(&DehazeOptions { amount: 0.6 })
+        .model(&DehazeOptions::new(0.6))
         .expect("a model");
     let (after_dehaze, _) = ctx.dehaze(&up, &model).unwrap();
     let Some(report) = ctx.device().generate_allocator_report() else {
@@ -197,4 +197,24 @@ fn what_a_read_back_costs() {
             (w * h * 12) as f64 / down_best / 1e9
         );
     }
+}
+
+/// A download whose map callback another thread took and dropped
+/// (issue 694) still reads its picture to the bit, once the wait's
+/// bound has passed.
+#[test]
+fn a_download_whose_callback_never_came_reads_back() {
+    let Some(ctx) = context() else { return };
+    let image = picture(301, 97);
+    let up = ctx.upload(&image).unwrap();
+    ctx.hide_map_callbacks(1);
+    let started = std::time::Instant::now();
+    let back = ctx.download(&up).unwrap();
+    assert!(started.elapsed() >= greycard_gpu::MAP_WAIT);
+    let same = back
+        .data
+        .iter()
+        .zip(&image.data)
+        .all(|(a, b)| a.to_bits() == b.to_bits());
+    assert!(same, "the picture changed on its way");
 }

@@ -23,6 +23,10 @@
 // DNG specification describes for `ProfileToneCurve` (Adobe's); the
 // code is ours, written from the specification, as `profile_tone.rs`
 // and `tone_curve.rs` are.
+//
+// The curvature model of the linear gradient in `shape_at` (edge
+// distance d = y0 - c * x0^2) is the idea used by darktable's gradient
+// mask; the formula alone, no code of it.
 
 struct Params {
     view: vec2<f32>,
@@ -148,7 +152,9 @@ struct Params {
     // mid grey, in xy (`Guide::range`): where the highlights ramp sits,
     // as `highlights_span` in `finish.rs` places it. A typical frame's
     // when there is no plane. In z a merge's headroom, the stops it
-    // keeps over display white (`Kept` in `finish.rs`); none otherwise.
+    // keeps over display white (`Kept` in `finish.rs`); none otherwise. In
+    // w the stops a film took of the scene, which the regions are read
+    // at (`Source::region_stops`); none otherwise.
     frame_range: vec4<f32>,
     // The target pixel this view's top left corner sits at: nonzero
     // for a view drawn into a part of the target, the compare view's
@@ -218,6 +224,8 @@ struct Params {
     // luminance as the highlights and shadows are; `finish.rs` says
     // where it acts. In y the picture's acting grain Amount, 0 to 2,
     // which the masks' Amounts add to (`Grain::drawn`, `grain_share`).
+    // Over a film's print, w is 1 and z is where the white point
+    // pivots, as `Source::whites_pivot` in `finish.rs` places it.
     tone: vec4<f32>,
     // The output sharpen (`output_sharpen.rs`): the picture's amount
     // (none while its section is off and a mask's share runs it) in x,
@@ -252,7 +260,8 @@ struct Params {
     pro_out1: vec4<f32>,
     pro_out2: vec4<f32>,
     // In x 1 where the vignette acts on the picture as shown, after
-    // the look table, rather than in the exposure (`vignette::Place`).
+    // the look table, rather than in the exposure (`vignette::Place`);
+    // its center in y and z, as fractions of the frame.
     vignette_place: vec4<f32>,
     // The output's op (`Gamut`, `gamut_output`): the rail's on, knee,
     // limit, and the bound's soft share; the bound's on, onset, and
@@ -338,7 +347,7 @@ struct Local {
 };
 
 // A mask's shape, as `mask.rs` has it: kind 0 is linear (a: from,
-// to), kind 1 radial (a: center, radii; b: angle in radians,
+// to; b.x its bend, zero when straight), kind 1 radial (a: center, radii; b: angle in radians,
 // feather), kind 2 a brush (its layer of `brushes`, or of
 // `wide_rasters` where `wide` says so, its raster's aspect in b.x and
 // its size in texels in b.yz), kind 3 a raster not made yet; kind 4 a
@@ -892,12 +901,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var g = 0.0;
     let has_guide = p.guide.z > 0.5;
     if (has_guide) {
-        g = look.contrast * (guide_at(full_at) + look.exposure);
+        g = look.contrast * (guide_at(full_at) + look.exposure + p.frame_range.w);
     }
     // The frame's range at the picture's own exposure and contrast,
     // not this pixel's, as `finish_pixel_with` has it.
-    let span = highlights_span(p.frame_range.xy, p.exposure, p.contrast);
-    let kept = kept_of(p.frame_range.xy, p.exposure, p.contrast, p.frame_range.z);
+    let span = highlights_span(p.frame_range.xy, p.exposure + p.frame_range.w, p.contrast);
+    let kept = kept_of(p.frame_range.xy, p.exposure + p.frame_range.w, p.contrast, p.frame_range.z);
     let shaped = shape(c, look, g, has_guide, span, kept);
     // 1: a picture already rendered for a display, which takes the
     // shape and a clip at white, not a second curve.
@@ -1439,7 +1448,7 @@ fn vignette_shown(c: vec3<f32>, stops: f32) -> vec3<f32> {
 // How much of the vignette acts at a fraction of the frame, as
 // `Vignette::at` in `vignette.rs`.
 fn vignette_at(uv: vec2<f32>, aspect: f32) -> f32 {
-    let pq = 2.0 * uv - 1.0;
+    let pq = 2.0 * (uv - p.vignette_place.yz);
     let r = clamp(p.vignette.w, -1.0, 1.0);
     let stretch = pow(select(1.0 / aspect, aspect, aspect >= 1.0), max(r, 0.0));
     var xy: vec2<f32>;
@@ -1542,7 +1551,16 @@ fn shape_at(sh: Shape, uv: vec2<f32>, sample: vec3<f32>) -> f32 {
         let d = sh.a.zw - sh.a.xy;
         let len2 = dot(d, d);
         if (len2 >= 1e-12) {
-            s = 1.0 - step_up(0.0, 1.0, dot(uv - sh.a.xy, d) / len2);
+            let q = uv - sh.a.xy;
+            var t = dot(q, d) / len2;
+            // Curved, the ramp reads the distance from a parabola
+            // (d = y0 - c * x0^2, the idea used by darktable's gradient
+            // mask), as `LinearRamp::at` in `mask.rs`.
+            if (sh.b.x != 0.0) {
+                let across = q.x * d.y - q.y * d.x;
+                t = t - sh.b.x * across * across;
+            }
+            s = 1.0 - step_up(0.0, 1.0, t);
         }
     } else if (sh.kind == 2u) {
         s = raster_at(sh.wide, sh.layer, sh.b.yz, uv.x, uv.y / sh.b.x);
@@ -1872,7 +1890,7 @@ fn shape(x: vec3<f32>, look: Look, g: f32, has_guide: bool, span: vec2<f32>, kep
         ramp_span = vec2<f32>(top - width, width);
     }
     let shifted = read + highlights * highlights_weight(read, ramp_span);
-    let pivot = clamp(span.x, WHITES_PIVOT.x, WHITES_PIVOT.y);
+    let pivot = select(clamp(span.x, WHITES_PIVOT.x, WHITES_PIVOT.y), p.tone.z, p.tone.w > 0.5);
     return black_point(whites_roll(white_point(c * exp2(shifted - l), look.whites, pivot), look.whites), look.blacks);
 }
 
@@ -2863,7 +2881,9 @@ fn tone(scene: vec3<f32>) -> vec3<f32> {
 // The camera profile's tone curve at `x`, as `ToneCurve::at`: held to
 // 0..1 (a NaN is the bottom), the table read by linear interpolation.
 fn profile_curve_at(x: f32) -> f32 {
-    let v = select(0.0, min(x, 1.0), x > 0.0);
+    // The NaN found by its bits, as in `tone_profile`.
+    let nan = (bitcast<u32>(x) & 0x7fffffffu) > 0x7f800000u;
+    let v = select(select(0.0, min(x, 1.0), x > 0.0), 0.0, nan);
     let y = v * 4096.0;
     let i = min(u32(y), 4095u);
     let f = y - f32(i);
@@ -2878,7 +2898,11 @@ fn profile_curve_at(x: f32) -> f32 {
 // channels all on the curve; then back.
 fn tone_profile(scene: vec3<f32>) -> vec3<f32> {
     let q = vec3<f32>(dot(p.pro_in0.xyz, scene), dot(p.pro_in1.xyz, scene), dot(p.pro_in2.xyz, scene)) * p.profile.x;
-    let c = select(vec3<f32>(0.0), min(q, vec3<f32>(1.0)), q > vec3<f32>(0.0));
+    // A NaN is black, as on the CPU, found by its bits as in `tone`:
+    // an RX 7800 XT under Vulkan compared a NaN over zero and drew it
+    // white.
+    let nan = (bitcast<vec3<u32>>(q) & vec3<u32>(0x7fffffffu)) > vec3<u32>(0x7f800000u);
+    let c = select(select(vec3<f32>(0.0), min(q, vec3<f32>(1.0)), q > vec3<f32>(0.0)), vec3<f32>(0.0), nan);
     let hi = max(c.x, max(c.y, c.z));
     let lo = min(c.x, min(c.y, c.z));
     let top = profile_curve_at(hi);

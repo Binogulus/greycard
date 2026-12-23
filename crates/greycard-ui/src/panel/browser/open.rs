@@ -441,6 +441,16 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
     open_frame(st, app, worker, i);
 }
 
+/// Info's lines on how the frame was shot, emptied as another frame
+/// is chosen: the last one's are not this one's.
+fn clear_shot(app: &App) {
+    app.set_shot_camera("".into());
+    app.set_shot_exposure("".into());
+    app.set_shot_size("".into());
+    app.set_shot_time("".into());
+    app.set_shot_when("".into());
+}
+
 /// Frame `i` picked while its sidecar stands in from its row: it is
 /// the current frame from now, the panel shows the default edit that
 /// stands in, read-only, the status says the sidecar is being read,
@@ -487,9 +497,20 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
         st.develop.edit = edit;
         st.views.panel_stand_in = Some(path.clone());
         show_history(st, app);
+        // The frame's own picture stands in from now, not when its
+        // sidecar lands: on a slow share that read is long, and the
+        // frame before's picture would stay up under this one's name.
+        crate::panel::cull::start_placeholder(st, app, i);
     }
     app.set_selected(row);
     show_file_name(st, app, Some(&path));
+    clear_shot(app);
+    if st.culling.cull.is_some() {
+        // Culling has its lines from the index, so a step never
+        // blinks them.
+        crate::panel::cull::show_shot(st, app);
+        crate::panel::time_shift::show_shot_time(st, app);
+    }
     app.set_busy(true);
     let line = tr!("reading {}'s sidecar...", file_name(&path));
     app.set_status(line.as_str().into());
@@ -566,7 +587,21 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // fill or without by its own kind.
     st.develop.fill_takes = None;
     app.set_highlight_fill_takes(true);
-    let offline = !crate::rows::is_loaded(st, i);
+    app.set_hot_pixels_takes(true);
+    // A frame whose sidecar could not be read (a later build's, or
+    // one damaged) is not offline: its file is here, so it develops
+    // under the default edit standing in, its panel the stand-in's
+    // and nothing recorded for it, the status line saying why.
+    // Only a frame whose sidecar is still on its way, or under a
+    // root that is offline, has nothing to develop.
+    let unread = if crate::rows::is_loaded(st, i) || crate::rows::is_offline(st, i) {
+        None
+    } else {
+        st.from_row
+            .get(st.file_of(i))
+            .and_then(|r| r.unread.clone())
+    };
+    let offline = !crate::rows::is_loaded(st, i) && unread.is_none();
     // The session's first open, whichever way it goes, is the one
     // the command line's mask, patch and zoom are for. A first file
     // the index stands in is current before this open, from its
@@ -646,6 +681,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.generation += 1;
         app.set_selected(row);
         show_file_name(st, app, Some(&file));
+        // Nothing opens to say how it was shot: the index has its time.
+        clear_shot(app);
+        crate::panel::time_shift::show_shot_time(st, app);
         app.set_busy(false);
         show_history(st, app);
         crate::rows::say_offline_for(
@@ -669,11 +707,12 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.crop_fit_due = None;
         app.set_level_mode(false);
         app.set_guide_mode("".into());
-    } else {
+    } else if unread.is_none() {
         // Before the edit reaches the panel, and so before any
         // refit can run on it: a sidecar from an older build
         // does not know which way up its Original crop goes
-        // until the frame does.
+        // until the frame does. A stand-in under an unreadable
+        // sidecar is not the frame's edit, and is not migrated.
         migrate_opening(st, i);
         // What is placed on it waits on a shape nothing can measure
         // (§724): it opens read-only, every change put back
@@ -692,6 +731,8 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // cells were made has nothing to open, and the list follows.
     let Some(line) = st.line(i) else {
         tracing::warn!("{}: no such version to open", file_name(&file));
+        // Nor any wait for it: a pick's would stand over the view.
+        drop_placeholder(st, app);
         return;
     };
     let mut edit = queued.unwrap_or_else(|| line.current().clone());
@@ -773,16 +814,20 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     st.views.selected_at = Some(std::time::Instant::now());
     app.set_selected(row);
     show_file_name(st, app, Some(&file));
-    // The last file's shot is not this one's; the open says
-    // what this one was.
-    app.set_shot_camera("".into());
-    app.set_shot_exposure("".into());
-    app.set_shot_size("".into());
-    app.set_shot_time("".into());
-    app.set_status(tr!("decoding...").into());
+    // The open says what this one was.
+    clear_shot(app);
+    // A frame standing in under an unreadable sidecar keeps its
+    // warning on the status line, and its panel the stand-in's, so
+    // nothing the panel does is recorded for it.
+    if let Some(why) = &unread {
+        st.views.panel_stand_in = Some(file.clone());
+        app.set_status(why.as_str().into());
+    } else {
+        app.set_status(tr!("decoding...").into());
+    }
     app.set_busy(true);
     show_history(st, app);
-    worker.send(open_job(st, i, edit));
+    worker.send(open_job(st, app, i, edit));
     crate::panel::beside::let_picture_go(st, app);
     // The frames the arrow keys reach from here and beyond, deeper the
     // way the strip is being walked, for the worker to make their bases
@@ -796,20 +841,27 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     st.develop.neighbors_sent = Some(NeighborsSent::of(st, i, st.develop.generation));
     // The frame's own camera JPEG, to stand in for that
     // develop: after the job, so the decode that matters
-    // most is under way first.
-    start_placeholder(st, app, i);
+    // most is under way first. A pick's picture already up from
+    // while its sidecar was read stays, and the view on it.
+    if !crate::panel::cull::keep_wait(st, i, st.develop.generation) {
+        start_placeholder(st, app, i);
+    }
     // Its neighbors' pictures come as the strip or the grid follows it
     // there and says what it shows.
     show_set(st, app);
 }
 
 /// The job that has the worker open frame `i` under `edit`, at the
-/// current generation. Every open the panel sends is made here, so
-/// the masks' rasters the panel holds always name the file the worker
-/// has open (`panel::mask::learned_for`): a raster made on another
-/// file is never drawn on this one, and none made on this one is
-/// dropped as another's.
-pub(crate) fn open_job(st: &mut State, i: usize, edit: Edit) -> Job {
+/// current generation. Opens are made here or in the reread
+/// (`reread_open`); either way the masks' rasters the panel holds
+/// always name the file the worker has open
+/// (`panel::mask::learned_for`): a raster made on another file is
+/// never drawn on this one, and none made on this one is dropped
+/// as another's. And either way the open is developed as the
+/// dropper sees it while one is out (`edit_to_develop`): a frame
+/// change mid-pick lands the scan, not the conversion, so the base
+/// it reads is the new frame's own.
+pub(crate) fn open_job(st: &mut State, app: &App, i: usize, edit: Edit) -> Job {
     // Whatever the Original kept of the frame before goes, its texture
     // with it: culling's switches open by here too.
     crate::panel::original::forget(st);
@@ -825,7 +877,7 @@ pub(crate) fn open_job(st: &mut State, i: usize, edit: Edit) -> Job {
     Job::Open {
         path,
         version,
-        edit,
+        edit: crate::panel::edit::edit_to_develop(app, &edit),
         generation: st.develop.generation,
         seed_blend: match st.views.queued_open {
             Some(f) => f.seed,

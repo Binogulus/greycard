@@ -22,9 +22,14 @@ for and not yet decided, and an item there is not a yes.
 
 ## The rules of the code
 
-- `cargo test`, `cargo clippy --all-targets`, and `cargo fmt`, all
-  clean. The GPU tests also run on a software Vulkan driver such as
-  Mesa's lavapipe, which finds what two vendors hide.
+- `cargo test -p <crate>` for each affected crate, `cargo clippy
+  --all-targets`, and `cargo fmt`, all clean. Affected means the crates
+  you changed and the ones that depend on what you changed in them. CI
+  runs the tests a pull request reaches (`tools/affected`) and the
+  whole suite on master, so run it yourself only when the change
+  reaches most of the workspace. The GPU tests also run on a software
+  Vulkan driver such as Mesa's lavapipe, which finds what two vendors
+  hide.
 - Every pipeline op has a CPU reference with a test. A GPU
   implementation is checked against it, never the other way.
 - `greycard-core` never depends on a UI toolkit, a display rendering
@@ -37,9 +42,11 @@ for and not yet decided, and an item there is not a yes.
   at a stated byte count, with the preview and the serial numbers
   zeroed. A sample for a new body goes to raw.pixls.us, with the link
   in the issue.
-- The UI's wording is uneven and we want it consistent, so a rename
-  or new text starts as an issue rather than a pull request. Help
-  tidying it is welcome. Log lines are free.
+- The window's words follow `docs/ui-words.md`: run
+  `python3 scripts/ui-words-check.py` before the pull request, and CI
+  runs it too. A new term is raised in the pull request, not invented
+  quietly. A change to the words leaves `translations/` alone; I
+  refresh the catalogs at the merge. Diagnostics go to the log, and log lines are free.
 - American spelling ("grey" excepted), and the Oxford comma.
 
 ## A pull request

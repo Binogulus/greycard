@@ -1,13 +1,16 @@
-# The Develop tab
+# The Edit, Effects, and Film tabs
 
-The **Develop** tab holds the edits for the whole picture. This
-chapter goes through it top to bottom, then the **Effects** tab under
-it in the right tool strip, which holds the vignette, the grain, and
-the ways light spreads (see [The Effects tab](#the-effects-tab)). After
-Effects, a raw has a **Film** tab (**Shift+F**) once the film data is
-downloaded: a film negative printed on a paper. For
-edits to part of the picture, see [Masks](masks.md). For presets and undo, see
-[Presets, history and several frames](presets-and-history.md).
+These three of Develop's tabs, on the strip at the right, hold the
+edits for the whole picture. **Edit** (**E**) has the look, the white
+balance, the light, the color, and the detail; this chapter goes
+through it top to bottom. [Effects](#the-effects-tab) (**Shift+E**)
+has the vignette, the grain, and the ways light spreads.
+[Film](#the-film-tab) (**Shift+F**) turns a scanned negative into a
+positive, and prints a raw as if shot on film.
+
+The strip's other tabs have chapters of their own: see [Crop and
+retouch](crop-and-retouch.md) and [Masks](masks.md). For presets and
+undo, see [Presets, history and several frames](presets-and-history.md).
 
 ## Working with the panel
 
@@ -20,9 +23,11 @@ pan and zoom straight away.
 
 ### Moving around the picture
 
-- A **click** on the picture zooms to 1:1 there, and another goes
-  back to fit. **Space** does the same, and **Z** zooms to 3:1.
-  From the fit view on a CR3, CR2, NEF, ARW, RAF, RW2, ORF, or ORI
+- A **click** on the picture zooms to 100% there, or to the zoom you
+  last picked from the list under the Navigator's last button, and
+  another click goes back to fit or fill, whichever you chose last.
+  Zooming by hand does not change where a click goes. **Space** zooms to
+  1:1 and back, and **Z** to 3:1. From fit or fill on a CR3, CR2, NEF, ARW, RAF, RW2, ORF, or ORI
   raw, both keys zoom where the camera focused, when the file says
   where.
 - A **middle click** on the picture zooms to 200% there, and another
@@ -31,7 +36,8 @@ pan and zoom straight away.
   picture (or **FILL**, chosen from its chevron, fills the view with
   it), **100%** shows it at full size, and the last is your own zoom,
   chosen from its chevron (6% to 1600%) or set by zooming by hand. The
-  one the view is at is lit. **F11** goes full screen and back. Past
+  one the view is at is lit. Your choice of fit or fill and the zoom
+  you last picked from the list are remembered. Compare and the crop tool always fit. **F11** goes full screen and back. Past
   100% the picture is magnified smoothly. To see each pixel as a crisp
   block, as an export writes it, turn on **Settings > Interface > Show
   actual pixels at 200% and above**: the blocks show at whole zooms (200%, 300%,
@@ -45,7 +51,8 @@ pan and zoom straight away.
   and a small one no larger than the fit. The developed picture then
   arrives at the zoom you chose, with the spot you zoomed on where you
   zoomed.
-- A frame you move to opens fitted. To keep the zoom from frame to
+- A frame you move to opens at fit or fill, whichever you chose last.
+  To keep the zoom from frame to
   frame, as when checking a burst for focus, turn on **Settings >
   Interface > Keep the zoom between frames**: each frame opens at the
   zoom of the one you left, on the same spot, or where you left it if
@@ -64,6 +71,12 @@ pan and zoom straight away.
   ends that drag where the pointer is.
 - A **mouse wheel** zooms a step in or out about the pointer with each
   click. A tilted wheel moves the picture sideways.
+- **Alt** (**Option** on a Mac) with the wheel moves to the previous
+  or next frame, and so does **Alt** with a mouse's back and forward
+  side buttons, even while a slider has the arrow keys. Add **Shift**
+  to add each frame to the selection. With a brush or a repair tool in
+  hand, the wheel changes its size instead, and over the middle handle
+  of a linear mask it bends the gradient.
 - A **two-finger scroll** on a touchpad moves the picture, in the
   direction your system scrolls.
 - **Ctrl** with any scroll (⌘ on a Mac) zooms smoothly about the
@@ -77,15 +90,15 @@ pan and zoom straight away.
   again takes it away. Zoomed in, the picture fills the view as
   before. The mat is remembered.
 
-A scroll over an open sheet stays with the sheet and never zooms the
+A scroll over an open menu stays with the menu and never zooms the
 picture behind it.
 
 ### Icon buttons
 
 A button that shows only an icon, such as undo and redo at the top of
-the panel, a bin, or the arrows that put a panel away, says its name
+the panel, a bin, or the one that puts a panel away, says its name
 in a word when you rest the pointer on it: "Undo", "Remove", "Hide
-panel". The word goes when you click, press a key or scroll.
+panel". The word goes when you click, press a key, or scroll.
 
 ### Sliders
 
@@ -105,18 +118,17 @@ panel". The word goes when you click, press a key or scroll.
 
 - Click a section's title to fold it away or open it again.
 - Drag a section's title up or down to move the section; a line shows
-  where it will land, and Esc while dragging puts it back. Develop and
-  Masks share one order, the Effects tab keeps its own, and the left
-  pane's lists move the same way.
-  **Reset section order**, in Settings under Interface, puts every
-  section back where it started.
+  where it will land, and Esc while dragging puts it back. Edit and
+  Masks share one order, the Effects and Film tabs keep their own, and
+  the left panel's lists move the same way. **Reset section order**, in
+  Settings under Interface, puts every section back where it started.
 - Most sections have a **switch** at the right of the title. Off, the
   picture is as if the section were not there. Its settings stay, dimmed,
   for when you turn it back on. Use it to compare before and after.
-- The **reset** arrow at the right of a header puts the whole section,
-  its switch too, back to what a new edit has, as one step. It shows only
-  while the section is off its defaults. On the Masks tab it resets the
-  chosen mask's section, never the mask itself.
+- The **reset** arrow at the right of a section's title puts the whole
+  section, its switch too, back to what a new edit has, as one step. It
+  shows only while the section is off its defaults. On the Masks tab it
+  resets the chosen mask's section, never the mask itself.
 - Some sections also have a **Reset** button in their body.
 - A section marked "raw only" does nothing on a JPEG, PNG, or TIFF.
 
@@ -134,22 +146,27 @@ fitted to your camera's JPEGs.
   click to keep the one under the pointer. Nothing is saved until you
   click.
 - **Strength** blends the look in, from 0 to 100% (the default).
-- **Fit this camera's look…** opens the camera match. See
+- **Fit this camera's look...** opens the camera match. See
   [Fitting your camera's look](camera-match.md).
-- **Rename…** renames the chosen look. Every picture in the open
+- **Rename...** renames the chosen look. Every picture in the open
   folder, every preset and every snapshot that uses it takes the new
   name. Edits in other folders aren't reached: they show the old name
   as missing, and the old name's files stay until nothing in reach
   still needs them.
-- **Remove this look…** moves the chosen look's files to the trash,
+- **Delete this look...** moves the chosen look's files to the trash,
   after you confirm.
-- **Reset** goes back to no look at full strength.
+- The switch at the title turns the look off and on, keeping the look
+  you chose and its strength. While it is off, the section is dimmed
+  and looks can't be previewed or picked; groups still fold. Turn it
+  back on to choose another.
+- **Reset**, or the reset arrow at the title, goes back to no look at
+  full strength, with the switch on.
 
 Looks fitted by the camera match are grouped by camera, with the
 open frame's camera first and marked "this camera". Each fitted look
 is made for one display curve. If it has no version for this picture's
 curve, the section says so and offers a button such as **Refit under
-AgX…**.
+AgX...**.
 
 To add your own, put `.cube` files or HaldCLUT `.png` files in the
 `greycard/looks` folder in your data directory, at the top or in
@@ -158,8 +175,8 @@ tree, folded until you open them; the folder of the chosen look is
 always open. If you have no looks yet, the section names the folder.
 
 A look is known by its place: moving its file to another folder makes
-edits that use it show it as missing until it is moved back. **Rename…**
-and **Remove this look…** work in a folder as they do at the top, but
+edits that use it show it as missing until it is moved back. **Rename...**
+and **Delete this look...** work in a folder as they do at the top, but
 not in a folder that is a link to somewhere else.
 
 ## White balance
@@ -306,10 +323,10 @@ always brings its look table.
 | **Whites** | −2 to +2 EV | Moves the white point: where the brightest tones reach white. Down, it also brings lights over white back under it. |
 | **Blacks** | −30% to +30% | Moves the black point. |
 
-**Auto** sets Exposure, Highlights, Shadows, Whites, and Blacks from
-the picture's own histogram, as one step in the history. It leaves
-Contrast and Midtones as they are. It never
-clips more than the default develop does, and it keeps a night
+**Auto**, in the section's header on a raw, sets Exposure, Highlights,
+Shadows, Whites, and Blacks from the picture's own histogram, as one
+step in the history. It leaves Contrast and Midtones as they are. It
+never clips more than the default develop does, and it keeps a night
 frame's lights under white. Press it again and nothing changes.
 
 **Highlights**, **Midtones**, and **Shadows** work on areas, not
@@ -332,10 +349,13 @@ than from a fixed mid grey, so a face under bright light answers both.
 Reach for **Whites** down on a hot spot or a blown sky.
 A frame edited with either before 0.7 opens a little differently.
 
-At **Exposure** 0, each camera body opens at a brightness of its own,
-measured against that camera's JPEGs, so a frame opens about as
-bright as the camera's own picture of it. A frame edited before 0.8 keeps the brightness it had; **Reset**
-takes it to its body's.
+At **Exposure** 0, most raws open at one brightness, measured against
+where Lightroom opens two Canon bodies; a body whose own JPEGs sit
+clearly apart from the rest (the GFX 100S II) has one of its own. A DNG that
+states how bright it should be shown (a phone's, a Leica's, a
+Pentax's, or one from Adobe's DNG Converter) opens at that brightness,
+as Lightroom opens it. A frame edited before either of these came in
+keeps the brightness it had; **Reset** takes it to the new one.
 
 ### Display curve
 
@@ -509,6 +529,20 @@ through Core ML, which is quicker than the graphics path it used
 before; the first run of each tier on a machine takes longer while
 Core ML prepares it.
 
+On Windows with an Intel NPU (a Core Ultra processor), greycard can
+run the denoiser on the NPU too. It needs Intel's OpenVINO provider:
+78 MB from pypi.org, of which about 34 MB is kept beside the models,
+under the MIT license. After the learned denoiser's first run, greycard
+offers to download it, with its license; **Download all** in Settings,
+Models takes it too. Until it is downloaded, the denoiser runs on the
+graphics card as before, and **Not now** keeps it there until greycard
+is started again. Once it is there, greycard times the NPU against the
+graphics card and runs the denoiser on the quicker of the two, which on
+the Core Ultra it was tried on was the NPU, two and a half to four
+times quicker. The first run of each tier there takes a few seconds
+longer, while the NPU prepares it; after that it starts at once.
+Beyond the download there is nothing to turn on.
+
 On a graphics card short of memory (a 4 GB card, say), greycard first
 lets go of what it can make again, then runs the model in smaller
 pieces: the same picture, a little slower. If even the smallest piece
@@ -529,16 +563,16 @@ no effect.
 
 ### The profiled denoiser
 
-**Profiled** shows **Strength** alone, from 0.1 to 3, with 1.5 as the
-default. It is quicker than the learned
-denoiser.
+**Profiled** shows **Strength** alone, from 0.1 to 3. A new edit starts
+at 1; one made before 0.15.0 keeps the Strength it had. It is quicker
+than the learned denoiser.
 
 ## Lens
 
 Corrects what the lens does to the picture. On a raw the three
 corrections start on; on a JPEG, TIFF, or PNG they start off, since
 the file was corrected once already by the camera or the editor that
-made it, and each is a switch. **Settings > Editing > Lens corrections
+made it, and each is picked on its own. **Settings > Editing > Lens corrections
 on new edits** decides whether a raw's new edit starts with the
 section on; a raw that already has a sidecar keeps its own. **Lens**, near the top,
 picks whose profile corrects it. **From the file**, the default, is the
@@ -552,7 +586,7 @@ profile, or says why none was:
 
 - "no lens profiles on this machine": click **Get lens profiles**.
 - "the file names no lens": for example a manual or adapted lens. Pick
-  it under **Lens**, or use the manual sliders below.
+  it under **Lens**, or set the corrections to **Manual** below.
 - "no profile for" a lens: the database does not know it. Pick it, or
   one like it, under **Lens**.
 
@@ -594,48 +628,64 @@ yours, which gives your sensor's size; otherwise only one made on your
 body is used.
 
 The lens picked is kept in the edit, and goes with copy and paste and
-with presets, as the **Profile** switch does. A lens that is not
+with presets. A lens that is not
 there for this body (one the database lacks, or a profile not on this
 machine) is still shown by its name, greyed, and corrects
 nothing. An export without it says so.
 
-### From the profile
+### The corrections
 
-These are all on by default when a profile is found:
+There is a group for each fault of the lens: **Distortion**,
+**Vignetting**, **Chromatic aberration**, and **Defringe**. Its choice
+picks what runs, and only the controls that act show under it. In **Auto** the sliders are named **Extra**, and adjust on top of
+the automatic correction; in **Manual** they are the whole of it, and at zero nothing is
+corrected.
 
-- **Profile** turns all the profile's corrections on or off.
-- **Distortion** straightens lines that bow in or out.
-- **Chromatic aberration** removes the colored edges toward the
-  corners. On a raw it is greyed: the aberration is measured on the
-  frame itself and corrected before the profile, and the measurement
-  has the last word. It is live on a JPEG, a TIFF, or a linear DNG.
-- **Vignetting** brightens the darkened corners.
+**Profile**, over the groups, turns every correction the profile
+makes off or on at once. Each group keeps its choice and its amounts
+meanwhile, and reads **Manual** while it is off.
 
-A switch is greyed when the profile has no data of its kind, as many
-database entries have no vignetting; resting the pointer on it says
-so. Its setting is kept for a lens
-that has it.
-
-### By hand
-
-- **Manual** corrects distortion on top of the profile.
-- **Red / cyan** and **Blue / yellow** remove colored edges by hand,
-  in per mille.
-- **Auto scale**, on by default, enlarges the picture just enough to
+- **Distortion** straightens lines that bow in or out. **Auto** is the
+  profile's, and **Extra** adds to it or takes from it; in **Manual**
+  the **Amount** acts alone.
+- **Scale to fit**, on by default, enlarges the picture just enough to
   hide the empty edges a correction leaves. Turn it off to set
   **Scale** yourself, from 50% to 200%.
+- **Vignetting** brightens the darkened corners: **Auto** from the
+  profile, or from the file where it corrects its own, as many phone
+  and drone DNGs do; **Off** leaves the corners as shot, the file's own
+  correction too. It has no amount to set.
+- **Chromatic aberration** removes the colored edges toward the
+  corners. On a raw **Auto** measures them on the frame itself, with a
+  profile or without; on a JPEG, a TIFF, or a linear DNG it is the
+  profile's, and **Extra red** and **Extra blue**, in per mille, act
+  on top of it. In **Manual** they are **Red / cyan** and **Blue /
+  yellow**, and act alone. A merge of raws
+  follows its reference frame's choice.
+
+**Auto** is greyed when the profile has no data of its kind, as many
+database entries have no vignetting, or when there is no profile;
+resting the pointer on it says which. The choice then reads **Manual**,
+or **Off** for the vignetting, and its setting is kept for a lens that
+has the data. An amount stays from **Manual** to **Auto** and back;
+double-click its slider to put it at zero.
 
 ### Defringe
 
-**Defringe**, off by default, removes purple and green fringes along
+**Defringe**, **Off** by default, removes purple and green fringes along
 high-contrast edges, such as branches against a bright sky. This is a
-different lens fault from the colored edges above.
+different lens fault from the colored edges above. **On** shows
+its controls:
 
 - **Radius** (0.5 to 5 px) and **Threshold** (0 to 100) set how wide
   a fringe can be and how strong it must be before it is removed. The
   radius is in the sensor's pixels, so it means the same on a High Res
   Shot, whose merge has more pixels than the sensor, as on a single
   frame.
+
+The colors it looks for are under **Advanced options**, folded until
+you click it:
+
 - **Purple** and **Green** each have **Center** (the hue), **Width**
   (how many hues count) and **Amount**.
 - **Pick hue** gives you a dropper. Zoom to 1:1 and click a fringe to
@@ -670,7 +720,7 @@ already been sharpened once.
   it means the same on a High Res Shot as on a single frame. With it on,
   the reading shows the measured value.
 - **Iterations** (5 to 50, default 10): more passes sharpen harder. A
-  photo developed before 0.14.0 keeps the 20 it was developed with.
+  frame developed before 0.14.0 keeps the 20 it was developed with.
 - **Auto threshold** keeps flat areas, like sky and skin, from being
   sharpened. Turn it off to set **Threshold** (0 to 200%) yourself:
   higher leaves more alone, and past about 100% only strong edges
@@ -706,7 +756,7 @@ picture's until you move it, and a double-click gives the picture's
 back; they act above zero and are off below it.
 Below zero it takes the picture's sharpening away under the mask
 (−100 is none); above zero it adds, and works with the picture's own
-at zero. An export made smaller skips the export sheet's **Sharpen**
+at zero. An export made smaller skips the Export menu's **Sharpen**
 for a frame with an Output sharpen, the picture's or a mask's, so the
 two do not stack.
 
@@ -731,15 +781,49 @@ another only if you see a problem in fine detail:
 When a learned denoiser is on, it does the demosaic itself and this
 choice has no effect.
 
+### Hot pixels
+
+The row under the method chooses how hard greycard looks for sensor
+sites stuck bright or dark and replaces them from their neighbors:
+
+- **Normal**, the default, replaces a site far out from its own
+  color's neighbors when the colors round it are not lit, so stars,
+  glints and catchlights stay. A stuck pixel on busy texture may be
+  missed.
+- **Aggressive** is for long exposures and warm sensors, whose
+  defects are many and faint. Where a frame has many sure defects it
+  also takes the weaker ones, a defect whose glow lights the site
+  beside it, and defects a few sites long. On a daylight frame it
+  changes little, but it may take a speck of noise in deep shadow.
+- **Off** leaves every site as shot.
+
+The row is greyed on a raw with no repair to set: a linear DNG, a
+merge, or a sensor layout greycard does not read. The choice is kept
+for when it is carried to another frame.
+
 ### Fujifilm X-Trans
 
 Fujifilm's X-series cameras (other than the GFX) use an X-Trans
 sensor, whose colors are laid out differently. On an X-Trans raw the
-menu lists only the methods made for it:
+section lists only the methods made for it:
 
-- **markesteijn-3**, the default, makes three passes and keeps the
-  most detail.
+- **markesteijn-3-bilinear**, the default, uses markesteijn-3 where
+  the picture has detail and a soft fill where it is flat, so a sky or
+  a wall keeps fine, even grain instead of short colored streaks along
+  the rows and columns. Edges are as sharp as markesteijn-3's.
+- **markesteijn-3** makes three passes and keeps the most detail, the
+  streaks in flat noise with it.
 - **markesteijn-1** makes one pass and takes about half the time.
+- **mimizan** separates brightness and color as signals instead of
+  filling in missing colors, using a model it fits to each frame. It
+  takes much longer than the others: a few seconds a frame on a fast
+  graphics card, and about ten times that without one. Earlier
+  versions of greycard open a frame that uses it read-only.
+- **mimizan-bilinear** uses mimizan where the picture has detail and
+  mostly the default's soft fill where it is flat: the most detail of
+  any method, with flat areas free of streaks and less colored noise
+  than the default's. It takes as long as mimizan. Earlier versions
+  of greycard open a frame that uses it read-only.
 - **bilinear** is the softest.
 
 A method made for the other kind of sensor, carried by a preset, a
@@ -748,16 +832,17 @@ says so; the same goes the other way round.
 
 **Auto radius** in **SHARPEN** measures its radius on an X-Trans raw as
 on any other. Both denoisers and the hot pixel repair work as on any
-raw. The chromatic aberration
-correction runs too, but takes out less of a fringe than on other
-raws for now, and little of a blue one.
+raw, and the **Hot pixels** row offers the same choices. The
+chromatic aberration correction runs too, fitted across the frame as a
+lens's fault is, and clears most purple and green fringes toward the
+corners.
 
 ## The Effects tab
 
 **Effects**, under Retouch in the right tool strip (**Shift+E**), holds
 what is laid over a developed picture: **VIGNETTE**, **GRAIN**,
 **BLOOM**, **HALATION**, **DIFFUSION**, and **LENS BLUR**. They work as
-the Develop tab's sections do: each folds, moves, has its switch and
+the Edit tab's sections do: each folds, moves, has its switch and
 its reset, and the tab keeps its own order. A dot beside the tool says
 one of them is off its defaults. Bloom, Halation, and Diffusion follow
 the crop and look the same at any export size.
@@ -781,6 +866,9 @@ curve and any look, as most editors' post-crop vignette does: the sky
 darkens with everything else, and colors keep their hue. Positive
 amounts under Overlay lighten the edges toward white, which softens
 their color.
+
+**Pick center**: click the picture where the vignette is to be
+centered. The section's reset puts it back in the middle.
 
 ### Grain
 
@@ -842,25 +930,109 @@ seconds on a large frame.
 A sync, a paste, or a preset carries everything but the Focus, which
 goes back to Auto on each frame.
 
+## The Film tab
+
+**Film**, under Effects in the right tool strip (**Shift+F**), holds
+**NEGATIVE** and, on a raw, **FILM**. NEGATIVE is first, since a scan
+is made a positive before any film look, and it works without the film
+data. A dot beside the tool says NEGATIVE is off its defaults or FILM is on.
+
+### Negative
+
+Turns a camera scan of a film negative into a positive: the orange
+mask comes off, and the tones and colors are turned the right way
+round. It works on raw scans and 16-bit TIFFs only; an 8-bit picture
+stays a negative. The section starts folded, since most frames are
+not negatives. Turn on its switch to convert.
+
+It comes before the tone tools, so **LIGHT**, **CURVES**, and the rest
+work on the positive as on any picture. While it converts, **WHITE
+BALANCE** acts on the positive too.
+
+- **Film type**: **Color negative**, **Black and white negative**, or
+  **Slide**. A slide is already positive and is shown as it is.
+- **Sample film base**: a dropper. Click clear, unexposed film: the
+  gap between two frames, or the rebate along the edge. The section
+  shows the base it read, and that it was sampled. Press Escape to put
+  the dropper down. Until you sample, a typical orange base stands in
+  on color film, none on black and white, and the section says the
+  color (or the tones) is approximate.
+- **Base red**, **Base green**, and **Base blue**: the base by hand.
+  Moving one makes it a manual base.
+- **Exposure**: brightens or darkens the positive, −2 to +2 stops.
+  With the auto points on, they follow it and the picture hardly
+  moves; it is for points set by hand.
+- **Balance red**, **Balance green**, and **Balance blue**: a color
+  negative's balance, −2 to +2 stops each. Plus brightens that channel
+  in the positive, the opposite of adding filtration in a darkroom.
+- **Points**: the black and the white point, the slider's two handles.
+- **Auto black and white points**: on by default. The section reads
+  the black and white points from the frame, inside the crop when one
+  is set, so the film's border and the holder around it do not count.
+  Crop to the picture first for the best start. Turn it off to set
+  **Points** by hand.
+- **Use this base for the roll**: frames of one roll share a base.
+  Select the roll's other frames, then press it: the sync menu opens
+  with only **Film base** ticked, and the sync gives those frames this
+  base, without the rest of the section.
+
+### Film
+
+Raw only. Develops the picture as a film would record it: a color or
+black and white negative printed on a paper, or a slide scanned as it
+is. The print takes the place of the display curve and the look.
+
+It is made for an ordinary photograph. Only middle grey is matched to
+the picture without it; contrast, blacks, and color are the stock's and
+the paper's own. On a frame that **Negative** converts, the converted
+picture is recorded on a second film and printed again, which tends to
+look flat.
+
+Its stocks are a download of about 14 MB, taken once. Until it is here
+the section names the data, its source, and its licenses, with a
+**Download**, the same one as in Settings, Models. When a newer greycard
+adds stocks, press **Download** in Settings, Models again; it brings the
+new ones alone.
+
+Turn on the switch at the title, then choose:
+
+- **Film stock**, in three groups. COLOR NEGATIVE has the Portra, Gold,
+  Ektar, and Vision3 films and others; SLIDE has Velvia, Provia,
+  Ektachrome, and Kodachrome in several speeds, with Astia, Sensia, and
+  Agfachrome; BLACK AND WHITE has Double-X, Tri-X, T-MAX, HP5 Plus, FP4
+  Plus, Delta 3200, and Acros.
+- **Paper**, what a negative is printed on: PAPER, PRINT FILM, and
+  BLACK AND WHITE. A slide has no paper, so with one chosen the menu is
+  dimmed and keeps your choice for the next negative.
+- **Filter**, a yellow, orange, red, green, or blue filter in front of
+  the lens. It changes how the film sees the scene, so a red one darkens
+  a blue sky on black and white film, and a neutral grey keeps its
+  exposure. On a color film it tints the picture.
+- **Exposure**, −3 to +3 EV: a brighter or a darker print.
+- **Halation**, the film's red glow around bright light, and **Grain**,
+  each on or off. They are the film's own, apart from the **HALATION**
+  and **GRAIN** sections on the Effects tab.
+
 ## What happens without a control
 
-Two repairs run on every raw. Neither has a setting:
+One repair runs on every raw and has no setting. (The hot pixel
+repair has one: see [Hot pixels](#hot-pixels).)
 
-- **Hot pixels.** A sensor site stuck bright or dark is replaced from
-  its neighbors. Only a site lit in one color counts, so stars, glints
-  and catchlights stay. A stuck pixel on busy texture may be missed.
 - **Clipped highlights.** Where one or two color channels clipped,
   greycard rebuilds them from the channels that did not. A blown
   highlight then keeps a natural color instead of taking a cast.
 
 ## Downloads on first use
 
-Two Develop features download what they need the first time you use
+Four Develop features download what they need the first time you use
 them. Each shows you its license before it downloads:
 
 - the lens correction database, which is under a megabyte
 - the learned denoiser, 5 to 20 MB depending on the tier, and as much
   again for its X-Trans network
+- the film data, about 14 MB
+- the Depth model for Lens blur, about 1.34 GB, plus 669 MB more on a
+  Mac
 
 Each one is downloaded once.
 **Download all** in Settings, Models downloads the denoiser's tiers with

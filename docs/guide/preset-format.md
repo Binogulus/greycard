@@ -45,6 +45,7 @@ key.
 | `display-curve` | `display_curve` |
 | `film` | `film` |
 | `white-balance` | `white_balance` |
+| `negative` | `negative` |
 | `noise` | `noise` |
 | `detail` | `detail` |
 | `sharpen` | `sharpen` |
@@ -63,7 +64,7 @@ key.
 | `halation` | `effects.halation` |
 | `diffusion` | `effects.diffusion` |
 | `lens-blur` | `lens_blur` |
-| `demosaic` | `demosaic` and `highlight_fill` |
+| `demosaic` | `demosaic`, `hot_pixels` and `highlight_fill` |
 | `camera` | `camera` |
 | `adjustments` (Masks) | `adjustments` |
 
@@ -71,6 +72,8 @@ key.
 
 The `parts` names are:
 
+- `negative.base` (the base and its source), `negative.kind`,
+  `negative.exposure`, `negative.balance`, `negative.points`
 - `light.exposure`, `light.contrast`, `light.highlights`,
   `light.midtones`, `light.shadows`, `light.whites`, `light.blacks`
 - `color.vibrance`, `color.saturation`
@@ -87,7 +90,7 @@ The `parts` names are:
   `lens.defringe`
 - `detail.texture`, `detail.clarity`, `detail.structure`, `detail.dehaze`
 - `vignette.amount`, `vignette.midpoint`, `vignette.feather`,
-  `vignette.roundness`
+  `vignette.roundness`, `vignette.center`
 - `grain.amount`, `grain.size`, `grain.roughness`, `grain.kind`
 
 A mixer part carries the hue, saturation, and luminance of one band.
@@ -104,8 +107,8 @@ selects `edit.light.exposure`. The color-curve parts `red-green` and
 |---|---|
 | `lens.profile` | `profile`, `chosen`, `distortion` |
 | `lens.vignetting` | `vignetting` |
-| `lens.profile-chromatic-aberration` | `chromatic_aberration` |
-| `lens.manual-chromatic-aberration` | `ca_red`, `ca_blue` |
+| `lens.profile-chromatic-aberration` | `chromatic_aberration`, `ca_mode` |
+| `lens.manual-chromatic-aberration` | `ca_red`, `ca_blue`, `ca_mode` |
 | `lens.distortion` | `manual` |
 | `lens.scale` | `auto_scale`, `scale` |
 | `lens.defringe` | `defringe` and the radius, threshold, and purple and green window fields |
@@ -153,21 +156,24 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `grading` wheel `hue`, `saturation` | `0` each | Hue 0 to 360 degrees, saturation 0 to 1 |
 | `grading.balance` | `0` | -1 to 1 |
 | `tint.hue`, `amount` | `0` each | Hue 0 to 360 degrees, amount 0 to 1 |
-| `noise.profiled`, `strength` | `false`, `1.5` | Strength 0.1 to 3 |
+| `noise.profiled`, `strength` | `false`, `1.5` when omitted; a new edit starts at `1` and writes it | Strength 0.1 to 3 |
 | `detail.texture`, `clarity`, `structure`, `dehaze` | `0` each | -1 to 1 |
 | `sharpen.auto_radius`, `radius`, `auto_threshold`, `threshold` | `true`, `0.75`, `true`, `0.1` | Radius 0.4 to 2 pixels; threshold 0 to 2 |
 | `sharpen.iterations` | `20` when omitted; a new edit starts at `10` and writes it | 5 to 50 |
 | `output_sharpen.amount`, `radius`, `threshold` | `0`, `1`, `0.01` | 0 to 2; 0.5 to 3 pixels; 0 to 0.1 |
 | `lens.manual`, `ca_red`, `ca_blue` | `0` each | Manual -0.5 to 0.5; CA -0.01 to 0.01 |
+| `lens.ca_mode` | left out | `auto` or `manual` |
 | `lens.chosen` | `from_file` | A database lens or LCP can be selected by name |
 | `lens.auto_scale`, `scale` | `true`, `1` | Scale 0.5 to 2 |
 | `lens.defringe_radius`, `defringe_threshold` | `2`, `13` | Radius 0.5 to 5 pixels; threshold 0 to 100 |
 | `lens.defringe_purple_center`, `defringe_green_center` | `310`, `130` | 0 to 360 degrees |
 | `lens.defringe_purple_width`, `defringe_green_width` | `120` each | 10 to 360 degrees |
 | `lens.defringe_purple_amount`, `defringe_green_amount` | `1` each | 0 to 1 |
+| `look.enabled` | `true` | |
 | `look.lut`, `strength` | `none`, `1` | Strength 0 to 1 |
 | `vignette.amount`, `midpoint`, `feather`, `roundness` | `0`, `0.5`, `0.5`, `0` | -5 to 5 stops; 0 to 1; 0 to 1; -1 to 1 |
 | `vignette.place` | `scene` | `scene`, `display` |
+| `vignette.center` | `[0.5, 0.5]` | fractions of the frame's width and height from its top left, each 0 to 1 |
 | `grain.amount`, `size`, `roughness` | `0`, `0.5`, `0.5` | 0 to 2; 0.1 to 2; 0 to 1 |
 | `grain.kind` | `cubic` | `cubic`, `tabular` |
 | `effects.bloom.amount`, `radius`, `threshold` | `0`, `0.008`, `0` | 0 to 1; 0.001 to 0.02 of the long edge; -4 to 2 stops |
@@ -177,13 +183,19 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `lens_blur.focus` | `null` (Auto) | 0.01 to 1 |
 | `lens_blur.shape` | `round` | `round` |
 | `film.exposure` | `0` | -3 to 3 stops |
-| `demosaic`, `highlight_fill` | `amaze-vng4`, `null` | Demosaic choices are listed below; fill names a model version |
+| `film.filter` | `none` | `none`, `yellow`, `orange`, `red`, `green`, `blue` |
+| `negative.film_type`, `base_source` | `color-negative`, `fallback` | `color-negative`, `black-white-negative`, `slide`; `sampled`, `manual`, `fallback` |
+| `negative.base` | `[1, 1, 1]` | Three linear working-space values; with `base_source` at `fallback` the conversion uses its own fallback base instead |
+| `negative.exposure`, `balance` | `0`; `[0, 0, 0]` | -2 to 2 stops each; plus brightens the positive, or that channel of it |
+| `negative.black`, `white` | `[0, 0, 0]`, `[2, 2, 2]` | 0 to 4 density each, used while `auto_black_white` is `false` |
+| `demosaic`, `hot_pixels`, `highlight_fill` | `amaze-vng4`, `normal`, `null` | Demosaic and hot pixel choices are listed below; fill names a model version |
 | `camera.profile` | `embedded` | `embedded` or a DCP name |
 
 `enabled` defaults to `true` for Light, Color, Curves, Mixer, Grading,
 Tint, Noise, Detail, both sharpening sections, Lens, Vignette, Grain,
-and each of Bloom, Halation, and Diffusion. Black and white's and Lens
-blur's `enabled` default to `false`. Lens's `profile`, `distortion`, `chromatic_aberration`, and
+and each of Bloom, Halation, and Diffusion. Black and white's, Negative's, and Lens
+blur's `enabled` default to `false`. `negative.auto_black_white` and
+`negative.black_white_linked` default to `true`. Lens's `profile`, `distortion`, `chromatic_aberration`, and
 `vignetting` default to `true`; `defringe` defaults to `false`. The
 camera's `look_table` and `tone_curve` default to `false`. The preset's own
 `sections` and `parts` default to empty arrays, `masks` to `replace`,
@@ -192,7 +204,7 @@ and `name` to an empty string.
 The edit also has `version` (the edit schema, currently `10`) and
 `process` (the rendering version). If `process` is omitted from an
 edit object, the reader uses `1`; a newly created edit uses the current
-process, `8`. These are metadata, not selectable preset controls.
+process, `17`. These are metadata, not selectable preset controls.
 Before 1.0, `process` only records which rendering the preset was made
 with; this build renders it using its own current rendering.
 
@@ -226,18 +238,21 @@ with; this build renders it using its own current rendering.
 
 | Key | Contents |
 |---|---|
-| `lens` | `enabled`, `profile`, `chosen`, `distortion`, `chromatic_aberration`, `vignetting`, `manual`, `ca_red`, `ca_blue`, `auto_scale`, `scale`, and the `defringe` fields below. |
+| `lens` | `enabled`, `profile`, `chosen`, `distortion`, `chromatic_aberration`, `vignetting`, `manual`, `ca_red`, `ca_blue`, `ca_mode`, `auto_scale`, `scale`, and the `defringe` fields below. |
 | `lens.chosen` | `from_file`, or an object such as `{"database":"lens name"}` or `{"lcp":"profile.lcp"}`. |
 | `lens.manual` | Manual distortion's polynomial coefficient; `ca_red` and `ca_blue` are radial scale changes relative to green. `scale` is magnification when `auto_scale` is off. |
+| `lens.ca_mode` | `auto` or `manual`: which corrections of the lateral chromatic aberration run. `auto` is the one measured on a raw, or else the profile's, with `ca_red` and `ca_blue` on top; `manual` is `ca_red` and `ca_blue` alone, and no correction when both are `0`. Left out is the same as `auto`, and is what the editor writes for it. |
 | `lens.defringe` | Boolean. Its settings are `defringe_radius`, `defringe_threshold`, and `defringe_purple_center`, `defringe_purple_width`, `defringe_purple_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_green_amount`. Centers and widths are Oklab hue degrees. |
+| `negative` | The film negative's conversion into a positive, after the lens and before the tone tools: `enabled`, `film_type` (`color-negative`, `black-white-negative`, or `slide`, which is shown as it is and adds no stage; an unknown film type reads as a color negative), `base` (the clear film's three linear working-space values) and `base_source` (`sampled`, `manual`, or `fallback`; an unknown base source reads as the fallback), `exposure` in stops, `balance` (three per-channel shifts in stops, plus brightening that channel in the positive), `black` and `white` (three density points each), `auto_black_white` (the points are measured from the frame while it is on), and `black_white_linked` (the channels share one black and one white point). A preset does not carry it by default: the base is one roll's. |
 | `camera` | `profile` is `embedded` or a DCP name; `look_table` and `tone_curve` are switches. Applying a named profile turns its look table on; the embedded profile has neither its own look table nor tone curve. |
-| `look` | `lut` is `none` or a look-table name, and `strength` runs from `0` to `1`. |
-| `vignette` | `enabled`, `amount` in stops, `midpoint`, `feather`, `roundness`, and `place` (`scene` or `display`). An unknown place acts as `scene` and is dropped on write. |
+| `look` | `enabled` is the section's switch, left out while on; `lut` is `none` or a look-table name, and `strength` runs from `0` to `1`. |
+| `vignette` | `enabled`, `amount` in stops, `midpoint`, `feather`, `roundness`, `place` (`scene` or `display`), and `center` (`[x, y]`, fractions of the frame from its top left, left out in the middle). An unknown place acts as `scene` and is dropped on write. |
 | `grain` | `enabled`, `amount` from `0` to `2`, `size` in thousandths of the frame width, `roughness` from `0` to `1`, and `kind` (`cubic` or `tabular`). |
 | `effects` | `bloom`, `halation`, and `diffusion`, each with its own `enabled`: light spread in the scene before the tone curve, doing nothing while every `amount` is `0`; an effect switched off acts as its `amount` at `0`. Bloom's and Halation's `amount` is the share of the light over the threshold spread (for Halation, the strength of its second exposure); `radius` is a standard deviation as a fraction of the frame's long edge; `threshold` is in stops over a diffuse white. Halation's `hue` is the Oklab hue in degrees it returns in. Diffusion's `amount` is the share of all the light spread, and its `radius` is as above. Values past the editor's ranges are clamped when used. |
 | `lens_blur` | `enabled`, `amount`, `focus`, `range`, `boost`, and `shape`: a shallow depth of field from the frame's depth. `amount` is the deepest blur behind the focus, as a share of the largest; `focus` is the disparity in focus, from near `1` toward infinity at `0`, or `null` for Auto, found on the frame when it is developed; `range` is the relative defocus still in focus; `boost` is how far a lone light is raised before the blur. `shape` is `round`, the only shape so far. A preset does not carry `focus`: applying one sets the frame's focus to Auto. |
-| `film` | `enabled`, `negative`, `paper`, `base`, `exposure`, `halation`, and `grain`: a film simulation, a negative printed on a paper, in the display curve's place. `negative` and `paper` are stock ids of the film data (`kodak_portra_400`, `kodak_portra_endura`); a stock the film data lacks renders the frame without the film and is kept as written. `base` is the print exposure, in stops, that lands mid grey where the display curve puts it, recorded when the pair was chosen; `null` matches it when the frame is developed. `exposure` is the print's brightness on top of it, in stops. `halation` and `grain` are switches. |
-| `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, or `markesteijn-3`. The frame's mosaic determines which methods can run. |
+| `film` | `enabled`, `negative`, `paper`, `base`, `exposure`, `halation`, `grain`, and `filter`: a film simulation, a negative printed on a paper, in the display curve's place. `negative` and `paper` are stock ids of the film data (`kodak_portra_400`, `kodak_portra_endura`); a stock the film data lacks renders the frame without the film and is kept as written. When `negative` names a slide film it is scanned, not printed, and `paper` is kept and unused. `base` is the print exposure, in stops, that lands mid grey where the display curve puts it, recorded when the pair was chosen; `null` matches it when the frame is developed. `exposure` is the print's brightness on top of it, in stops. `halation` and `grain` are switches. `filter` is a colored filter in front of the lens, `none`, `yellow`, `orange`, `red`, `green`, or `blue`; a neutral grey exposes the film as without it. |
+| `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, `markesteijn-3`, `markesteijn-3-bilinear`, `mimizan`, or `mimizan-bilinear`. The frame's mosaic determines which methods can run. |
+| `hot_pixels` | `off`, `normal`, or `aggressive`: how hard the hot pixel repair looks. `normal` takes a photosite far out from its own color's neighbors when the other colors round it sit at their background; `aggressive` also lowers the threshold on a frame dense with defects (a long exposure), takes a defect that bleeds slightly into the next photosite, and takes a defect of several photosites of one color. Left out at `normal`. |
 | `highlight_fill` | A learned highlight-fill version name, or `null` when off. |
 
 ## Local adjustments
@@ -337,7 +352,7 @@ guided filter; it is a setting, not a stored refined raster.
 
 | Kind | Fields |
 |---|---|
-| `linear` | `from` and `to`: two points defining the gradient. |
+| `linear` | `from` and `to`: two points defining the gradient; and an optional `curvature`, usually from `-2` to `2`, that bends it into a parabola (`0`, the default, is straight). |
 | `radial` | `center`, `radius` (two radii), `angle` in degrees, and `feather` from `0` to `1`. |
 | `brush` | `strokes`: an ordered array of brush strokes. |
 | `subject`, `background` | No additional fields. |
@@ -373,6 +388,7 @@ and `refine: 0`. A component defaults to `enabled: true`,
 `[0,1]`. A stroke defaults to no points, `radius: 0.05`,
 `feather: 0.5`, `flow: 1`, and `op: "add"`. A sky's omitted `picks`
 and an omitted `person` are respectively an empty array and `null`.
+An omitted `curvature` is `0`, a straight gradient.
 Other shape fields shown in the table are required for that kind; a
 known `kind` missing a required field causes the whole preset to be
 refused. An unknown `kind` reads as an unknown shape and is dropped on
@@ -518,7 +534,7 @@ denoising, and frame metadata are not preset controls.
 | `adjustments[].mask.components[].shape{color}` | `chroma`, `chroma_feather`, `hue`, `hue_feather`, `kind`, `width` |
 | `adjustments[].mask.components[].shape{depth}` | `far`, `far_feather`, `kind`, `near`, `near_feather` |
 | `adjustments[].mask.components[].shape{landscape}` | `group`, `kind` |
-| `adjustments[].mask.components[].shape{linear}` | `from`, `kind`, `to` |
+| `adjustments[].mask.components[].shape{linear}` | `curvature`, `from`, `kind`, `to` |
 | `adjustments[].mask.components[].shape{luminance}` | `high`, `high_feather`, `kind`, `low`, `low_feather` |
 | `adjustments[].mask.components[].shape{object}` | `boxes`, `kind`, `picks` |
 | `adjustments[].mask.components[].shape{object}.picks[]` | `pos`, `positive` |
@@ -535,29 +551,30 @@ denoising, and frame metadata are not preset controls.
 | `curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
+| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
 | `effects` | `bloom`, `diffusion`, `halation` |
 | `effects.bloom` | `amount`, `enabled`, `radius`, `threshold` |
 | `effects.diffusion` | `amount`, `enabled`, `radius` |
 | `effects.halation` | `amount`, `enabled`, `hue`, `radius`, `threshold` |
-| `film` | `base`, `enabled`, `exposure`, `grain`, `halation`, `negative`, `paper` |
+| `film` | `base`, `enabled`, `exposure`, `filter`, `grain`, `halation`, `negative`, `paper` |
 | `grading` | `balance`, `enabled`, `highlights`, `midtones`, `shadows` |
 | `grading.highlights` | `hue`, `saturation` |
 | `grading.midtones` | `hue`, `saturation` |
 | `grading.shadows` | `hue`, `saturation` |
 | `grain` | `amount`, `enabled`, `kind`, `roughness`, `size` |
-| `lens` | `auto_scale`, `ca_blue`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting` |
+| `lens` | `auto_scale`, `ca_blue`, `ca_mode`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting` |
 | `lens.chosen` | `database`, `lcp` |
 | `lens_blur` | `amount`, `boost`, `enabled`, `focus`, `range`, `shape` |
 | `light` | `enabled`, `exposure`, `tone` |
 | `light.tone` | `blacks`, `contrast`, `highlights`, `midtones`, `shadows`, `whites` |
-| `look` | `lut`, `strength` |
+| `look` | `enabled`, `lut`, `strength` |
 | `mixer` | `enabled`, `hue`, `luminance`, `saturation` |
+| `negative` | `auto_black_white`, `balance`, `base`, `base_source`, `black`, `black_white_linked`, `enabled`, `exposure`, `film_type`, `white` |
 | `noise` | `enabled`, `profiled`, `strength` |
 | `output_sharpen` | `amount`, `enabled`, `radius`, `threshold` |
 | `sharpen` | `auto_radius`, `auto_threshold`, `enabled`, `iterations`, `radius`, `threshold` |
 | `tint` | `amount`, `enabled`, `hue` |
-| `vignette` | `amount`, `enabled`, `feather`, `midpoint`, `place`, `roundness` |
+| `vignette` | `amount`, `center`, `enabled`, `feather`, `midpoint`, `place`, `roundness` |
 | `white_balance{as_shot}` | `mode`, `offset`, `temperature`, `tint` |
 | `white_balance{as_shot}.offset` | `mired`, `tint` |
 | `white_balance{custom}` | `mode`, `offset`, `temperature`, `tint` |

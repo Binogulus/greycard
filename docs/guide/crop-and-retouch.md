@@ -4,7 +4,7 @@ The **Crop** tab frames the picture: crop, straighten, turn and
 correct perspective. The **Retouch** tab removes dust, blemishes and
 small distractions. Both work on one frame at a time. Sync and paste
 copy the crop and the straighten to other frames only when **Crop** is
-checked on their sheet, and never the turns, the perspective, or the
+checked on their menu, and never the turns, the perspective, or the
 retouch.
 
 ## The Crop tab
@@ -58,27 +58,29 @@ from one session to the next, and **Free** at any shape. A frame you
 have cropped keeps its own crop and aspect, and **Reset all** puts a
 frame back to no crop.
 
-**Portrait** means the crop is tall: on, 3:2 becomes 2:3. It reads
-the same way under **Original**, a ratio and **Custom**, so on a photo
-shot on end it is on for the frame's own shape. The row shows the ratio the
-crop holds, and the switch's hint says what a click makes it, such as
-"Stands 3:2 up as 2:3." Under **Free** the crop can be any shape, so
-the switch is greyed and does nothing.
-A square is the same either way up, so picking **1:1** turns the
-switch off and greys it too.
+The button beside **Aspect** turns the crop on end or lays it down: 3:2
+becomes 2:3, and back. Its icon is drawn in the shape the crop holds,
+and its words say what a click makes it, such as "Stands 3:2 up as
+2:3". It works the same way under **Original**, a ratio, and
+**Custom**. Under **Free** the crop can be any shape, and a square is
+the same either way up, so there the button is greyed.
 
 A ratio picked when the aspect was **Free** or **Original** starts the
-way the photo is: tall on a photo shot on end, wide otherwise. A ratio
-picked over another keeps the switch as you left it.
+way the frame is: tall on a frame shot on end, wide otherwise. A ratio
+picked over another stays the way up you left it.
 
-When you pick another ratio or turn **Portrait**, the crop takes the
-new shape around the same center and keeps about the same area, so
-turning **Portrait** twice gives back the crop you had. When you change
-the angle, the crop stays where it is if it still fits; if not, it
-shrinks to fit around the same center. While the **Angle** slider or
-one under **Perspective** moves, by drag, wheel, or key, a grid lies
-over the picture so a horizon or an edge can be brought level or
-upright against its lines; it goes when the slider rests.
+When you pick another ratio or turn the crop, it takes the new shape
+around the same center and keeps about the same area, so turning it
+twice gives back the crop you had. When you change the angle, the crop
+stays where it is if it still fits; if not, it shrinks to fit around the
+same center. While the **Angle** slider or one under **Perspective**
+moves, by drag, wheel, or key, a grid lies over the picture so a horizon
+or an edge can be brought level or upright against its lines; it goes
+when the slider rests.
+
+**Past the edge** lets the crop reach past the picture after a rotation
+or a perspective correction. What the picture does not cover is
+exported black.
 
 ### Straightening
 
@@ -129,6 +131,39 @@ greycard sets the angle and the tilt so that both lines run true. If
 the two lines tell it nothing (the same line twice, for example), the
 status line says "the guide needs two different lines" and the tool
 stays in your hand. Escape puts **Level** or a guide down.
+
+**Four lines** corrects both ways at once, for a facade shot from below
+and from one side:
+
+1. Click **Four lines**.
+2. Drag along two edges that should run straight up.
+3. Drag along two edges that should run straight across.
+
+This sets the angle, **Vertical**, **Horizontal**, and **Shear**
+together, so that all four lines run true. **Stretch** stays where you
+set it. The line at the top of the picture says which edge is wanted
+next. If the lines cannot be used, the status line says why and you can
+draw again; when only the second pair was at fault, the first is kept.
+A tilt past 40° stops there, and the pair that asked for it still leans
+a little.
+
+**Auto** finds the lines by itself: the long straight edges near
+upright and near level, such as a building's sides and its windows'
+sills. When both kinds agree, it sets what **Four lines** would; when
+only one kind does, it sets the angle and that kind's tilt, as
+**Verticals** or **Horizontals** would, and leaves the other tilt and
+**Shear** at zero. Edges that do not meet at
+one point, such as the two sides of a corner seen at once, are left
+out. If it finds nothing it can use, nothing changes and the status line
+says so; trace the lines with a guide instead. A second click changes
+nothing.
+
+**Strength** (0% to 100%) sets how much of the tilt correction shows.
+At 100% the lines stand fully upright. Lower, they keep some of the
+lean they were shot with: at 80% a fifth of it. A tall building often
+looks more natural with its sides still leaning in a little. The guides
+and **Auto** still find the whole correction, and **Strength** decides
+how much of it you see. It does not change **Stretch** or **Shear**.
 
 A strong correction can leave the picture out of proportion, a tower
 too tall for the building under it. Two more sliders put that right:
@@ -274,8 +309,8 @@ the list say what makes it:
   rougher on large areas. It is a further 390 MB beside the remove.
 - **Best** runs the generative remove in full, 25 steps.
 
-The choice changes the Fill chosen and is kept for the next one, and the
-Settings sheet's Editing category has it too. Before you choose, it is
+The choice changes the Fill chosen and is kept for the next one, and
+**Settings** has it too, under **Editing**. Before you choose, it is
 Best, or Fast on a machine whose GPU shares its memory, where Best takes
 a minute on a recent Mac and up to four on an M1, and Fast a quarter of
 that; the first fill after a launch adds the model's load, a minute or
@@ -306,7 +341,7 @@ Open RAIL++-M license, offered once the first time you choose **Fill**
 with LaMa in hand. **Not now** keeps LaMa. A fill it made opens on a
 machine without it, or without a GPU, left as it was.
 
-Every fill takes on the photo's grain, measured around the area, so
+Every fill takes on the picture's grain, measured around the area, so
 it does not stand out as a smooth patch.
 
 A frame with several generative fills to make shows its picture as

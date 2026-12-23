@@ -17,6 +17,9 @@ export component IconButton inherits Rectangle {
     in property <bool> danger: false;
     in property <bool> quiet: true;
     in property <bool> focusable: false;
+    /// The picture in the accent: what the button opens is open, or
+    /// holds something.
+    in property <bool> lit: false;
     callback clicked();
 
     width: Theme.control-height-sm;
@@ -44,6 +47,7 @@ export component IconButton inherits Rectangle {
         accessible-role: none;
         source: root.icon;
         colorize: !root.enabled ? Theme.text-muted
+            : root.lit ? Theme.accent
             : root.danger && ta.has-hover ? Theme.warn-red
             : ta.has-hover ? Theme.text
             : Theme.text-secondary;
@@ -85,14 +89,23 @@ export component PanelButton inherits Rectangle {
     /// It deletes or removes something: ringed and worded in red, and
     /// filled with red where it is the primary as well.
     in property <bool> destructive: false;
-    /// Borderless and transparent at rest (for quiet toolbar icon buttons).
+    /// Borderless and transparent at rest with a secondary-color icon that
+    /// brightens on hover. Square (28 x 28) when used without text.
     in property <bool> quiet: false;
+    /// Ringed and see-through at rest, so the surface under it shows,
+    /// with a faint veil on hover. For a button on a tinted surface,
+    /// such as a banner's actions.
+    in property <bool> outlined: false;
+    /// The room at each side of a worded button: less where several
+    /// share a row.
+    in property <length> side-padding: Theme.space-3;
     property <color> ink: !root.enabled ? Theme.text-muted : root.primary && root.destructive ? Theme.on-warn : root.primary ? Theme.on-accent : root.destructive ? Theme.warn-red : Theme.text;
     /// What it does needs a download first: a small mark at its right
     /// edge, and the words at the pointer say so.
     in property <bool> fetches: false;
     /// The picture's color: the text's unless a button asks for its own.
-    in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary && root.destructive ? Theme.on-warn : root.primary ? Theme.on-accent : root.destructive ? Theme.warn-red : Theme.text;
+    in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary && root.destructive ? Theme.on-warn : root.primary ? Theme.on-accent
+        : root.destructive ? Theme.warn-red : root.quiet && !ta.has-hover ? Theme.text-secondary : Theme.text;
     /// For a button with a picture and no text: its name, a word or
     /// two, at the pointer after a rest.
     in property <string> words;
@@ -122,21 +135,24 @@ export component PanelButton inherits Rectangle {
     forward-focus: fs;
     // The focus came by a click, not the keys: no ring for it.
     property <bool> clicked-in: false;
-    // As tall as the fields and lists it stands beside.
-    height: Theme.input-height;
+    // Match input height by default, or compact toolbar height for quiet icon buttons.
+    height: root.quiet ? Theme.control-height : Theme.input-height;
+    min-width: root.quiet && root.text == "" ? self.height : 0px;
     border-radius: Theme.radius-md;
     border-width: (root.primary && root.enabled) || (root.quiet && !fs.has-focus) ? 0 : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring : root.destructive && root.enabled ? Theme.warn-red : Theme.border-strong;
-    background: !root.enabled ? (root.quiet ? transparent : Theme.base)
+    border-color: fs.has-focus ? Theme.focus-ring : root.destructive && root.enabled ? Theme.warn-red
+        : root.outlined ? Theme.border-on-tint : Theme.border-strong;
+    background: !root.enabled ? (root.quiet || root.outlined ? transparent : Theme.base)
         : root.primary && root.destructive ? (ta.pressed ? Theme.warn-fill.darker(0.25) : ta.has-hover ? Theme.warn-fill.brighter(0.1) : Theme.warn-fill)
         : root.primary ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.outlined ? (ta.pressed ? Theme.text.with-alpha(0.12) : ta.has-hover ? Theme.hover-veil : transparent)
         : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : root.quiet ? transparent : Theme.raised);
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         alignment: center;
         spacing: Theme.space-2;
-        padding-left: root.text == "" ? 0 : Theme.space-3;
-        padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : Theme.space-3;
+        padding-left: root.text == "" ? 0 : root.side-padding;
+        padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : root.side-padding;
         if root.icon.width > 0: Image {
             source: root.icon;
             colorize: root.icon-color;

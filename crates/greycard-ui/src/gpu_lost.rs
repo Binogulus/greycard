@@ -630,7 +630,9 @@ mod tests {
         let (took, came) = wait_for_end(input, Duration::from_secs(60));
         closer.join().unwrap();
         assert!(came);
-        assert!(took >= Duration::from_millis(50), "{took:?}");
+        // The closer's sleep starts before the wait's clock does, so
+        // the wait can come in a little under the sleep.
+        assert!(took >= Duration::from_millis(25), "{took:?}");
         assert!(took < Duration::from_secs(30), "{took:?}");
         // A run that never ends: the wait gives up.
         let (input, old) = std::io::pipe().expect("a pipe");
@@ -918,21 +920,38 @@ mod tests {
         use i_slint_backend_testing::ElementHandle;
         let app = crate::testing::window(1);
         let shown = |id: &str| ElementHandle::find_by_element_id(&app, id).next().is_some();
+        let view_y = || {
+            ElementHandle::find_by_element_id(&app, "App::view")
+                .next()
+                .unwrap()
+                .absolute_position()
+                .y
+        };
         offer_gpu_again(&app, Offer::Nothing);
         assert!(!app.get_gpu_banner());
+        assert_eq!(app.get_banner_h(), 0.0);
+        let before = view_y();
         offer_gpu_again(&app, Offer::Retry);
+        crate::testing::settle(&app);
         assert!(app.get_gpu_banner());
-        assert!(shown("TopBar::gpu-again-button"));
-        assert!(shown("TopBar::gpu-banner-dismiss"));
+        let banner = app.get_banner_h();
+        assert!(banner > 0.0);
+        assert!(
+            (view_y() - before - banner).abs() < 0.5,
+            "the viewport's top moves down by the banner's height"
+        );
+        assert!(shown("App::gpu-again-button"));
+        assert!(shown("Banner::dismiss-button"));
         offer_gpu_again(&app, Offer::FailedAgain);
         assert!(app.get_gpu_banner());
-        assert!(!shown("TopBar::gpu-again-button"));
-        assert!(shown("TopBar::gpu-banner-dismiss"));
+        assert!(!shown("App::gpu-again-button"));
+        assert!(shown("Banner::dismiss-button"));
         // The retry asked for anyway does nothing.
         app.invoke_gpu_again();
         assert!(!LOSS.gpu_again.load(Ordering::SeqCst));
         app.invoke_gpu_banner_dismissed();
         assert!(!app.get_gpu_banner());
+        assert_eq!(app.get_banner_h(), 0.0);
     }
 
     /// Attempt to Re-Enable GPU starts greycard on the file open now

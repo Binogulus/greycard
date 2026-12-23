@@ -9,11 +9,11 @@ use std::time::SystemTime;
 
 use greycard_edit::camera::ProfileChoice;
 use greycard_edit::key::{
-    ASPECT_FRAME, CROP_DECIDED, DEVELOP_RECIPE, HIGHLIGHT_FILL, LANDSCAPE_PIPELINE, LINEAR_RAMP,
-    LOOK_READ, MIDTONES_SHAPE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read, SHARPEN_GUIDE,
-    SKY_PIPELINE, WHITES_SHAPE,
+    ASPECT_FRAME, CROP_DECIDED, DEPTH_VERSION, DEVELOP_RECIPE, FILM, HIGHLIGHT_FILL,
+    HOT_PIXELS_AGGRESSIVE, LANDSCAPE_PIPELINE, LENS_BLUR, LINEAR_RAMP, LOOK_READ, MIDTONES_SHAPE,
+    NEGATIVE_CONVERT, NEGATIVE_MEASURE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read,
+    SHARPEN_GUIDE, SKY_PIPELINE, WHITES_SHAPE,
 };
-use greycard_edit::look::LutChoice;
 use greycard_edit::{Edit, LensChoice};
 
 /// The key of the picture `edit` makes, with the look and the profile
@@ -57,7 +57,7 @@ pub fn read_in(edit: &Edit, looks: Option<&Path>, profiles: Option<&Path>) -> Ve
 /// directory. `None` for a directory there is none of.
 fn files_read(edit: &Edit, looks: Option<&Path>, profiles: Option<&Path>) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if let (LutChoice::Named(name), Some(dir)) = (&edit.look_lut.lut, looks) {
+    if let (Some(name), Some(dir)) = (edit.look_lut.acting(), looks) {
         // The look's own table, whichever extension is there, and its
         // variant for the edit's display curve: `look_under` reads the
         // variant when it declares the curve and the own table
@@ -120,10 +120,15 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// no crop stored ([`ASPECT_FRAME`]), the crop decided at the full
 /// develop's size ([`CROP_DECIDED`]), the output sharpen's radius
 /// ([`OUTPUT_SHARPEN`]), the highlight fill's
-/// implementation ([`HIGHLIGHT_FILL`]), how a look table is read
-/// ([`LOOK_READ`]), the saturation table's version
+/// implementation ([`HIGHLIGHT_FILL`]), the aggressive hot pixel repair
+/// ([`HOT_PIXELS_AGGRESSIVE`]), how a look table is read
+/// ([`LOOK_READ`]), the lens blur's op ([`LENS_BLUR`]) and the depth map
+/// it reads ([`DEPTH_VERSION`]), the film's model and pack ([`FILM`]),
+/// how the Negative section measures its points
+/// ([`NEGATIVE_MEASURE`]) and converts ([`NEGATIVE_CONVERT`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
-/// ([`greycard_core::decode::DNG_DECODE`]), the lens
+/// ([`greycard_core::decode::DNG_DECODE`]), how a Sony ARW is read
+/// ([`greycard_core::decode::SONY_DECODE`]), the lens
 /// database's name as the caller gives
 /// it, and the look and profile directories as they stand (each file's
 /// name, length and modification time, the looks' subfolders included;
@@ -198,10 +203,12 @@ pub fn keys_made_under_in(
     format!(
         "recipe {DEVELOP_RECIPE}; masks {SKY_PIPELINE} {LANDSCAPE_PIPELINE} {PART_PIPELINE} \
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
-         {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; {LOOK_READ}; {}; {}; \
-         lenses {lenses:?}; files {}",
+         {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; \
+         {HOT_PIXELS_AGGRESSIVE}; {LOOK_READ}; {LENS_BLUR}; {DEPTH_VERSION}; {FILM}; \
+         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
+        greycard_core::decode::SONY_DECODE,
         &files.to_hex()[..16]
     )
 }
@@ -220,19 +227,10 @@ fn standing(meta: &std::fs::Metadata) -> (u64, u128) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use greycard_edit::look::LookLut;
+    use greycard_edit::look::{LookLut, LutChoice};
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "greycard-key-{name}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> greycard_core::testing::Scratch {
+        greycard_core::testing::Scratch::new(&format!("key-{name}"))
     }
 
     #[test]
@@ -244,6 +242,7 @@ mod tests {
         let mut edit = Edit::default();
         let plain = develop_key_in(&edit, Some(&looks), Some(&profiles), None);
         edit.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named("Fitted".into()),
             strength: 1.0,
         };
@@ -262,6 +261,12 @@ mod tests {
         std::fs::write(&table, "LUT_3D_SIZE 2\n0 0 0.5\n").unwrap();
         let refit = develop_key_in(&edit, Some(&looks), Some(&profiles), None);
         assert_ne!(refit, fitted, "a refit is another picture");
+        // Switched off, the table is not read: it going is no change.
+        let mut off = edit.clone();
+        off.look_lut.enabled = false;
+        let key_off = develop_key_in(&off, Some(&looks), Some(&profiles), None);
+        assert_ne!(key_off, refit);
+        assert_eq!(key_off, develop_key_in(&off, None, Some(&profiles), None));
         // The variant for another curve is read when the edit is under
         // that curve, and only then.
         assert_eq!(edit.display_curve, greycard_edit::DisplayCurve::Channels);
@@ -306,7 +311,6 @@ mod tests {
             with,
             "the file changing is another picture"
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// What a store of keys was made under moves with a refit of any
@@ -339,9 +343,16 @@ mod tests {
             CROP_DECIDED,
             OUTPUT_SHARPEN,
             HIGHLIGHT_FILL,
+            HOT_PIXELS_AGGRESSIVE,
             LOOK_READ,
+            LENS_BLUR,
+            DEPTH_VERSION,
+            FILM,
+            NEGATIVE_MEASURE,
+            NEGATIVE_CONVERT,
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
+            greycard_core::decode::SONY_DECODE,
         ] {
             assert!(first.contains(&format!("; {part};")), "{part}: {first}");
         }
@@ -377,6 +388,5 @@ mod tests {
             keys_made_under_in(Some(&looks), None, None),
             "a directory that is there with a file in it is not none"
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

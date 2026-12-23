@@ -394,7 +394,10 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     assert_eq!(state.borrow().views.loads.whats(), ["sync"]);
     // In, the sync runs on what they said.
     assert_eq!(crate::rows::land_pending(&state, &app, &worker), 1);
-    assert_eq!(app.get_status(), "synced 24 sections onto 3 frames");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "synced 25 sections onto 3 frames"
+    );
     {
         let st = state.borrow();
         for s in &st.sidecars[1..] {
@@ -412,7 +415,10 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     app.set_exposure(-0.5);
     app.invoke_sync_open_asked();
     app.invoke_sync_applied();
-    assert_eq!(app.get_status(), "synced 24 sections onto 3 frames");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "synced 25 sections onto 3 frames"
+    );
     assert_eq!(crate::rows::land_pending(&state, &app, &worker), 0);
     assert_eq!(state.borrow().sidecars[3].current().light.exposure, -0.5);
     crate::rows::HOLD_MOSAICS.with(|h| h.set(false));
@@ -461,12 +467,18 @@ fn a_sidecar_read_landing_under_a_mosaics_read_leaves_no_bar_behind() {
     assert!(!ran.get());
     crate::rows::land_mosaics(&state, &app, &worker, mosaics);
     assert!(ran.get());
-    assert_eq!(app.get_status(), "synced 24 sections onto 1 frame");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "synced 25 sections onto 1 frame"
+    );
     assert!(state.borrow().views.loads.since.is_none());
     let later = std::time::Instant::now() + std::time::Duration::from_secs(90);
     crate::rows::bar_tick(&state, &app, &worker, later);
     assert!(!app.get_loading_shown());
-    assert_eq!(app.get_status(), "synced 24 sections onto 1 frame");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "synced 25 sections onto 1 frame"
+    );
     crate::rows::HOLD_MOSAICS.with(|h| h.set(false));
     crate::testing::remove_dir_retry(&dir);
 }
@@ -551,7 +563,10 @@ fn apply_lays_the_current_frame_over_the_others_and_saves_them() {
     assert!(app.get_sync_open());
     app.invoke_sync_applied();
     assert!(!app.get_sync_open());
-    assert_eq!(app.get_status(), "synced 24 sections onto 1 frame");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "synced 25 sections onto 1 frame"
+    );
 
     let st = state.borrow();
     // The frame synced from kept what it had and recorded the
@@ -888,9 +903,10 @@ fn a_sync_carries_the_exposure_s_zero_with_the_exposure() {
 
 /// The demosaic goes as the source frame runs it, and only to the
 /// frames of a mosaic that takes it: an X-Trans frame's stored
-/// Bayer choice, never picked there, travels as Markesteijn's three
-/// passes and is left off a Bayer frame; a Bayer frame's RCD is left
-/// off an X-Trans one.
+/// Bayer choice, never picked there, travels as the X-Trans default,
+/// stored as the edit's default so it holds no level, and is left off
+/// a Bayer frame; a Bayer frame's RCD is left off an X-Trans one; a
+/// method chosen goes by its name.
 #[test]
 fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     use greycard_core::raw::Mosaic;
@@ -925,10 +941,7 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     assert_eq!(synced.demosaic_left_off, [2]);
     {
         let st = state.borrow();
-        assert_eq!(
-            st.sidecars[1].current().demosaic,
-            greycard_edit::Demosaic::Markesteijn3
-        );
+        assert_eq!(st.sidecars[1].current().demosaic, Edit::default().demosaic);
         assert_eq!(st.sidecars[2].current().demosaic, Edit::default().demosaic);
         assert!(
             profile_left_off_words(&st, &synced)
@@ -971,6 +984,82 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     assert!(demosaic_fits(&preset, Some(Mosaic::XTrans)));
     assert!(!demosaic_fits(&preset, Some(Mosaic::Bayer)));
     assert!(demosaic_fits(&preset, None));
+    drop(st);
+    // A method chosen on the source, not its mosaic's default, goes
+    // by its name.
+    for chosen in [
+        greycard_edit::Demosaic::Markesteijn3,
+        greycard_edit::Demosaic::MimizanBilinear,
+    ] {
+        // Away first, so leaving the source keeps no panel over the
+        // state recorded on it.
+        open_row(&mut state.borrow_mut(), &app, &worker, 2, false);
+        {
+            let mut e = state.borrow().sidecars[0].current().clone();
+            e.demosaic = chosen;
+            state.borrow_mut().sidecars[0].record(e);
+        }
+        open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+        state.borrow_mut().views.picked = vec![0, 1];
+        let synced = sync_selection(
+            &mut state.borrow_mut(),
+            &app,
+            &[Section::Demosaic],
+            &[],
+            mosaics,
+        );
+        assert!(synced.demosaic_left_off.is_empty());
+        assert_eq!(state.borrow().sidecars[1].current().demosaic, chosen);
+    }
+}
+
+/// A raw whose row shows Auto, the aberration measured, with the
+/// profile's switch off in an older edit: a sync and a paste of the
+/// aberration put a frame at Manual to Auto. From a raw with no mosaic
+/// the row shows Manual, and the frame keeps its own.
+#[test]
+fn an_auto_shown_for_a_measured_aberration_is_what_is_copied() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    use greycard_edit::LensMode;
+    let choice = Choice {
+        parts: vec![Part::LensChromaticAberration],
+        ..Choice::whole(&[])
+    };
+    for (mosaic, auto) in [
+        (OpenMosaic::Known(Mosaic::Bayer), true),
+        (OpenMosaic::Known(Mosaic::XTrans), true),
+        (OpenMosaic::NotMosaic, false),
+    ] {
+        for paste in [false, true] {
+            let app = window(2);
+            let (state, worker) = state_for(&app, folder(2));
+            {
+                let mut st = state.borrow_mut();
+                let mut older = Edit::default();
+                older.lens.chromatic_aberration = false;
+                st.sidecars[0].record(older);
+                let mut manual = Edit::default();
+                manual.lens.chromatic_aberration = false;
+                manual.lens.ca_mode = Some(LensMode::Manual);
+                st.sidecars[1].record(manual);
+                let path = st.path_of(0).clone();
+                st.develop.mosaics.insert(path, mosaic);
+            }
+            open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+            let mut st = state.borrow_mut();
+            if paste {
+                copy_settings_of(&mut st, &app, 0);
+                paste_onto(&mut st, &app, &worker, &[1], &choice, &[], |_, _| None);
+            } else {
+                let modes = SyncShift::default();
+                sync_onto(&mut st, &app, 0, &[1], &choice, modes, &[], |_, _| None);
+            }
+            let lens = &st.sidecars[1].current().lens;
+            assert_eq!(lens.measures_ca(), auto, "{mosaic:?}, paste {paste}");
+            assert_eq!(lens.chromatic_aberration, auto);
+        }
+    }
 }
 
 /// The library's index says each file's mosaic, so a sync over
@@ -1030,10 +1119,7 @@ fn a_sync_takes_the_mosaics_from_the_library_and_reads_no_file() {
     );
     assert_eq!(synced.demosaic_left_off, [2]);
     let st = state.borrow();
-    assert_eq!(
-        st.sidecars[1].current().demosaic,
-        greycard_edit::Demosaic::Markesteijn3
-    );
+    assert_eq!(st.sidecars[1].current().demosaic, Edit::default().demosaic);
     assert!(
         st.develop.mosaics.is_empty() && st.develop.stances.is_empty(),
         "no file was read"
@@ -1081,7 +1167,7 @@ fn nothing_moves_the_selection_under_the_sheet_and_a_moved_one_is_refused() {
     assert!(!app.get_sync_open());
     assert_eq!(
         app.get_status(),
-        "the selection changed while the sheet was open; nothing synced"
+        "the selection changed while the Sync menu was open; nothing synced"
     );
     assert!(state.borrow().sidecars[3].history.is_empty());
     // And no sheet over a tool in hand.
@@ -1195,7 +1281,7 @@ fn a_preset_click_with_three_selected_lays_it_over_each_and_leaves_the_rest() {
     // Outside the set: untouched.
     assert_eq!(st.sidecars[3], Sidecar::default());
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "Portra 400 onto 2 frames; 1 had it already"
     );
 
@@ -1241,7 +1327,7 @@ fn a_preset_click_with_one_frame_selected_is_unchanged() {
     app.invoke_preset_applied(0);
     assert_eq!(state.borrow().sidecars[0].current().light.exposure, 0.5);
     assert_eq!(state.borrow().sidecars[0].history.len(), 1);
-    assert_eq!(app.get_status(), "Portra 400 applied");
+    assert_eq!(crate::testing::toast(&app), "Portra 400 applied");
     assert_eq!(
         state.borrow().sidecars[0].current_label(),
         Some("Preset: Portra 400")
@@ -1250,7 +1336,7 @@ fn a_preset_click_with_one_frame_selected_is_unchanged() {
 
     // Applied again: already on, and nothing else moves.
     app.invoke_preset_applied(0);
-    assert_eq!(app.get_status(), "Portra 400 is on already");
+    assert_eq!(crate::testing::toast(&app), "Portra 400 is on already");
     assert_eq!(state.borrow().sidecars[0].history.len(), 1);
 
     crate::testing::remove_dir_retry(&dir);
@@ -1880,7 +1966,7 @@ fn a_multi_frame_presets_words_ride_the_develop_that_lands() {
         },
     );
     // The set's words alone: the develop's own are the log's.
-    assert_eq!(app.get_status(), "Portra 400 onto 2 frames");
+    assert_eq!(crate::testing::toast(&app), "Portra 400 onto 2 frames");
     assert!(
         state.borrow().develop.status_after_develop.is_none(),
         "taken"
@@ -2014,7 +2100,7 @@ fn copy_and_paste_lay_the_copy_over_the_set_and_leave_its_source() {
     assert!(!app.get_sync_open());
     assert_eq!(
         app.get_status(),
-        "IMG_0001.CR3 is the frame these came from; choose the frames to paste onto"
+        "IMG_0001.CR3 is the frame these came from; select the frames to paste onto"
     );
 
     // Two more chosen: the sheet, over the two, the source said.
@@ -2039,7 +2125,7 @@ fn copy_and_paste_lay_the_copy_over_the_set_and_leave_its_source() {
     app.invoke_sync_applied();
     assert!(!app.get_sync_open());
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "pasted 1 section from IMG_0001.CR3 onto 2 frames"
     );
     {
@@ -2072,7 +2158,10 @@ fn copy_and_paste_lay_the_copy_over_the_set_and_leave_its_source() {
         assert_eq!(*on, if *s == Section::Light { 2 } else { 0 }, "{s:?}");
     }
     app.invoke_sync_applied();
-    assert_eq!(app.get_status(), "the 2 frames had these already");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "the 2 frames had these already"
+    );
     assert_eq!(state.borrow().sidecars[3].history.len(), 2);
     // A paste's sheet left by Escape leaves no paste behind it.
     with_control(&app, || press(&app, "v"));
@@ -2212,10 +2301,9 @@ fn a_pasted_display_curve_shows_on_the_frame_on_screen() {
     assert_eq!(app.get_exposure(), 0.3);
     assert_eq!(app.get_display_curve(), agx);
     assert!(
-        app.get_status()
-            .starts_with("pasted 22 sections from IMG_0002.JPG"),
+        crate::testing::toast(&app).starts_with("pasted 23 sections from IMG_0002.JPG"),
         "{}",
-        app.get_status()
+        crate::testing::toast(&app)
     );
     // The row checked by hand: still nothing goes.
     app.invoke_paste_asked();
@@ -2232,7 +2320,7 @@ fn a_preset_saved_from_a_picture_carries_no_display_curve() {
     let app = window(4);
     let (state, _worker) = state_for(&app, frames_with_a_jpeg());
     let dir = crate::testing::scratch_dir("preset-curve");
-    state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.clone()));
+    state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.to_path_buf()));
     app.invoke_select(2);
     app.set_exposure(0.3);
     app.invoke_preset_save_open();
@@ -2240,11 +2328,11 @@ fn a_preset_saved_from_a_picture_carries_no_display_curve() {
     app.set_preset_name("Bright".into());
     app.invoke_preset_saved();
     assert!(
-        app.get_status().starts_with("saved Bright (23 sections)"),
+        app.get_status().starts_with("saved Bright (24 sections)"),
         "{}",
         app.get_status()
     );
-    let saved = preset::Store::at(dir.clone())
+    let saved = preset::Store::at(dir.to_path_buf())
         .find("Bright")
         .expect("saved")
         .preset;
@@ -2704,7 +2792,7 @@ fn a_pasted_part_keeps_its_person() {
     choose(&app, |s| s == Section::Adjustments);
     app.invoke_sync_applied();
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "pasted 1 section from IMG_0000.CR3 onto 1 frame"
     );
     let st = state.borrow();
@@ -2779,7 +2867,7 @@ fn a_selection_moved_under_the_paste_sheet_is_refused() {
     app.invoke_sync_applied();
     assert_eq!(
         app.get_status(),
-        "the selection changed while the sheet was open; nothing pasted"
+        "the selection changed while the Paste menu was open; nothing pasted"
     );
     let st = state.borrow();
     assert!(
@@ -2817,6 +2905,29 @@ fn the_filter_field_keeps_its_own_copy_and_paste() {
 /// otherwise its middle. It must be inside the window, so a click
 /// there lands on it and on nothing else.
 fn spot(app: &App, key: &str) -> (f32, f32) {
+    // The list is longer than the sheet since the Negative parts
+    // joined it, and the masks stand at its foot: wheel the list
+    // until the check is drawn in the window, as a hand would.
+    for _ in 0..40 {
+        let pane =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(app, "CarryList::pane")
+                .next()
+                .expect("the carry list's pane");
+        let (at, size) = (pane.absolute_position(), pane.size());
+        if let Some(found) = crate::testing::keyed(app, "CarryList::check", key) {
+            let (check_at, check_size) = (found.absolute_position(), found.size());
+            if check_at.y >= at.y && check_at.y + check_size.height <= at.y + size.height {
+                break;
+            }
+        }
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(at.x + 40.0, at.y + size.height / 2.0),
+            delta_x: 0.0,
+            delta_y: -120.0,
+        });
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+        slint::platform::update_timers_and_animations();
+    }
     assert_eq!(
         crate::testing::count_keyed(app, "CarryList::check", key),
         1,
@@ -2960,7 +3071,7 @@ fn the_sheet_sends_one_part_and_one_mask_and_the_rest_stays() {
     assert_eq!(heading(&app, "color"), 0);
     app.invoke_sync_applied();
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "synced 1 section and 2 parts onto 1 frame"
     );
     let st = state.borrow();
@@ -3030,7 +3141,7 @@ fn a_mask_pasted_alone_replaces_the_frames_and_the_sheet_remembers() {
     tick(&app, "mask.1");
     app.invoke_sync_applied();
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "pasted 1 section from IMG_0000.CR3 onto 1 frame"
     );
     {
@@ -3098,7 +3209,7 @@ fn copy_masks_opens_the_paste_on_every_mask_and_nothing_else() {
     assert_eq!(joins(&app), 0);
     app.invoke_sync_applied();
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "pasted 1 section from IMG_0000.CR3 onto 1 frame"
     );
     {
@@ -3178,7 +3289,7 @@ fn a_mask_copied_alone_joins_the_selection_and_the_open_frame() {
     state.borrow_mut().views.picked = vec![0, 1, 2];
     app.invoke_mask_pasted();
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "pasted 1 section from IMG_0000.CR3 onto 2 frames"
     );
     {
@@ -3286,13 +3397,13 @@ fn a_masks_output_sharpen_travels_with_its_mask() {
         let (app, state, _worker) = two_frames();
         sky(&state);
         let dir = crate::testing::scratch_dir("preset-output-sharpen");
-        state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.clone()));
+        state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.to_path_buf()));
         app.invoke_preset_save_open();
         press_id(&app, "CarryList::uncheck-all");
         tick(&app, "mask.1");
         app.set_preset_name("Crisp sky".into());
         app.invoke_preset_saved();
-        let saved = preset::Store::at(dir.clone())
+        let saved = preset::Store::at(dir.to_path_buf())
             .find("Crisp sky")
             .expect("saved")
             .preset;
@@ -3338,7 +3449,10 @@ fn paste_mask_leaves_a_frame_at_the_most_masks_as_it_is() {
     app.invoke_mask_copied(0);
     state.borrow_mut().views.picked = vec![0, 2];
     app.invoke_mask_pasted();
-    assert_eq!(app.get_status(), "the 2 frames had these already");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "the 2 frames had these already"
+    );
     assert_eq!(state.borrow().sidecars[2].current().adjustments, full);
 }
 
@@ -3348,7 +3462,7 @@ fn paste_mask_leaves_a_frame_at_the_most_masks_as_it_is() {
 fn enter_on_a_preset_check_saves_once_named() {
     let (app, state, _worker) = two_frames();
     let dir = crate::testing::scratch_dir("preset-enter");
-    state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.clone()));
+    state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.to_path_buf()));
     app.invoke_preset_save_open();
     assert!(app.get_preset_open());
     let saves = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -3377,7 +3491,7 @@ fn enter_on_a_preset_check_saves_once_named() {
 fn the_preset_sheet_saves_a_single_part_and_a_single_mask() {
     let (app, state, _worker) = two_frames();
     let dir = crate::testing::scratch_dir("preset-parts");
-    state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.clone()));
+    state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.to_path_buf()));
     app.invoke_preset_save_open();
     assert!(app.get_preset_open());
     // On to start: only the parts the edit changed.
@@ -3405,7 +3519,7 @@ fn the_preset_sheet_saves_a_single_part_and_a_single_mask() {
         app.get_status()
             .starts_with("saved Haze (1 section and 1 part)")
     );
-    let saved = preset::Store::at(dir.clone())
+    let saved = preset::Store::at(dir.to_path_buf())
         .find("Haze")
         .expect("saved")
         .preset;
@@ -3764,7 +3878,7 @@ fn a_relative_sync_moves_each_frames_rendered_card_by_the_shift() {
     assert!(words.contains("Exposure +0.50 EV"), "{words}");
     app.invoke_sync_applied();
     assert!(!app.get_sync_open());
-    let status = app.get_status().to_string();
+    let status = crate::testing::toast(&app);
     assert!(
         status.contains("each shifted Temperature +") && status.contains("mired"),
         "{status}"
@@ -3950,7 +4064,10 @@ fn a_middle_click_on_the_panels_sync_syncs_without_the_sheet() {
     assert!(!app.get_sync_open(), "no sheet");
     crate::rows::land_pending(&state, &app, &worker);
     assert_eq!(edits(), [(-0.4, 0.0); 2], "Light again, and only Light");
-    assert_eq!(app.get_status(), "synced 1 section onto 2 frames");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "synced 1 section onto 2 frames"
+    );
 
     // The left click is the sheet's, as before.
     click(&app, x, y);
@@ -3971,7 +4088,7 @@ fn own_edit(state: &Rc<Shared>, c: usize, exposure: f32, vibrance: f32) {
 fn said(state: &Rc<Shared>, app: &App) -> String {
     match &state.borrow().develop.status_after_develop {
         Some((_, said)) => said.text().to_string(),
-        None => app.get_status().to_string(),
+        None => crate::testing::toast(app),
     }
 }
 
@@ -4079,7 +4196,7 @@ fn a_middle_click_outside_the_set_syncs_onto_the_set() {
     middle(1);
     assert_eq!(
         app.get_status(),
-        "choose the frames to sync onto: Ctrl+click or Shift+click"
+        "select the frames to sync onto: Ctrl+click or Shift+click"
     );
     untouched();
     // With a tool in hand.
@@ -4198,7 +4315,10 @@ fn a_middle_click_onto_the_open_frame_writes_what_its_panel_held() {
     assert_ne!(on_disk(), Some((0.5, 0.0)), "the timer has not saved it");
     app.invoke_frame_sync_asked(1);
     crate::rows::land_pending(&state, &app, &worker);
-    assert_eq!(app.get_status(), "the other 1 frame had these already");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "the other 1 frame had these already"
+    );
     assert_eq!(on_disk(), Some((0.5, 0.0)), "written all the same");
     // A Color slider unsaved, and Light from another value: the
     // frame moves, and both are on disk.
@@ -4238,7 +4358,10 @@ fn a_second_middle_click_changes_nothing_whatever_the_sheets_shift() {
     assert_eq!(st.sidecars[2].history.len(), 1, "one step");
     drop(st);
     assert_eq!(app.get_exposure(), 1.0);
-    assert_eq!(app.get_status(), "the other 2 frames had these already");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "the other 2 frames had these already"
+    );
 }
 
 /// The Sync button's middle click sets as a frame's does, whatever
@@ -4272,7 +4395,10 @@ fn the_buttons_middle_click_sets_and_the_sheet_still_shifts() {
         assert_eq!(st.sheets.sync_last, last, "the last choice unchanged");
     }
     assert!(app.get_sync_shift_exposure(), "the shift unchanged");
-    assert_eq!(app.get_status(), "the other 1 frame had these already");
+    assert_eq!(
+        crate::testing::toast(&app),
+        "the other 1 frame had these already"
+    );
 
     // The sheet, Light shifted: the target moves by the open
     // frame's +1 EV from its own value.
@@ -4624,7 +4750,9 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         start,
         camera_stars: None,
         camera_words: None,
+        gps: None,
         gcd: false,
+        marks: Default::default(),
     };
     {
         let mut st = state.borrow_mut();
@@ -4715,7 +4843,7 @@ fn a_pasted_crop_is_fitted_to_each_frame_and_undoes() {
     assert_eq!(heading(&app, "crop"), 2);
     app.invoke_sync_applied();
     assert_eq!(
-        app.get_status(),
+        crate::testing::toast(&app),
         "pasted 1 section from IMG_0000.CR3 onto 2 frames"
     );
     // The frame the camera held on end (a quarter clockwise), through

@@ -51,13 +51,19 @@ use super::{SHAPE, canonical, full_value};
 use crate::brush::Stroke;
 use crate::geometry::{Aspect, Crop};
 use crate::mask::{Component, LandscapeGroup, Mask, Person, Pick, Route, Shape, Signature};
+use crate::negative::{BaseSource, Negative, NegativeKind};
 use crate::retouch::{self, Patch, Retouch};
 use crate::sections::{WhiteMode, WhiteOffset, WhiteWire};
 use crate::{
     Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Effects,
-    Grading, Learned, Lens, LensChoice, Light, LocalGrain, LocalWhite, Look, LookLut, Mixer, Noise,
-    OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette, WhiteBalance,
-    camera::ProfileChoice, grading::Wheel, grain::Grain, look::LutChoice,
+    Grading, HotPixels, Learned, Lens, LensChoice, LensMode, Light, LocalGrain, LocalWhite, Look,
+    LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
+    WhiteBalance,
+    camera::ProfileChoice,
+    grading::Wheel,
+    grain::Grain,
+    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
+    look::LutChoice,
 };
 
 /// The fields and variants added since schema 10, each with the
@@ -103,6 +109,51 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("lens_blur", 20, "{}"),
     ("enum lens_blur::Shape::Round", 20, "variant"),
     ("film", 21, "{}"),
+    ("hot_pixels", 22, "\"normal\""),
+    ("enum HotPixels::Off", 22, "variant"),
+    ("enum HotPixels::Normal", 22, "variant"),
+    ("enum HotPixels::Aggressive", 22, "variant"),
+    // The Negative section, added whole: a reader fills it as the
+    // section off, and its own fields take no lines. Its variants
+    // take one line each, as a section's fields would.
+    ("negative", NEGATIVE_LEVEL, "{}"),
+    (
+        "enum NegativeKind::ColorNegative",
+        NEGATIVE_LEVEL,
+        "variant",
+    ),
+    (
+        "enum NegativeKind::BlackWhiteNegative",
+        NEGATIVE_LEVEL,
+        "variant",
+    ),
+    ("enum NegativeKind::Slide", NEGATIVE_LEVEL, "variant"),
+    ("enum NegativeKind::Unknown", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Sampled", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Manual", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Fallback", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Unknown", NEGATIVE_LEVEL, "variant"),
+    ("enum Demosaic::Mimizan", 25, "variant"),
+    ("vignette.center", 26, "[0.5,0.5]"),
+    ("look.enabled", 28, "true"),
+    ("lens.ca_mode", 29, "null"),
+    ("enum LensMode::Auto", 29, "variant"),
+    ("enum LensMode::Manual", 29, "variant"),
+    ("own_tone_curve", 30, "false"),
+    (
+        "adjustments[].mask.components[].shape{linear}.curvature",
+        CURVATURE_LEVEL,
+        "0.0",
+    ),
+    ("enum LensFilter::None", 32, "variant"),
+    ("enum LensFilter::Yellow", 32, "variant"),
+    ("enum LensFilter::Orange", 32, "variant"),
+    ("enum LensFilter::Red", 32, "variant"),
+    ("enum LensFilter::Green", 32, "variant"),
+    ("enum LensFilter::Blue", 32, "variant"),
+    ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
+    ("enum Demosaic::MimizanBilinear", 33, "variant"),
+    ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -256,6 +307,24 @@ fn learned_enum() -> Enum<Learned> {
     })
 }
 
+fn negative_kind_enum() -> Enum<NegativeKind> {
+    variants!("NegativeKind", NegativeKind {
+        NegativeKind::ColorNegative => "ColorNegative",
+        NegativeKind::BlackWhiteNegative => "BlackWhiteNegative",
+        NegativeKind::Slide => "Slide",
+        NegativeKind::Unknown => "Unknown",
+    })
+}
+
+fn base_source_enum() -> Enum<BaseSource> {
+    variants!("BaseSource", BaseSource {
+        BaseSource::Sampled => "Sampled",
+        BaseSource::Manual => "Manual",
+        BaseSource::Fallback => "Fallback",
+        BaseSource::Unknown => "Unknown",
+    })
+}
+
 fn demosaic_enum() -> Enum<Demosaic> {
     variants!("Demosaic", Demosaic {
         Demosaic::AmazeVng4 => "AmazeVng4",
@@ -266,6 +335,17 @@ fn demosaic_enum() -> Enum<Demosaic> {
         Demosaic::Bilinear => "Bilinear",
         Demosaic::Markesteijn1 => "Markesteijn1",
         Demosaic::Markesteijn3 => "Markesteijn3",
+        Demosaic::Markesteijn3Bilinear => "Markesteijn3Bilinear",
+        Demosaic::Mimizan => "Mimizan",
+        Demosaic::MimizanBilinear => "MimizanBilinear",
+    })
+}
+
+fn hot_pixels_enum() -> Enum<HotPixels> {
+    variants!("HotPixels", HotPixels {
+        HotPixels::Off => "Off",
+        HotPixels::Normal => "Normal",
+        HotPixels::Aggressive => "Aggressive",
     })
 }
 
@@ -292,6 +372,17 @@ fn lens_choice_enum() -> Enum<LensChoice> {
         LensChoice::Database(_) => "Database(..)",
         LensChoice::Lcp(_) => "Lcp(..)",
     })
+}
+
+fn lens_mode_enum() -> Enum<LensMode> {
+    variants!("LensMode", LensMode {
+        LensMode::Auto => "Auto",
+        LensMode::Manual => "Manual",
+    })
+}
+
+fn lens_mode_tree(m: &LensMode) -> Value {
+    en_of(lens_mode_enum)(m)
 }
 
 fn lut_choice_enum() -> Enum<LutChoice> {
@@ -435,6 +526,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         mixer => mixer_tree,
         color => color_tree,
         bw => bw_tree,
+        negative => negative_tree,
         grading => grading_tree,
         tint => tint_tree,
         look_lut as "look" => look_lut_tree,
@@ -446,12 +538,14 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         lens_blur => lens_blur_tree,
         film => film_tree,
         demosaic => en_of(demosaic_enum),
+        hot_pixels => en_of(hot_pixels_enum),
         highlight_fill,
         camera => camera_tree,
         adjustments => list_of(adjustment_tree),
         retouch => retouch_tree,
         lift,
         own_render,
+        own_tone_curve,
         placed_under,
     } never { unturned })
 }
@@ -609,6 +703,25 @@ fn bw_tree(b: &BlackWhite) -> Value {
     )
 }
 
+/// A Negative section, taken apart whole.
+fn negative_tree(n: &Negative) -> Value {
+    take!(
+        n,
+        Negative {
+            enabled,
+            film_type => en_of(negative_kind_enum),
+            base,
+            base_source => en_of(base_source_enum),
+            exposure,
+            balance,
+            black,
+            white,
+            auto_black_white,
+            black_white_linked,
+        }
+    )
+}
+
 fn grading_tree(g: &Grading) -> Value {
     take!(g, Grading {
         enabled,
@@ -636,6 +749,7 @@ fn tint_tree(t: &Tint) -> Value {
 
 fn look_lut_tree(l: &LookLut) -> Value {
     take!(l, LookLut {
+        enabled,
         lut => en_of(lut_choice_enum),
         strength,
     })
@@ -652,6 +766,7 @@ fn lens_tree(l: &Lens) -> Value {
         manual,
         ca_red,
         ca_blue,
+        ca_mode => opt_of(lens_mode_tree),
         auto_scale,
         scale,
         defringe,
@@ -675,6 +790,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         horizontal,
         stretch,
         shear,
+        strength,
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
@@ -710,6 +826,7 @@ fn vignette_tree(v: &Vignette) -> Value {
         feather,
         roundness,
         place => en_of(place_enum),
+        center,
     })
 }
 
@@ -753,8 +870,21 @@ fn film_tree(f: &crate::Film) -> Value {
             exposure,
             halation,
             grain,
+            filter => en_of(lens_filter_enum),
         }
     )
+}
+
+fn lens_filter_enum() -> Enum<crate::LensFilter> {
+    use crate::LensFilter;
+    variants!("LensFilter", LensFilter {
+        LensFilter::None => "None",
+        LensFilter::Yellow => "Yellow",
+        LensFilter::Orange => "Orange",
+        LensFilter::Red => "Red",
+        LensFilter::Green => "Green",
+        LensFilter::Blue => "Blue",
+    })
 }
 
 fn lens_blur_shape_enum() -> Enum<crate::lens_blur::Shape> {
@@ -880,7 +1010,18 @@ fn component_tree(c: &Component) -> Value {
 fn shape_tree(s: &Shape) -> Value {
     note(shape_enum(), s);
     match s {
-        Shape::Linear { from, to } => tagged(s, [("from", leaf(from)), ("to", leaf(to))]),
+        Shape::Linear {
+            from,
+            to,
+            curvature,
+        } => tagged(
+            s,
+            [
+                ("from", leaf(from)),
+                ("to", leaf(to)),
+                ("curvature", leaf(curvature)),
+            ],
+        ),
         Shape::Radial {
             center,
             radius,
@@ -1042,6 +1183,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
+    e.vignette.center = [0.3, 0.6];
     e.grain.roughness = 0.8;
     e.effects = Effects {
         bloom: crate::effects::Bloom {
@@ -1079,15 +1221,33 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         exposure: 0.25,
         halation: false,
         grain: false,
+        filter: crate::LensFilter::Red,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
+    e.look_lut.enabled = false;
+    e.lens.ca_mode = Some(LensMode::Manual);
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
+    e.hot_pixels = HotPixels::Aggressive;
     e.lift = Some(2.0);
     e.own_render = Some(false);
+    e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
+    e.geometry.strength = 70.0;
     e.geometry.past_edge = true;
+    e.negative = Negative {
+        enabled: true,
+        film_type: NegativeKind::ColorNegative,
+        base: [0.72, 0.41, 0.26],
+        base_source: BaseSource::Sampled,
+        exposure: 0.5,
+        balance: [0.1, 0.0, -0.2],
+        black: [0.05, 0.04, 0.06],
+        white: [1.9, 1.85, 1.95],
+        auto_black_white: false,
+        black_white_linked: false,
+    };
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -1117,6 +1277,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         } = &mut c.shape
         {
             p.picture = Some("a picture".into());
+        }
+        if let Shape::Linear { curvature, .. } = &mut c.shape {
+            *curvature = -0.6;
         }
     }
     let shape = |shape| Component {
@@ -1642,6 +1805,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "placed_under",
         "lift",
         "own_render",
+        "own_tone_curve",
         "light.baseline",
         "adjustments[].look.light.baseline",
         "noise.learned",
@@ -1726,6 +1890,46 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Bilinear", "`bilinear`"),
                 ("Markesteijn1", "`markesteijn-1`"),
                 ("Markesteijn3", "`markesteijn-3`"),
+                ("Markesteijn3Bilinear", "`markesteijn-3-bilinear`"),
+                ("Mimizan", "`mimizan`"),
+                ("MimizanBilinear", "`mimizan-bilinear`"),
+            ],
+        ),
+        "HotPixels" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Off", "`off`"),
+                ("Normal", "`normal`"),
+                ("Aggressive", "`aggressive`"),
+            ],
+        ),
+        "NegativeKind" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("ColorNegative", "`color-negative`"),
+                ("BlackWhiteNegative", "`black-white-negative`"),
+                ("Slide", "`slide`"),
+                ("Unknown", "unknown film type"),
+            ],
+        ),
+        "BaseSource" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Sampled", "`sampled`"),
+                ("Manual", "`manual`"),
+                ("Fallback", "`fallback`"),
+                ("Unknown", "unknown base source"),
+            ],
+        ),
+        "LensFilter" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("None", "`none`"),
+                ("Yellow", "`yellow`"),
+                ("Orange", "`orange`"),
+                ("Red", "`red`"),
+                ("Green", "`green`"),
+                ("Blue", "`blue`"),
             ],
         ),
         "lens_blur::Shape" => (
@@ -1751,6 +1955,10 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Database", "\"database\""),
                 ("Lcp", "\"lcp\""),
             ],
+        ),
+        "LensMode" => (
+            "### Lens, camera, look, and finish",
+            &[("Auto", "`auto`"), ("Manual", "`manual`")],
         ),
         "LutChoice" => (
             "### Lens, camera, look, and finish",
@@ -1978,11 +2186,29 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // And nothing a later level holds.
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
+        e.geometry.strength = crate::geometry::FULL_STRENGTH;
         e.own_render = None;
+        e.own_tone_curve = false;
         e.geometry.past_edge = false;
         e.effects = Effects::default();
         e.lens_blur = Default::default();
         e.film = Default::default();
+        e.hot_pixels = HotPixels::Normal;
+        e.look_lut.enabled = true;
+        e.vignette.center = crate::vignette::MIDDLE;
+        for c in e
+            .adjustments
+            .iter_mut()
+            .flat_map(|a| &mut a.mask.components)
+        {
+            if let Shape::Linear { curvature, .. } = &mut c.shape {
+                *curvature = 0.0;
+            }
+        }
+        // The census's own edit holds the Negative level on its own;
+        // this test is about the lift, so it goes out with it.
+        e.negative = Default::default();
+        e.lens.ca_mode = None;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

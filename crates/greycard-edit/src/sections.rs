@@ -7,6 +7,7 @@ use greycard_core::TempTint;
 use greycard_core::color::WhitePoint;
 use greycard_core::develop::DemosaicMethod;
 use greycard_core::develop::dehaze::DehazeOptions;
+use greycard_core::develop::hotpixels::HotPixelOptions;
 use greycard_core::develop::local_contrast::LocalContrastOptions;
 use greycard_core::develop::sharpen::{self, Radius, SharpenOptions, Threshold};
 use greycard_core::raw::{CfaPattern, Mosaic};
@@ -362,7 +363,13 @@ pub struct Noise {
     pub enabled: bool,
     /// The profiled denoiser; ignored while `learned` is on.
     pub profiled: bool,
-    /// The engine's strength; 1.5 is what its benchmark chose.
+    /// The profiled denoiser's Strength: a new edit's 1.0
+    /// ([`Self::STRENGTH_NEW`]), a state that leaves it out
+    /// [`Self::STRENGTH_LEFT_OUT`]. So the Strength is on the frame, as
+    /// the sharpen's iterations are: one made since writes its 1.0,
+    /// which every build reads as 1.0, and one written before keeps its
+    /// 1.5 here, its bytes and its id the file's.
+    #[serde(default = "Noise::strength_left_out")]
     pub strength: f32,
     /// The learned denoiser, by tier, or off.
     #[serde(deserialize_with = "crate::meta::newer_loose")]
@@ -386,7 +393,7 @@ impl Default for Noise {
         Self {
             enabled: true,
             profiled: false,
-            strength: 1.5,
+            strength: Self::STRENGTH_NEW,
             learned: Learned::Off,
             learned_strength: 1.0,
             learned_chroma_strength: 1.0,
@@ -395,6 +402,30 @@ impl Default for Noise {
 }
 
 impl Noise {
+    /// A new edit's Strength: the benchmark's 1.5 smooths a real
+    /// frame's texture away, and 1.0 keeps more of it while taking most
+    /// of the grain.
+    pub const STRENGTH_NEW: f32 = 1.0;
+
+    /// What a state that leaves the Strength out means: 1.5, the
+    /// benchmark's choice and every edit's Strength until a new one
+    /// started at [`Self::STRENGTH_NEW`]. Never to change: it is the
+    /// Strength of every state that left it out.
+    pub const STRENGTH_LEFT_OUT: f32 = 1.5;
+
+    fn strength_left_out() -> f32 {
+        Self::STRENGTH_LEFT_OUT
+    }
+
+    /// The section as a state that leaves it out reads it: the default,
+    /// at [`Self::STRENGTH_LEFT_OUT`].
+    pub(crate) fn left_out() -> Self {
+        Self {
+            strength: Self::STRENGTH_LEFT_OUT,
+            ..Self::default()
+        }
+    }
+
     /// The profiled denoiser's Strength, as the panel's slider runs
     /// (`edit.slint`, held to these by a test there): 0.1 for a light
     /// touch, since from 0.5 the means already take two thirds of the
@@ -589,6 +620,7 @@ impl Detail {
             texture: self.texture.clamp(-1.0, 1.0),
             clarity: self.clarity.clamp(-1.0, 1.0),
             structure: self.structure.clamp(-1.0, 1.0),
+            ..Default::default()
         };
         (self.enabled && !options.is_identity()).then_some(options)
     }
@@ -597,6 +629,7 @@ impl Detail {
     pub fn dehaze_options(&self) -> Option<DehazeOptions> {
         (self.enabled && self.dehaze != 0.0).then_some(DehazeOptions {
             amount: self.dehaze.clamp(-1.0, 1.0),
+            level_scale: 1.0,
         })
     }
 }
@@ -699,7 +732,11 @@ impl Sharpen {
 /// so in the editor's menu through [`Demosaic::resolve`], and never
 /// written back on its own. The Markesteijn names are schema 5's, which
 /// no released build reads (0.6 reads up to 4), so they took no bump of
-/// their own.
+/// their own. `mimizan` came after schema 10 and holds feature level 25
+/// (`levels.rs`): a build before it reads the name as the default.
+/// `markesteijn-3-bilinear`, the X-Trans default since process 12,
+/// holds level 33 when it is stored: chosen, or carried by a sync.
+/// `mimizan-bilinear` came with it and holds 33 too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Demosaic {
@@ -714,6 +751,11 @@ pub enum Demosaic {
     Markesteijn1,
     #[serde(rename = "markesteijn-3")]
     Markesteijn3,
+    #[serde(rename = "markesteijn-3-bilinear")]
+    Markesteijn3Bilinear,
+    Mimizan,
+    #[serde(rename = "mimizan-bilinear")]
+    MimizanBilinear,
 }
 
 impl Demosaic {
@@ -726,6 +768,9 @@ impl Demosaic {
         Demosaic::Bilinear,
         Demosaic::Markesteijn1,
         Demosaic::Markesteijn3,
+        Demosaic::Markesteijn3Bilinear,
+        Demosaic::Mimizan,
+        Demosaic::MimizanBilinear,
     ];
 
     pub fn method(self) -> DemosaicMethod {
@@ -738,6 +783,9 @@ impl Demosaic {
             Demosaic::Bilinear => DemosaicMethod::Bilinear,
             Demosaic::Markesteijn1 => DemosaicMethod::Markesteijn1,
             Demosaic::Markesteijn3 => DemosaicMethod::Markesteijn3,
+            Demosaic::Markesteijn3Bilinear => DemosaicMethod::Markesteijn3Bilinear,
+            Demosaic::Mimizan => DemosaicMethod::Mimizan,
+            Demosaic::MimizanBilinear => DemosaicMethod::MimizanBilinear,
         }
     }
 
@@ -783,6 +831,51 @@ impl Demosaic {
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|d| d.name() == name)
+    }
+}
+
+/// How hard the hot pixel repair looks, in the Demosaic section: off,
+/// normal (the repair every build before it ran, and the default), or
+/// aggressive ([`HotPixelOptions::aggressive`]), which takes more of a
+/// long exposure's defects and now and then a speck of shadow noise
+/// on a daylight frame. Left out of a sidecar at normal, so every
+/// sidecar and develop key written before it is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HotPixels {
+    Off,
+    #[default]
+    Normal,
+    Aggressive,
+}
+
+impl HotPixels {
+    pub const ALL: &[HotPixels] = &[HotPixels::Off, HotPixels::Normal, HotPixels::Aggressive];
+
+    pub fn is_normal(&self) -> bool {
+        *self == HotPixels::Normal
+    }
+
+    /// The engine's options, none when off.
+    pub fn options(self) -> Option<HotPixelOptions> {
+        match self {
+            HotPixels::Off => None,
+            HotPixels::Normal => Some(HotPixelOptions::default()),
+            HotPixels::Aggressive => Some(HotPixelOptions::aggressive()),
+        }
+    }
+
+    /// The serialized name.
+    pub fn name(self) -> &'static str {
+        match self {
+            HotPixels::Off => "off",
+            HotPixels::Normal => "normal",
+            HotPixels::Aggressive => "aggressive",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|h| h.name() == name)
     }
 }
 
@@ -1386,7 +1479,12 @@ mod tests {
     /// frame's show what the develop will run.
     #[test]
     fn x_trans_choices_round_trip_and_resolve_by_the_mosaic() {
-        for d in [Demosaic::Markesteijn1, Demosaic::Markesteijn3] {
+        for d in [
+            Demosaic::Markesteijn1,
+            Demosaic::Markesteijn3,
+            Demosaic::Markesteijn3Bilinear,
+            Demosaic::MimizanBilinear,
+        ] {
             let edit = Edit {
                 demosaic: d,
                 ..Edit::default()
@@ -1405,15 +1503,18 @@ mod tests {
         assert_eq!(
             Demosaic::for_pattern(&xtrans),
             vec![
+                Demosaic::Markesteijn3Bilinear,
                 Demosaic::Markesteijn3,
                 Demosaic::Markesteijn1,
+                Demosaic::MimizanBilinear,
+                Demosaic::Mimizan,
                 Demosaic::Bilinear
             ]
         );
         assert_eq!(Demosaic::for_pattern(&bayer)[0], Demosaic::AmazeVng4);
         assert_eq!(
             Demosaic::AmazeVng4.for_mosaic(&xtrans),
-            Demosaic::Markesteijn3
+            Demosaic::Markesteijn3Bilinear
         );
         assert_eq!(
             Demosaic::Markesteijn1.for_mosaic(&bayer),

@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 
+use i_slint_core::window::PopupWindowLocation;
 use slint::ComponentHandle;
 use slint::private_unstable_api::re_exports::{ItemTreeRc, WindowInner, WindowKind};
 
@@ -43,6 +44,26 @@ fn opening(app: &App, sub: bool) {
             *floor = Some(up);
         }
     });
+    if !sub {
+        let (x, y) = popover_corner(app);
+        let menus = app.global::<MenuState>();
+        menus.set_under_x(x);
+        menus.set_under_y(y);
+    }
+}
+
+/// Returns the window origin of the topmost non-tooltip popup so a menu
+/// opened from inside it can convert its popup-relative coordinates to
+/// window coordinates, or `(0.0, 0.0)` when opened in the main window.
+fn popover_corner(app: &App) -> (f32, f32) {
+    WindowInner::from_pub(app.window())
+        .active_popups()
+        .iter()
+        .rfind(|p| !matches!(p.window_kind, WindowKind::ToolTip))
+        .map_or((0.0, 0.0), |p| match &p.location {
+            PopupWindowLocation::ChildWindow(at) => (at.x, at.y),
+            PopupWindowLocation::TopLevel(_) => (0.0, 0.0),
+        })
 }
 
 /// The menus shut, top first, down to the popups under the first.
@@ -83,6 +104,12 @@ fn shut_above(app: &App, depth: i32) {
 }
 
 pub(crate) fn install(app: &App) {
+    // The menu bar's items held still while a popup is up (`bar-sync`).
+    let weak = app.as_weak();
+    app.on_popup_up(move || {
+        weak.upgrade()
+            .is_some_and(|app| crate::panel::side_buttons::popups(&app) > 0)
+    });
     let menus = app.global::<MenuState>();
     let weak = app.as_weak();
     menus.on_opening(move |sub| {

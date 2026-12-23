@@ -25,13 +25,16 @@
 //! ([`Context::lens_blur_of`]), and the Bayer demosaics: AMaZE
 //! ([`Context::demosaic_amaze`]), RCD, VNG4, and their duals
 //! ([`Context::demosaic_rcd`], [`Context::demosaic_vng4`],
-//! [`Context::demosaic_rcd_dual`]), and Markesteijn's on X-Trans
-//! ([`Context::demosaic_markesteijn`]); and the film simulation's
+//! [`Context::demosaic_rcd_dual`]), and Markesteijn's and
+//! Mimizan's on X-Trans ([`Context::demosaic_markesteijn`],
+//! [`Context::demosaic_mimizan`]); and the film simulation's
 //! per-pixel model, greycard-film's rather than greycard-core's
-//! ([`Context::film`]).
+//! ([`Context::film`]), and its whole print with the spatial passes
+//! ([`Context::film_print`]); and the viewport's picture shrunk before
+//! it is read back ([`Context::read_viewport_shrunk`]).
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use greycard_core::image::WorkingImage;
@@ -57,6 +60,7 @@ mod demosaic;
 mod denoise;
 mod effects;
 mod film;
+mod film_frame;
 /// What FXC will not compile, found without Windows: for the tests of
 /// every crate with shaders.
 #[cfg(any(test, feature = "testing"))]
@@ -65,16 +69,22 @@ mod lens;
 mod lens_blur;
 mod local_contrast;
 mod memory;
+mod mimizan;
+mod pace;
 mod plumbing;
 mod sharpen;
+mod shrink;
 mod transfer;
 mod xtrans;
+mod xtrans_blend;
 
 pub use denoise::DenoiseTerms;
 pub use film::FilmTables;
+pub use film_frame::{FilmPasses, FilmStage};
 pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
-pub use memory::{Shortage, declined_for_room};
+pub use memory::{Shortage, declined_for_room, no_room_lately};
+pub use pace::PacedRun;
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
 
 #[derive(Debug, thiserror::Error)]
@@ -373,6 +383,18 @@ pub struct Context {
     /// The lens blur's pipelines, built on their first use as the
     /// defringe's are.
     lens_blur: OnceLock<std::result::Result<lens_blur::Pipelines, String>>,
+    /// The effects' measured speed, for their submissions' size.
+    effects_pace: pace::Learned,
+    /// The lens blur's measured speed, for its submissions' size.
+    lens_blur_pace: pace::Learned,
+    /// The film's, the dehaze's, and the local contrast's, as the
+    /// lens blur's.
+    film_pace: pace::Learned,
+    /// The slowest rate any paced kernel has shown, a kernel's first
+    /// submission sized from.
+    pace_seed: pace::Seed,
+    dehaze_pace: pace::Learned,
+    local_contrast_pace: pace::Learned,
     /// Whether a caller keeps the lens blur's planes between walks
     /// ([`Context::keeps_lens_blur_planes`]).
     lens_blur_keeps: AtomicBool,
@@ -384,10 +406,33 @@ pub struct Context {
     /// Markesteijn's X-Trans demosaic's pipelines, built on their first
     /// use as the X-Trans CA's are.
     xtrans: OnceLock<std::result::Result<xtrans::Pipelines, String>>,
+    /// The X-Trans blend's pipelines, built on their first use as
+    /// Markesteijn's are.
+    xtrans_blend: OnceLock<std::result::Result<xtrans_blend::Pipelines, String>>,
+    /// Mimizan's X-Trans demosaic's pipelines, built on their first use
+    /// as Markesteijn's are.
+    mimizan: OnceLock<std::result::Result<mimizan::Pipelines, String>>,
     denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
     /// The film's pipeline, built on its first use as the defringe's
     /// is.
     film: OnceLock<std::result::Result<film::Pipelines, String>>,
+    /// The film's whole print's pipelines, built on their first use.
+    film_frame: OnceLock<std::result::Result<film_frame::Pipelines, String>>,
+    /// The viewport's picture's shrink before a read back, built on its
+    /// first use.
+    shrink: OnceLock<std::result::Result<shrink::Pipelines, String>>,
+    /// The film's whole print's measured speed.
+    film_frame_pace: pace::Learned,
+    /// The most bytes the last film print held ([`Context::film_print_held`]).
+    film_print_held: std::sync::atomic::AtomicU64,
+    /// The seconds a megapixel the last whole print took, as a caller
+    /// measured it, its bits; zero while none is known
+    /// ([`Context::film_seconds_per_megapixel`]).
+    film_rate: std::sync::atomic::AtomicU64,
+    /// The pixels of the whole print this device's free memory was last
+    /// too short for, as its caller notes it
+    /// ([`Context::film_room_said`]).
+    film_room_said: std::sync::Mutex<Option<usize>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
     demosaic_rows: std::sync::atomic::AtomicUsize,
@@ -420,6 +465,16 @@ pub struct Context {
     /// The sharpen's delta asked past the device's side, where set: for
     /// the tests ([`Context::refuse_sharpen_delta`]).
     delta_refused: AtomicBool,
+    /// The read backs that have failed since one last landed
+    /// ([`Context::read_back_failed`]).
+    read_backs_failed: AtomicU32,
+    /// The next this many maps waited on fail as a map whose callback
+    /// never came fails: for the tests ([`Context::fail_read_backs`]).
+    read_backs_to_fail: AtomicU32,
+    /// The next this many maps waited on have their callbacks
+    /// ignored, as one another thread's wait took and dropped: for the
+    /// tests ([`Context::hide_map_callbacks`]).
+    callbacks_to_hide: AtomicU32,
 }
 
 impl Context {
@@ -510,12 +565,26 @@ impl Context {
             dehaze,
             effects: OnceLock::new(),
             lens_blur: OnceLock::new(),
+            effects_pace: pace::Learned::default(),
+            lens_blur_pace: pace::Learned::default(),
+            film_pace: pace::Learned::default(),
+            pace_seed: pace::Seed::default(),
+            dehaze_pace: pace::Learned::default(),
+            local_contrast_pace: pace::Learned::default(),
             lens_blur_keeps: AtomicBool::new(keep),
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
             xtrans: OnceLock::new(),
+            xtrans_blend: OnceLock::new(),
+            mimizan: OnceLock::new(),
             denoise: OnceLock::new(),
             film: OnceLock::new(),
+            film_frame: OnceLock::new(),
+            shrink: OnceLock::new(),
+            film_frame_pace: pace::Learned::default(),
+            film_print_held: std::sync::atomic::AtomicU64::new(0),
+            film_rate: std::sync::atomic::AtomicU64::new(0),
+            film_room_said: std::sync::Mutex::new(None),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
@@ -526,6 +595,9 @@ impl Context {
             lost: Arc::new(AtomicBool::new(false)),
             memory: memory::Short::default(),
             delta_refused: AtomicBool::new(false),
+            read_backs_failed: AtomicU32::new(0),
+            read_backs_to_fail: AtomicU32::new(0),
+            callbacks_to_hide: AtomicU32::new(0),
         })
     }
 
@@ -594,6 +666,27 @@ impl Context {
             &self.device,
             "building Markesteijn's pipelines",
             || xtrans::Pipelines::new(&self.device),
+        )
+    }
+
+    /// The X-Trans blend's pipelines, as [`Context::demosaic_pipelines`]
+    /// are built.
+    fn xtrans_blend_pipelines(&self) -> Result<&xtrans_blend::Pipelines> {
+        build_once(
+            &self.xtrans_blend,
+            &self.device,
+            "building the X-Trans blend's pipelines",
+            || xtrans_blend::Pipelines::new(&self.device),
+        )
+    }
+
+    /// Mimizan's pipelines, as [`Context::demosaic_pipelines`] are built.
+    fn mimizan_pipelines(&self) -> Result<&mimizan::Pipelines> {
+        build_once(
+            &self.mimizan,
+            &self.device,
+            "building Mimizan's pipelines",
+            || mimizan::Pipelines::new(&self.device),
         )
     }
 
@@ -992,8 +1085,7 @@ impl Context {
             let _ = tx.send(r);
         });
         self.wait()?;
-        rx.recv()
-            .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+        self.landed(&rx, slice)?
             .map_err(|e| Error::ReadBack(e.to_string()))?;
         let data = slice
             .get_mapped_range()
@@ -1003,7 +1095,105 @@ impl Context {
         staging.unmap();
         Ok(out)
     }
+
+    /// The status of the map `landed` hears of, on `slice`, once its
+    /// submission has run.
+    ///
+    /// The callback is fired by whichever thread's poll found the map
+    /// done, and on a device shared with the window that may be the
+    /// window's: we wait for it up to [`MAP_WAIT`], polling. A thread
+    /// whose surface configure fails after its wait drops the callbacks
+    /// that wait collected, unfired (wgpu-core 30's `configure_surface`,
+    /// issue 694), though the maps are made: so a callback that never
+    /// comes, or is dropped, is a map that failed only if the buffer is
+    /// not mapped.
+    pub(crate) fn landed(
+        &self,
+        landed: &std::sync::mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+        slice: wgpu::BufferSlice<'_>,
+    ) -> Result<std::result::Result<(), wgpu::BufferAsyncError>> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let take = |n: &AtomicU32| {
+            n.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_ok()
+        };
+        if take(&self.read_backs_to_fail) {
+            return Err(Error::ReadBack(
+                "the map callback never came, as a test asked".into(),
+            ));
+        }
+        let hidden = take(&self.callbacks_to_hide);
+        let heard = |status: std::result::Result<(), wgpu::BufferAsyncError>| {
+            if status.is_ok() {
+                self.read_backs_failed.store(0, Ordering::Relaxed);
+            }
+            Ok(status)
+        };
+        if !hidden && let Ok(status) = landed.try_recv() {
+            return heard(status);
+        }
+        let deadline = std::time::Instant::now() + MAP_WAIT;
+        loop {
+            self.wait()?;
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if hidden {
+                std::thread::sleep(left.min(MAP_POLL));
+            } else {
+                match landed.recv_timeout(left.min(MAP_POLL)) {
+                    Ok(status) => return heard(status),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+            }
+            if left.is_zero() {
+                break;
+            }
+        }
+        // Mapped though unheard: a view of the slice says so, and its
+        // drop lets the caller take its own.
+        match slice.get_mapped_range() {
+            Ok(view) => {
+                drop(view);
+                log::info!("a map's callback never came, its buffer mapped: read");
+                heard(Ok(()))
+            }
+            Err(_) => Err(Error::ReadBack("the map callback never came".into())),
+        }
+    }
+
+    /// Note a read back that failed short of a lost device: how many
+    /// have failed since one last landed, this one counted. A caller
+    /// that keeps the context over one such failure lets it go once
+    /// they run on.
+    pub fn read_back_failed(&self) -> u32 {
+        self.read_backs_failed.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Make the next `n` maps waited on fail with [`Error::ReadBack`],
+    /// as a map whose callback never came: for a test of what a walk
+    /// does with a read back that fails short of a lost device.
+    #[doc(hidden)]
+    pub fn fail_read_backs(&self, n: u32) {
+        self.read_backs_to_fail.store(n, Ordering::Relaxed);
+    }
+
+    /// Ignore the callbacks of the next `n` maps waited on, as a
+    /// thread whose surface configure failed drops them: for a test of
+    /// the wait's bound and of a map read though unheard.
+    #[doc(hidden)]
+    pub fn hide_map_callbacks(&self, n: u32) {
+        self.callbacks_to_hide.store(n, Ordering::Relaxed);
+    }
 }
+
+/// How long a read back waits for a map's callback once its submission
+/// has run: the callback another thread's poll took comes when that
+/// thread's wait ends, and a wait on this queue waits behind at most
+/// one submission of ours, which runs for [`SUBMIT_BUDGET`] at most.
+pub const MAP_WAIT: std::time::Duration = SUBMIT_BUDGET;
+
+/// How often the wait for a map's callback polls the device.
+const MAP_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// Run `f` under error scopes for validation, out-of-memory and
 /// internal errors, so that whatever the device rejects comes back as
@@ -1175,5 +1365,81 @@ mod tests {
         assert!(asked_by_hand(env(&[SLINT_WGPU_CPU])));
         assert!(!asked_by_hand(env(&[SLINT_WGPU_CPU, SLINT_WGPU_CPU_OURS])));
         assert!(asked_by_hand(env(&[WGPU_ADAPTER_NAME])));
+    }
+
+    /// A context for the read backs' tests, or `None` where there is
+    /// no GPU and none is required.
+    fn context() -> Option<Context> {
+        match Context::own() {
+            Ok(ctx) => Some(ctx),
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "the map's wait has nothing to run on ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("SKIPPED: the map's wait has nothing to run on ({e})");
+                None
+            }
+        }
+    }
+
+    fn staging(ctx: &Context) -> wgpu::Buffer {
+        ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("a test's staging"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// A map whose callback is dropped unfired, as a failed surface
+    /// configure on another thread drops it (issue 694), is read once
+    /// its buffer is mapped: at once, without the wait's bound.
+    #[test]
+    fn a_mapped_buffer_whose_callback_was_dropped_is_read() {
+        let Some(ctx) = context() else { return };
+        let buffer = staging(&ctx);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        ctx.wait().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        ctx.read_back_failed();
+        let started = std::time::Instant::now();
+        assert!(matches!(ctx.landed(&rx, buffer.slice(..)), Ok(Ok(()))));
+        assert!(started.elapsed() < MAP_WAIT);
+        assert_eq!(
+            ctx.read_back_failed(),
+            1,
+            "a map read starts the count again"
+        );
+    }
+
+    /// A callback that never comes, on a buffer never mapped, fails
+    /// the read back once the wait's bound has passed, and not before.
+    #[test]
+    fn a_callback_that_never_comes_fails_after_the_bound() {
+        let Some(ctx) = context() else { return };
+        let buffer = staging(&ctx);
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        let out = ctx.landed(&rx, buffer.slice(..));
+        let took = started.elapsed();
+        assert!(matches!(out, Err(Error::ReadBack(_))), "{out:?}");
+        assert!(took >= MAP_WAIT, "{took:?}");
+        assert!(took < MAP_WAIT * 8, "{took:?}");
+    }
+
+    /// A callback that comes late, from another thread, is waited for.
+    #[test]
+    fn a_late_callback_is_waited_for() {
+        let Some(ctx) = context() else { return };
+        let buffer = staging(&ctx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(MAP_WAIT / 4);
+            tx.send(Ok(())).unwrap();
+        });
+        assert!(matches!(ctx.landed(&rx, buffer.slice(..)), Ok(Ok(()))));
+        late.join().unwrap();
     }
 }

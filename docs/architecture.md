@@ -134,7 +134,7 @@ must give, and the list is made from its `Facts`.
 |---|---|---|---|
 | `Prepare` | Levels, crop, the DNG's mosaic opcodes (gain maps, bad-pixel lists), hot pixels, the noise measured, white balance as gains in camera space, and highlight reconstruction | core, `develop::prepare_with` (`develop/gain_map.rs`, `develop/bad_pixels.rs`, `develop/hotpixels.rs`, `develop/highlights.rs`) | none |
 | `Ca` | Lateral chromatic aberration on the mosaic | core, `develop/ca.rs` | `ca.wgsl`; `crates/greycard-gpu/tests/ca.rs` |
-| `Demosaic` | Mosaic to camera RGB | core, `demosaic_prepared` (`rcd.rs`, `amaze.rs`, `vng4.rs`, `xtrans.rs`, `dual.rs`) | `amaze.wgsl`, `rcd.wgsl`, `vng4.wgsl`, `dual.wgsl` (Bayer; X-Trans stays on the CPU); `crates/greycard-gpu/tests/amaze.rs` and `demosaic.rs` |
+| `Demosaic` | Mosaic to camera RGB | core, `demosaic_prepared` (`rcd.rs`, `amaze.rs`, `vng4.rs`, `xtrans.rs`, `mimizan.rs`, `dual.rs`) | `amaze.wgsl`, `rcd.wgsl`, `vng4.wgsl`, `dual.wgsl` (Bayer), `xtrans.wgsl`, `mimizan.wgsl`, `mimizan_solve.wgsl`, and `mimizan_fft.wgsl` (X-Trans; bilinear, and the X-Trans blends into the device's Markesteijn and Mimizan, stay on the CPU); `crates/greycard-gpu/tests/amaze.rs`, `demosaic.rs`, `xtrans.rs`, and `mimizan.rs` |
 | `Bin` | In place of the demosaic, for the reduced develop | core, `develop/reduced.rs` | none |
 | `Learned` | In place of the demosaic: the learned denoiser's network and a plain demosaic beside it | ai, through the walk's `Models` (`worker/base.rs`) | ONNX Runtime's own providers |
 | `Denoise` | The profiled denoise on camera RGB | core, `develop/denoise.rs` and `nlm.rs`, from one `denoise::Plan` | `denoise.wgsl` (a monochrome plane stays on the CPU); `crates/greycard-gpu/tests/denoise.rs` |
@@ -144,6 +144,7 @@ must give, and the list is made from its `Facts`.
 | `IntoWorking` | The matrix into linear Rec.2020, the camera profile's map, the orientation | core, `develop::finish` | none |
 | `Blend` | The learned pair blended by strength | engine, `walk::blend` | none |
 | `Orient`, `Reduce` | A picture input's turn and its reduction | core `develop::orient`, render `reduce.rs` | none |
+| `ReduceHeld` | The picture the Detail section starts from, reduced for the screen while Texture, Clarity, Structure, or Dehaze is held at fit; never in a list an export, a save, or a develop at rest walks | render, `reduce.rs` (`reduce_to_cover`) | none |
 | `Lens` | Distortion, vignetting, and TCA, from greycard-lens's match | core, `develop/lens.rs`; matched in the engine's `lens.rs` | `lens.wgsl`; `crates/greycard-gpu/tests/lens.rs` |
 | `Defringe` | Purple and green fringes | core, `develop/defringe.rs` | none |
 | `Tap::Masks` | The learned masks' rasters, made, asked for, or read from the cache | ai, through the engine's `worker/masks.rs` | ONNX Runtime |
@@ -203,7 +204,12 @@ exactly 2048 on the long edge; its `Steps::skipped` names the learned
 denoiser, the profiled denoise, and the capture sharpen, when the
 edit asks for them, with `Skip::Reduced`. `Purpose::ModelsSee` is
 that list without the retouch, the guide tap, and the planes tap,
-ending after the dehaze. `Purpose::Prefetch` ends at `Base` (§454, §488).
+ending after the dehaze. `Purpose::Held` is the open frame's while
+Texture, Clarity, Structure, or Dehaze is held at fit: the viewport's list to the
+picture the Detail section starts from, which the frame has to have
+kept, `ReduceHeld`, and the rest as the reduced develop has it, ending
+at the shader (`worker/held.rs`); the develop the window sends at the
+release is the viewport's own. `Purpose::Prefetch` ends at `Base` (§454, §488).
 `Purpose::MergeInput` is a merge's frame: the prepare with nothing
 clipped after the gains, the CA, the demosaic (or the learned
 denoiser), and a DNG's warps, ending at camera RGB, all on the CPU (the engine's

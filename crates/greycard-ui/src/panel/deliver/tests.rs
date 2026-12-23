@@ -13,11 +13,11 @@ fn the_making_is_said_over_its_own_word_and_never_over_another() {
     app.set_status("".into());
     app.set_grid_open(true);
     show_making(&app, &mut st, Making::Uncounted);
-    assert_eq!(app.get_status(), "making pictures...");
+    assert_eq!(app.get_status(), "making thumbnails...");
     show_making(&app, &mut st, Making::Left(12));
-    assert_eq!(app.get_status(), "making 12 pictures...");
+    assert_eq!(app.get_status(), "making 12 thumbnails...");
     show_making(&app, &mut st, Making::Left(1));
-    assert_eq!(app.get_status(), "making 1 picture...");
+    assert_eq!(app.get_status(), "making 1 thumbnail...");
     show_making(&app, &mut st, Making::Over);
     assert_eq!(app.get_status(), "");
     show_making(&app, &mut st, Making::Left(5));
@@ -691,10 +691,10 @@ fn the_fills_words_leave_on_every_end_of_the_round() {
     crate::STATE.with(|s| *s.borrow_mut() = None);
 }
 
-/// An action's own words left for the develop come first, and what
-/// the edit went without after them.
+/// An action's own words left for the develop go up as a toast, and
+/// what the edit went without is on the status line.
 #[test]
-fn an_actions_words_and_a_warning_are_joined() {
+fn an_actions_words_are_a_toast_over_a_warning() {
     use crate::testing::{folder, land_develop, state_for, window};
     let app = window(1);
     let (state, _worker) = state_for(&app, folder(1));
@@ -711,10 +711,8 @@ fn an_actions_words_and_a_warning_are_joined() {
         LearnedReport::Unavailable("no version for it"),
         crate::worker::FillReport::default(),
     );
-    assert_eq!(
-        status,
-        "Portra 400 onto 2 frames; no denoise: no version for it"
-    );
+    assert_eq!(status, "no denoise: no version for it");
+    assert_eq!(crate::testing::toast(&app), "Portra 400 onto 2 frames");
 }
 
 /// In Develop the making stays off the picture's empty line, and
@@ -727,7 +725,7 @@ fn the_making_is_not_said_over_the_picture_in_develop() {
     app.set_status("".into());
     app.set_grid_open(true);
     show_making(&app, &mut st, Making::Left(12));
-    assert_eq!(app.get_status(), "making 12 pictures...");
+    assert_eq!(app.get_status(), "making 12 thumbnails...");
     app.set_grid_open(false);
     show_making(&app, &mut st, Making::Left(11));
     assert_eq!(app.get_status(), "");
@@ -735,7 +733,7 @@ fn the_making_is_not_said_over_the_picture_in_develop() {
     assert_eq!(app.get_status(), "");
     app.set_grid_open(true);
     show_making(&app, &mut st, Making::Left(9));
-    assert_eq!(app.get_status(), "making 9 pictures...");
+    assert_eq!(app.get_status(), "making 9 thumbnails...");
 }
 
 /// The fill model's word on the status line: the patch alone when
@@ -1773,8 +1771,7 @@ fn the_primary_button_reads_export_and_the_row_names_the_subfolder() {
 
 #[test]
 fn overwrite_names_every_file_there_and_waits_for_an_answer() {
-    let dir = std::env::temp_dir().join(format!("greycard-overwrite-{}", std::process::id()));
-    crate::testing::remove_dir_retry(&dir);
+    let dir = crate::testing::scratch_dir("overwrite");
     std::fs::create_dir_all(dir.join("export")).unwrap();
     let files: Vec<PathBuf> = (0..3)
         .map(|i| {
@@ -1788,7 +1785,7 @@ fn overwrite_names_every_file_there_and_waits_for_an_answer() {
         std::fs::write(dir.join("export").join(format!("IMG_{i:04}.jpg")), b"").unwrap();
     }
     let app = crate::testing::window(3);
-    let (state, _worker) = crate::testing::state_for(&app, files);
+    let (state, worker) = crate::testing::state_for(&app, files);
     {
         let mut st = state.borrow_mut();
         st.current = Some(0);
@@ -1832,7 +1829,7 @@ fn overwrite_names_every_file_there_and_waits_for_an_answer() {
     // No: nothing goes, and Export is free again.
     app.invoke_overwrite_answered(0);
     assert!(!app.get_overwrite_open());
-    assert_eq!(app.get_status(), "export canceled");
+    assert_eq!(crate::testing::toast(&app), "export canceled");
     assert!(state.borrow().work.exporting.is_none() && !state.borrow().work.export_choosing);
 
     // Keep both: the set, under Increment.
@@ -1858,6 +1855,9 @@ fn overwrite_names_every_file_there_and_waits_for_an_answer() {
     assert!(!app.get_overwrite_open());
     assert!(state.borrow().work.exporting.is_some());
     state.borrow_mut().work.exporting = None;
+    // The sets the worker took make the export folder again if they
+    // run on past the removal.
+    assert!(worker.stop_all(Duration::from_secs(20)), "the worker stops");
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -1917,7 +1917,7 @@ fn overwrite_if_changed_asks_about_every_file_not_proved_ours() {
         std::fs::write(out, b"as-written").unwrap();
     }
     let app = crate::testing::window(4);
-    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    let (state, worker) = crate::testing::state_for(&app, files.clone());
     app.set_export_subfolder("export".into());
     app.set_export_on_exists("Overwrite if changed".into());
     {
@@ -1974,6 +1974,9 @@ fn overwrite_if_changed_asks_about_every_file_not_proved_ours() {
         .clone()
         .expect("export started after confirmation");
     assert_eq!(confirmed.on_exists, export::OnExists::OverwriteIfChanged);
+    // The set the worker took makes its folder again if it runs on
+    // past the removal.
+    assert!(worker.stop_all(Duration::from_secs(20)), "the worker stops");
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -1998,7 +2001,7 @@ fn keep_both_under_overwrite_if_changed_writes_beside_only_what_was_named() {
         std::fs::write(out, b"as-written").unwrap();
     }
     let app = crate::testing::window(4);
-    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    let (state, worker) = crate::testing::state_for(&app, files.clone());
     app.set_export_subfolder("export".into());
     app.set_export_on_exists("Overwrite if changed".into());
     {
@@ -2035,6 +2038,9 @@ fn keep_both_under_overwrite_if_changed_writes_beside_only_what_was_named() {
         .expect("export started after Keep both");
     assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
     assert_eq!(set.beside, vec![outs[3].clone()]);
+    // The set the worker took makes its folder again if it runs on
+    // past the removal.
+    assert!(worker.stop_all(Duration::from_secs(20)), "the worker stops");
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -2458,7 +2464,7 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
     {
         let mut st = state.borrow_mut();
         st.current = Some(0);
-        st.work.export_last_folder = Some(dir.clone());
+        st.work.export_last_folder = Some(dir.to_path_buf());
     }
     app.invoke_export();
     let set = state.borrow().work.exporting.clone().expect("the set");
@@ -2577,7 +2583,7 @@ fn an_end_that_says_more_than_success_holds_the_card() {
     {
         let mut st = state.borrow_mut();
         st.current = Some(0);
-        st.work.export_last_folder = Some(dir.clone());
+        st.work.export_last_folder = Some(dir.to_path_buf());
     }
     let source = state.borrow().files[0].clone();
     // One set run to its end: `done` for each frame, then `tally`.
@@ -2893,6 +2899,126 @@ fn the_sheet_says_an_output_sharpen_takes_its_sharpens_place() {
     assert_eq!(said(&app), 0, "the section off");
 }
 
+/// The Embed profile switch shows what the export writes, read from
+/// the sheet's own settings: on and standing down where the file is
+/// not sRGB, whose profile goes in whatever it says, and the stored
+/// choice where it is. Every space and format, a profile from a file,
+/// one that does not serve, and a space this build does not know
+/// (taken as sRGB), all with the stored switch off; a click on the
+/// greyed switch changes nothing kept.
+#[test]
+fn the_embed_switch_shows_what_is_written() {
+    use crate::testing::click;
+    use greycard_render::export::{Format, Space};
+    use i_slint_backend_testing::ElementHandle;
+    let app = crate::testing::window(2);
+    let dir = crate::testing::scratch_dir("embed-switch");
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    state.borrow_mut().window.batch = true;
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+    app.invoke_select(0);
+    let profile = dir.join("adobe.icc");
+    std::fs::write(&profile, Space::AdobeRgb.icc().unwrap()).unwrap();
+    let gone = dir.join("gone.icc");
+    let switch = || {
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(0.0, 0.0),
+            });
+        ElementHandle::find_by_element_id(&app, "ExportSheet::embed-toggle")
+            .next()
+            .expect("the Embed profile switch")
+    };
+    let flip = || {
+        let e = switch();
+        let (p, s) = (e.absolute_position(), e.size());
+        click(&app, p.x + 4.0, p.y + s.height / 2.0);
+    };
+    app.set_export_embed(false);
+    app.set_export_open(true);
+    let spaces: Vec<String> = Space::ALL
+        .into_iter()
+        .chain(Space::GREY)
+        .map(|s| s.name().to_string())
+        .chain([
+            profile.to_string_lossy().into_owned(),
+            gone.to_string_lossy().into_owned(),
+            "Dot Gain 20%".to_string(),
+        ])
+        .collect();
+    let mut forced = 0;
+    for space in &spaces {
+        for format in Format::ALL {
+            app.set_export_space(space.as_str().into());
+            app.set_export_format(format.name().into());
+            app.invoke_export_sheet_changed();
+            let what = format!("{space} {}", format.name());
+            let written = read_sheet(&app).settings().embeds_profile();
+            let e = switch();
+            assert_eq!(e.accessible_checked(), Some(written), "{what}");
+            assert_eq!(e.accessible_enabled(), Some(!written), "{what}");
+            if written {
+                forced += 1;
+                flip();
+                assert!(!app.get_export_embed(), "{what}: the stored choice kept");
+            }
+        }
+    }
+    // Four wide spaces in every format, grey in all but a WebP, the
+    // file in every format, and the one that does not serve: a stale
+    // name is sRGB's, and free.
+    assert_eq!(forced, 4 * 5 + 4 + 5 + 5);
+    app.set_export_format("JPEG".into());
+    app.set_export_space("sRGB".into());
+    app.invoke_export_sheet_changed();
+    flip();
+    assert!(app.get_export_embed(), "a click on sRGB flips it");
+    assert_eq!(switch().accessible_checked(), Some(true));
+    app.set_export_open(false);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Space on the switch flips it on sRGB; with the switch standing down
+/// it changes nothing kept.
+#[test]
+fn space_on_the_greyed_embed_switch_changes_nothing() {
+    use crate::testing::{click, press};
+    use i_slint_backend_testing::ElementHandle;
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    state.borrow_mut().window.batch = true;
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+    app.invoke_select(0);
+    app.set_export_format("JPEG".into());
+    app.set_export_space("sRGB".into());
+    app.set_export_embed(false);
+    app.invoke_export_sheet_changed();
+    app.set_export_open(true);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(0.0, 0.0),
+        });
+    let switch = ElementHandle::find_by_element_id(&app, "ExportSheet::embed-toggle")
+        .next()
+        .expect("the Embed profile switch");
+    let (p, s) = (switch.absolute_position(), switch.size());
+    // Clicked, it has the keys; Space flips it back.
+    click(&app, p.x + 4.0, p.y + s.height / 2.0);
+    assert!(app.get_export_embed());
+    press(&app, " ");
+    assert!(!app.get_export_embed(), "Space on the free switch");
+    app.set_export_space("Adobe RGB".into());
+    app.invoke_export_sheet_changed();
+    assert_eq!(switch.accessible_enabled(), Some(false));
+    press(&app, " ");
+    assert!(!app.get_export_embed(), "Space on the greyed switch");
+    assert_eq!(switch.accessible_checked(), Some(true));
+    assert!(app.get_export_open());
+    app.set_export_open(false);
+}
+
 /// A field or a slider on the sheet hands the keys back to the
 /// sheet, not the window: Enter after a typed Quality, or with
 /// the slider focused, exports; Tab keeps its place. Escape answers the open question
@@ -3001,7 +3127,7 @@ fn the_sheets_fields_and_sliders_hand_enter_back_to_the_sheet() {
     // It counts the one set.
     assert_eq!(
         crate::testing::label_of(&app, "ExportSheet::clear-question"),
-        crate::tr!("Clear the queue of {n} set?" | "Clear the queue of {n} sets?" % 1)
+        crate::tr!("Clear the queue of {n} batch?" | "Clear the queue of {n} batches?" % 1)
     );
     press(&app, Key::Escape);
     assert!(app.get_export_open());
@@ -3880,12 +4006,16 @@ fn a_first_round_is_not_the_picture_at_rest_until_its_settle_lands() {
     land(&state);
     assert!(!whole(&state), "a first round is not put back");
     assert!(crate::panel::viewport::settling(&state.borrow()));
-    assert_eq!(app.get_status().as_str(), said, "the words stay");
+    assert_eq!(crate::testing::toast(&app).as_str(), said, "the words stay");
     deliver(&app, developed(generation, (60, 40)));
     land(&state);
     assert!(whole(&state), "the settle's is");
     assert!(!crate::panel::viewport::settling(&state.borrow()));
-    assert_eq!(app.get_status().as_str(), said, "and the words with it");
+    assert_eq!(
+        crate::testing::toast(&app).as_str(),
+        said,
+        "and the words with it"
+    );
     assert!(state.borrow().develop.status_after_develop.is_none());
 }
 
@@ -4650,14 +4780,18 @@ fn a_waiting_frame_its_header_measures_is_exported_on_the_first_press() {
 
 /// Starts an export of the folder's three frames into a scratch
 /// folder, with no dialog, and hands back the set and the folder.
-fn export_three(app: &App, state: &Rc<Shared>, name: &str) -> (Arc<queue::Set>, PathBuf) {
+fn export_three(
+    app: &App,
+    state: &Rc<Shared>,
+    name: &str,
+) -> (Arc<queue::Set>, crate::testing::Scratch) {
     let dir = crate::testing::scratch_dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     {
         let mut st = state.borrow_mut();
         st.current = Some(0);
         st.views.picked = vec![0, 1, 2];
-        st.work.export_last_folder = Some(dir.clone());
+        st.work.export_last_folder = Some(dir.to_path_buf());
     }
     app.set_set_count(3);
     app.invoke_export();
@@ -4875,7 +5009,7 @@ fn a_failed_frame_is_said_on_the_card_until_closed() {
     wait(&app, 60);
     assert_eq!(crate::testing::count_id(&app, "App::export-card"), 1);
     // A new export takes the card back.
-    let (set, _) = export_three(&app, &state, "export-card-failed");
+    let (set, _again) = export_three(&app, &state, "export-card-failed");
     assert_eq!(card_line(&app), "exporting 3 frames...");
     assert_eq!(card_action(&app), crate::tr!("Stop"));
     deliver(

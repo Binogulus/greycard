@@ -160,7 +160,7 @@ pub(crate) fn make(st: &mut State, app: &App, worker: &Worker) {
     }
     let frames = frames_of(st, &cells);
     if frames.len() != cells.len() {
-        app.set_status(tr!("not stacked: a frame chosen could not be read").into());
+        app.set_status(tr!("not stacked: a frame selected could not be read").into());
         return;
     }
     let mut hashes = frames.into_iter();
@@ -184,7 +184,7 @@ pub(crate) fn make(st: &mut State, app: &App, worker: &Worker) {
         }
     }
     if refs.len() < 2 {
-        app.set_status(tr!("choose two frames or more to stack").into());
+        app.set_status(tr!("select two frames or more to stack").into());
         return;
     }
     let n = refs.len();
@@ -203,7 +203,7 @@ pub(crate) fn make(st: &mut State, app: &App, worker: &Worker) {
 pub(crate) fn unmake(st: &mut State, app: &App, worker: &Worker) {
     let stacks = chosen_stacks(st);
     if stacks.is_empty() {
-        app.set_status(tr!("no stack chosen").into());
+        app.set_status(tr!("no stack selected").into());
         return;
     }
     let said = match stacks.as_slice() {
@@ -238,7 +238,7 @@ pub(crate) fn toggle(st: &mut State, app: &App, worker: &Worker, row: Option<usi
         None => chosen_stacks(st),
     };
     if stacks.is_empty() {
-        app.set_status(tr!("no stack chosen").into());
+        app.set_status(tr!("no stack selected").into());
         return;
     }
     let open = stacks.iter().any(|l| !l.open);
@@ -320,7 +320,7 @@ pub(crate) fn remove(st: &mut State, app: &App, worker: &Worker) {
         }
     }
     if out.is_empty() {
-        app.set_status(tr!("no frame chosen is in a stack").into());
+        app.set_status(tr!("no frame selected is in a stack").into());
         return;
     }
     let n: usize = out
@@ -330,7 +330,7 @@ pub(crate) fn remove(st: &mut State, app: &App, worker: &Worker) {
     settle(st, app, worker);
     app.set_status(
         tr!(
-            "{n} frame taken out of {stacks}" | "{n} frames taken out of {stacks}" % n,
+            "{n} frame removed from {stacks}" | "{n} frames removed from {stacks}" % n,
             stacks = if out.len() == 1 {
                 tr!("its stack")
             } else {
@@ -353,6 +353,15 @@ fn compare_set(st: &State, id: &str) -> Option<(Vec<usize>, usize)> {
         .collect();
     let left = all.len().saturating_sub(COMPARE_MOST);
     Some((all.into_iter().take(COMPARE_MOST).collect(), left))
+}
+
+/// Returns a cell in stack `id` (preferring the stack top), used to
+/// reopen Compare stack when navigating back (`panel::visited`).
+pub(crate) fn first_of(st: &State, id: &str) -> Option<usize> {
+    let l = listed(st).into_iter().find(|l| l.id == id)?;
+    l.members
+        .iter()
+        .find_map(|m| st.cell_of(m.file, m.version.as_deref()))
 }
 
 /// Compare stack: culling with the stack's members side by side, its
@@ -403,6 +412,8 @@ pub(crate) fn compare(st: &mut State, app: &App, worker: &Worker, from_menu: boo
     };
     tracing::info!("{said}");
     app.set_status(said.into());
+    // The history records what Compare shows along with its screen.
+    crate::panel::visited::heard(app);
 }
 
 /// The culling view fitted to stack `id`'s members as the cells are
@@ -553,6 +564,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.invoke_lightbox_leave();
                 }
                 app.set_grid_open(false);
+                // Out of the lightbox's loupe the grid opened and shut
+                // in one go: no change for the strip's handler to hear.
+                app.invoke_swap_strip();
             }
             compare(&mut state.borrow_mut(), &app, &worker, true);
         });
@@ -571,13 +585,13 @@ mod tests {
     use slint::platform::{Key, WindowEvent};
 
     struct Setup {
-        dir: PathBuf,
         /// x0 to x4 in the shoot.
         files: Vec<PathBuf>,
         writer: greycard_library::Library,
         app: App,
         state: Rc<Shared>,
         worker: Rc<Worker>,
+        dir: crate::testing::Scratch,
     }
 
     /// A root of a shoot of five frames, indexed, on a window with the
@@ -932,7 +946,7 @@ mod tests {
         );
         choose(&s, 1, &[3, 4]);
         with_modifier(app, Key::Control, || press(app, "g"));
-        assert_eq!(app.get_status(), "3 frames stacked under x1.tif");
+        assert_eq!(crate::testing::toast(app), "3 frames stacked under x1.tif");
         assert_eq!(rows(app), ["x0.tif", "x1.tif [3]", "x2.tif"]);
         assert!(app.get_rows_held(), "the strip holds under a stack");
         assert_eq!(on_disk(&s), [["x1.tif", "x3.tif", "x4.tif"]]);
@@ -986,7 +1000,7 @@ mod tests {
         // x1 out: a plain frame where it stands.
         app.invoke_select(row(&s, cell(&s, 1)));
         app.invoke_stack_remove();
-        assert_eq!(app.get_status(), "1 frame taken out of its stack");
+        assert_eq!(app.get_status(), "1 frame removed from its stack");
         assert_eq!(
             rows(app),
             ["x0.tif", "x1.tif", "x2.tif", "x4.tif [1/2]", "x3.tif [2/2]"]
@@ -1013,13 +1027,47 @@ mod tests {
         with_modifier(app, Key::Control, || {
             with_modifier(app, Key::Shift, || press(app, "G"))
         });
-        assert_eq!(app.get_status(), "x2.tif's stack of 2 unstacked");
+        assert_eq!(crate::testing::toast(app), "x2.tif's stack of 2 unstacked");
         assert_eq!(
             rows(app),
             ["x0.tif", "x1.tif", "x2.tif", "x3.tif", "x4.tif"]
         );
         assert!(on_disk(&s).is_empty());
         assert!(app.get_rows_held(), "and under an unstack");
+        teardown(s);
+    }
+
+    /// Verify that menu-bar stack state tracks the active photo and
+    /// restores after dismissing a context menu opened on another photo.
+    #[test]
+    fn the_bars_stack_state_follows_the_selection_and_returns_after_a_context_menu() {
+        let s = setup("bar-facts");
+        let app = &s.app;
+        choose(&s, 2, &[0]);
+        app.invoke_stack_make();
+        assert_eq!(rows(app), ["x1.tif", "x2.tif [2]", "x3.tif", "x4.tif"]);
+
+        app.invoke_select(row(&s, cell(&s, 2)));
+        app.invoke_bar_facts_asked();
+        assert_eq!(app.get_menu_stack(), 2);
+        app.invoke_select(row(&s, cell(&s, 3)));
+        app.invoke_bar_facts_asked();
+        assert_eq!(app.get_menu_stack(), 0);
+
+        // Select x3 while also including the stack top (x2). Right-clicking x2
+        // keeps the selection and loads x2's stack state.
+        choose(&s, 3, &[2]);
+        app.set_menu_up(true);
+        app.invoke_frame_menu_asked(row(&s, cell(&s, 2)));
+        assert_eq!(app.get_menu_stack(), 2);
+        // Refreshes are skipped while the context menu is open.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(400));
+        assert_eq!(app.get_menu_stack(), 2);
+        // After closing the menu without picking an item, bar state returns to x3.
+        app.set_menu_up(false);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(400));
+        assert_eq!(app.get_menu_stack(), 0);
         teardown(s);
     }
 
@@ -1290,6 +1338,38 @@ mod tests {
         teardown(s);
     }
 
+    /// Compare stack from the lightbox's loupe: the grid opens and
+    /// shuts in one go, and the strip is still handed over, so Compare
+    /// shows one picture's strip and F6 there is its own.
+    #[test]
+    fn compare_stack_from_the_lightboxs_loupe_has_one_pictures_strip() {
+        use slint::platform::Key;
+        let s = setup("compare-strip");
+        let app = &s.app;
+        choose(&s, 1, &[2, 3]);
+        app.invoke_stack_make();
+        crate::testing::settle(app);
+        assert!(app.get_grid_open());
+        press(app, Key::F6);
+        assert!(app.get_strip_hidden(), "the grid's, away");
+        press(app, "l");
+        press(app, Key::Return);
+        assert!(app.get_lightbox_loupe(), "the lightbox's loupe");
+        let x1 = row(&s, cell(&s, 1));
+        app.invoke_frame_menu_asked(x1);
+        app.invoke_stack_compare();
+        crate::testing::settle(app);
+        assert!(!app.get_lightbox() && !app.get_grid_open(), "in Compare");
+        assert!(!app.get_strip_hidden(), "one picture's, showing");
+        press(app, Key::F6);
+        let kept = crate::panel::startup::remember(app);
+        assert!(
+            kept.hide_grid_strip && kept.hide_strip,
+            "F6 put its own away"
+        );
+        teardown(s);
+    }
+
     /// Compare stack opens a closed stack and shows its members side by
     /// side in culling, the view kept to the stack as it changes.
     #[test]
@@ -1403,7 +1483,7 @@ mod tests {
         assert!(app.get_menu_can_stack());
         assert_eq!(app.get_menu_stack_holds(), 3);
         app.invoke_stack_make();
-        assert_eq!(app.get_status(), "3 frames stacked under x0.tif");
+        assert_eq!(crate::testing::toast(app), "3 frames stacked under x0.tif");
         // Both gave their frames up and, left with one or none, went.
         assert_eq!(on_disk(&s), [["x0.tif", "x2.tif", "x4.tif"]]);
         assert_eq!(rows(app), ["x0.tif [3]", "x1.tif", "x3.tif"]);

@@ -300,7 +300,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         }
     };
     let (starting, camera) = on_disk::starting_of(probe.as_ref());
-    let offset = super::body_offset(camera.as_deref());
+    let offset = super::frame_offset(camera.as_deref(), on_disk::file_lift_of(probe.as_ref()));
     let imported = super::map(
         String::new(),
         &settings.keys,
@@ -368,10 +368,9 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
     );
     let mut meta = false;
     if let Some(packet) = &packet {
-        let mut theirs = packet.over(&Meta::default());
-        if let Some(paths) = packet.keyword_paths().filter(|p| !p.is_empty()) {
-            theirs.set_keywords(paths.to_vec());
-        }
+        // The keywords come with their paths, as every adoption reads
+        // them ([`crate::xmp::read`]).
+        let theirs = packet.over(&Meta::default());
         let mut out = sidecar.meta.clone();
         let empty = Meta::default();
         // A packet silent on the rating leaves the stars the frame holds
@@ -385,8 +384,10 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         if disk.label == empty.label {
             out.label = theirs.label;
         }
-        if disk.keywords.is_empty() {
-            out.keywords = theirs.keywords;
+        // Lightroom's own packet: every path is a keyword, one it keeps
+        // out of the flat list (Include on Export off) too.
+        if disk.keywords.is_empty() && packet.says_keywords() {
+            out.keywords = packet.lightroom_keywords();
         }
         if disk.title.is_empty() {
             out.title = theirs.title;
@@ -599,12 +600,26 @@ pub(crate) mod tests {
  </rdf:RDF>
 </x:xmpmeta>"#;
 
-    fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("greycard-beside-{name}-{}", std::process::id()));
-        greycard_core::testing::remove_dir_retry(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// [`PACKET`] with a second keyword whose Include on Export is
+    /// off: in the paths, not in `dc:subject`.
+    #[test]
+    fn a_keyword_lightroom_does_not_export_comes_across() {
+        let dir = folder("unexported");
+        let raw = raw_in(&dir, "IMG_0002.CR3");
+        let packet = PACKET.replace(
+            "<rdf:li>Places|Scotland|Skye</rdf:li>",
+            "<rdf:li>Places|Scotland|Skye</rdf:li><rdf:li>People|Ana</rdf:li>",
+        );
+        std::fs::write(xmp::short_path(&raw), packet).unwrap();
+        let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
+        assert_eq!(
+            sidecar.meta.keywords,
+            ["Places/Scotland/Skye", "People/Ana"]
+        );
+    }
+
+    fn folder(name: &str) -> greycard_core::testing::Scratch {
+        greycard_core::testing::Scratch::new(&format!("beside-{name}"))
     }
 
     /// A raw that will not probe, as the catalog's tests have: the
@@ -671,7 +686,6 @@ pub(crate) mod tests {
         assert!(read.line.history.is_empty());
         assert_eq!(read.meta.rating, 3, "the meta adopted as before");
         assert!(Sidecar::find(&other).is_none());
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A Lightroom edit beside a phone's DNG was made over Adobe's render
@@ -689,7 +703,32 @@ pub(crate) mod tests {
         let edit = sidecar.line.current();
         assert!((edit.light.exposure - 1.0).abs() < 1e-6);
         assert!(edit.wants_own_render());
-        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A Lightroom edit beside a DNG carrying its maker's
+    /// `BaselineExposure` was made over Lightroom's render at that tag:
+    /// its import starts from the frame's lift (the neutral plus the tag
+    /// over the body's number), as a new edit of the frame does, and a
+    /// body not measured takes the slider as Lightroom set it.
+    #[test]
+    fn an_import_beside_a_dng_starts_from_its_own_baseline() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        let dir = folder("dng-baseline");
+        let raw = dir.join("IMG_0002.DNG");
+        let dng = linear_dng(Linear {
+            level: 1500,
+            gain: None,
+            curve: false,
+            baseline: Some(1.0),
+        });
+        std::fs::write(&raw, dng).unwrap();
+        std::fs::write(xmp::short_path(&raw), PACKET).unwrap();
+        let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
+        assert_eq!(label(&sidecar), Some("Imported from Lightroom"));
+        let edit = sidecar.line.current();
+        assert!((edit.light.exposure - 1.0).abs() < 1e-6);
+        assert_eq!(edit.lift, crate::on_disk::frame_start(&raw).lift);
+        assert!(edit.lift.is_some_and(|l| l > 0.0));
     }
 
     /// A take over a frame with no `.gcd` whose sidecar holds stars (the
@@ -720,7 +759,6 @@ pub(crate) mod tests {
                 "{name}: the label as before"
             );
         }
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -774,7 +812,6 @@ pub(crate) mod tests {
         // And a later open does not lay the XMP's over it.
         let (again, _) = load_sidecar_said(&rated, BESIDE);
         assert_eq!(again.meta, sidecar.meta);
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A newer greycard's `.gcd` (§724), with no state of ours a take
@@ -783,7 +820,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 22}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 35}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
@@ -794,7 +831,6 @@ pub(crate) mod tests {
             std::fs::read_to_string(Sidecar::path_for(&raw)).unwrap(),
             newer
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A meta-only `.gcd` from a catalog import of a frame never
@@ -824,7 +860,6 @@ pub(crate) mod tests {
             Sidecar::load_as_file(&raw).unwrap().unwrap().lightroom,
             *laid
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A `.gcd` with a rating of ours that never took this XMP's word:
@@ -846,7 +881,6 @@ pub(crate) mod tests {
         let saved = Sidecar::load_as_file(&raw).unwrap().unwrap();
         assert_eq!(saved.meta.rating, 3);
         assert!(saved.xmp.is_some(), "marked as taken");
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -892,7 +926,6 @@ pub(crate) mod tests {
             assert!(s.line.history.is_empty(), "{}", f.display());
             assert!(Sidecar::find(f).is_none(), "{}", f.display());
         }
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -984,7 +1017,6 @@ pub(crate) mod tests {
         drop(file);
         assert!(!waits(&long));
         assert_eq!(path_for(&long), None);
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -1007,7 +1039,6 @@ pub(crate) mod tests {
         // Its long name is always its own.
         std::fs::write(xmp::long_path(&twin), PACKET).unwrap();
         assert_eq!(path_for(&twin), Some(xmp::long_path(&twin)));
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A High Res Shot's `P1.xmp` is the merge's (`.ORF`): the ORF
@@ -1058,9 +1089,6 @@ pub(crate) mod tests {
         let dng = raw_in(&pair, "D1.DNG");
         std::fs::write(xmp::short_path(&raf), PACKET).unwrap();
         assert_eq!((path_for(&raf), path_for(&dng)), (None, None));
-        for d in [dir, alone, pair] {
-            greycard_core::testing::remove_dir_retry(&d);
-        }
     }
 
     #[test]
@@ -1086,6 +1114,5 @@ pub(crate) mod tests {
             .set_modified(old)
             .unwrap();
         assert_eq!(path_for(&raw), Some(xmp::long_path(&raw)));
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

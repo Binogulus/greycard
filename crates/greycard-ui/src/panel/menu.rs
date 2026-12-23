@@ -15,9 +15,11 @@ use std::rc::Rc;
 use greycard_edit::meta::{self, Change, Flag, Label, Meta};
 use slint::ComponentHandle;
 
-use crate::panel::browser::{chosen_frames, file_name, meta_on_selection};
+use crate::panel::browser::{
+    chosen_frames, chosen_keys, file_name, meta_on_frames, meta_on_selection,
+};
 use crate::worker::Worker;
-use crate::{App, Shared, selection, tr};
+use crate::{App, Shared, State, selection, tr};
 
 /// What a menu item asks for, as a culling key would: a rating of
 /// `value` stars, the flag whose code is `value`, the label whose
@@ -44,7 +46,7 @@ pub(crate) fn menu_change(kind: &str, value: i32) -> Option<Change> {
 
 /// The value every one of `values` has, or -1 when they differ (or
 /// there are none): what the menu checks.
-fn shared(values: impl IntoIterator<Item = i32>) -> i32 {
+pub(crate) fn shared(values: impl IntoIterator<Item = i32>) -> i32 {
     let mut values = values.into_iter();
     let Some(first) = values.next() else {
         return -1;
@@ -172,6 +174,36 @@ fn spawn_reveal(path: &Path, mut cmd: std::process::Command) -> std::io::Result<
     Ok(())
 }
 
+/// Apply a rating or flag click from thumbnail cell `row`.
+/// Acts on the whole selection if the cell is part of it, or on that frame alone
+/// without changing the selection or active frame. Never auto-advances.
+pub(crate) fn cell_meta(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    row: i32,
+    kind: &str,
+    value: i32,
+) {
+    let Some(change) = menu_change(kind, value) else {
+        return;
+    };
+    let keys = {
+        let st = state.borrow();
+        let Some(file) = usize::try_from(row)
+            .ok()
+            .and_then(|r| st.views.shown.get(r).copied())
+        else {
+            return;
+        };
+        match selection::right_click(&st.views.picked, st.current, file) {
+            selection::Click::Set(_) => chosen_keys(&st),
+            selection::Click::Open(_) => st.key_of(file).into_iter().collect(),
+        }
+    };
+    meta_on_frames(state, app, worker, keys, change, false);
+}
+
 /// Settle what a right-click on browser row `row` (-1: the frame on
 /// screen, from the viewport) is about, and fill the menu's checks
 /// and counts for it.
@@ -196,7 +228,13 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
     }
     let mut st = state.borrow_mut();
     st.views.menu_file = Some(file);
-    let frames = chosen_frames(&st);
+    show_facts(&mut st, app, file);
+}
+
+/// Populate all frame-menu properties for the active selection and right-clicked `file`.
+fn show_facts(st: &mut State, app: &App, file: usize) {
+    show_bar_facts(st, app, file);
+    let frames = chosen_frames(st);
     let metas: Vec<&Meta> = frames
         .iter()
         .filter_map(|&f| st.sidecar_at(f))
@@ -209,29 +247,45 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
             .into(),
     );
     app.set_menu_version(st.version_name(file).unwrap_or_default().into());
-    app.set_menu_can_clear_history(crate::panel::history::can_clear_history(&st, file));
-    app.set_menu_compare(
-        st.file_at(file)
-            .is_some_and(|f| crate::panel::versions::compare_set(&st, f).0.len() > 1),
-    );
-    crate::panel::stacks::menu_asked(&st, app, file);
-    crate::panel::collections::menu_asked(&st);
-    app.set_menu_go_to_folder(crate::panel::go_to_folder::offered(&st, file));
+    crate::panel::collections::menu_asked(st);
     app.set_menu_can_meta(!frames.is_empty());
     app.set_menu_count(frames.len().max(1) as i32);
     app.set_menu_paste_count(
         st.sheets
             .clipboard
             .as_ref()
-            .map_or(0, |clip| clip.targets(&st, &frames).len()) as i32,
+            .map_or(0, |clip| clip.targets(st, &frames).len()) as i32,
     );
     app.set_menu_rating(shared(metas.iter().map(|m| i32::from(m.rating))));
     app.set_menu_flag(shared(metas.iter().map(|m| m.flag.code())));
     app.set_menu_label(shared(metas.iter().map(|m| m.label.code())));
-    crate::panel::archive::menu_asked(&st, app);
-    crate::panel::cull::show_back(&st, app);
-    crate::panel::edit_in::menu_for(&mut st, Some(file));
+    crate::panel::position::menu_asked(st, app, file, &frames);
+    crate::panel::cull::show_back(st, app);
+}
+
+/// Populate selection-dependent properties shared by the menu bar and frame menu:
+/// history, versions, stacks, Go to folder, archives, and Edit in apps.
+fn show_bar_facts(st: &mut State, app: &App, file: usize) {
+    app.set_menu_can_clear_history(crate::panel::history::can_clear_history(st, file));
+    app.set_menu_can_compress_history(crate::panel::history::can_compress_history(st, file));
+    app.set_menu_compare(
+        st.file_at(file)
+            .is_some_and(|f| crate::panel::versions::compare_set(st, f).0.len() > 1),
+    );
+    crate::panel::stacks::menu_asked(st, app, file);
+    app.set_menu_go_to_folder(crate::panel::go_to_folder::offered(st, file));
+    crate::panel::archive::menu_asked(st, app);
+    crate::panel::edit_in::menu_for(st, Some(file));
     crate::panel::edit_in::offer(app, &mut st.work.edit_in);
+}
+
+/// Refresh menu-bar properties for the active photo. No-op when no photo is open
+/// (items already disable via `selected >= 0`).
+pub(crate) fn selection_facts(state: &Rc<Shared>, app: &App) {
+    let mut st = state.borrow_mut();
+    if let Some(file) = st.current {
+        show_bar_facts(&mut st, app, file);
+    }
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
@@ -246,6 +300,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
+    // Clear any prior right-click target before a menu-bar action runs,
+    // since several handlers prefer `views.menu_file` over `st.current`.
+    {
+        let state = state.clone();
+        app.on_bar_aimed(move || state.borrow_mut().views.menu_file = None);
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_bar_facts_asked(move || {
+            if let Some(app) = app_weak.upgrade() {
+                selection_facts(&state, &app);
+            }
+        });
+    }
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
         app.on_menu_meta(move |kind, value| {
@@ -255,6 +323,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if let Some(change) = menu_change(&kind, value) {
                 meta_on_selection(&state, &app, &worker, change);
             }
+        });
+    }
+    // Rating or flag click from a thumbnail cell's bottom line.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_cell_meta(move |row, kind, value| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            cell_meta(&state, &app, &worker, row, &kind, value);
         });
     }
     // The menu's Copy: the frame right-clicked, which is not always
@@ -519,6 +597,227 @@ mod tests {
         });
     }
 
+    /// Clicking a cell's stars or flags updates the whole selection when the cell is selected,
+    /// or only that frame without changing the selection or active frame when it is not.
+    #[test]
+    fn a_cells_stars_and_flag_set_it_as_the_menu_does() {
+        let app = window(6);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, folder(6));
+        app.invoke_select(1);
+        state.borrow_mut().views.picked = vec![1, 3];
+        let metas = |state: &Rc<Shared>| -> Vec<(u8, Flag)> {
+            state
+                .borrow()
+                .sidecars
+                .iter()
+                .map(|s| (s.meta.rating, s.meta.flag))
+                .collect()
+        };
+        // In the set: the set takes it, and stays.
+        app.invoke_cell_meta(3, "flag".into(), 1);
+        assert_eq!(chosen_frames(&state.borrow()), vec![1, 3]);
+        let got = metas(&state);
+        assert_eq!((got[1].1, got[3].1), (Flag::Pick, Flag::Pick));
+        // Outside the selection: update only that frame without changing selection.
+        app.invoke_cell_meta(4, "rating".into(), 3);
+        assert_eq!(state.borrow().current, Some(1));
+        assert_eq!(chosen_frames(&state.borrow()), vec![1, 3]);
+        let ratings: Vec<u8> = metas(&state).iter().map(|m| m.0).collect();
+        assert_eq!(ratings, [0, 0, 0, 0, 3, 0]);
+        // Its own rating again takes it off, as the stars send.
+        app.invoke_cell_meta(4, "rating".into(), 0);
+        assert_eq!(metas(&state)[4].0, 0);
+    }
+
+    /// Clicking a cell's stars or flags does not auto-advance, even when auto-advance is enabled;
+    /// keyboard shortcuts still advance.
+    #[test]
+    fn cell_meta_click_does_not_auto_advance() {
+        let app = window(6);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, worker) = state_for(&app, folder(6));
+        app.set_grid_open(true);
+        app.invoke_select(1);
+        state.borrow_mut().culling.cull_move_on = true;
+        app.invoke_cell_meta(1, "rating".into(), 2);
+        assert_eq!(state.borrow().sidecars[1].meta.rating, 2);
+        assert_eq!(state.borrow().current, Some(1), "click should not advance");
+        app.invoke_cell_meta(1, "flag".into(), 1);
+        assert_eq!(state.borrow().sidecars[1].meta.flag, Flag::Pick);
+        assert_eq!(state.borrow().current, Some(1));
+        // Keyboard shortcuts still auto-advance.
+        meta_on_selection(&state, &app, &worker, Change::Rating(4));
+        assert_eq!(
+            state.borrow().current,
+            Some(2),
+            "keyboard shortcut should advance"
+        );
+    }
+
+    /// Under the pointer a strip cell's stars show all five, and a click
+    /// on the third rates that frame three, as the cell asks.
+    #[test]
+    fn a_click_on_a_strip_cells_third_star_rates_it_three() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = window(6);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, folder(6));
+        app.invoke_select(0);
+        let (cx, cy) = strip_cell(&app, 2);
+        let to = |x: f32, y: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x, y),
+            });
+            slint::platform::update_timers_and_animations();
+        };
+        to(cx, cy);
+        // The cell's stars: the one in its column, under the pointer.
+        let stars = ElementHandle::find_by_element_id(&app, "Filmstrip::cell-stars")
+            .find(|e| {
+                let (at, size) = (e.absolute_position(), e.size());
+                size.width > 0.0 && at.x <= cx && cx < at.x + 120.0
+            })
+            .expect("the cell's stars, all five under the pointer");
+        let (at, size) = (stars.absolute_position(), stars.size());
+        let pitch = size.width / 5.0;
+        let (x, y) = (at.x + 2.5 * pitch, at.y + size.height / 2.0);
+        to(x, y);
+        let button = PointerEventButton::Left;
+        let position = slint::LogicalPosition::new(x, y);
+        app.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert_eq!(state.borrow().sidecars[2].meta.rating, 3);
+        // Selection and active frame stay unchanged.
+        assert_eq!(state.borrow().current, Some(0));
+        assert_eq!(chosen_frames(&state.borrow()), vec![0]);
+    }
+
+    /// Clicking an unselected grid cell's star and pick flag updates that cell without changing selection.
+    #[test]
+    fn grid_cell_star_and_flag_click_preserves_selection() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = window(6);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, folder(6));
+        app.set_grid_open(true);
+        app.invoke_select(0);
+        for _ in 0..10 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+            slint::platform::update_timers_and_animations();
+        }
+        let to = |x: f32, y: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x, y),
+            });
+            slint::platform::update_timers_and_animations();
+        };
+        let press = |x: f32, y: f32| {
+            let (position, button) = (slint::LogicalPosition::new(x, y), PointerEventButton::Left);
+            app.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            app.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+        };
+        // Third cell on the first row (left to right).
+        let mut cells: Vec<_> = ElementHandle::find_by_element_id(&app, "GridSheet::cell")
+            .filter(|e| e.size().width > 0.0)
+            .map(|e| (e.absolute_position(), e.size()))
+            .collect();
+        cells.sort_by(|a, b| (a.0.y, a.0.x).partial_cmp(&(b.0.y, b.0.x)).unwrap());
+        let (at, size) = cells[2];
+        let (cx, cy) = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let within = |id: &str| {
+            ElementHandle::find_by_element_id(&app, id)
+                .find(|e| {
+                    let x = e.absolute_position().x;
+                    e.size().width > 0.0 && x >= at.x && x < at.x + size.width
+                })
+                .unwrap_or_else(|| panic!("{id} in the third cell"))
+        };
+        to(cx, cy);
+        let stars = within("GridSheet::cell-stars");
+        let (sa, ss) = (stars.absolute_position(), stars.size());
+        let (x, y) = (sa.x + 2.5 * ss.width / 5.0, sa.y + ss.height / 2.0);
+        to(x, y);
+        press(x, y);
+        assert_eq!(state.borrow().sidecars[2].meta.rating, 3);
+        assert_eq!(state.borrow().current, Some(0));
+        assert_eq!(chosen_frames(&state.borrow()), vec![0]);
+        to(cx, cy);
+        let flags = within("GridSheet::cell-flag");
+        let (fa, fs) = (flags.absolute_position(), flags.size());
+        // Pick flag (left half of the two-flag control).
+        let (x, y) = (fa.x + fs.width / 4.0, fa.y + fs.height / 2.0);
+        to(x, y);
+        press(x, y);
+        assert_eq!(state.borrow().sidecars[2].meta.flag, Flag::Pick);
+        assert_eq!(state.borrow().current, Some(0));
+        assert_eq!(chosen_frames(&state.borrow()), vec![0]);
+    }
+
+    /// With the frame menu up, a press on a cell's star only closes
+    /// the menu, as a press on the cell does. The next one rates.
+    #[test]
+    fn a_press_on_a_star_that_closes_the_frame_menu_rates_nothing() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = window(6);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, folder(6));
+        app.invoke_select(0);
+        let to = |x: f32, y: f32| {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x, y),
+            });
+            slint::platform::update_timers_and_animations();
+        };
+        let press = |x: f32, y: f32, button: PointerEventButton| {
+            let position = slint::LogicalPosition::new(x, y);
+            app.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            app.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+        };
+        // The first cell's third star, found with all five under the
+        // pointer.
+        let (cx, cy) = strip_cell(&app, 0);
+        to(cx, cy);
+        let stars = ElementHandle::find_by_element_id(&app, "Filmstrip::cell-stars")
+            .find(|e| {
+                let (at, size) = (e.absolute_position(), e.size());
+                size.width > 0.0 && at.x <= cx && cx < at.x + 120.0
+            })
+            .expect("the cell's stars");
+        let (at, size) = (stars.absolute_position(), stars.size());
+        let (x, y) = (at.x + 2.5 * size.width / 5.0, at.y + size.height / 2.0);
+        // The menu, from a right press on a frame well along the strip.
+        let (mx, my) = strip_cell(&app, 4);
+        to(mx, my);
+        press(mx, my, PointerEventButton::Right);
+        assert!(app.get_menu_up(), "the frame menu");
+        to(x, y);
+        press(x, y, PointerEventButton::Left);
+        assert!(!app.get_menu_up(), "the press closed the menu");
+        assert_eq!(
+            state.borrow().sidecars[0].meta.rating,
+            0,
+            "and rated nothing"
+        );
+        to(cx, cy);
+        to(x, y);
+        press(x, y, PointerEventButton::Left);
+        assert_eq!(state.borrow().sidecars[0].meta.rating, 3, "the next rates");
+    }
+
     #[test]
     fn a_right_click_outside_the_set_opens_the_frame_and_inside_keeps_the_set() {
         let app = window(6);
@@ -567,6 +866,64 @@ mod tests {
         assert_eq!(st.sidecars[4].meta.flag, Flag::Pick);
         assert_eq!(st.sidecars[4].meta.label, Label::Purple);
         assert_eq!(st.sidecars[3].meta.flag, Flag::None);
+    }
+
+    /// Menu-bar actions must target the active selection, clearing any
+    /// stale `views.menu_file` left by an earlier right-click.
+    #[test]
+    fn the_bars_items_go_by_the_selection_and_not_the_frame_last_right_clicked() {
+        let app = window(6);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, folder(6));
+        app.invoke_select(1);
+        state.borrow_mut().views.picked = vec![1, 3];
+        let (x, y) = strip_cell(&app, 3);
+        right_click(&app, x, y);
+        assert_eq!(state.borrow().views.menu_file, Some(3));
+        assert_eq!(app.get_menu_file(), "IMG_0003.CR3");
+
+        app.invoke_bar_aimed();
+        assert_eq!(state.borrow().views.menu_file, None);
+        // bar-facts-asked does not set menu_file and leaves frame-menu-only
+        // properties untouched.
+        app.invoke_bar_facts_asked();
+        assert_eq!(state.borrow().views.menu_file, None);
+        assert_eq!(app.get_menu_file(), "IMG_0003.CR3");
+    }
+
+    /// Verify that an unchanged refresh reuses the Edit in and archive models
+    /// instead of triggering a native menu rebuild.
+    #[test]
+    fn a_bar_refresh_with_nothing_new_keeps_the_menus_models() {
+        use slint::Model;
+        let app = window(6);
+        let (state, _worker) = state_for(&app, folder(6));
+        app.invoke_select(1);
+        let exe = std::env::current_exe().unwrap();
+        state
+            .borrow_mut()
+            .work
+            .edit_in
+            .apps
+            .push(crate::panel::edit_in::Listed {
+                path: exe,
+                name: "Tool".into(),
+                ..Default::default()
+            });
+        app.invoke_bar_facts_asked();
+        let apps = app.get_edit_in_apps();
+        let enabled = app.get_edit_in_enabled();
+        let archives = app.get_archive_choices();
+        assert_eq!(apps.row_count(), 1);
+        app.invoke_bar_facts_asked();
+        assert!(app.get_edit_in_apps() == apps);
+        assert!(app.get_edit_in_enabled() == enabled);
+        assert!(app.get_archive_choices() == archives);
+        // An actual change still updates the menu model.
+        state.borrow_mut().work.edit_in.apps[0].name = "Other".into();
+        app.invoke_bar_facts_asked();
+        assert_eq!(app.get_edit_in_apps().row_data(0).unwrap(), "Other");
     }
 
     #[test]

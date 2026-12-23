@@ -170,6 +170,10 @@ fn open(sheet: Sheet, height: f32) -> Opened {
                         name: (*g).into(),
                         text: format!("{g}: 40 frames").into(),
                         checked: true,
+                        can_name: false,
+                        custom_name: "".into(),
+                        name_error: "".into(),
+                        editing_name: false,
                     })
                     .collect::<Vec<_>>(),
             ));
@@ -456,7 +460,7 @@ fn tab_walks_the_sync_sheet_round_with_a_ring_on_each_stop() {
 
 #[test]
 fn tab_walks_the_preset_sheet_round_with_a_ring_on_each_stop() {
-    walks_round(Sheet::Preset, 1100.0, false);
+    walks_round(Sheet::Preset, 1250.0, false);
 }
 
 /// A window too short for the whole list: each stop Tab reaches is
@@ -519,7 +523,7 @@ fn space_turns_the_focused_check_and_enter_and_escape_are_the_sheet_s() {
 fn the_arrows_move_a_focused_choice_and_a_click_takes_no_keys() {
     for sheet in [Sheet::Sync, Sheet::Preset] {
         // Tall enough that the masks' row shows under every section's.
-        let opened = open(sheet, 1200.0);
+        let opened = open(sheet, 1400.0);
         let app = &opened.app;
         let names = walk(app, sheet);
         let join_row = || {
@@ -747,7 +751,7 @@ fn a_choice_with_no_option_found_rings_the_row_and_takes_no_arrow() {
 
 /// The files whose choices are the panel's, off the walk, and those
 /// whose choices are a sheet's, on it.
-const PANEL_FILES: [&str; 11] = [
+const PANEL_FILES: [&str; 12] = [
     "app.slint",
     "panel/crop.slint",
     "panel/folders.slint",
@@ -759,6 +763,7 @@ const PANEL_FILES: [&str; 11] = [
     "panel/color.slint",
     "panel/view-section.slint",
     "panel/edit.slint",
+    "panel/lens.slint",
 ];
 const SHEET_FILES: [&str; 9] = [
     "panel/lightroom-sheet.slint",
@@ -839,7 +844,9 @@ fn every_panel_choice_is_off_the_walk_in_the_source() {
             panic!("a choice in {file}, on neither list: {body}");
         }
     }
-    assert_eq!(panel, 21, "the panel's choices");
+    // The Negative section's film-type choice is one more, and the lens
+    // section's another.
+    assert_eq!(panel, 24, "the panel's choices");
     assert!(uses.len() > panel + 20, "{} choices in all", uses.len());
 }
 

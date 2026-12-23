@@ -8,8 +8,9 @@ use greycard_core::develop::denoise::{DenoiseOptions, Strength};
 
 use crate::{
     BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Effects, Film, Geometry,
-    Grading, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Noise, OutputSharpen,
-    Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate, retouch, vignette,
+    Grading, HotPixels, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Negative,
+    Noise, OutputSharpen, Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate,
+    retouch, vignette,
 };
 
 /// A development, described.
@@ -37,6 +38,8 @@ pub struct Edit {
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub display_curve: DisplayCurve,
     pub white_balance: WhiteBalance,
+    /// Left out, its Strength is 1.5 ([`Noise::STRENGTH_LEFT_OUT`]).
+    #[serde(default = "Noise::left_out")]
     pub noise: Noise,
     /// Local contrast, Texture, Clarity, and Structure, on the
     /// developed picture after the retouch and before the sharpen.
@@ -63,6 +66,13 @@ pub struct Edit {
     /// global color, before the curves and the grading. Global: a
     /// mask carries a look, and a picture is mono or it is not.
     pub bw: BlackWhite,
+    /// The conversion of a film negative into a positive, in the
+    /// engine's Negative stage, after the lens and before the tone
+    /// tools. Global, like the black and white. Left out of a
+    /// sidecar at its default, so every sidecar and develop key
+    /// written before it is unchanged.
+    #[serde(default, skip_serializing_if = "Negative::is_default")]
+    pub negative: Negative,
     /// Color grading by lightness, after the curves, with them.
     pub grading: Grading,
     /// A tint toward one hue, in the same Oklab pass, last in it.
@@ -103,6 +113,13 @@ pub struct Edit {
     pub film: Film,
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub demosaic: Demosaic,
+    /// How hard the hot pixel repair looks, in the Demosaic section.
+    /// Left out of a sidecar at normal, the repair every build before it
+    /// ran, so every sidecar and develop key written before it is
+    /// unchanged.
+    #[serde(skip_serializing_if = "HotPixels::is_normal")]
+    #[serde(deserialize_with = "crate::meta::newer_loose")]
+    pub hot_pixels: HotPixels,
     /// The learned highlight fill, by the name of the version the edit
     /// was made with (`"hl-1"`); absent, off. A name and not an enum,
     /// so a sidecar naming a version this build lacks still reads,
@@ -120,11 +137,13 @@ pub struct Edit {
     /// Spots and strokes healed or cloned, on the developed picture
     /// before its look.
     pub retouch: retouch::Retouch,
-    /// The stops the frame's capture put its meant brightness over its
+    /// The stops the frame's file put its meant brightness over its
     /// samples ([`crate::baseline::lift`]: a Fujifilm DR200 or DR400
-    /// frame's one or two), added to the zero the Exposure rests at, so
-    /// the frame opens at the brightness its camera meant, the display
-    /// white following so the range the camera kept is the Highlights'.
+    /// frame's one or two, and a DNG's own `BaselineExposure` against
+    /// its body's number, [`crate::baseline::file_lift`], which can be
+    /// under zero), added to the zero the Exposure rests at, so the
+    /// frame opens at the brightness its file meant, the display white
+    /// following so the range the camera kept is the Highlights'.
     /// A fact of the frame, not of the look: in no section or part, so
     /// no preset, paste, sync, or style carries it from frame to frame,
     /// and no default check counts it ([`Edit::develops_as`]). Given
@@ -151,6 +170,15 @@ pub struct Edit {
     /// held by its level in a file (`levels.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_render: Option<bool>,
+    /// The file's own `ProfileToneCurve` (IFD 0) on a DNG that carries
+    /// no `ProfileGainTableMap` (not a phone's full `own_render`). Off
+    /// by default, rendered on the Embedded profile only
+    /// ([`Edit::wants_own_tone_curve`]). Outside every section, so no
+    /// preset, paste, sync, or style carries it from frame to frame.
+    /// Left out of a sidecar when off, and held by its level
+    /// (`levels.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_tone_curve: bool,
     /// The frame's turn ([`crate::Sidecar::turn`]) this edit's
     /// positions were placed under: the crop, the keystone, a held
     /// aspect, the masks and the repair patches are in the frame that
@@ -354,22 +382,24 @@ impl Edit {
     /// corrections on, which is what `for_picture` was before they
     /// started off. A sidecar an older build wrote for a picture only
     /// rated holds the second; it develops as it says, but nobody
-    /// edited it. Each also at the sharpen's iterations a state that
-    /// leaves them out has ([`Edit::with_iterations_left_out`]), the
-    /// default an older build started from. The one rule for the edited
-    /// mark and the history's Original row; the schema migration takes
-    /// the fourth alone, the only one a sidecar from before it can hold.
-    pub fn picture_defaults() -> [Self; 4] {
-        let now = Self::for_picture();
+    /// edited it. Each also at each start an older build had
+    /// ([`Edit::starts`]). The one rule for the edited mark and the
+    /// history's Original row; the schema migration takes the last
+    /// alone, the only one a sidecar from before it can hold.
+    pub fn picture_defaults() -> [Self; 6] {
         let lens_on = Self {
             lens: Lens::default(),
             ..Self::for_picture()
         };
+        let [now, strength_then, then] = Self::for_picture().starts();
+        let [lens_now, lens_strength_then, lens_then] = lens_on.starts();
         [
-            now.clone(),
-            lens_on.clone(),
-            now.with_iterations_left_out(),
-            lens_on.with_iterations_left_out(),
+            now,
+            lens_now,
+            strength_then,
+            lens_strength_then,
+            then,
+            lens_then,
         ]
     }
 
@@ -379,21 +409,48 @@ impl Edit {
     /// editor's setting). The one rule for the edited mark, the
     /// history's Original row, and a learned blend still waiting for
     /// its ISO, as [`Edit::picture_defaults`] is for a picture. Each
-    /// also at the iterations a state that leaves them out has.
-    pub fn raw_defaults() -> [Self; 4] {
+    /// also at each start an older build had ([`Edit::starts`]).
+    pub fn raw_defaults() -> [Self; 6] {
+        let [now, strength_then, then] = Self::default().starts();
+        let [lens_now, lens_strength_then, lens_then] = Self::raw_without_lens().starts();
         [
-            Self::default(),
-            Self::raw_without_lens(),
-            Self::default().with_iterations_left_out(),
-            Self::raw_without_lens().with_iterations_left_out(),
+            now,
+            lens_now,
+            strength_then,
+            lens_strength_then,
+            then,
+            lens_then,
         ]
     }
 
-    /// `self` with the capture sharpen's iterations at what a state that
-    /// leaves them out reads as ([`Sharpen::ITERATIONS_LEFT_OUT`]): a
-    /// default as a build that started a new edit at that count had it.
-    pub fn with_iterations_left_out(mut self) -> Self {
-        self.sharpen.iterations = Sharpen::ITERATIONS_LEFT_OUT;
+    /// `self` as each build started a new edit: at this build's start;
+    /// at the profiled Strength a state that leaves it out reads as
+    /// ([`Edit::with_strength_left_out`]), as builds that started at
+    /// ten iterations and 1.5 had it; and at both left out
+    /// ([`Edit::with_left_out`]), as every build before those.
+    pub fn starts(self) -> [Self; 3] {
+        [
+            self.clone(),
+            self.clone().with_strength_left_out(),
+            self.with_left_out(),
+        ]
+    }
+
+    /// `self` with every field a new edit starts away from what a state
+    /// that leaves it out reads as put back at the latter: the capture
+    /// sharpen's iterations ([`Sharpen::ITERATIONS_LEFT_OUT`]) and the
+    /// profiled Strength ([`Noise::STRENGTH_LEFT_OUT`]). What a reader
+    /// fills, and a default as a build before either had it.
+    pub fn with_left_out(self) -> Self {
+        let mut e = self.with_strength_left_out();
+        e.sharpen.iterations = Sharpen::ITERATIONS_LEFT_OUT;
+        e
+    }
+
+    /// `self` with the profiled Strength at what a state that leaves it
+    /// out reads as ([`Noise::STRENGTH_LEFT_OUT`]).
+    pub fn with_strength_left_out(mut self) -> Self {
+        self.noise.strength = Noise::STRENGTH_LEFT_OUT;
         self
     }
 
@@ -427,6 +484,14 @@ impl Edit {
     /// file carries one is the frame's to say (`RawFrame::own_render`).
     pub fn wants_own_render(&self) -> bool {
         self.own_render == Some(true) && self.camera.profile.is_embedded()
+    }
+
+    /// Whether the file's own embedded `ProfileToneCurve` (without a
+    /// gain table map) is asked for: on ([`Edit::own_tone_curve`]),
+    /// with the file's own profile. Whether the file carries one is the
+    /// frame's to say (`RawFrame::own_tone_curve`).
+    pub fn wants_own_tone_curve(&self) -> bool {
+        self.own_tone_curve && self.camera.profile.is_embedded()
     }
 
     /// A raw's default with the lens section off: a fresh edit's start
@@ -680,6 +745,7 @@ impl Default for Edit {
             mixer: Mixer::default(),
             color: Color::default(),
             bw: BlackWhite::default(),
+            negative: Negative::default(),
             grading: Grading::default(),
             tint: Tint::default(),
             look_lut: LookLut::default(),
@@ -692,11 +758,13 @@ impl Default for Edit {
             film: Film::default(),
             adjustments: Vec::new(),
             demosaic: Demosaic::default(),
+            hot_pixels: HotPixels::default(),
             highlight_fill: None,
             camera: Camera::default(),
             retouch: retouch::Retouch::default(),
             lift: None,
             own_render: None,
+            own_tone_curve: false,
             placed_under: 0,
             unturned: false,
         }
@@ -728,10 +796,19 @@ impl Edit {
             profile: self.camera.profile(loader),
             profile_look: self.camera.applies_look_table(),
             demosaic: self.demosaic.method(),
+            hot_pixels: self.hot_pixels.options(),
             denoise: self.noise.profiled_runs().then(|| DenoiseOptions {
                 strength: Strength::Fixed(self.noise.strength),
                 ..Default::default()
             }),
+            // The automatic correction on the mosaic, off where the Lens
+            // section's mode says so.
+            chromatic_aberration: DevelopSettings::default()
+                .chromatic_aberration
+                .filter(|_| self.lens.measures_ca()),
+            // Vignetting Off leaves the picture's shading as shot: the
+            // file's own gain maps too, not only the profile's.
+            file_shading: self.lens.vignetting,
             ..Default::default()
         }
     }
@@ -881,6 +958,9 @@ pub fn overlay_changes(before: &Edit, touched: &Edit, onto: &Edit) -> Result<Edi
 mod iterations_tests;
 
 #[cfg(test)]
+mod strength_tests;
+
+#[cfg(test)]
 mod process_tests;
 
 #[cfg(test)]
@@ -931,6 +1011,44 @@ mod tests {
                 .to_json()
                 .contains("highlight_fill")
         );
+    }
+
+    /// The hot pixel repair at normal, the default, is the repair every
+    /// build before it ran: not written, the same settings, the same
+    /// key. Off and aggressive are written, read back, keyed apart, and
+    /// reach the develop as no repair and the aggressive one.
+    #[test]
+    fn hot_pixels_are_written_only_away_from_normal() {
+        use greycard_core::develop::hotpixels::HotPixelOptions;
+        let old = r#"{"version": 9, "light": {"exposure": 0.5}, "demosaic": "rcd-vng4"}"#;
+        let e = Edit::from_json(old).unwrap();
+        assert_eq!(e.hot_pixels, HotPixels::Normal);
+        let json = e.to_json();
+        assert!(!json.contains("hot_pixels"), "{json}");
+        let settings = e.settings(&crate::NoStores).hot_pixels;
+        assert_eq!(settings, DevelopSettings::default().hot_pixels);
+        assert_eq!(settings, Some(HotPixelOptions::default()));
+        let key = e.develop_key_with(&[], None);
+        let mut keys = vec![key];
+        for (choice, name, options) in [
+            (HotPixels::Off, "off", None),
+            (
+                HotPixels::Aggressive,
+                "aggressive",
+                Some(HotPixelOptions::aggressive()),
+            ),
+        ] {
+            let mut set = e.clone();
+            set.hot_pixels = choice;
+            let bare: serde_json::Value = serde_json::from_str(&set.to_json()).unwrap();
+            assert_eq!(bare["hot_pixels"], name);
+            assert_eq!(Edit::from_json(&set.to_json()).unwrap(), set);
+            assert_eq!(set.settings(&crate::NoStores).hot_pixels, options);
+            let key = set.develop_key_with(&[], None);
+            assert!(!keys.contains(&key), "{name}");
+            keys.push(key);
+            assert_eq!(HotPixels::from_name(name), Some(choice));
+        }
     }
 
     fn masked(detail: Detail) -> Edit {
@@ -1370,6 +1488,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.5, 0.0],
                         to: [0.5, 0.4],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 }],
@@ -1508,6 +1627,21 @@ mod tests {
         let json = filmed.to_json();
         assert!(json.contains("\"film\""), "{json}");
         assert_eq!(Edit::from_json(&json).unwrap(), filmed);
+        // A film written before its filter reads as none; set, the
+        // filter is written, read back, and keyed.
+        let mut before: serde_json::Value = serde_json::from_str(&json).unwrap();
+        before["film"].as_object_mut().unwrap().remove("filter");
+        assert_eq!(Edit::from_json(&before.to_string()).unwrap(), filmed);
+        let mut filtered = filmed.clone();
+        filtered.film.filter = crate::LensFilter::Orange;
+        let json = filtered.to_json();
+        let bare: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(bare["film"]["filter"], "orange");
+        assert_eq!(Edit::from_json(&json).unwrap(), filtered);
+        assert_ne!(
+            filtered.develop_key_with(&[], None),
+            filmed.develop_key_with(&[], None)
+        );
         // An empty document is the default edit, made under the first
         // process, at the sharpen's twenty iterations an edit that
         // leaves them out has; unknown fields are ignored.
@@ -1515,7 +1649,7 @@ mod tests {
             Edit::from_json("{}").unwrap(),
             Edit {
                 process: 1,
-                ..Edit::default().with_iterations_left_out()
+                ..Edit::default().with_left_out()
             }
         );
         let partial = r#"{"light": {"exposure": -1}, "future_field": 3}"#;
@@ -1564,7 +1698,7 @@ mod tests {
         };
         let s = edit.settings(&crate::NoStores);
         assert!(
-            matches!(s.denoise, Some(DenoiseOptions { strength: Strength::Fixed(v), .. }) if v == 1.5)
+            matches!(s.denoise, Some(DenoiseOptions { strength: Strength::Fixed(v), .. }) if v == 1.0)
         );
         assert!(matches!(s.white_point, WhitePoint::TempTint(_)));
         let mut other = edit.clone();
@@ -1576,10 +1710,7 @@ mod tests {
             other.settings(&crate::NoStores)
         );
         assert!(edit.detail.dehaze_options().is_none());
-        assert_eq!(
-            other.detail.dehaze_options(),
-            Some(DehazeOptions { amount: 0.5 })
-        );
+        assert_eq!(other.detail.dehaze_options(), Some(DehazeOptions::new(0.5)));
         // The section's switch takes the dehaze with it.
         other.detail.enabled = false;
         assert!(other.detail.dehaze_options().is_none());

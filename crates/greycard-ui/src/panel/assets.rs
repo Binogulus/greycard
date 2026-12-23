@@ -67,7 +67,7 @@ Kept in {kept_in}.",
         license = greycard_lens::store::LICENSE.0,
         url = greycard_lens::store::LICENSE.1,
         kept_in = greycard_lens::Store::user().map_or_else(
-            |_| tr!("no cache directory"),
+            |_| tr!("no cache folder"),
             |s| s.root().display().to_string()
         ),
     );
@@ -81,7 +81,7 @@ Kept in {kept_in}.",
     app.set_fetch_text(text.into());
     app.set_fetch_note(
         if unprompted {
-            tr!("You can also download them later, in the Lens section.")
+            tr!("They can also be downloaded later, in the Lens section.")
         } else {
             String::new()
         }
@@ -90,7 +90,7 @@ Kept in {kept_in}.",
     // Unasked, declining is for good, and the button says so.
     app.set_fetch_no(
         if unprompted {
-            tr!("Don't ask again")
+            tr!("Do not ask again")
         } else {
             tr!("Not now")
         }
@@ -172,7 +172,7 @@ pub(crate) fn offered(
     app.set_fetch_note(
         if falls_back {
             tr!(
-                "Your Subject model runs on the CPU here; a GPU version is {size} MB. {note}",
+                "The Subject model runs on the CPU here; a GPU version is {size} MB. {note}",
                 size = mb(model.bytes()),
                 note = note
             )
@@ -199,7 +199,7 @@ Kept in {kept_in}.",
             license = model.license.name,
             url = model.license.url,
             kept_in = st.develop.store.as_ref().map_or_else(
-                || tr!("no cache directory"),
+                || tr!("no cache folder"),
                 |s| s.root().display().to_string()
             ),
         )
@@ -321,7 +321,7 @@ Kept in {kept_in}.",
             license = runtime.license.name,
             url = runtime.license.url,
             kept_in = st.develop.store.as_ref().map_or_else(
-                || tr!("no cache directory"),
+                || tr!("no cache folder"),
                 |s| s.root().display().to_string()
             ),
         )
@@ -363,6 +363,83 @@ fn runtime_declined(
     app.set_status(why.to_string().into());
     // The masks waiting are asked again, and say the same line.
     app.window().request_redraw();
+}
+
+/// The sheet's title for Intel's provider for the NPU.
+pub(crate) fn npu_title() -> String {
+    tr!("Download OpenVINO for the NPU?")
+}
+
+/// Offer Intel's provider for the learned denoiser on this machine's
+/// NPU, after a develop the denoiser answered (ran, read back, or kept
+/// from the develop before): where the denoiser would be offered the NPU and the store lacks the provider
+/// (`models::npu_provider`), it was neither declined nor failed to
+/// arrive this session, and nothing else has the screen: a sheet up, a
+/// download on its way or queued, or a batch run, which nobody is
+/// watching. It is a new publisher's, under its own license, so it is
+/// never fetched unasked; until it comes the denoiser runs where it ran
+/// before. Whether the sheet opened.
+pub(crate) fn offer_npu_once(st: &mut State, app: &App) -> bool {
+    let Some(plugin) = crate::panel::models::npu_provider(st) else {
+        return false;
+    };
+    let queued = st.sheets.models.runtime.is_some_and(|r| r.id == plugin.id);
+    if st.window.batch
+        || queued
+        || st.sheets.declined.contains(&plugin.id)
+        || st.sheets.fetch.is_some()
+        || st.sheets.fetching
+        || app.invoke_sheet_open()
+    {
+        return false;
+    }
+    tracing::info!("an Intel NPU is here: offering {}", plugin.name);
+    offer_npu(st, app, plugin);
+    true
+}
+
+/// Open the model sheet for Intel's provider `plugin`: what it does
+/// here, its size, Intel's license, and where it is kept.
+pub(crate) fn offer_npu(st: &mut State, app: &App, plugin: &'static greycard_ai::Runtime) {
+    st.sheets.fetch = Some(Fetch::Npu(plugin));
+    app.set_fetch_title(npu_title().into());
+    app.set_fetch_no(tr!("Not now").into());
+    app.set_fetch_link("".into());
+    app.set_fetch_text(
+        tr!(
+            "The learned denoiser can run on this machine's NPU, and does where it is quicker than the GPU.
+
+{name} runs it there: {download} MB from {host}, {kept} MB kept.
+License: {license} ({url}).
+Kept in {kept_in}.",
+            name = plugin.name.split(',').next().unwrap_or(plugin.name),
+            download = mb(plugin.archive.bytes),
+            host = plugin
+                .archive
+                .url
+                .split('/')
+                .nth(2)
+                .map_or_else(|| tr!("its site"), str::to_string),
+            kept = mb(plugin.bytes()),
+            license = plugin.license.name,
+            url = plugin.license.url,
+            kept_in = st.develop.store.as_ref().map_or_else(
+                || tr!("no cache folder"),
+                |s| s.root().display().to_string()
+            ),
+        )
+        .into(),
+    );
+    app.set_fetch_note(
+        tr!("Intel's own build, as published. Not now keeps the denoiser on the GPU this session.")
+            .into(),
+    );
+    app.set_fetch_open(true);
+}
+
+/// The status line once Intel's provider for the NPU is declined.
+pub(crate) fn npu_declined() -> String {
+    tr!("without OpenVINO the learned denoiser stays on the GPU")
 }
 
 /// The status line once the Subject model is declined for a Whole
@@ -440,7 +517,7 @@ pub(crate) fn show_presets_missing(st: &State, app: &App) {
 /// The settings' words for the shipped presets not in the store.
 pub(crate) fn presets_missing_words(store: bool, missing: &[String]) -> String {
     if !store {
-        return tr!("No configuration directory to keep presets in.");
+        return tr!("No configuration folder to keep presets in.");
     }
     match missing {
         [] => tr!("Every default preset is in the list."),
@@ -492,7 +569,7 @@ const STATUS_ROOM: usize = 80;
 pub(crate) fn import_presets(st: &mut State, app: &App, paths: &[PathBuf]) {
     let Some(store) = st.develop.preset_store.as_ref() else {
         tracing::warn!("preset import: no configuration directory to save into");
-        app.set_status(tr!("no configuration directory to keep presets in").into());
+        app.set_status(tr!("no configuration folder to keep presets in").into());
         return;
     };
     // A folder is its preset files, each with the group it gives them
@@ -1128,6 +1205,21 @@ pub(crate) fn lens_frame_shown(st: &mut State, app: &App) {
     }
 }
 
+/// The picker under the lens in force, open for a frame with no
+/// profile and shut for one with, set once the frame's lens is read
+/// (`follow` when it is another frame); a click on it after that keeps
+/// what it chose for the frame.
+fn show_lens_picker(app: &App, follow: bool, report: &LensReport, profiled: bool) {
+    if follow {
+        app.set_lens_picker_set(false);
+    }
+    if app.get_lens_picker_set() || matches!(report, LensReport::Unread) {
+        return;
+    }
+    app.set_lens_picker_open(!profiled);
+    app.set_lens_picker_set(true);
+}
+
 /// [`show_lens`] for a frame just opened, `opened` when it is another
 /// frame than the last: the filter is cleared, and the Maker row shows
 /// the maker of the lens the edit chose.
@@ -1220,6 +1312,7 @@ fn show_lens_as(
     app.set_lens_has_ca(has.chromatic_aberration);
     app.set_lens_has_vignetting(has.vignetting);
     app.set_lens_available(carries.is_some());
+    show_lens_picker(app, follow, report, carries.is_some());
     app.set_lens_source(lens_source(report, chosen).unwrap_or_default().into());
     if !chosen.is_from_file() {
         app.set_lens_profile(label.into());
@@ -1310,11 +1403,12 @@ fn chosen_lacks_curve(st: &State) -> bool {
 
 /// What the tone curve's switch shows for `edit`: on the file's own
 /// profile, whether the edit asks for the frame's own render
-/// (`Edit::wants_own_render`); on a DCP, whether it asks for the DCP's
-/// curve.
+/// (`Edit::wants_own_render`) or its embedded curve
+/// (`Edit::wants_own_tone_curve`); on a DCP, whether it asks for the
+/// DCP's curve.
 pub(crate) fn tone_switch(edit: &greycard_edit::Edit) -> bool {
     if edit.camera.profile.is_embedded() {
-        edit.wants_own_render()
+        edit.wants_own_render() || edit.wants_own_tone_curve()
     } else {
         edit.camera.tone_curve
     }
@@ -1328,6 +1422,16 @@ pub(crate) fn own_render_offered(st: &State) -> bool {
         .frame
         .as_ref()
         .is_some_and(|(f, _)| f.own_render())
+}
+
+/// Whether the open frame carries an embedded `ProfileToneCurve`
+/// (`RawFrame::own_tone_curve`), offered behind the **Profile tone
+/// curve** switch on the Embedded profile.
+pub(crate) fn own_curve_offered(st: &State) -> bool {
+    st.develop
+        .frame
+        .as_ref()
+        .is_some_and(|(f, _)| f.own_tone_curve().is_some())
 }
 
 /// What the CAMERA PROFILE section lists for the open file: the
@@ -1415,10 +1519,13 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
     // and as the edit has it for a file not there, so a step of the
     // edit does not take the switch off (`read_edit` reads it only
     // where shown).
-    // On the file's own profile, the switch is the file's own render,
-    // for a frame that carries one.
+    // On the file's own profile, the switch is the file's own render
+    // (when the frame carries a gain table map, with or without a
+    // curve) or the file's own `ProfileToneCurve` (when it carries a
+    // curve alone).
+    app.set_camera_profile_own_render(embedded && own_render_offered(st));
     app.set_camera_profile_has_curve(if embedded {
-        own_render_offered(st)
+        own_render_offered(st) || own_curve_offered(st)
     } else {
         match st.develop.profiles.iter().find(|e| e.name == chosen) {
             Some(e) => e.tone_curve,
@@ -1435,7 +1542,7 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
                     "No profiles yet. Put DCP files in this folder: {folder}",
                     folder = super::name_mark(dir.display())
                 ),
-                None => tr!("No profile directory on this machine."),
+                None => tr!("No profile folder on this machine."),
             },
             (_, 0) => String::new(),
             (_, n) => {
@@ -1948,6 +2055,7 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
         chosen_name,
     ));
     app.set_look_strength(chosen.strength);
+    app.set_look_enabled(chosen.enabled);
     // The chosen look's table for the picture's curve, or its first.
     let shown =
         greycard_edit::look::table_for(&st.develop.looks, chosen_name, curve).or_else(|| {
@@ -1964,13 +2072,28 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
                 "No looks yet. Add .cube or HaldCLUT .png files to this folder: {folder}",
                 folder = super::name_mark(dir.display())
             ),
-            None => tr!("No look directory on this machine."),
+            None => tr!("No look folder on this machine."),
         },
         None => String::new(),
     };
     app.set_look_note(note.into());
     app.set_look_warning(greycard_edit::look::warning(&st.develop.looks, chosen_name).into());
     app.set_look_fitted(fitted_note(st, shown).into());
+}
+
+/// [`show_looks`] for the look the panel has already: its list, its
+/// table or the picture's curve changed, not the choice. The switch and
+/// the strength are the panel's, which the state's edit has only once
+/// the panel has rested (`edit::schedule_save`), so one just moved is
+/// not put back; the name is the edit's, which a pick and a rename
+/// write at once.
+pub(crate) fn show_looks_again(st: &State, app: &App) {
+    let look = greycard_edit::look::LookLut {
+        enabled: app.get_look_enabled(),
+        lut: st.develop.edit.look_lut.lut.clone(),
+        strength: app.get_look_strength(),
+    };
+    show_looks(st, &look, app);
 }
 
 /// A row's depth in the look list as the panel draws it.
@@ -2201,6 +2324,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         dropped = crate::panel::mask::drop_fresh(&mut st, &app, fresh.take(), true);
                     }
                 }
+                (Fetch::Npu(plugin), true) => {
+                    crate::panel::models::npu_fetch(&mut st, &app, plugin);
+                }
+                (Fetch::Npu(plugin), false) => {
+                    if !st.sheets.declined.contains(&plugin.id) {
+                        st.sheets.declined.push(plugin.id);
+                    }
+                    app.set_status(npu_declined().into());
+                }
                 (Fetch::Lenses, true) => {
                     st.sheets.fetching = true;
                     worker.send(Job::FetchLenses);
@@ -2348,7 +2480,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             st.develop.looks = greycard_edit_io::looks::list();
             st.develop.look_for = None;
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
             // A table put there or replaced by hand is the edits' that
             // name it.
             crate::edited::looks_moved(&mut st);
@@ -2391,7 +2523,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             st.develop.look_groups_open.insert(key, folded);
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
         });
     }
     // The display curve changed: which tables are off for the picture
@@ -2403,7 +2535,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let st = state.borrow();
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
         });
     }
     // The refit the section offers for a table fitted under another
@@ -2601,7 +2733,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         "preset {}: no configuration directory to save into",
                         preset.name
                     );
-                    app.set_status(tr!("no configuration directory to save into").into());
+                    app.set_status(tr!("no configuration folder to save into").into());
                 }
             }
             refresh_presets(&mut st, &app);
@@ -2686,7 +2818,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.set_status(tr!("restoring the default presets: {why}", why = e).into());
                 }
                 None => {
-                    app.set_status(tr!("no configuration directory to restore into").into());
+                    app.set_status(tr!("no configuration folder to restore into").into());
                 }
             }
             refresh_presets(&mut st, &app);

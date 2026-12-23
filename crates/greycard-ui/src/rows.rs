@@ -175,8 +175,8 @@ fn missing_words_for(st: &State, files: &[usize]) -> Option<String> {
     match files {
         [] => None,
         [one] => st.files.get(*one).map(|p| missing_words(p)),
-        many => Some(tr!("{n} photo: sidecar missing, left alone"
-            | "{n} photos: sidecars missing, left alone" % many.len())),
+        many => Some(tr!("{n} frame: sidecar missing, left alone"
+            | "{n} frames: sidecars missing, left alone" % many.len())),
     }
 }
 
@@ -669,6 +669,8 @@ pub(crate) enum Request {
     /// A caption, or a part of the location.
     Words,
     TimeShift,
+    /// A position pasted, cleared, or geotagged.
+    Position,
     Turn,
     Export,
     /// A raw handed to the app by its name, with no export.
@@ -694,6 +696,7 @@ impl Request {
             Request::Title => "title".into(),
             Request::Words => "caption or location".into(),
             Request::TimeShift => "time shift".into(),
+            Request::Position => "position".into(),
             Request::Turn => "turn".into(),
             Request::Export => "export".into(),
             Request::Send(app) => format!("raw hand-over to {app}"),
@@ -719,6 +722,8 @@ impl Request {
             Request::Title => tr!("the title"),
             Request::Words => tr!("the metadata"),
             Request::TimeShift => tr!("the time shift"),
+            // A position pasted, cleared, or geotagged
+            Request::Position => tr!("the position"),
             Request::Turn => tr!("the turn"),
             Request::Export => tr!("the export"),
             Request::Send(_) => self.counted(1),
@@ -744,6 +749,8 @@ impl Request {
             Request::Title => tr!("{n} title" | "{n} titles" % n),
             Request::Words => tr!("{n} metadata change" | "{n} metadata changes" % n),
             Request::TimeShift => tr!("{n} time shift" | "{n} time shifts" % n),
+            // Positions pasted, cleared, or geotagged
+            Request::Position => tr!("{n} position" | "{n} positions" % n),
             Request::Turn => tr!("{n} turn" | "{n} turns" % n),
             Request::Export => tr!("{n} export" | "{n} exports" % n),
             Request::Send(app) => {
@@ -788,6 +795,12 @@ impl Request {
             }
             Request::TimeShift => tr!("the time shift was not applied to it"
                 | "the time shift was not applied to them" % n),
+            Request::Position => {
+                // A position pasted, cleared, or geotagged, on frames gone
+                // before it ran
+                tr!("the position was not applied to it"
+                    | "the position was not applied to them" % n)
+            }
             Request::Turn => {
                 tr!("the turn was not applied to it" | "the turn was not applied to them" % n)
             }
@@ -917,6 +930,7 @@ impl Loads {
                     | Request::Title
                     | Request::Words
                     | Request::TimeShift
+                    | Request::Position
                     | Request::Undo
                     | Request::Redo
             )
@@ -2142,7 +2156,10 @@ pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     let next = FromRow::of(row);
     let edited = from.edited != next.edited || from.versions != next.versions;
     let rewritten = from.sidecar != next.sidecar || from.develop_key != next.develop_key;
-    let turned = from.turns != next.turns || edited || from.exported != next.exported;
+    let turned = from.turns != next.turns
+        || edited
+        || from.exported != next.exported
+        || from.edit_marks != next.edit_marks;
     *from = next;
     // Whether each cell shows an edit, and under what key, as the row
     // now says.
@@ -2405,7 +2422,13 @@ mod unreadable {
     fn rated_never_read(
         what: &str,
         n: usize,
-    ) -> (PathBuf, Vec<PathBuf>, App, Rc<crate::Shared>, Rc<Worker>) {
+    ) -> (
+        crate::testing::Scratch,
+        Vec<PathBuf>,
+        App,
+        Rc<crate::Shared>,
+        Rc<Worker>,
+    ) {
         rated_in(
             what,
             n,
@@ -2418,7 +2441,13 @@ mod unreadable {
         what: &str,
         n: usize,
         packet: Option<&[u8]>,
-    ) -> (PathBuf, Vec<PathBuf>, App, Rc<crate::Shared>, Rc<Worker>) {
+    ) -> (
+        crate::testing::Scratch,
+        Vec<PathBuf>,
+        App,
+        Rc<crate::Shared>,
+        Rc<Worker>,
+    ) {
         let dir = scratch_dir(what);
         let rated = greycard_library::fixture::Rated { packet, tag: None };
         let raws: Vec<PathBuf> = (0..n)
@@ -2994,7 +3023,13 @@ mod unreadable {
         what: &str,
         n: usize,
         sidecars: bool,
-    ) -> (PathBuf, Vec<PathBuf>, App, Rc<crate::Shared>, Rc<Worker>) {
+    ) -> (
+        crate::testing::Scratch,
+        Vec<PathBuf>,
+        App,
+        Rc<crate::Shared>,
+        Rc<Worker>,
+    ) {
         let (dir, raws, app, state, worker) = rated_never_read(what, n);
         let mut lib = greycard_library::Library::open_in_memory().unwrap();
         lib.index_folder(&dir, &mut |_| {}).unwrap();
@@ -3292,7 +3327,9 @@ mod camera_frames {
             start: None,
             camera_stars: None,
             camera_words: None,
+            gps: None,
             gcd: false,
+            marks: Default::default(),
         }
     }
 

@@ -125,25 +125,40 @@ impl DetailPlanes {
         clip_level: f32,
         wants: DetailWants,
     ) -> Option<Self> {
+        Self::make_at_scale(patched, global, clip_level, 1.0, wants)
+    }
+
+    /// [`Self::make`] on a picture whose samples are `level_scale`
+    /// under the scene's exposure (a merge's `headroom.exp2()`, one for
+    /// any other file).
+    pub fn make_at_scale(
+        patched: &WorkingImage,
+        global: Option<LocalContrastOptions>,
+        clip_level: f32,
+        level_scale: f32,
+        wants: DetailWants,
+    ) -> Option<Self> {
         Self::make_with(
             patched,
             global,
             clip_level,
+            level_scale,
             wants,
             None,
             &AtomicBool::new(false),
         )
     }
 
-    /// [`Self::make`], taking the texture and clarity bands from
-    /// `reuse` where it holds them (planes of the same picture whose
-    /// haze was read after another global local contrast), and giving
-    /// up, with none, once `cancel` is set: checked between the bands
-    /// and the haze, the two costly halves.
+    /// [`Self::make_at_scale`], taking the texture and clarity bands
+    /// from `reuse` where it holds them (planes of the same picture at
+    /// the same level scale whose haze was read after another global
+    /// local contrast), and giving up, with none, once `cancel` is set:
+    /// checked between the bands and the haze, the two costly halves.
     pub fn make_with(
         patched: &WorkingImage,
         global: Option<LocalContrastOptions>,
         clip_level: f32,
+        level_scale: f32,
         wants: DetailWants,
         reuse: Option<&DetailPlanes>,
         cancel: &AtomicBool,
@@ -172,22 +187,34 @@ impl DetailPlanes {
             structure: wants.structure && reused[2].is_none(),
         };
         let global = global.filter(|_| wants.haze);
+        let headroom = if level_scale.is_finite() && level_scale > 1.0 {
+            level_scale.log2()
+        } else {
+            0.0
+        };
         // With the global's local contrast to read the haze after, the
         // bands still to make come off the same filters it runs.
         let (bands, contrasted) = match global {
             Some(options) => {
                 let mut contrasted = patched.clone();
-                let (_, bands) =
-                    local_contrast_with_bands(&mut contrasted, &options, clip_level, wanted);
+                let (_, bands) = local_contrast_with_bands(
+                    &mut contrasted,
+                    &options.at_headroom(headroom),
+                    clip_level,
+                    wanted,
+                );
                 (bands, Some(contrasted))
             }
-            None => (local_contrast::bands(patched, wanted), None),
+            None => (
+                local_contrast::bands_at_headroom(patched, wanted, headroom),
+                None,
+            ),
         };
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         let (haze, airlight) = if wants.haze {
-            haze_of(contrasted.as_ref().unwrap_or(patched))
+            haze_of(contrasted.as_ref().unwrap_or(patched), level_scale)
         } else {
             (None, [1.0; 3])
         };
@@ -790,11 +817,11 @@ pub(crate) fn delta_between(
 
 /// The haze of a picture and the airlight it was read with: the
 /// dehaze's model fitted at a strength of one, on the reduced copy the
-/// global's would be fitted on.
-fn haze_of(image: &WorkingImage) -> (Option<Vec<f32>>, [f32; 3]) {
+/// global's would be fitted on, at `level_scale`.
+fn haze_of(image: &WorkingImage, level_scale: f32) -> (Option<Vec<f32>>, [f32; 3]) {
     let reduced = Reduced::new(image);
-    match reduced.fit(1.0) {
-        Some(model) => (Some(model.haze(image)), reduced.airlight()),
+    match reduced.fit_at_scale(1.0, level_scale) {
+        Some(model) => (Some(model.haze(image)), model.airlight()),
         None => (None, [1.0; 3]),
     }
 }
@@ -943,7 +970,7 @@ mod tests {
             local_contrast::local_contrast(&mut out, &options, CLIP);
         }
         if d.enabled && d.dehaze != 0.0 {
-            dehaze::dehaze(&mut out, &dehaze::DehazeOptions { amount: d.dehaze });
+            dehaze::dehaze(&mut out, &dehaze::DehazeOptions::new(d.dehaze));
         }
         out
     }
@@ -968,6 +995,7 @@ mod tests {
                     shape: greycard_edit::mask::Shape::Linear {
                         from: [0.5, 10.0],
                         to: [0.5, 11.0],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 }],
@@ -1189,12 +1217,14 @@ mod tests {
             texture: 0.4,
             clarity: -0.3,
             structure: 0.5,
+            ..Default::default()
         });
         let fresh = DetailPlanes::make(&image, global, CLIP, all).unwrap();
         let again = DetailPlanes::make_with(
             &image,
             global,
             CLIP,
+            1.0,
             all,
             Some(&first),
             &AtomicBool::new(false),
@@ -1203,7 +1233,7 @@ mod tests {
         assert_eq!(again, fresh);
         assert_ne!(fresh.meta.airlight, first.meta.airlight);
         assert!(
-            DetailPlanes::make_with(&image, global, CLIP, all, None, &AtomicBool::new(true))
+            DetailPlanes::make_with(&image, global, CLIP, 1.0, all, None, &AtomicBool::new(true))
                 .is_none()
         );
     }
@@ -2047,5 +2077,141 @@ mod tests {
             delta_between(&merged, &merged_other, true, merged_pedestal).data,
             delta_between(&picture, &other, true, BLACK_PEDESTAL).data
         );
+    }
+
+    /// A mask's Dehaze on a merge with headroom fits its haze plane at
+    /// the merge's level scale, so the cleared merge matches the
+    /// cleared reference frame.
+    #[test]
+    fn a_merges_mask_dehaze_reads_its_haze_at_headroom() {
+        let reference = picture(128, 96);
+        let e = 8.0f32;
+        let merged = WorkingImage {
+            data: reference.data.iter().map(|&v| v / e).collect(),
+            ..reference.clone()
+        };
+        let wants = DetailWants {
+            haze: true,
+            ..Default::default()
+        };
+        let ref_planes = DetailPlanes::make(&reference, None, CLIP, wants).unwrap();
+        let merged_planes = DetailPlanes::make_at_scale(&merged, None, CLIP, e, wants).unwrap();
+        let unscaled_planes = DetailPlanes::make(&merged, None, CLIP, wants).unwrap();
+        for amount in [0.8f32, -0.5] {
+            let k = [0.0, 0.0, amount * dehaze::FULL_STRENGTH, 0.0, 0.0];
+            let mut worst_scaled = 0.0f32;
+            let mut worst_unscaled = 0.0f32;
+            for i in 0..reference.width * reference.height {
+                let rpx = [
+                    reference.data[i * 3],
+                    reference.data[i * 3 + 1],
+                    reference.data[i * 3 + 2],
+                ];
+                let mpx = rpx.map(|v| v / e);
+                let rb = [0.0, 0.0, ref_planes.data[i * 4 + 2].to_f32(), 0.0, 0.0];
+                let mb = [0.0, 0.0, merged_planes.data[i * 4 + 2].to_f32(), 0.0, 0.0];
+                let ub = [0.0, 0.0, unscaled_planes.data[i * 4 + 2].to_f32(), 0.0, 0.0];
+                let r_out = apply(rpx, rb, k, &ref_planes.meta);
+                let m_out = apply(mpx, mb, k, &merged_planes.meta);
+                let u_out = apply(mpx, ub, k, &unscaled_planes.meta);
+                for c in 0..3 {
+                    worst_scaled = worst_scaled.max((r_out[c] - m_out[c] * e).abs());
+                    worst_unscaled = worst_unscaled.max((r_out[c] - u_out[c] * e).abs());
+                }
+            }
+            assert!(
+                worst_scaled < 1e-4,
+                "amount {amount}: scaled mask dehaze differed by {worst_scaled}"
+            );
+            assert!(
+                worst_unscaled > 1e-2,
+                "amount {amount}: unscaled mask dehaze barely differed ({worst_unscaled})"
+            );
+        }
+    }
+
+    /// A mask's Clarity and Structure bands on a merge with headroom
+    /// read the merge's shadows at its reference frame's levels instead
+    /// of fading out early.
+    #[test]
+    fn a_merges_mask_clarity_and_structure_read_shadows_at_headroom() {
+        let (w, h) = (128, 64);
+        let headroom = 3.0f32;
+        let scale = headroom.exp2();
+        let mut reference = WorkingImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let s = -5.0 + 0.3 * (2.0 * std::f32::consts::PI * x as f32 / 16.0).sin();
+                let v = greycard_core::develop::local_contrast::MID_GREY * s.exp2();
+                let i = (y * w + x) * 3;
+                reference.data[i] = v;
+                reference.data[i + 1] = v;
+                reference.data[i + 2] = v;
+            }
+        }
+        let mut merged = reference.clone();
+        for v in &mut merged.data {
+            *v /= scale;
+        }
+        let wants = DetailWants {
+            clarity: true,
+            structure: true,
+            ..Default::default()
+        };
+        let ref_planes = DetailPlanes::make(&reference, None, CLIP, wants).unwrap();
+        let merged_planes = DetailPlanes::make_at_scale(&merged, None, CLIP, scale, wants).unwrap();
+        let unshifted = DetailPlanes::make(&merged, None, CLIP, wants).unwrap();
+
+        let (mut max_err, mut max_unshifted) = (0.0f32, 0.0f32);
+        for ((r, m), u) in ref_planes
+            .data
+            .chunks(4)
+            .zip(merged_planes.data.chunks(4))
+            .zip(unshifted.data.chunks(4))
+        {
+            for lane in [1usize, 3] {
+                let (rv, mv, uv) = (r[lane].to_f32(), m[lane].to_f32(), u[lane].to_f32());
+                max_err = max_err.max((mv - rv).abs());
+                max_unshifted = max_unshifted.max((uv - rv).abs());
+            }
+        }
+        assert!(
+            max_err < 1e-3,
+            "mask clarity/structure at headroom should match reference: max_err={max_err}"
+        );
+        assert!(
+            max_unshifted > 0.05,
+            "unshifted merge bands should visibly fade in shadows: max_unshifted={max_unshifted}"
+        );
+
+        // Also cover the `global: Some(options)` + `wants.haze: true`
+        // branch (`local_contrast_with_bands` with headroom).
+        let with_haze = DetailWants {
+            clarity: true,
+            structure: true,
+            haze: true,
+            ..Default::default()
+        };
+        let global = Some(LocalContrastOptions {
+            clarity: 0.6,
+            ..Default::default()
+        });
+        let ref_with_global = DetailPlanes::make(&reference, global, CLIP, with_haze).unwrap();
+        let merged_with_global =
+            DetailPlanes::make_at_scale(&merged, global, CLIP, scale, with_haze).unwrap();
+        for (r, m) in ref_with_global
+            .data
+            .chunks(4)
+            .zip(merged_with_global.data.chunks(4))
+        {
+            for lane in [1usize, 3] {
+                assert!(
+                    (m[lane].to_f32() - r[lane].to_f32()).abs() < 1e-3,
+                    "global+haze lane {lane}: {} vs {}",
+                    m[lane].to_f32(),
+                    r[lane].to_f32()
+                );
+            }
+        }
     }
 }

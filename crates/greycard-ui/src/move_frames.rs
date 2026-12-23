@@ -5,7 +5,9 @@
 //! Never a silent overwrite: a name already at the destination (including a
 //! broken symlink), an existing sidecar under either placement, or a short
 //! XMP whose stem another picture at the destination answers to leaves the
-//! frame whole where it was, named in `skipped`. On the same filesystem,
+//! frame whole where it was, named in `skipped`. So does a file of the
+//! frame that is a link or not a regular file, or a hidden sidecar folder
+//! at the destination that is not a real folder. On the same filesystem,
 //! [`crate::import::rename_noreplace`] enforces the no-overwrite guarantee
 //! atomically at the OS level.
 //!
@@ -14,7 +16,7 @@
 //! verified, mtime preserved, renamed into place) and removes the source
 //! only after the copy is verified.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -44,6 +46,10 @@ pub struct MoveOptions<'a> {
     /// Called immediately after each frame (raw + companions) lands at `dest`
     /// so the catalog can record it without waiting for the whole batch.
     pub on_moved: OnMoved<'a>,
+    /// What the index last knew of the frames' folders
+    /// ([`delete::companions_known`]): the JPEGs it can vouch for are
+    /// told from exports of ours with no read. None reads them all.
+    pub marks: Option<&'a HashMap<PathBuf, greycard_library::Mark>>,
     /// Test hook: force the cross-device copy path even on the same filesystem.
     #[cfg(test)]
     pub force_copy: bool,
@@ -79,6 +85,7 @@ impl Default for MoveOptions<'_> {
             bytes: None,
             beat: &|| {},
             on_moved: &|_| {},
+            marks: None,
             #[cfg(test)]
             force_copy: false,
             #[cfg(test)]
@@ -195,7 +202,7 @@ pub fn move_into(
     };
 
     let mut arrived: Vec<PathBuf> = Vec::new();
-    let mut pairs = delete::companions_of(chosen, listed, apart);
+    let mut pairs = delete::companions_known(chosen, listed, apart, opts.marks);
     let mut folders = delete::Folders::default();
     let mut touched_hidden: HashSet<PathBuf> = HashSet::new();
 
@@ -375,6 +382,12 @@ pub fn move_into(
         }
         if let Some((from, to)) = &shared_xmp {
             bundle.push((from.clone(), to.clone()));
+        }
+
+        if let Some(why) = bundle_refused(&bundle, &dest.join(hidden)) {
+            out.skipped.push((raw.clone(), why));
+            bump();
+            continue;
         }
 
         // Track what landed at the destination so we can roll back on any
@@ -646,9 +659,50 @@ fn stem_owner_in(
         let same = path
             .file_stem()
             .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem);
-        (same && greycard_edit_io::xmp::shares_short_xmp(path))
-            .then(|| name.to_string_lossy().into_owned())
+        // An export of ours there is no claim on a raw's short XMP.
+        let shares = |p: &Path| {
+            if greycard_core::decode::is_raw_path(raw) {
+                greycard_edit_io::xmp::shares_short_xmp_with_raw(raw, &dest.join(p))
+            } else {
+                greycard_edit_io::xmp::shares_short_xmp(p)
+            }
+        };
+        (same && shares(path)).then(|| name.to_string_lossy().into_owned())
     })
+}
+
+/// Why a frame's `bundle` may not move, when it may not: each file in it
+/// must be a regular file and not a link, as the raw is, since a copy
+/// across drives reads what a link points to and blocks on a FIFO. The
+/// destination's hidden sidecar folder (`hidden_dest`), when a sidecar
+/// goes there and it is there, must be a real folder and not a link.
+fn bundle_refused(bundle: &[(PathBuf, PathBuf)], hidden_dest: &Path) -> Option<String> {
+    for (from, _) in bundle {
+        let name = || from.file_name().unwrap_or_default().to_string_lossy();
+        match std::fs::symlink_metadata(from) {
+            Ok(m) if m.file_type().is_symlink() => return Some(tr!("{} is a link", name())),
+            Ok(m) if !m.is_file() => return Some(tr!("{} is not a file", name())),
+            Ok(_) => {}
+            Err(e) => return Some(e.to_string()),
+        }
+    }
+    if bundle
+        .iter()
+        .any(|(_, to)| to.parent() == Some(hidden_dest))
+    {
+        match std::fs::symlink_metadata(hidden_dest) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Some(tr!("{} is a link", hidden_dest.display()));
+            }
+            Ok(m) if !m.is_dir() => {
+                return Some(tr!("{} is not a folder", hidden_dest.display()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Some(e.to_string()),
+        }
+    }
+    None
 }
 
 /// Check that every source file in `bundle` can be removed before starting a
@@ -892,6 +946,176 @@ mod tests {
         dir
     }
 
+    /// Issue 469: an export of ours named as the camera's JPEG beside
+    /// its raw stays where it is when the raw moves; the raw's short
+    /// XMP, which the export makes no claim on, goes with the raw.
+    #[test]
+    fn an_export_of_ours_stays_when_its_raw_moves() {
+        use greycard_core::testing::exports;
+        let root = scratch("export");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let raw = src.join("IMG_0001.CR3");
+        let export = src.join("IMG_0001.jpg");
+        std::fs::write(&raw, b"raw-bytes").unwrap();
+        exports::write_later(&export, &exports::marked_jpeg("IMG_0001.CR3"));
+        std::fs::write(src.join("IMG_0001.xmp"), b"xmp-bytes").unwrap();
+        let res = move_to_folder(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+        );
+        assert_eq!(res.moved, vec![(raw.clone(), dst.join("IMG_0001.CR3"))]);
+        assert!(res.companions.is_empty(), "{:?}", res.companions);
+        assert!(dst.join("IMG_0001.xmp").exists(), "the raw's short XMP");
+        assert!(!src.join("IMG_0001.xmp").exists());
+        assert!(export.is_file() && !dst.join("IMG_0001.jpg").exists());
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469: a move of 2,000 of the camera's pairs, each raw with a
+    /// sidecar, fed the index's rows of their folder, reads no JPEG's
+    /// head and no sidecar to tell them from exports of ours, and moves
+    /// just what a move with no rows moves.
+    #[test]
+    fn a_move_of_the_cameras_pairs_the_index_knows_reads_nothing() {
+        use crate::delete::known::*;
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        const PAIRS: usize = 2000;
+        let root = scratch("known-pairs");
+        let shoot = |name: &str| {
+            let (src, dst) = (root.join(name).join("src"), root.join(name).join("dst"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            let (raws, jpegs) = camera_pairs(&src, PAIRS);
+            (src, dst, raws, jpegs)
+        };
+        let (a_src, a_dst, a_raws, a_jpegs) = shoot("a");
+        let (b_src, b_dst, b_raws, _) = shoot("b");
+        let (lib, marks) = indexed(&root.join("library.sqlite"), &[&a_src]);
+        watch_reads_under(&a_src, std::time::Duration::ZERO);
+        let before = sidecars_read(&a_src);
+        let opts = MoveOptions {
+            marks: Some(&marks),
+            ..MoveOptions::default()
+        };
+        let known = move_to_folder_with(&a_raws, &a_raws, &a_dst, false, &opts);
+        let heads: u64 = a_jpegs.iter().map(|j| reads_of(j)).sum();
+        let sidecars = sidecars_read(&a_src) - before;
+        unwatch_reads_under(&a_src);
+        let blind = move_to_folder(&b_raws, &b_raws, &b_dst, false);
+        assert_eq!((heads, sidecars), (0, 0), "the index's rows, nothing read");
+        assert_eq!(known.companions.len(), PAIRS);
+        assert_eq!(known.companions.len(), blind.companions.len());
+        assert_eq!(known.moved.len(), blind.moved.len());
+        assert_eq!(names_under(&a_src), names_under(&b_src));
+        assert_eq!(names_under(&a_dst), names_under(&b_dst));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469: a raw whose `.gcd` will not parse, or a newer build
+    /// wrote speaking of exports, moves without the JPEG beside it with
+    /// the index's rows: the sidecar is asked, and fails safe.
+    #[test]
+    fn a_raw_whose_sidecar_will_not_read_moves_without_its_jpeg() {
+        use crate::delete::known::*;
+        for broken in [true, false] {
+            let root = scratch(if broken { "broken-gcd" } else { "newer-gcd" });
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            let (lib, marks, raw, jpeg) =
+                unsure_sidecar(&root.join("library.sqlite"), &src, broken);
+            let opts = MoveOptions {
+                marks: Some(&marks),
+                ..MoveOptions::default()
+            };
+            let res = move_to_folder_with(
+                std::slice::from_ref(&raw),
+                std::slice::from_ref(&raw),
+                &dst,
+                false,
+                &opts,
+            );
+            assert_eq!(res.moved.len(), 1);
+            assert!(
+                res.companions.is_empty(),
+                "broken {broken}: {:?}",
+                res.companions
+            );
+            assert!(jpeg.is_file());
+            drop(lib);
+            greycard_core::testing::remove_dir_retry(&root);
+        }
+    }
+
+    /// Issue 469: a raw come beside an export of ours whose row is from
+    /// before schema 37 moves without it: the row vouches for nothing.
+    #[test]
+    fn a_raw_come_beside_an_export_from_before_the_step_moves_without_it() {
+        use crate::delete::known::*;
+        let root = scratch("before-step");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let (lib, marks, raw, export) =
+            export_from_before_the_step(&root.join("library.sqlite"), &src);
+        let opts = MoveOptions {
+            marks: Some(&marks),
+            ..MoveOptions::default()
+        };
+        let res = move_to_folder_with(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+            &opts,
+        );
+        assert_eq!(res.moved.len(), 1);
+        assert!(res.companions.is_empty(), "{:?}", res.companions);
+        assert!(export.is_file());
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// Issue 469, a shoot copied with its exports by a copy that keeps
+    /// no times: a move of the raws leaves the export of ours by its
+    /// packet and the one the sidecar records, and takes the camera's
+    /// JPEG, with the index's rows and without.
+    #[test]
+    fn a_raw_copied_with_its_export_moves_without_it_whatever_the_times() {
+        use crate::delete::known::*;
+        let root = scratch("copied");
+        let mut moved = Vec::new();
+        for by_index in [false, true] {
+            let at = root.join(if by_index { "known" } else { "blind" });
+            let (src, dst) = (at.join("src"), at.join("dst"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            let raws = copied_shoot(&src);
+            let (lib, marks) = indexed(&at.join("library.sqlite"), &[&src]);
+            let opts = MoveOptions {
+                marks: by_index.then_some(&marks),
+                ..MoveOptions::default()
+            };
+            let res = move_to_folder_with(&raws, &raws, &dst, false, &opts);
+            assert_eq!(res.moved.len(), 3);
+            assert_eq!(
+                names_under(&src),
+                ["P.jpg", "R.jpg"],
+                "by index: {by_index}"
+            );
+            moved.push(names_under(&dst));
+            drop(lib);
+        }
+        assert!(moved[0].contains(&"Q.JPG".to_string()), "{:?}", moved[0]);
+        assert_eq!(moved[0], moved[1]);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
     #[test]
     fn moves_frame_with_beside_sidecar_xmp_and_companion_jpeg() {
         let root = scratch("beside");
@@ -906,7 +1130,8 @@ mod tests {
         let xmp = src.join("IMG_0001.xmp");
         std::fs::write(&raw, b"raw-bytes").unwrap();
         std::fs::write(&jpg, b"jpg-bytes").unwrap();
-        std::fs::write(&gcd, b"gcd-bytes").unwrap();
+        // A sidecar that reads: one that will not leaves the JPEG.
+        std::fs::write(&gcd, b"{}").unwrap();
         std::fs::write(&xmp, b"xmp-bytes").unwrap();
 
         let res = move_to_folder(
@@ -942,7 +1167,7 @@ mod tests {
                 Placement::Beside
             ))
             .unwrap(),
-            b"gcd-bytes"
+            b"{}"
         );
         assert_eq!(
             std::fs::read(dst.join("IMG_0001.xmp")).unwrap(),
@@ -1054,6 +1279,143 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&root);
     }
 
+    /// A frame's XMP that is a link stays, and its frame with it: a copy
+    /// across drives would read the file it points to and land that at
+    /// the destination as the frame's own.
+    #[cfg(unix)]
+    #[test]
+    fn a_frame_whose_xmp_is_a_link_stays_whole() {
+        let root = scratch("xmp-link");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let raw = src.join("IMG_0001.CR3");
+        let xmp = src.join("IMG_0001.xmp");
+        let outside = root.join("outside.txt");
+        std::fs::write(&raw, b"raw-bytes").unwrap();
+        std::fs::write(&outside, b"not the frame's").unwrap();
+        std::os::unix::fs::symlink(&outside, &xmp).unwrap();
+
+        let opts = MoveOptions {
+            force_copy: true,
+            ..MoveOptions::default()
+        };
+        let res = move_to_folder_with(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+            &opts,
+        );
+        assert!(res.moved.is_empty(), "{:?}", res.moved);
+        assert_eq!(res.skipped.len(), 1, "{:?}", res.skipped);
+        assert!(res.skipped[0].1.contains("is a link"), "{:?}", res.skipped);
+        assert_eq!(std::fs::read(&raw).unwrap(), b"raw-bytes");
+        assert_eq!(std::fs::read_link(&xmp).unwrap(), outside);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"not the frame's");
+        assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 0);
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A frame's XMP that is a FIFO stays, and its frame with it, rather
+    /// than hang the move on its open. The move runs on its own thread so
+    /// a hang fails this test instead of stalling the suite.
+    #[cfg(unix)]
+    #[test]
+    fn a_frame_whose_xmp_is_a_fifo_stays_whole() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = scratch("xmp-fifo");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let raw = src.join("IMG_0001.CR3");
+        let xmp = src.join("IMG_0001.xmp");
+        std::fs::write(&raw, b"raw-bytes").unwrap();
+        let c = std::ffi::CString::new(xmp.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c` is a valid NUL-terminated path passed to POSIX `mkfifo`.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (r, d) = (raw.clone(), dst.clone());
+        std::thread::spawn(move || {
+            let opts = MoveOptions {
+                force_copy: true,
+                ..MoveOptions::default()
+            };
+            let res = move_to_folder_with(
+                std::slice::from_ref(&r),
+                std::slice::from_ref(&r),
+                &d,
+                false,
+                &opts,
+            );
+            let _ = tx.send(res);
+        });
+        let res = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the move hung on the FIFO");
+        assert!(res.moved.is_empty(), "{:?}", res.moved);
+        assert_eq!(res.skipped.len(), 1, "{:?}", res.skipped);
+        assert!(
+            res.skipped[0].1.contains("is not a file"),
+            "{:?}",
+            res.skipped
+        );
+        assert_eq!(std::fs::read(&raw).unwrap(), b"raw-bytes");
+        assert!(std::fs::symlink_metadata(&xmp).is_ok());
+        assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 0);
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A hidden sidecar folder at the destination that is a link stays
+    /// unused, and the frame whose sidecar would go through it stays
+    /// whole: the sidecar would land wherever the link points.
+    #[cfg(unix)]
+    #[test]
+    fn a_frame_stays_whole_when_the_destination_sidecar_folder_is_a_link() {
+        let root = scratch("hidden-link");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let raw = src.join("IMG_0002.ARW");
+        std::fs::write(&raw, b"arw").unwrap();
+        Sidecar::folder_under(&src).unwrap();
+        let gcd = Sidecar::path_in(&raw, Placement::Folder);
+        std::fs::write(&gcd, b"hidden-gcd").unwrap();
+        let link = dst.join(greycard_edit::SIDECAR_FOLDER);
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+
+        let opts = MoveOptions {
+            force_copy: true,
+            ..MoveOptions::default()
+        };
+        let res = move_to_folder_with(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+            &opts,
+        );
+        assert!(res.moved.is_empty(), "{:?}", res.moved);
+        assert_eq!(res.skipped.len(), 1, "{:?}", res.skipped);
+        assert!(res.skipped[0].1.contains("is a link"), "{:?}", res.skipped);
+        assert_eq!(std::fs::read(&raw).unwrap(), b"arw");
+        assert_eq!(std::fs::read(&gcd).unwrap(), b"hidden-gcd");
+        assert_eq!(std::fs::read_link(&link).unwrap(), elsewhere);
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        let names: Vec<_> = std::fs::read_dir(&dst)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![link.file_name().unwrap().to_os_string()]);
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
     #[test]
     fn skips_when_short_xmp_collides_with_other_picture_stem_at_destination() {
         let root = scratch("xmp-stem");
@@ -1099,6 +1461,8 @@ mod tests {
         for f in [&raw, &jpg, &raw_gcd, &jpg_gcd, &jpg_xmp, &shared_xmp] {
             std::fs::write(f, b"data").unwrap();
         }
+        // A raw's sidecar that reads: one that will not leaves the JPEG.
+        std::fs::write(&raw_gcd, b"{}").unwrap();
 
         let fail_jpg = |p: &Path| (p == jpg).then(|| "simulated companion I/O error".to_string());
         let opts = MoveOptions {

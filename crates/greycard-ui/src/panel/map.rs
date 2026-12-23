@@ -920,23 +920,23 @@ fn apply_gps_to_files(
         match edit {
             GpsEdit::Set(_) if had_prev_gps => {
                 if count == 1 {
-                    tr!("Photo repositioned successfully")
+                    tr!("Frame repositioned")
                 } else {
-                    tr!("{} photos repositioned successfully", count)
+                    tr!("{} frames repositioned", count)
                 }
             }
             GpsEdit::Set(_) => {
                 if count == 1 {
-                    tr!("Photo geotagged successfully")
+                    tr!("Frame geotagged")
                 } else {
-                    tr!("Successfully geotagged {} photos", count)
+                    tr!("Geotagged {} frames", count)
                 }
             }
             GpsEdit::Removed => {
                 if count == 1 {
                     tr!("GPS coordinates removed")
                 } else {
-                    tr!("GPS coordinates removed for {} photos", count)
+                    tr!("GPS coordinates removed for {} frames", count)
                 }
             }
             GpsEdit::None => {
@@ -944,7 +944,7 @@ fn apply_gps_to_files(
                     tr!("Restored original camera GPS coordinates")
                 } else {
                     tr!(
-                        "Restored original camera GPS coordinates for {} photos",
+                        "Restored original camera GPS coordinates for {} frames",
                         count
                     )
                 }
@@ -1748,14 +1748,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let count = target_files.len();
             let action_label = if any_geotagged {
                 if count == 1 {
-                    tr!("Reposition 1 photo here")
+                    tr!("Reposition 1 frame here")
                 } else {
-                    tr!("Reposition {} photos here", count)
+                    tr!("Reposition {} frames here", count)
                 }
             } else if count == 1 {
-                tr!("Place 1 photo here")
+                tr!("Place 1 frame here")
             } else {
-                tr!("Place {} photos here", count)
+                tr!("Place {} frames here", count)
             };
 
             rt.map_menu_lat = lat;

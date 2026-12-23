@@ -43,6 +43,11 @@ From RCD demosaicing (https://github.com/LuisSR/RCD-Demosaicing),
 GPL-3.0-or-later, copyright Luis Sanz Rodríguez: the RCD demosaic,
 release 2.3.
 
+From Mimizan (https://github.com/Draganito/mimizan), GPL-3.0-or-later,
+copyright 2026 Dragan Bojovic: the X-Trans carrier separation
+(crates/mimizan-lab-xtrans/src/xtrans.rs, filter.rs, convert.rs),
+version 0.99.21.
+
 From Exiv2 (https://github.com/Exiv2/exiv2), GPL-2.0-or-later,
 copyright the Exiv2 authors: the names of the makers' picture styles
 read from maker notes.
@@ -178,8 +183,11 @@ From rawler (https://github.com/dnglab/dnglab), LGPL-2.1, copyright
 up (rawler/src/dng/camera_profile_tags.rs,
 rawler/src/dng/profile_render/gain_table_map.rs), and the ramp of a
 negative BaselineExposure in a profile's tone curve
-(rawler/src/dng/profile_render/tone_curve.rs). Its license's text
-is with the crates' notices: rawler is one of them.
+(rawler/src/dng/profile_render/tone_curve.rs); and the cipher of a
+Sony ARW's SR2 directory (rawler/src/decoders/arw.rs, after Dave
+Coffin's dcraw), copyright Pedro Côrte-Real and Daniel Vogelbacher.
+Its license's text is with the crates' notices: rawler is one of
+them.
 
 From OpenColorIO (https://opencolorio.org), the shadows curve of its
 GradingToneTransform (src/OpenColorIO/ops/gradingtone), used by AgX's
@@ -238,6 +246,12 @@ license written beside it there.
   Microsoft's CPU-only ONNX Runtime, on Windows ARM64 and on an x86-64
     processor the shipped runtime cannot run on: MIT License, its
     LICENSE kept beside it.
+  Intel's OpenVINO Execution Provider for ONNX Runtime (1.9.0, from
+    https://pypi.org/project/onnxruntime-ep-openvino/1.9.0/), only on
+    Windows x86-64 with an Intel NPU, for the learned denoiser there:
+    MIT License, as the package's metadata declares it; the programs it
+    bundles, OpenVINO among them under the Apache License 2.0, with
+    their notices in Intel's third-party-programs.txt, kept beside it.
   The film data, spektrafilm by Andrea Volpato
     (https://github.com/andreavolpato/spektrafilm, src/spektrafilm/data
     at commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc), fetched unmodified
@@ -246,6 +260,34 @@ license written beside it there.
     kept beside them; the spectral upsampling table, the KG3 heat filter
     curve, and the neutral print filters carry no license of their own
     and are taken under the repository's GPL-3.0-or-later.
+  The black and white film profiles (Double-X 5222, print film 2302,
+    and Tri-X Reversal 7266) by Andrea Volpato, via darktable-spektrafilm
+    (https://github.com/darktable-org/darktable-spektrafilm, packs/0.3.3
+    at commit b15cfe18fb35ec15084f78c986b0ebc730338e6e), fetched
+    unmodified from that commit with the film data: CC BY-SA 4.0, as
+    that repository's LICENSE states.
+  The additional black and white and slide profiles plus
+    presets/couplers.toml via Negs by Noah Haasis
+    (https://github.com/noahhaasis/negs, data/ at commit
+    980849c9d5b6ddcde4f85db2f0877c46f1576857), fetched unmodified from
+    that commit with the film data:
+    - Twelve datasheet-backed profiles (B&W: Acros 100 II, Delta 3200,
+      FP4 Plus, HP5 Plus, T-MAX 100; slides: Agfachrome 50 / 100 / 200,
+      Astia 100F, Velvia 50, Kodachrome 25 / 200) adapted from Fotufilm
+      by MUAStudio Inc. (https://fotufilm.com,
+      https://github.com/DhaliwalX/fotufilm-engine): CC BY-SA 4.0
+      (https://creativecommons.org/licenses/by-sa/4.0/), as Negs's
+      data/FOTUFILM_LICENSE.txt states.
+    - Nine datasheet-derived profiles prepared by Negs
+      (https://github.com/noahhaasis/negs) using the profile format and
+      method of spektrafilm by Andrea Volpato (B&W: Kodak Tri-X 400 and
+      Ilford Multigrade RC; Fujifilm reversal slides: 64T Type II,
+      Provia 400F, Provia 400X, Sensia 100 / 200 / 400, Velvia 100F),
+      and presets/couplers.toml from spektrafilm by Andrea Volpato
+      (https://github.com/andreavolpato/spektrafilm): CC BY-SA 4.0
+      (https://creativecommons.org/licenses/by-sa/4.0/), as each
+      profile's metadata.license and Negs's data/SPEKTRAFILM_LICENSE.txt
+      state.
 
 
 ================================================================================

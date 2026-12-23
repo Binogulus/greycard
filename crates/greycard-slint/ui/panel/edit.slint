@@ -3,8 +3,9 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
+import { ModelLine } from "../structs.slint";
 
 export component LightSection inherits Section {
     in-out property <float> exposure;
@@ -45,7 +46,6 @@ export component LightSection inherits Section {
 
     title: @tr("LIGHT");
     owner: root.target-name;
-    icon: @image-url("../icons/sun.svg");
     collapsed <=> root.collapsed-light;
     switchable: true;
     on <=> root.light-enabled;
@@ -222,7 +222,6 @@ export component NoiseSection inherits Section {
     callback merge-again();
 
     title: @tr("NOISE");
-    icon: @image-url("../icons/sparkles.svg");
     hint: root.unavailable != "" ? root.unavailable
         : root.learned-unavailable != "" ? root.learned-unavailable
         : root.denoise-learned != "off" ? root.learned-missed : "";
@@ -304,7 +303,8 @@ export component NoiseSection inherits Section {
         // greycard_edit::Noise::STRENGTH_MIN and STRENGTH_MAX.
         minimum: 0.1;
         maximum: 3;
-        default: 1.5;
+        // greycard_edit::Noise::STRENGTH_NEW.
+        default: 1.0;
         step: 0.05;
         steps: Steps.twentieths;
         value <=> root.denoise-strength;
@@ -429,7 +429,6 @@ export component DetailSection inherits Section {
     callback develop-changed();
 
     title: @tr("DETAIL");
-    icon: @image-url("../icons/blend.svg");
     owner: root.target-name;
     collapsed <=> root.collapsed-detail;
     switchable: true;
@@ -575,7 +574,6 @@ export component SharpenSection inherits Section {
     callback develop-changed();
 
     title: @tr("SHARPEN");
-    icon: @image-url("../icons/focus.svg");
     collapsed <=> root.collapsed-sharpen;
     switchable: true;
     on <=> root.sharpen;
@@ -659,7 +657,6 @@ export component OutputSharpenSection inherits Section {
     callback view-changed();
 
     title: @tr("OUTPUT SHARPEN");
-    icon: @image-url("../icons/focus.svg");
     collapsed <=> root.collapsed-output-sharpen;
     switchable: true;
     on <=> root.output-sharpen-enabled;
@@ -720,10 +717,11 @@ export component VignetteSection inherits Section {
     in-out property <float> vignette-feather;
     in-out property <float> vignette-roundness;
     in-out property <string> vignette-place;
+    in-out property <string> picking;
+    callback pick-started(string);
     callback view-changed();
 
     title: @tr("VIGNETTE");
-    icon: @image-url("../icons/circle-dashed.svg");
     collapsed <=> root.collapsed-vignette;
     switchable: true;
     on <=> root.vignette-enabled;
@@ -801,6 +799,18 @@ export component VignetteSection inherits Section {
             selected(v) => { root.view-changed(); }
         }
     }
+    HorizontalLayout {
+        padding-top: Theme.space-1;
+        alignment: end;
+        pick-center-button := PanelButton {
+            // Vignette: click the picture where it is to be centered
+            text: @tr("Pick center");
+            icon: @image-url("../icons/focus.svg");
+            enabled: root.vignette-enabled;
+            primary: root.picking == "Vignette";
+            clicked => { root.pick-started("Vignette"); }
+        }
+    }
 }
 
 export component GrainSection inherits Section {
@@ -820,7 +830,6 @@ export component GrainSection inherits Section {
     callback view-changed();
 
     title: @tr("GRAIN");
-    icon: @image-url("../icons/grip.svg");
     owner: root.target-name;
     collapsed <=> root.collapsed-grain;
     switchable: true;
@@ -910,7 +919,6 @@ export component BloomSection inherits Section {
 
     // Effects tab: a lens's glow around the brightest light
     title: @tr("BLOOM");
-    icon: @image-url("../icons/bloom.svg");
     collapsed <=> root.collapsed-bloom;
     switchable: true;
     on <=> root.bloom-enabled;
@@ -968,7 +976,6 @@ export component HalationSection inherits Section {
 
     // Effects tab: a film's red glow around bright light
     title: @tr("HALATION");
-    icon: @image-url("../icons/halation.svg");
     collapsed <=> root.collapsed-halation;
     switchable: true;
     on <=> root.halation-enabled;
@@ -1037,7 +1044,6 @@ export component DiffusionSection inherits Section {
 
     // Effects tab: a mist filter's soft spread of all the light
     title: @tr("DIFFUSION");
-    icon: @image-url("../icons/cloud.svg");
     collapsed <=> root.collapsed-diffusion;
     switchable: true;
     on <=> root.diffusion-enabled;
@@ -1092,7 +1098,6 @@ export component LensBlurSection inherits Section {
     callback view-changed();
 
     title: @tr("LENS BLUR");
-    icon: @image-url("../icons/aperture.svg");
     collapsed <=> root.collapsed-lens-blur;
     switchable: true;
     on <=> root.lens-blur-enabled;
@@ -1180,8 +1185,8 @@ export component LensBlurSection inherits Section {
     }
 }
 
-// The film simulation: a negative printed on a paper, in the display
-// curve's place (`greycard_edit::Film`). The stocks are the film data's,
+// The film simulation: a negative printed on a paper, or a slide
+// scanned, in the display curve's place (`greycard_edit::Film`). The stocks are the film data's,
 // by id, named as the data names them; the Exposure in stops on the
 // print, over the grey match the edit recorded when its pair was chosen.
 export component FilmSection inherits Section {
@@ -1193,18 +1198,82 @@ export component FilmSection inherits Section {
     in property <string> film-paper-name;
     in property <[MenuOption]> film-negatives;
     in property <[MenuOption]> film-papers;
+    // A slide is scanned, printed on no paper: the paper stands down.
+    in property <bool> film-scanned;
     in-out property <float> film-exposure;
     in-out property <bool> film-halation;
     in-out property <bool> film-grain;
+    // The filter in front of the lens, by `greycard_edit::LensFilter`'s
+    // names.
+    in-out property <string> film-filter: "none";
+    property <[MenuOption]> filter-options: [
+        { key: "none", label: @tr("None") },
+        { key: "yellow", label: @tr("Yellow") },
+        { key: "orange", label: @tr("Orange") },
+        { key: "red", label: @tr("Red") },
+        { key: "green", label: @tr("Green") },
+        { key: "blue", label: @tr("Blue") },
+    ];
+    property <int> filter-index: root.film-filter == "yellow" ? 1
+        : root.film-filter == "orange" ? 2
+        : root.film-filter == "red" ? 3
+        : root.film-filter == "green" ? 4
+        : root.film-filter == "blue" ? 5
+        : 0;
     callback develop-changed();
+    // Whether the film data is here. Without it the section offers the
+    // download in its place, said as Settings' Models category says it
+    // (the data's name, what it is, its licenses, its size, and where
+    // it stands), with the same Download.
+    in property <bool> available: true;
+    in property <ModelLine> data-line;
+    // What the data is, in the section's own words.
+    in property <string> data-purpose;
+    in property <string> fetch-label;
+    in property <bool> fetch-enabled;
+    callback fetch();
 
     title: @tr("FILM");
-    icon: @image-url("../icons/film.svg");
     collapsed <=> root.collapsed-film;
-    switchable: true;
+    switchable: root.available;
     on <=> root.film-enabled;
     switched => { root.develop-changed(); }
-    HorizontalLayout {
+    if !root.available: VerticalLayout {
+        padding-bottom: Theme.space-1;
+        spacing: Theme.space-1;
+        Text {
+            text: root.data-line.name;
+            font-size: Theme.font-sm;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.data-purpose + " · " + root.data-line.license;
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-top: Theme.space-1;
+            spacing: Theme.space-2;
+            alignment: start;
+            film-fetch-button := PanelButton {
+                text: root.fetch-label;
+                accessible-description: root.data-line.name;
+                icon: @image-url("../icons/image-down.svg");
+                enabled: root.fetch-enabled;
+                clicked => { root.fetch(); }
+            }
+            film-fetch-status := Text {
+                text: root.data-line.size + " · " + root.data-line.status;
+                font-size: Theme.font-xs;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    if root.available: HorizontalLayout {
         padding-bottom: Theme.space-1;
         film-negative-words := Text {
             accessible-role: none;
@@ -1228,21 +1297,21 @@ export component FilmSection inherits Section {
             }
         }
     }
-    HorizontalLayout {
+    if root.available: HorizontalLayout {
         padding-bottom: Theme.space-1;
         film-paper-words := Text {
             accessible-role: none;
             width: LabelColumn.width;
             // Film: the paper the negative is printed on
             text: @tr("Paper");
-            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            color: root.film-enabled && !root.film-scanned ? Theme.text : Theme.text-muted;
             font-size: Theme.font-sm;
             vertical-alignment: center;
             overflow: elide;
         }
         film-paper-menu := DropdownButton {
             accessible-name: film-paper-words.text;
-            enabled: root.film-enabled;
+            enabled: root.film-enabled && !root.film-scanned;
             text: root.film-paper-name;
             current: root.film-paper;
             options: root.film-papers;
@@ -1252,7 +1321,31 @@ export component FilmSection inherits Section {
             }
         }
     }
-    film-exposure-slider := EditSlider {
+    if root.available: HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-filter-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the colored filter in front of the lens
+            text: @tr("Filter");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-filter-menu := DropdownButton {
+            accessible-name: film-filter-words.text;
+            enabled: root.film-enabled;
+            text: root.filter-options[root.filter-index].label;
+            current: root.film-filter;
+            options: root.filter-options;
+            selected(id) => {
+                root.film-filter = id;
+                root.develop-changed();
+            }
+        }
+    }
+    if root.available: film-exposure-slider := EditSlider {
         label: @tr("Exposure");
         enabled: root.film-enabled;
         // greycard_edit::film::EXPOSURE.
@@ -1265,14 +1358,14 @@ export component FilmSection inherits Section {
         text: (root.film-exposure >= 0 ? "+" : "") + round(root.film-exposure * 100) / 100 + " EV";
         changed(v) => { root.develop-changed(); }
     }
-    film-halation-toggle := Toggle {
+    if root.available: film-halation-toggle := Toggle {
         label: @tr("Halation");
         column: LabelColumn.width;
         enabled: root.film-enabled;
         checked <=> root.film-halation;
         toggled => { root.develop-changed(); }
     }
-    film-grain-toggle := Toggle {
+    if root.available: film-grain-toggle := Toggle {
         label: @tr("Grain");
         column: LabelColumn.width;
         enabled: root.film-enabled;
@@ -1287,13 +1380,21 @@ export component DemosaicSection inherits Section {
     in property <string> source-note;
     in-out property <string> demosaic;
     in property <[string]> demosaics;
+    // How many choices a row holds, for names too long for one line;
+    // 0 for one row.
+    in property <int> per-row: 0;
     // Why the menu rests (the raw's mosaic not read yet), or "".
     in property <string> menu-hint;
     // A pick from the menu: the window stores it in the edit.
     callback picked(string);
+    // The hot pixel repair: "off", "normal" or "aggressive", and whether
+    // the frame has a repair to set: a linear file, a merge or another
+    // mosaic has none, and the row rests with the choice kept.
+    in-out property <string> hot-pixels;
+    in property <bool> hot-pixels-takes: true;
+    callback hot-pixels-picked(string);
 
     title: @tr("DEMOSAIC");
-    icon: @image-url("../icons/grid-2x2.svg");
     hint: root.raw-input ? root.menu-hint : @tr("raw only");
     collapsed <=> root.collapsed-demosaic;
     if root.raw-input: Segmented {
@@ -1301,12 +1402,299 @@ export component DemosaicSection inherits Section {
         tab-stop: false;
         name: @tr("Demosaic");
         options: root.demosaics;
+        per-row: root.per-row;
         enabled: root.menu-hint == "";
         current <=> root.demosaic;
         selected(v) => { root.picked(v); }
     }
+    // Its name on the label column, the choice beside it, as the
+    // display curve's row.
+    if root.raw-input: HorizontalLayout {
+        padding-top: Theme.space-1;
+        hot-pixels-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            text: @tr("Hot pixels");
+            color: root.hot-pixels-takes ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Segmented {
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            name: hot-pixels-words.text;
+            options: ["off", "normal", "aggressive"];
+            labels: [@tr("Off"), @tr("Normal"), @tr("Aggressive")];
+            tips: [
+                @tr("Leave hot and dead photosites as shot"),
+                @tr("Repair a photosite far out from its own color only when the colors round it are not lit"),
+                @tr("Also lower the threshold where defects are dense, as on a long exposure, and repair defects of several photosites; may take a speck of shadow noise"),
+            ];
+            why-not: root.hot-pixels-takes ? [] : [
+                @tr("This frame has no hot pixel repair: a linear file, a merge, or a mosaic it does not read"),
+                @tr("This frame has no hot pixel repair: a linear file, a merge, or a mosaic it does not read"),
+                @tr("This frame has no hot pixel repair: a linear file, a merge, or a mosaic it does not read"),
+            ];
+            equal-width: true;
+            current <=> root.hot-pixels;
+            selected(v) => { root.hot-pixels-picked(v); }
+        }
+    }
     if !root.raw-input: Text {
         text: root.source-note;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}
+
+// The film negative's conversion into a positive, off by default:
+// the film type, the sampled base and how it was got, the
+// conversion exposure, the per-channel balance in stops, and the
+// black and white points in density, measured from the frame while
+// Auto is on. Global only, like the black and white: a mask does
+// not carry a Negative look.
+export component NegativeSection inherits Section {
+    in-out property <bool> collapsed-negative;
+    in-out property <bool> negative-enabled;
+    in-out property <string> negative-film-type;
+    in-out property <float> negative-base-r;
+    in-out property <float> negative-base-g;
+    in-out property <float> negative-base-b;
+    in-out property <string> negative-base-source;
+    in property <color> negative-base-color;
+    in-out property <float> negative-exposure;
+    in-out property <float> negative-balance-r;
+    in-out property <float> negative-balance-g;
+    in-out property <float> negative-balance-b;
+    in-out property <float> negative-black;
+    in-out property <float> negative-white;
+    in-out property <bool> negative-auto-black-white;
+    in-out property <string> picking;
+    callback pick-started(string);
+    callback develop-changed();
+    callback apply-to-roll();
+
+    title: @tr("NEGATIVE");
+    collapsed <=> root.collapsed-negative;
+    switchable: true;
+    on <=> root.negative-enabled;
+    switched => { root.develop-changed(); }
+    film-type-choice := Segmented {
+        // The panel's Tab is the window's: no stop here.
+        tab-stop: false;
+        name: @tr("Film type");
+        options: ["color-negative", "black-white-negative", "slide"];
+        labels: [@tr("Color negative"), @tr("Black and white negative"), @tr("Slide")];
+        enabled: root.negative-enabled;
+        current <=> root.negative-film-type;
+        selected(v) => { root.develop-changed(); }
+    }
+    if root.negative-film-type == "slide": Text {
+        text: @tr("A slide is shown as it is.");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    // The base the conversion subtracts, and how it was got.
+    base-row := HorizontalLayout {
+        spacing: Theme.space-2;
+        padding-top: Theme.space-1;
+        Rectangle {
+            width: 48px;
+            height: Theme.control-height;
+            background: root.negative-base-color;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+        Text {
+            text: root.negative-base-source == "sampled" ? @tr("Base: sampled")
+                : root.negative-base-source == "manual" ? @tr("Base: manual")
+                : @tr("Base: fallback");
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if root.negative-enabled && root.negative-base-source == "fallback" && root.negative-film-type == "color-negative": Text {
+        text: @tr("Film base not sampled, so color is approximate.");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if root.negative-enabled && root.negative-base-source == "fallback" && root.negative-film-type == "black-white-negative": Text {
+        text: @tr("Film base not sampled, so tones are approximate.");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    // A slide is not converted at all, so every control the
+    // conversion would read rests while Slide is chosen; the
+    // film type itself stays enabled, to switch away.
+    sample-row := HorizontalLayout {
+        spacing: Theme.space-2;
+        padding-top: Theme.space-1;
+        sample-button := PanelButton {
+            text: @tr("Sample film base");
+            icon: @image-url("../icons/pipette.svg");
+            enabled: root.negative-enabled && root.negative-film-type != "slide";
+            primary: root.picking == "Negative";
+            clicked => { root.pick-started("Negative"); }
+        }
+    }
+    // A base moved by hand is a manual base, not a sampled one.
+    base-r-slider := EditSlider {
+        label: @tr("Base red");
+        enabled: root.negative-enabled && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 1;
+        default: 1;
+        step: 0.01;
+        steps: Steps.hundredths;
+        value <=> root.negative-base-r;
+        text: round(root.negative-base-r * 100) / 100;
+        changed(v) => {
+            root.negative-base-source = "manual";
+            root.develop-changed();
+        }
+    }
+    base-g-slider := EditSlider {
+        label: @tr("Base green");
+        enabled: root.negative-enabled && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 1;
+        default: 1;
+        step: 0.01;
+        steps: Steps.hundredths;
+        value <=> root.negative-base-g;
+        text: round(root.negative-base-g * 100) / 100;
+        changed(v) => {
+            root.negative-base-source = "manual";
+            root.develop-changed();
+        }
+    }
+    base-b-slider := EditSlider {
+        label: @tr("Base blue");
+        enabled: root.negative-enabled && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 1;
+        default: 1;
+        step: 0.01;
+        steps: Steps.hundredths;
+        value <=> root.negative-base-b;
+        text: round(root.negative-base-b * 100) / 100;
+        changed(v) => {
+            root.negative-base-source = "manual";
+            root.develop-changed();
+        }
+    }
+    exposure-slider := EditSlider {
+        label: @tr("Exposure");
+        enabled: root.negative-enabled && root.negative-film-type != "slide";
+        minimum: -2;
+        maximum: 2;
+        default: 0;
+        step: 0.05;
+        steps: Steps.exposure;
+        value <=> root.negative-exposure;
+        text: (root.negative-exposure >= 0 ? "+" : "") + round(root.negative-exposure * 100) / 100 + " EV";
+        changed(v) => { root.develop-changed(); }
+    }
+    // Filtration runs the other way from the darkroom: plus
+    // brightens that channel in the positive. There is no color
+    // to balance on a black and white negative, and a slide is
+    // not converted at all, so the sliders rest while either
+    // type is chosen.
+    Text {
+        visible: root.negative-film-type == "color-negative";
+        text: @tr("Plus brightens that channel in the positive.");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    balance-r-slider := EditSlider {
+        visible: root.negative-film-type == "color-negative";
+        label: @tr("Balance red");
+        enabled: root.negative-enabled;
+        minimum: -2;
+        maximum: 2;
+        default: 0;
+        step: 0.05;
+        steps: Steps.tone;
+        value <=> root.negative-balance-r;
+        text: (root.negative-balance-r >= 0 ? "+" : "") + round(root.negative-balance-r * 100) / 100 + " EV";
+        changed(v) => { root.develop-changed(); }
+    }
+    balance-g-slider := EditSlider {
+        visible: root.negative-film-type == "color-negative";
+        label: @tr("Balance green");
+        enabled: root.negative-enabled;
+        minimum: -2;
+        maximum: 2;
+        default: 0;
+        step: 0.05;
+        steps: Steps.tone;
+        value <=> root.negative-balance-g;
+        text: (root.negative-balance-g >= 0 ? "+" : "") + round(root.negative-balance-g * 100) / 100 + " EV";
+        changed(v) => { root.develop-changed(); }
+    }
+    balance-b-slider := EditSlider {
+        visible: root.negative-film-type == "color-negative";
+        label: @tr("Balance blue");
+        enabled: root.negative-enabled;
+        minimum: -2;
+        maximum: 2;
+        default: 0;
+        step: 0.05;
+        steps: Steps.tone;
+        value <=> root.negative-balance-b;
+        text: (root.negative-balance-b >= 0 ? "+" : "") + round(root.negative-balance-b * 100) / 100 + " EV";
+        changed(v) => { root.develop-changed(); }
+    }
+    // The points in density, the black the low end and the white the
+    // high, the white kept a step over the black; the frame measures
+    // them while Auto is on, so the slider rests then.
+    points-slider := RangeSlider {
+        // Negative: the slider whose two handles are the black and the white point
+        label: @tr("Points");
+        low-label: @tr("Black");
+        high-label: @tr("White");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 4;
+        low-default: 0;
+        high-default: 2;
+        gap: 0.05;
+        step: 0.05;
+        steps: Steps.twentieths;
+        low <=> root.negative-black;
+        high <=> root.negative-white;
+        low-text: round(root.negative-black * 100) / 100;
+        high-text: round(root.negative-white * 100) / 100;
+        changed(black, white) => { root.develop-changed(); }
+    }
+    Toggle {
+        label: @tr("Auto black and white points");
+        enabled: root.negative-enabled && root.negative-film-type != "slide";
+        checked <=> root.negative-auto-black-white;
+        toggled => { root.develop-changed(); }
+    }
+    roll-buttons := VerticalLayout {
+        spacing: Theme.space-2;
+        padding-top: Theme.space-1;
+        PanelButton {
+            text: @tr("Use this base for the roll");
+            enabled: root.negative-enabled && root.negative-film-type != "slide";
+            clicked => { root.apply-to-roll(); }
+        }
+    }
+    // The format limit, stated in the section: raw scans and
+    // 16-bit TIFFs only. An 8-bit picture is not converted, and
+    // the frame stays a negative.
+    Text {
+        text: @tr("Raw scans and 16-bit TIFFs only.");
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         wrap: word-wrap;

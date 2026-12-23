@@ -69,14 +69,13 @@
 use std::time::Instant;
 
 use half::f16;
-use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{Tensor, TensorElementType};
 
 use crate::fill::{implausible, mirror};
 use crate::image::Rgbf;
 use crate::registry::{File, REMOVE, REMOVE_FAST};
-use crate::runtime::{self, Error, Provider, Result};
+use crate::runtime::{self, Error, Gated, Provider, Result};
 use crate::store::Store;
 
 mod held;
@@ -85,11 +84,13 @@ mod mottle;
 mod scale;
 mod seam;
 mod start;
+mod surface;
 
 pub use middle::{Middle, evened};
 pub use scale::{FACTOR, factor_for, scaled, scaled_size, takes};
 pub use seam::{Gains, matched};
 pub use start::prefilled;
+pub use surface::{Surface, surfaced};
 
 /// The longest side of a window, the larger VAE export's.
 pub const MAX: usize = 1024;
@@ -1331,9 +1332,11 @@ fn cut(planes: &[f32], size: usize, width: usize, height: usize) -> Result<Rgbf>
 /// the rest the picture clamped to 0 to 1 as [`implausible`] reads it.
 /// The decoder's answer is first brought to the picture's level round
 /// the hole ([`level`]), so the fill does not sit darker than its
-/// surround where the blend feathers it in, and then its hole to the
-/// picture's level across the hole's edge, so a level the UNet set
-/// for the whole hole does not show either ([`Gains`]), and its middle
+/// surround where the blend feathers it in; a deep hole whose surround
+/// is one smooth surface is then made that surface ([`surfaced`]); and
+/// then its hole to the picture's level across the hole's edge, so a
+/// level the UNet set for the whole hole does not show either
+/// ([`Gains`]), and its middle
 /// to the smooth surface round it where it has one ([`evened`]); last,
 /// its chroma is smoothed where it is mottled past the picture's round
 /// it ([`mottle`]).
@@ -1364,7 +1367,17 @@ fn leveled(image: &Rgbf, hole: &[f32], decoded: &Rgbf) -> Result<(Rgbf, Level, O
         )));
     }
     let matched = level(image, hole, decoded);
-    let (decoded, under) = seam::matched(image, hole, &matched.apply(decoded));
+    let (decoded, surface) = surface::surfaced(image, hole, &matched.apply(decoded));
+    if let Some(s) = surface {
+        log::info!(
+            "remove: the fill made from the smooth surface round it ({:.0}% of it), fitted to {:.4} in blocks of {}, {:.0}% of the surround",
+            100.0 * s.strength,
+            s.spread,
+            s.block,
+            100.0 * s.share
+        );
+    }
+    let (decoded, under) = seam::matched(image, hole, &decoded);
     let (decoded, evened) = middle::evened(image, hole, &decoded);
     if let Some(m) = evened {
         log::info!(
@@ -1619,7 +1632,7 @@ fn read_f16(path: &std::path::Path, len: usize) -> Result<Vec<f16>> {
 
 /// A one-input, one-output graph run on f32 data, taken to and from
 /// f16 where the graph wants it.
-fn run1(session: &mut Session, shape: [usize; 4], data: &[f32]) -> Result<Vec<f32>> {
+fn run1(session: &mut Gated, shape: [usize; 4], data: &[f32]) -> Result<Vec<f32>> {
     let f16_of = |t: Option<TensorElementType>| t == Some(TensorElementType::Float16);
     let input = session.inputs()[0].name().to_string();
     let output = session.outputs()[0].name().to_string();
@@ -1644,12 +1657,12 @@ fn run1(session: &mut Session, shape: [usize; 4], data: &[f32]) -> Result<Vec<f3
 /// [`UNET`].
 struct Resident {
     size: usize,
-    encoder: Option<Session>,
-    decoder: Option<Session>,
+    encoder: Option<Gated>,
+    decoder: Option<Gated>,
 }
 
 impl Resident {
-    fn slot(&mut self, part: Part) -> &mut Option<Session> {
+    fn slot(&mut self, part: Part) -> &mut Option<Gated> {
         match part {
             Part::Encoder => &mut self.encoder,
             Part::Decoder => &mut self.decoder,
@@ -1661,7 +1674,7 @@ impl Resident {
 /// The UNet held open between removals where the [`Memory`] mode keeps
 /// it, one a process, whichever [`Remove`] runs it: so the one opened
 /// ahead of the first removal ([`prepare`]) is the one it runs.
-static UNET: held::Slot<Session> = held::Slot::new();
+static UNET: held::Slot<Gated> = held::Slot::new();
 
 /// The side the UNet is opened at ahead of a removal ([`prepare`]),
 /// before its window is known: the larger, which every window past it
@@ -1682,7 +1695,7 @@ fn unet_path(store: &Store, steps: Steps, size: usize) -> std::path::PathBuf {
 /// but for [`Remove::load_on_cpu`]). No warm-up: with one provider
 /// there is nothing to fall through to, and a warm-up of the UNet is a
 /// step's time on every open.
-fn open_graph(path: &std::path::Path, provider: Provider) -> Result<Session> {
+fn open_graph(path: &std::path::Path, provider: Provider) -> Result<Gated> {
     let loaded = runtime::open(
         path,
         GraphOptimizationLevel::Level3,
@@ -2410,7 +2423,7 @@ impl Remove {
         &mut self,
         part: Part,
         size: usize,
-        f: impl FnOnce(&mut Session) -> Result<T>,
+        f: impl FnOnce(&mut Gated) -> Result<T>,
     ) -> Result<(T, f64)> {
         let keep = self
             .memory

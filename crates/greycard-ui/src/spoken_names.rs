@@ -60,45 +60,46 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 38] = [
-    ("Cull", [51, 25, 11]),
+const LEAST: [(&str, [usize; 3]); 39] = [
+    ("Cull", [51, 20, 15]),
     ("the Crop tab", [54, 1, 1]),
-    ("the Develop tab", [77, 25, 12]),
+    ("the Develop tab", [77, 20, 16]),
     ("the Effects tab", [47, 7, 3]),
     ("the Film tab", [44, 3, 1]),
     ("the Info tab", [35, 0, 0]),
-    ("the Lightroom sheet", [79, 25, 12]),
+    ("the Lightroom sheet", [79, 20, 16]),
     ("the Masks tab", [82, 16, 5]),
-    ("the RawTherapee sheet", [79, 25, 12]),
+    ("the RawTherapee sheet", [79, 20, 16]),
     ("the Retouch tab", [45, 1, 1]),
-    ("the archive rejects sheet", [78, 25, 12]),
-    ("the archive sheet", [79, 25, 12]),
-    ("the collection sheet", [79, 25, 12]),
-    ("the delete sheet", [79, 25, 12]),
-    ("the export sheet", [84, 26, 22]),
-    ("the grid", [61, 25, 11]),
-    ("the import sheet", [82, 26, 13]),
-    ("the keys sheet", [78, 25, 12]),
-    ("the lightbox", [46, 25, 11]),
-    ("the look remove sheet", [79, 25, 12]),
-    ("the look rename sheet", [79, 25, 12]),
-    ("the match sheet", [79, 26, 13]),
-    ("the model sheet", [79, 25, 12]),
-    ("the overwrite sheet", [80, 25, 12]),
-    ("the preset group sheet", [79, 25, 12]),
-    ("the preset report", [78, 25, 12]),
-    ("the preset sheet", [81, 25, 12]),
-    ("the rejects sheet", [79, 25, 12]),
-    ("the root sheet", [79, 25, 12]),
-    ("the settings sheet, About", [83, 26, 12]),
-    ("the settings sheet, Editing", [78, 26, 14]),
-    ("the settings sheet, Export", [79, 25, 14]),
-    ("the settings sheet, Interface", [79, 28, 19]),
-    ("the settings sheet, Keys", [126, 25, 12]),
-    ("the settings sheet, Library", [78, 29, 15]),
-    ("the settings sheet, Models", [80, 25, 12]),
-    ("the sync sheet", [81, 25, 12]),
-    ("the time shift sheet", [80, 25, 13]),
+    ("the archive rejects sheet", [78, 20, 16]),
+    ("the archive sheet", [79, 20, 16]),
+    ("the collection sheet", [79, 20, 16]),
+    ("the delete sheet", [79, 20, 16]),
+    ("the export sheet", [84, 21, 26]),
+    ("the geotag sheet", [79, 20, 16]),
+    ("the grid", [61, 20, 15]),
+    ("the import sheet", [82, 21, 17]),
+    ("the keys sheet", [78, 20, 16]),
+    ("the lightbox", [46, 20, 15]),
+    ("the look remove sheet", [79, 20, 16]),
+    ("the look rename sheet", [79, 20, 16]),
+    ("the match sheet", [79, 21, 17]),
+    ("the model sheet", [79, 20, 16]),
+    ("the overwrite sheet", [80, 20, 16]),
+    ("the preset group sheet", [79, 20, 16]),
+    ("the preset report", [78, 20, 16]),
+    ("the preset sheet", [81, 20, 16]),
+    ("the rejects sheet", [79, 20, 16]),
+    ("the root sheet", [79, 20, 16]),
+    ("the settings sheet, About", [83, 21, 16]),
+    ("the settings sheet, Editing", [78, 21, 18]),
+    ("the settings sheet, Export", [79, 20, 18]),
+    ("the settings sheet, Interface", [79, 23, 23]),
+    ("the settings sheet, Keys", [126, 20, 16]),
+    ("the settings sheet, Library", [78, 24, 19]),
+    ("the settings sheet, Models", [80, 20, 16]),
+    ("the sync sheet", [81, 20, 16]),
+    ("the time shift sheet", [80, 20, 17]),
 ];
 
 /// Controls left unnamed on purpose, by element id, each with why.
@@ -274,6 +275,7 @@ fn open_every_section(app: &App) {
     app.set_collapsed_mixer(false);
     app.set_collapsed_color(false);
     app.set_collapsed_bw(false);
+    app.set_collapsed_negative(false);
     app.set_collapsed_grading(false);
     app.set_collapsed_tint(false);
     app.set_collapsed_noise(false);
@@ -429,7 +431,7 @@ fn walk() -> Vec<(String, Survey)> {
         unwalked.join("\n")
     );
     app.set_panel_tab("Develop".into());
-    app.set_library_right_away(false);
+    crate::panes::set_library_right_away(&app, false);
     app.set_culling(true);
     look("Cull", &app);
     app.set_culling(false);
@@ -449,7 +451,7 @@ fn walk() -> Vec<(String, Survey)> {
     app.set_export_border(true);
     settle(&app);
     type Sheet = (&'static str, fn(&App, bool));
-    let sheets: [Sheet; 22] = [
+    let sheets: [Sheet; 23] = [
         ("the sync sheet", App::set_sync_open),
         ("the collection sheet", App::set_collection_sheet_open),
         ("the archive sheet", App::set_archive_open),
@@ -463,6 +465,7 @@ fn walk() -> Vec<(String, Survey)> {
         ("the look remove sheet", App::set_look_remove_open),
         ("the look rename sheet", App::set_look_rename_open),
         ("the time shift sheet", App::set_time_shift_open),
+        ("the geotag sheet", App::set_geotag_open),
         ("the overwrite sheet", App::set_overwrite_open),
         ("the match sheet", App::set_match_open),
         ("the model sheet", App::set_fetch_open),
@@ -572,13 +575,20 @@ fn a_chip_held_out_says_excluded() {
     // The Attribute section open.
     app.set_filter_attribute_open(true);
     settle(&app);
-    let held = found(&app, AccessibleRole::Button, out);
+    // Exclude the strip bar's selection-mark buttons, which share flag names.
+    let chips = |label: &str| -> Vec<ElementHandle> {
+        found(&app, AccessibleRole::Button, label)
+            .into_iter()
+            .filter(|e| e.type_name().as_deref() != Some("MarkFlag"))
+            .collect()
+    };
+    let held = chips(out);
     assert!(!held.is_empty(), "the held-out chip {out:?}");
     for chip in held {
         assert_eq!(chip.accessible_description().as_deref(), Some("excluded"));
         assert_eq!(chip.accessible_checkable(), Some(false), "{out:?}");
     }
-    let ticked = found(&app, AccessibleRole::Button, on);
+    let ticked = chips(on);
     assert!(!ticked.is_empty(), "the chip {on:?}");
     for chip in ticked {
         assert_eq!(chip.accessible_description().as_deref(), Some(""));

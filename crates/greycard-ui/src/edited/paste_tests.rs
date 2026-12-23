@@ -24,11 +24,11 @@ struct Grid {
     state: Rc<crate::Shared>,
     worker: Rc<Worker>,
     rx: std::sync::mpsc::Receiver<Outcome>,
-    dir: PathBuf,
     /// The frames whose edit's pictures the pool kept, by cell.
     kept: HashSet<usize>,
     /// How many develops of the open frame landed.
     developed: usize,
+    dir: crate::testing::Scratch,
 }
 
 impl Grid {
@@ -212,7 +212,12 @@ impl Grid {
     fn end(self) {
         crate::WORKER.with(|w| *w.borrow_mut() = None);
         crate::STATE.with(|s| *s.borrow_mut() = None);
-        self.worker.stop();
+        // The pool's makings too, or a thumbnail written after the
+        // removal makes the folder again.
+        assert!(
+            self.worker.stop_all(Duration::from_secs(20)),
+            "the worker stops"
+        );
         crate::testing::remove_scratch(self.state, &self.dir);
     }
 }
@@ -353,6 +358,7 @@ fn a_tile_is_marked_while_its_picture_is_behind_its_edit_and_where_it_failed() {
         let mut e = Edit::for_picture();
         e.light.exposure = 1.0;
         e.look_lut = greycard_edit::LookLut {
+            enabled: true,
             lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
             strength: 1.0,
         };
@@ -658,6 +664,7 @@ fn the_open_frame_s_keep_that_cannot_be_made_wears_the_warning() {
     bright.light.exposure = 1.0;
     let mut lost = bright.clone();
     lost.look_lut = greycard_edit::LookLut {
+        enabled: true,
         lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
         strength: 1.0,
     };

@@ -606,6 +606,7 @@ fn remove_from(
     let view = {
         let mut st = state.borrow_mut();
         let name = name_of(&st, id);
+        let on = landing(&st, id, pairs);
         let Some(c) = st.views.collections.collection_mut(id) else {
             return;
         };
@@ -618,19 +619,37 @@ fn remove_from(
         members_changed(&mut st, app);
         app.set_status(
             tr!(
-                "{n} frame taken out of {name}" | "{n} frames taken out of {name}" % n,
+                "{n} frame removed from {name}" | "{n} frames removed from {name}" % n,
                 name = name
             )
             .into(),
         );
         tracing::info!("collection {name}: {n} taken out");
-        (st.views.view.collection() == Some(id)).then(|| st.views.view.clone())
+        (st.views.view.collection() == Some(id)).then(|| (st.views.view.clone(), on))
     };
     // Opened again rather than merged: a merge keeps the frame on
     // screen in the list, and a frame taken out of the collection is
-    // to leave it.
-    if let Some(view) = view {
-        crate::roots::open_view(state, app, worker, view);
+    // to leave it, for the one `landing` names.
+    if let Some((view, on)) = view {
+        crate::roots::open_view_on(state, app, worker, view, on);
+    }
+}
+
+/// The frame collection `id`'s view opens on after `pairs` leave it:
+/// the frame on screen when it stays, else the shown frame that takes
+/// its place as after a delete (`cull::stand_in_row`).
+fn landing(st: &State, id: &str, pairs: &HashSet<Pair<'_>>) -> crate::roots::On {
+    let gone = |cell: usize| {
+        frames_of(st, &[cell])
+            .first()
+            .is_some_and(|(h, _, v)| pairs.contains(&(h.as_str(), v.as_deref())))
+    };
+    match st.current {
+        Some(c) if st.views.view.collection() == Some(id) && gone(c) => {
+            let row = crate::cull::stand_in_row(&st.views.shown, c, gone);
+            crate::roots::On::Frame(row.and_then(|r| st.path_at(st.views.shown[r]).cloned()))
+        }
+        _ => crate::roots::On::Screen,
     }
 }
 
@@ -805,8 +824,8 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
             String::new(),
         ),
         Asked::QueueOut { out, .. } => (
-            tr!("Take {n} frame out of the queue?"
-                | "Take {n} frames out of the queue?" % out.len()),
+            tr!("Remove {n} frame from the queue?"
+                | "Remove {n} frames from the queue?" % out.len()),
             String::new(),
             false,
             tr!("Remove"),
@@ -828,7 +847,7 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
                     .map(|p| p.name.clone())
                     .unwrap_or_default()
             ),
-            tr!("Your photos will not be affected."),
+            tr!("The frames will not be affected."),
             false,
             tr!("Delete"),
             String::new(),
@@ -1003,7 +1022,7 @@ fn key(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         let st = state.borrow();
         let files = chosen_frames(&st);
         if files.is_empty() {
-            app.set_status(tr!("nothing chosen to add to a collection").into());
+            app.set_status(tr!("nothing selected to add to a collection").into());
             return;
         }
         let frames = frames_of(&st, &files);

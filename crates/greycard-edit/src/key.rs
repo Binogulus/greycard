@@ -60,7 +60,10 @@ use crate::mask::{LandscapeGroup, Shape};
 /// 8: a Panasonic's or an Olympus's lens read from its maker note,
 /// which a Lens section at its default ("From the file") now matches
 /// and corrects, 2026-12-03.
-pub const DEVELOP_RECIPE: u32 = 8;
+/// 9: a mosaic whose bins climb as texture does has its noise line
+/// held under its quiet bins, which the hot-pixel repair, the dual
+/// threshold, and both denoisers read, 2026-12-18.
+pub const DEVELOP_RECIPE: u32 = 9;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
 /// process is not in the key while one exists; a new one renders
@@ -72,7 +75,14 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// print leaves the finish out. A process that changes how a DNG alone
 /// is read raises [`greycard_core::decode::DNG_DECODE`] instead, named
 /// in [`PROCESS_BY_DNG_DECODE`], so no other file's pictures or rasters
-/// move. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
+/// move; one that changes how a Sony ARW alone is read,
+/// [`greycard_core::decode::SONY_DECODE`] and [`PROCESS_BY_SONY_DECODE`]
+/// likewise; one that changes how the Negative section measures its
+/// points alone, [`NEGATIVE_MEASURE`] and [`PROCESS_BY_NEGATIVE_MEASURE`]
+/// likewise, so no edit but one measuring them moves; one that changes
+/// how the Negative section converts, [`NEGATIVE_CONVERT`] and
+/// [`PROCESS_BY_NEGATIVE_CONVERT`] likewise, so no edit but a converting
+/// one moves. 2: the gamut op, by the engine's recipes (0x8005 and 0x8006).
 /// 3: the capture sharpen at a merge's exposed scale, by the engine's
 /// recipes (0x8007 and 0x8008): the sharpen is past the masks' tap, so
 /// no raster moves. 4: a monochrome DNG's bad-pixel lists, by
@@ -85,12 +95,43 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// 8: Texture's wider epsilon and soft knee, by the engine's recipes
 /// (0x800f and 0x8010), as at 3: the Detail section is past the masks'
 /// tap.
-pub const PROCESS_KEYED: u32 = 8;
+/// 9: the X-Trans CA's shift fitted as a lens and its guards widened
+/// above green's noise, by the engine's recipes (0x8011 and 0x8012), as
+/// at 7. 10: a DNG's `OpcodeList3` gain maps, by `dng-decode-3`.
+/// 11: the profiled denoise's inverse corrected for the share of the
+/// noise the demosaic kept, by the engine's recipes (0x8013 and
+/// 0x8014), as at 7: the denoise is before the masks' tap.
+/// 12: the X-Trans default demosaic blended with bilinear where the
+/// picture is flat, by the engine's recipes (0x8015 and 0x8016), as at
+/// 7. 13: a Sony M or S size raw's camera gains, by `sony-decode-1`.
+/// 14: the Negative's points measured on a grid and inside a holder, by
+/// `negative-measure-2`. 15: Dehaze at a merge's exposed scale, by the
+/// engine's recipes (0x8017 and 0x8018), as at 3: Dehaze is past the
+/// masks' tap. 16: the Negative's channels normalized between their
+/// own points, and its specks taken out, by `negative-convert-1`.
+/// 17: Clarity's and Structure's shadow fade and luminance floor at a
+/// merge's exposed scale, by the engine's recipes (0x8019 and 0x801a),
+/// as at 8: the Detail section is past the masks' tap.
+pub const PROCESS_KEYED: u32 = 17;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
 /// engine's recipes stay where they were for these, as its test knows.
-pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2")];
+pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "dng-decode-3")];
+
+/// The processes re-keyed by [`greycard_core::decode::SONY_DECODE`],
+/// as [`PROCESS_BY_DNG_DECODE`] by the DNG decode's.
+pub const PROCESS_BY_SONY_DECODE: &[(u32, &str)] = &[(13, "sony-decode-1")];
+
+/// The processes re-keyed by [`NEGATIVE_MEASURE`], as
+/// [`PROCESS_BY_DNG_DECODE`] by the DNG decode's: only an edit whose
+/// conversion measures its points takes it into its key.
+pub const PROCESS_BY_NEGATIVE_MEASURE: &[(u32, &str)] = &[(14, "negative-measure-2")];
+
+/// The processes re-keyed by [`NEGATIVE_CONVERT`], as
+/// [`PROCESS_BY_DNG_DECODE`] by the DNG decode's: only an edit whose
+/// section converts takes it into its key.
+pub const PROCESS_BY_NEGATIVE_CONVERT: &[(u32, &str)] = &[(16, "negative-convert-1")];
 
 /// The capture sharpen's guide, by version: taken into the key of an
 /// edit whose sharpen reads one ([`Edit::sharpen_reads_guide`]), so
@@ -149,6 +190,16 @@ pub const ASPECT_FRAME: &str = "aspect-frame-1";
 /// kept here. 1: the first, 2026-11-19.
 pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
 
+/// The aggressive hot pixel repair, by version: taken into the key of
+/// an edit that asks for it ([`crate::HotPixels::Aggressive`]), so the
+/// pictures kept of such an edit are made again when it changes, and
+/// those of every other edit are kept. The normal repair is the
+/// pipeline's own, under [`DEVELOP_RECIPE`]. 1: the gate falling to
+/// four sigmas on a frame dense with defects, a defect's bleed not
+/// sparing it, and a defect of several sites of one color taken,
+/// 2026-12-13.
+pub const HOT_PIXELS_AGGRESSIVE: &str = "hot-pixels-aggressive-1";
+
 /// The crop in force at a size other than the source's, by version:
 /// taken into the key of an edit whose crop could come out otherwise
 /// there ([`crate::geometry::Geometry::crop_depends_on_size`]), so the
@@ -178,6 +229,30 @@ pub const OUTPUT_SHARPEN: &str = "output-sharpen-1";
 /// its color (issue 232), 2026-11-28; a color table reads as it did, to
 /// the bit.
 pub const LOOK_READ: &str = "look-read-2";
+
+/// How the Negative section measures its automatic black and white
+/// points, by version: taken into the key of an edit whose conversion
+/// measures them ([`crate::Negative::measures_points`]), so the
+/// pictures kept of such an edit are made again and those of every
+/// other edit are kept. 2: the points read off the picture averaged
+/// into a grid of the frame's shares, not pixel by pixel, so noise
+/// and the floor's stray zeros of a dim channel no longer set them;
+/// and with no crop, a frame in a holder measured inside the picture
+/// area found, the holder, light past the film, and a clear border
+/// left out, 2026-12-19. Manual points convert as they did, to the bit.
+pub const NEGATIVE_MEASURE: &str = "negative-measure-2";
+
+/// How the Negative section converts, by version: taken into the key of
+/// an edit whose section converts ([`crate::Negative::converts`]),
+/// manual points or measured, so the pictures kept of such an edit are
+/// made again and those of every other edit are kept. 1: each channel's
+/// density normalized between its own black and white points under one
+/// curve of green's contrast, rather than one gamma for all three, and
+/// color film's measured red and blue points moved toward the neutral
+/// axis from green's by its trust; and a lone sample far under
+/// its neighbors in its channel replaced with their median before the
+/// log, 2026-12-20.
+pub const NEGATIVE_CONVERT: &str = "negative-convert-1";
 
 /// The highlight fill's versions this build has, by the names an edit
 /// writes: `greycard_ai::highlight::VERSIONS`' names, which this crate
@@ -227,7 +302,16 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 /// (its files pinned by hash in that crate's store): raised for any
 /// change to either that moves a pixel. Taken in only while the film
 /// acts ([`crate::Film::acts`]), so no key written before it moves.
-pub const FILM: &str = "film-1";
+///
+/// 2: per-stock DIR-coupler presets (`presets/couplers.toml`) and
+/// Langmuir saturation, 2026-12-21.
+///
+/// 3: those for the color slides added beside the base pack alone;
+/// every other stock back on `film-1`'s gammas, 2026-12-21.
+///
+/// 4: Shadows and Whites over the print act where the scene has its
+/// shadows and its middle (`FilmPrint` in `finish.rs`), 2026-12-21.
+pub const FILM: &str = "film-4";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 
@@ -317,11 +401,31 @@ pub fn dng_decode_key(key: u64, dng: bool) -> u64 {
     u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight bytes"))
 }
 
-/// [`headroom_key`] and [`dng_decode_key`] of `key`, each where the
-/// file at `path` may need it: the decode's part of a picture's key.
+/// The key of an edit's picture on a Sony ARW (`arw`, by
+/// [`greycard_core::decode::may_be_arw`] of its file): `key` with
+/// [`greycard_core::decode::SONY_DECODE`] taken in, as
+/// [`dng_decode_key`] takes the DNG decode in, so only ARWs' pictures
+/// are made again when how an ARW is read changes. Taken before
+/// [`framed_key`].
+pub fn sony_decode_key(key: u64, arw: bool) -> u64 {
+    if !arw {
+        return key;
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"greycard sony decode\0");
+    hasher.update(&key.to_le_bytes());
+    hasher.update(greycard_core::decode::SONY_DECODE.as_bytes());
+    let hash = hasher.finalize();
+    u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight bytes"))
+}
+
+/// [`headroom_key`], [`dng_decode_key`], and [`sony_decode_key`] of
+/// `key`, each where the file at `path` may need it: the decode's part
+/// of a picture's key.
 pub fn decode_key(key: u64, path: &std::path::Path) -> u64 {
     let key = headroom_key(key, greycard_core::decode::may_have_headroom(path));
-    dng_decode_key(key, greycard_core::decode::may_be_dng(path))
+    let key = dng_decode_key(key, greycard_core::decode::may_be_dng(path));
+    sony_decode_key(key, greycard_core::decode::may_be_arw(path))
 }
 
 /// A file the develop of an edit reads outside the sidecar, as the key
@@ -466,7 +570,12 @@ impl Edit {
             hasher.update(&(HIGHLIGHT_FILL.len() as u64).to_le_bytes());
             hasher.update(HIGHLIGHT_FILL.as_bytes());
         }
-        if let Some(look_read) = look_read.filter(|_| !self.look_lut.lut.is_none()) {
+        if self.hot_pixels == crate::HotPixels::Aggressive {
+            hasher.update(b"hot pixels aggressive\0");
+            hasher.update(&(HOT_PIXELS_AGGRESSIVE.len() as u64).to_le_bytes());
+            hasher.update(HOT_PIXELS_AGGRESSIVE.as_bytes());
+        }
+        if let Some(look_read) = look_read.filter(|_| self.look_lut.acting().is_some()) {
             hasher.update(b"look read\0");
             hasher.update(&(look_read.len() as u64).to_le_bytes());
             hasher.update(look_read.as_bytes());
@@ -479,6 +588,16 @@ impl Edit {
                 hasher.update(&(stage.len() as u64).to_le_bytes());
                 hasher.update(stage.as_bytes());
             }
+        }
+        if self.negative.converts() {
+            hasher.update(b"negative convert\0");
+            hasher.update(&(NEGATIVE_CONVERT.len() as u64).to_le_bytes());
+            hasher.update(NEGATIVE_CONVERT.as_bytes());
+        }
+        if self.negative.measures_points() {
+            hasher.update(b"negative measure\0");
+            hasher.update(&(NEGATIVE_MEASURE.len() as u64).to_le_bytes());
+            hasher.update(NEGATIVE_MEASURE.as_bytes());
         }
         if self.film.acts() {
             hasher.update(b"film\0");
@@ -515,30 +634,79 @@ impl Edit {
 mod tests {
     /// A new process renders differently, so the pictures kept under
     /// the old one must be made again: raising [`crate::PROCESS`]
-    /// without the key fails here. One re-keyed by the DNG decode names
-    /// the version raised for it, each later than the last and none past
-    /// the one in force.
+    /// without the key fails here. One re-keyed by the DNG or the Sony
+    /// decode names the version raised for it, each later than the last
+    /// and none past the one in force, and no process is both's.
     #[test]
     fn a_new_process_re_keys_the_pictures() {
         assert_eq!(
             crate::PROCESS,
             super::PROCESS_KEYED,
             "PROCESS was raised: raise DEVELOP_RECIPE (or take the process into \
-             the key, or raise DNG_DECODE and name it in PROCESS_BY_DNG_DECODE) \
-             and set PROCESS_KEYED to it"
+             the key, or raise DNG_DECODE, SONY_DECODE, NEGATIVE_MEASURE, or \
+             NEGATIVE_CONVERT and name it in PROCESS_BY_DNG_DECODE, \
+             PROCESS_BY_SONY_DECODE, PROCESS_BY_NEGATIVE_MEASURE, or \
+             PROCESS_BY_NEGATIVE_CONVERT) and set PROCESS_KEYED to it"
         );
-        let version = |v: &str| -> u32 {
-            v.strip_prefix("dng-decode-")
-                .and_then(|n| n.parse().ok())
-                .expect("dng-decode-N")
-        };
-        let now = version(greycard_core::decode::DNG_DECODE);
-        let mut last = (1, 1);
-        for &(process, decode) in super::PROCESS_BY_DNG_DECODE {
-            let decode = version(decode);
-            assert!(process > last.0 && process <= crate::PROCESS, "{process}");
-            assert!(decode > last.1 && decode <= now, "{decode}");
-            last = (process, decode);
+        // The DNG decode's 1 came before there were processes; the
+        // Sony decode's 1 was raised for one.
+        for (prefix, now, by, first) in [
+            (
+                "dng-decode-",
+                greycard_core::decode::DNG_DECODE,
+                super::PROCESS_BY_DNG_DECODE,
+                1,
+            ),
+            (
+                "sony-decode-",
+                greycard_core::decode::SONY_DECODE,
+                super::PROCESS_BY_SONY_DECODE,
+                0,
+            ),
+            // The measure's 1 came before there were processes too.
+            (
+                "negative-measure-",
+                super::NEGATIVE_MEASURE,
+                super::PROCESS_BY_NEGATIVE_MEASURE,
+                1,
+            ),
+            // The conversion's 1 was raised for one.
+            (
+                "negative-convert-",
+                super::NEGATIVE_CONVERT,
+                super::PROCESS_BY_NEGATIVE_CONVERT,
+                0,
+            ),
+        ] {
+            let version = |v: &str| -> u32 {
+                v.strip_prefix(prefix)
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| panic!("{prefix}N: {v}"))
+            };
+            let now = version(now);
+            let mut last = (1, first);
+            for &(process, decode) in by {
+                let decode = version(decode);
+                assert!(process > last.0 && process <= crate::PROCESS, "{process}");
+                assert!(decode > last.1 && decode <= now, "{decode}");
+                last = (process, decode);
+            }
+        }
+        let all = [
+            super::PROCESS_BY_DNG_DECODE,
+            super::PROCESS_BY_SONY_DECODE,
+            super::PROCESS_BY_NEGATIVE_MEASURE,
+            super::PROCESS_BY_NEGATIVE_CONVERT,
+        ];
+        for (i, by) in all.iter().enumerate() {
+            for (process, _) in *by {
+                assert!(
+                    !all[i + 1..]
+                        .iter()
+                        .any(|other| other.iter().any(|(p, _)| p == process)),
+                    "{process}"
+                );
+            }
         }
     }
 
@@ -547,6 +715,33 @@ mod tests {
 
     fn key(edit: &Edit, lenses: Option<&str>) -> u64 {
         edit.develop_key_with(&[], lenses)
+    }
+
+    /// The Negative section is in the key when it is on, and out of
+    /// it when it is off: a normal positive's key is the one it had
+    /// before the section existed, because the off section writes
+    /// nothing.
+    #[test]
+    fn a_negative_on_changes_the_key_and_a_negative_off_keeps_it() {
+        let plain = Edit::default();
+        assert!(!plain.to_json().contains("\"negative\""));
+        let plain_key = key(&plain, None);
+        let mut on = plain.clone();
+        on.negative = crate::Negative::on(crate::NegativeKind::ColorNegative);
+        on.negative.base = [0.72, 0.41, 0.26];
+        on.negative.base_source = crate::BaseSource::Sampled;
+        assert_ne!(key(&on, None), plain_key);
+        // Off again, with the base kept for when it goes back on: the
+        // picture is the positive, but the kept base is in the key,
+        // as any other kept value is.
+        on.negative.enabled = false;
+        assert_ne!(key(&on, None), plain_key);
+        // The version is zeroed in the key: two edits differing only
+        // in the version they were written at have the same key.
+        let old = Edit::from_json(r#"{"version": 10, "light": {"exposure": 0.5}}"#).unwrap();
+        let mut v10 = old.clone();
+        v10.version = 10;
+        assert_eq!(key(&old, None), key(&v10, None));
     }
 
     /// A mask's Refine edge is another picture: the key moves with it,
@@ -674,6 +869,7 @@ mod tests {
             shape: Shape::Linear {
                 from: [0.0, 0.0],
                 to: [0.3, 0.2],
+                curvature: 0.0,
             },
             ..Default::default()
         });
@@ -741,8 +937,35 @@ mod tests {
             key_before_the_aspect_frame(&edit),
             "the key as it was"
         );
-        edit.look_lut.lut = crate::look::LutChoice::None;
+        // Switched off, no table is read.
+        edit.look_lut.enabled = false;
         assert_eq!(key(&edit, None), key_before_the_aspect_frame(&edit));
+        edit.look_lut = Default::default();
+        assert_eq!(key(&edit, None), key_before_the_aspect_frame(&edit));
+    }
+
+    /// A converting section carries [`NEGATIVE_CONVERT`], manual points
+    /// or measured, and one measuring its points [`NEGATIVE_MEASURE`]
+    /// too, so their kept pictures are made again; a slide and the
+    /// section off key as before.
+    #[test]
+    fn the_negative_measure_and_conversion_are_keyed_only_where_the_section_converts() {
+        let kept = |edit: &Edit| key(edit, None) == key_before_the_aspect_frame(edit);
+        let mut edit = Edit {
+            negative: crate::Negative::on(crate::NegativeKind::ColorNegative),
+            ..Edit::default()
+        };
+        assert!(edit.negative.measures_points());
+        assert!(!kept(&edit), "auto points");
+        edit.negative.auto_black_white = false;
+        assert!(edit.negative.converts());
+        assert!(!kept(&edit), "manual points");
+        edit.negative = crate::Negative::on(crate::NegativeKind::Slide);
+        assert!(kept(&edit), "a slide");
+        edit.negative = crate::Negative::on(crate::NegativeKind::BlackWhiteNegative);
+        assert!(!kept(&edit), "black and white, auto");
+        edit.negative.enabled = false;
+        assert!(kept(&edit), "the section off");
     }
 
     /// An output sharpen that acts carries [`OUTPUT_SHARPEN`]; one at no
@@ -1253,5 +1476,54 @@ mod tests {
         hasher.update(b"linearization-1");
         let before = u64::from_le_bytes(hasher.finalize().as_bytes()[..8].try_into().unwrap());
         assert_ne!(dng, before);
+    }
+
+    /// The Sony decode's version is in the key of an ARW's pictures and
+    /// of no other file's, so its raise leaves every other file's key
+    /// as it was.
+    #[test]
+    fn the_sony_decode_is_keyed_only_for_an_arw() {
+        use std::path::Path;
+        let key = key(&Edit::default(), None);
+        assert_eq!(sony_decode_key(key, false), key);
+        let arw = sony_decode_key(key, true);
+        assert_ne!(arw, key);
+        assert_ne!(arw, dng_decode_key(key, true));
+        assert_ne!(arw, headroom_key(key, true));
+        assert_eq!(sony_decode_key(key, true), arw, "the same for the same key");
+        assert_ne!(sony_decode_key(key ^ 1, true), arw);
+        assert_eq!(decode_key(key, Path::new("a/DSC00001.ARW")), arw);
+        assert_eq!(decode_key(key, Path::new("b.arw")), arw);
+        assert_eq!(decode_key(key, Path::new("x.arw.gcd")), key);
+    }
+
+    /// Every other file's decode key is the one it had before the Sony
+    /// decode was keyed: the headroom's and the DNG decode's alone, by
+    /// the same hashes, so the pictures, fills, and mask bases kept of
+    /// it are found again.
+    #[test]
+    fn the_sony_decode_leaves_every_other_files_key() {
+        use greycard_core::decode::{RAW_EXTENSIONS, may_be_dng, may_have_headroom};
+        use std::path::Path;
+        let before = |key: u64, path: &Path| {
+            dng_decode_key(headroom_key(key, may_have_headroom(path)), may_be_dng(path))
+        };
+        let edit = key(&Edit::default(), None);
+        for key in [edit, 0, u64::MAX, 0x0123_4567_89ab_cdef] {
+            for ext in RAW_EXTENSIONS
+                .iter()
+                .copied()
+                .chain(["jpg", "tif", "heic", "png"])
+            {
+                for name in [format!("a.{ext}"), format!("A.{}", ext.to_uppercase())] {
+                    let path = Path::new(&name);
+                    if ext == "arw" {
+                        assert_ne!(decode_key(key, path), before(key, path), "{name}");
+                    } else {
+                        assert_eq!(decode_key(key, path), before(key, path), "{name}");
+                    }
+                }
+            }
+        }
     }
 }

@@ -30,10 +30,6 @@ pub(crate) struct Culling {
     /// the panel's tab to give back on the way out. Never on while
     /// `cull` is.
     pub(crate) developed: Option<slint::SharedString>,
-    /// Takes the word over the picture for the last culling key down
-    /// again; nothing else does, so an arrow pressed after the key
-    /// leaves the word up for its second.
-    pub(crate) notice_timer: slint::Timer,
     /// Takes the frame's badge over the picture down again in the
     /// develop view, a moment after the key that put it up.
     pub(crate) badge_timer: slint::Timer,
@@ -44,6 +40,9 @@ pub(crate) struct Culling {
     /// the textures made from them. They are drawn only while
     /// `placeholder` says a develop is pending.
     pub(crate) hold: Option<Cull>,
+    /// Compare as it stood when it was last left for the develop view
+    /// (`leave_cull`): what Library's Last view comes back to.
+    pub(crate) left: Option<crate::panel::cull::Left>,
     /// A frame selected whose develop has not landed: the camera's
     /// JPEG stands in for it meanwhile.
     pub(crate) placeholder: Option<placeholder::Wait>,

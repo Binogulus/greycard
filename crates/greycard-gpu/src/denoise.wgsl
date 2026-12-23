@@ -39,6 +39,7 @@ struct Params {
     src_y0: u32,
     dst_y0: u32,
     acc_rows: vec2<u32>,
+    vst_k: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -98,9 +99,13 @@ fn inverse(c: u32, d: f32) -> f32 {
     if below <= a * POLE_REACH {
         return inverse_clean(c, d);
     }
-    let r = a / below;
-    return a * d * d / 4.0 + d * s0 + a / 4.0
-        + a * (0.25 * SQRT_3_2 * r - 11.0 / 8.0 * r * r + 5.0 / 8.0 * SQRT_3_2 * r * r * r);
+    // The series for samples that kept `k` of the variance through the
+    // demosaic, as `Vst::inverse` writes it.
+    let k = p.vst_k[c];
+    let r = a / below * sqrt(k);
+    let ka = k * a;
+    return a * d * d / 4.0 + d * s0 + ka / 4.0
+        + ka * (0.25 * SQRT_3_2 * r - 11.0 / 8.0 * r * r + 5.0 / 8.0 * SQRT_3_2 * r * r * r);
 }
 
 fn to_yuv(v: vec3<f32>) -> vec3<f32> {
@@ -150,19 +155,54 @@ fn unstabilized(v: vec3<f32>) -> vec3<f32> {
 //
 // A workgroup is a tile of 16 by 16 output pixels. The transformed
 // picture under the tile and the search's and patch's reach either side
-// is loaded once; then for each offset of the window the squared
-// differences of the tile and its patch margin are made once into
-// workgroup memory, and each pixel's patch sum is read from there. The
-// reach either side, search plus patch radius, is at most HALO.
+// is loaded once; then for each pair of opposite offsets of the window
+// the squared differences of the tile, the tile moved back by the
+// offset, and their patch margin are made once into workgroup memory,
+// and each pixel's two patch sums are read from there. The reach either
+// side, search plus patch radius, is at most HALO, so a pair's map is
+// at most 16 + HALO + the patch radius wide, under 32.
 
 const MT: u32 = 16u;
 const HALO: i32 = 8;
 const SIDE: u32 = 32u;
 const PLANE: u32 = 1024u;
-const DSIDE_MAX: u32 = 24u;
 
 var<workgroup> stab: array<f32, 3072>;
-var<workgroup> dmap: array<f32, 576>;
+var<workgroup> dmap: array<f32, 1024>;
+
+// The weight of the patch whose corner is `at` in the pair's map, `mw`
+// wide: its sum taken column by column, as the reference sums it, its
+// center's difference added at the center weight.
+fn pair_weight(at: u32, mw: u32, span: i32, r: i32) -> f32 {
+    if r == 1 {
+        return pair_weight_3(at, mw);
+    }
+    var hs = 0.0;
+    for (var i = 0; i < span; i++) {
+        var v = 0.0;
+        for (var j = 0; j < span; j++) {
+            v += dmap[at + u32(j) * mw + u32(i)];
+        }
+        hs += v;
+    }
+    let dc0 = dmap[at + u32(r) * mw + u32(r)];
+    return weight((hs + p.center * dc0) * p.norm - 2.0);
+}
+
+// The automatic patch, radius one, unrolled: the loop's sums written in
+// its order, each column's from the top and the columns from the left.
+// The compiler may still round them otherwise, so the answer's last
+// bits can differ from the loop's.
+fn pair_weight_3(at: u32, mw: u32) -> f32 {
+    let a1 = at + mw;
+    let a2 = a1 + mw;
+    let v0 = dmap[at] + dmap[a1] + dmap[a2];
+    let dc0 = dmap[a1 + 1u];
+    let v1 = dmap[at + 1u] + dc0 + dmap[a2 + 1u];
+    let v2 = dmap[at + 2u] + dmap[a1 + 2u] + dmap[a2 + 2u];
+    let hs = v0 + v1 + v2;
+    return weight((hs + p.center * dc0) * p.norm - 2.0);
+}
 
 @compute @workgroup_size(16, 16)
 fn means(
@@ -192,19 +232,38 @@ fn means(
     // The zero offset: the pixel its own partner at a weight of one.
     var sum = vec3<f32>(stab[me], stab[PLANE + me], stab[2u * PLANE + me]);
     var wsum = 1.0;
-    let ds = u32(16 + 2 * r);
+    // The offsets in pairs, `d` and `-d`, as the reference takes them
+    // (nlm.rs's `accumulate`): the pair `(q, q + d)` weighs the same
+    // whichever is the center, so the map of `d`'s differences is `-d`'s
+    // moved by `d`, and the weight `-d` gives a pixel `p` is the one `d`
+    // gives `p - d`. The map is made once a pair, over the tile and the
+    // tile moved back by `d` with their patch margin, and each pixel
+    // reads both of its weights from it: half the maps and half the
+    // barriers of an offset at a time. `d` walks the offsets before the
+    // zero one in the window's order; `-d` is the rest.
     let span = 2 * r + 1;
-    for (var dr = -s; dr <= s; dr++) {
+    for (var dr = -s; dr <= 0; dr++) {
         for (var dc = -s; dc <= s; dc++) {
-            if dr == 0 && dc == 0 {
-                continue;
+            if dr == 0 && dc >= 0 {
+                break;
             }
+            // The map's corner and size in the tile's own coordinates,
+            // where the tile's pixels are 0 to 15: the tile and the tile
+            // moved back by the offset, and the patch margin round both.
+            let mx = min(0, -dc) - r;
+            let my = min(0, -dr) - r;
+            let mw = u32(16 + abs(dc) + 2 * r);
+            let mh = u32(16 + abs(dr) + 2 * r);
             // Squared differences where both pixels of a pair are in the
             // picture; zero elsewhere, as the reference's sums take the
-            // outside.
-            for (var k = li; k < ds * ds; k += 256u) {
-                let tx = HALO - r + i32(k % ds);
-                let ty = HALO - r + i32(k / ds);
+            // outside. The map's entries in order, 256 at a time: walked a
+            // column and a row 16 apart, a map a few wider than 16 each
+            // way left more than half the threads idle.
+            for (var k = li; k < mw * mh; k += 256u) {
+                let j = k / mw;
+                let i = k - j * mw;
+                let tx = HALO + mx + i32(i);
+                let ty = HALO + my + i32(j);
                 let qx = ox + tx;
                 let qy = oy + ty;
                 var d = 0.0;
@@ -222,22 +281,27 @@ fn means(
                 dmap[k] = d;
             }
             workgroupBarrier();
-            let qx = px + dc;
-            let qy = py + dr;
-            if inside && qx >= 0 && qx < w && qy >= 0 && qy < h {
-                var hs = 0.0;
-                for (var i = 0; i < span; i++) {
-                    var v = 0.0;
-                    for (var j = 0; j < span; j++) {
-                        v += dmap[(l.y + u32(j)) * ds + l.x + u32(i)];
-                    }
-                    hs += v;
+            if inside {
+                // `d`: the patch round this pixel, its partner `d` on.
+                let qx = px + dc;
+                let qy = py + dr;
+                if qx >= 0 && qx < w && qy >= 0 && qy < h {
+                    let at = u32(i32(l.y) - my - r) * mw + u32(i32(l.x) - mx - r);
+                    let wt = pair_weight(at, mw, span, r);
+                    let q = u32(i32(me) + dr * i32(SIDE) + dc);
+                    sum += wt * vec3<f32>(stab[q], stab[PLANE + q], stab[2u * PLANE + q]);
+                    wsum += wt;
                 }
-                let dc0 = dmap[(l.y + u32(r)) * ds + l.x + u32(r)];
-                let wt = weight((hs + p.center * dc0) * p.norm - 2.0);
-                let q = u32(i32(me) + dr * i32(SIDE) + dc);
-                sum += wt * vec3<f32>(stab[q], stab[PLANE + q], stab[2u * PLANE + q]);
-                wsum += wt;
+                // `-d`: the patch round the pixel `d` back, its partner.
+                let bx = px - dc;
+                let by = py - dr;
+                if bx >= 0 && bx < w && by >= 0 && by < h {
+                    let at = u32(i32(l.y) - dr - my - r) * mw + u32(i32(l.x) - dc - mx - r);
+                    let wt = pair_weight(at, mw, span, r);
+                    let q = u32(i32(me) - dr * i32(SIDE) - dc);
+                    sum += wt * vec3<f32>(stab[q], stab[PLANE + q], stab[2u * PLANE + q]);
+                    wsum += wt;
+                }
             }
             workgroupBarrier();
         }

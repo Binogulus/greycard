@@ -87,14 +87,25 @@ impl<'de> Deserialize<'de> for LutChoice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LookLut {
+    /// The section's switch: off, the picture is as if no look were
+    /// named, and the table and its strength stay for when it goes on
+    /// again. Written only when off, so every edit made before the
+    /// switch writes, and keys, as it did.
+    #[serde(skip_serializing_if = "is_on")]
+    pub enabled: bool,
     pub lut: LutChoice,
     /// 0 for none of the table, 1 for the whole of it.
     pub strength: f32,
 }
 
+fn is_on(enabled: &bool) -> bool {
+    *enabled
+}
+
 impl Default for LookLut {
     fn default() -> Self {
         LookLut {
+            enabled: true,
             lut: LutChoice::None,
             // A look chosen is a look wanted; the slider is there to
             // take it back, not to have to be found first.
@@ -106,7 +117,17 @@ impl Default for LookLut {
 impl LookLut {
     /// Whether this would change any pixel.
     pub fn is_off(&self) -> bool {
-        self.lut.is_none() || self.strength <= 0.0
+        self.acting().is_none() || self.strength <= 0.0
+    }
+
+    /// The table the picture reads, by name: the one chosen while the
+    /// section is switched on, at any strength; `None` with no look or
+    /// with the section off.
+    pub fn acting(&self) -> Option<&str> {
+        match &self.lut {
+            LutChoice::Named(name) if self.enabled => Some(name),
+            _ => None,
+        }
     }
 
     /// Whether this names the look `name`, exactly: `Neon` is not
@@ -138,11 +159,10 @@ impl LookLut {
     /// `None`, which is no look. A named table at a strength of zero
     /// still comes back, carrying that strength: `None` means "there
     /// is no table here", which is what tells a consumer it may let go
-    /// of one. Whether the look does anything is [`lut::Look::is_off`].
+    /// of one. The section switched off is no look too. Whether the
+    /// look does anything is [`lut::Look::is_off`].
     pub fn look_under(&self, loader: &dyn Loader, curve: DisplayCurve) -> Option<lut::Look> {
-        let LutChoice::Named(name) = &self.lut else {
-            return None;
-        };
+        let name = self.acting()?;
         loader.look(name, self.strength, curve)
     }
 }
@@ -504,13 +524,27 @@ impl Entry {
     /// What the panel shows: the table's own name when it has one and
     /// it is not simply the file's name again. A fitted look's title
     /// that only says what its name already does, the body it was
-    /// fitted on being the one it is named for, is the name.
+    /// fitted on being the one it is named or declared for, is the name.
+    /// So is the title the match gave a table it marked fitted under
+    /// another name: the look was renamed since, and the title, which
+    /// the rename leaves in the file, names what it no longer is (the
+    /// picker's [`Self::fitted_note`] still says a borrowed one's body).
     pub fn label(&self) -> &str {
         let file = self.file_name();
         match &self.title {
             Some(title) if !title.is_empty() && title != file => match parse_fitted(title) {
                 Some((camera, frames))
-                    if file.starts_with(camera) && *title == fitted_title(file, camera, frames) =>
+                    if (file.starts_with(camera)
+                        || self.declared_body().as_deref() == Some(camera))
+                        && *title == fitted_title(file, camera, frames) =>
+                {
+                    file
+                }
+                Some((camera, frames))
+                    if self.is_fitted()
+                        && title
+                            .strip_suffix(&fitted_title("", camera, frames))
+                            .is_some_and(|was| was != file) =>
                 {
                     file
                 }
@@ -1247,6 +1281,122 @@ mod tests {
         assert_eq!(odd.fit_version(), None);
     }
 
+    /// A custom-named look fitted on its own declared body shows its
+    /// own name, while a borrowed look still names the donor body.
+    #[test]
+    fn a_custom_named_fitted_look_shows_its_own_name() {
+        let mut own = fitted(
+            "fitted/Reggie's Portra",
+            DisplayCurve::Channels,
+            "Fujifilm",
+            "X-H2",
+        );
+        // `write_look` puts `file_part(name)` in `TITLE`, not the folder.
+        own.title = Some(fitted_title("Reggie's Portra", "Fujifilm X-H2", Some(40)));
+        assert_eq!(own.label(), "Reggie's Portra");
+
+        let mut borrowed = entry(
+            "fitted/Reggie's Portra",
+            Some(&fitted_title(
+                "Reggie's Portra",
+                "Fujifilm X-Pro2",
+                Some(40),
+            )),
+        );
+        borrowed.comments = std::iter::once(FITTED.to_string())
+            .chain(
+                fitted_declarations(
+                    DisplayCurve::Channels,
+                    "Fujifilm",
+                    "X-Pro1",
+                    "Astia",
+                    "Fujifilm X-Pro2",
+                    40,
+                    2,
+                )
+                .into_iter()
+                .map(|(k, v)| format!("{k}: {v}")),
+            )
+            .collect();
+        assert_eq!(
+            borrowed.label(),
+            "Reggie's Portra (fitted on Fujifilm X-Pro2, 40 frames)"
+        );
+    }
+
+    /// A fitted look renamed since its fit shows its new name, not the
+    /// title the match wrote under the old one, whether fitted on its
+    /// own body or borrowed (whose body the picker's note then says);
+    /// a look never renamed reads as before, and a title the match did
+    /// not mark as its own is shown whatever it says.
+    #[test]
+    fn a_renamed_fitted_look_shows_its_new_name() {
+        let r6 = |name: &str| fitted(name, DisplayCurve::Channels, "Canon", "EOS R6m2");
+        let mut renamed = r6("Canon EOS R6m2 Faithful");
+        renamed.name = "fitted/My Faithful".into();
+        assert_eq!(renamed.label(), "My Faithful");
+        let mut agx = fitted(
+            "Canon EOS R6m2 Faithful",
+            DisplayCurve::Agx,
+            "Canon",
+            "EOS R6m2",
+        );
+        agx.name = "My Faithful".into();
+        assert_eq!(agx.label(), "My Faithful");
+        // Never renamed: the name, as before.
+        assert_eq!(
+            r6("Canon EOS R6m2 Faithful").label(),
+            "Canon EOS R6m2 Faithful"
+        );
+
+        // Borrowed: the whole title until renamed, then the name.
+        let mut borrowed = fitted(
+            "Canon EOS R5m2 Faithful",
+            DisplayCurve::Channels,
+            "Canon",
+            "EOS R5m2",
+        );
+        borrowed.title = Some(fitted_title(
+            "Canon EOS R5m2 Faithful",
+            "Canon EOS R6m2",
+            Some(40),
+        ));
+        borrowed.comments = std::iter::once(FITTED.to_string())
+            .chain(
+                fitted_declarations(
+                    DisplayCurve::Channels,
+                    "Canon",
+                    "EOS R5m2",
+                    "Canon Faithful",
+                    "Canon EOS R6m2",
+                    40,
+                    2,
+                )
+                .into_iter()
+                .map(|(k, v)| format!("{k}: {v}")),
+            )
+            .collect();
+        assert_eq!(
+            borrowed.label(),
+            "Canon EOS R5m2 Faithful (fitted on Canon EOS R6m2, 40 frames)"
+        );
+        borrowed.name = "R5 Faithful".into();
+        assert_eq!(borrowed.label(), "R5 Faithful");
+        assert_eq!(
+            borrowed.fitted_note("Canon EOS R5m2").as_deref(),
+            Some("fitted on Canon EOS R6m2")
+        );
+
+        // A title of the same shape in a table the match did not mark,
+        // and any other title, are the table's own.
+        let theirs = "Portra 400 (fitted on Canon EOS R6m2, 40 frames)";
+        assert_eq!(entry("Portra", Some(theirs)).label(), theirs);
+        let mut titled = r6("Canon EOS R6m2 Faithful");
+        titled.title = Some("Kodak Portra".into());
+        titled.name = "My Faithful".into();
+        assert_eq!(titled.label(), "Kodak Portra");
+    }
+
     /// The Look section's line over Refit: for the chosen look's table
     /// under the picture's curve, when an earlier fit wrote it; never
     /// for a table of the current fit or a later one, another curve's
@@ -1867,6 +2017,7 @@ mod tests {
     fn the_section_round_trips_in_a_sidecar_under_the_key_look() {
         let edit = crate::Edit {
             look_lut: LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Slide Warm".into()),
                 strength: 0.6,
             },
@@ -1879,6 +2030,35 @@ mod tests {
         assert_eq!(back.look_lut, edit.look_lut);
     }
 
+    /// The switch: off, the look does nothing and keeps its table and
+    /// strength, through a sidecar too; on, it is not written, so an
+    /// edit from before it writes the bytes it always wrote.
+    #[test]
+    fn switched_off_a_look_does_nothing_and_keeps_its_values() {
+        let mut look = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Slide".into()),
+            strength: 0.6,
+        };
+        assert_eq!(look.acting(), Some("Slide"));
+        assert!(!look.is_off());
+        let json = serde_json::to_string(&look).unwrap();
+        assert!(!json.contains("enabled"), "{json}");
+        assert_eq!(serde_json::from_str::<LookLut>(&json).unwrap(), look);
+        look.enabled = false;
+        assert_eq!(look.acting(), None);
+        assert!(look.is_off());
+        assert!(
+            look.look_under(&crate::testing::Unasked, DisplayCurve::Channels)
+                .is_none(),
+            "no table is asked for"
+        );
+        let json = serde_json::to_string(&look).unwrap();
+        assert!(json.contains("\"enabled\":false"), "{json}");
+        assert_eq!(serde_json::from_str::<LookLut>(&json).unwrap(), look);
+        assert!(look.rename("Slide", "Print"), "a rename reaches it off");
+    }
+
     /// A film preset is a look and a strength, so a preset carries the
     /// section, and carries it without being asked.
     #[test]
@@ -1887,6 +2067,7 @@ mod tests {
         assert!(Section::Look.by_default());
         let from = crate::Edit {
             look_lut: LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Slide Warm".into()),
                 strength: 0.4,
             },

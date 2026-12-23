@@ -101,6 +101,10 @@ pub struct Group {
     /// or one from before the names were the bodies' and the folder
     /// [`FITTED_FOLDER`]. None for a run of the match.
     pub look: Option<String>,
+    /// True when this group was split out as a named camera recipe
+    /// (e.g. Fujifilm DR100 recipe with >= 20 frames), rather than a
+    /// base picture style.
+    pub recipe: bool,
 }
 
 impl Group {
@@ -121,6 +125,26 @@ impl Group {
     /// folder.
     pub fn label(&self) -> String {
         file_part(&self.name()).to_string()
+    }
+
+    /// The look's own name as the sheet and results say it, without a
+    /// folder: the renamed look's name when [`stored_name`] resolves to
+    /// one in `existing`, else [`Self::label`].
+    pub fn label_in(&self, existing: &HashMap<String, Existing>) -> String {
+        file_part(&stored_name(self, existing)).to_string()
+    }
+
+    /// Whether the store already holds a fitted table for this group
+    /// (at its canonical path, at the top of the store, or under a
+    /// unique renamed look matching its body and style).
+    pub fn has_existing_fitted(&self, existing: &HashMap<String, Existing>) -> bool {
+        let target = stored_name(self, existing);
+        DisplayCurve::ALL.into_iter().any(|c| {
+            matches!(
+                existing.get(&variant_stem(&target, c)),
+                Some(Existing::Fitted { .. })
+            )
+        })
     }
 
     /// Whether every frame the fit would develop is from one folder:
@@ -207,6 +231,7 @@ pub fn survey_library(
                 style: g.style,
                 frames,
                 look: None,
+                recipe: false,
             },
             recipes,
         ));
@@ -385,6 +410,7 @@ pub(crate) fn survey_with(
                         style: key,
                         frames: Vec::new(),
                         look: None,
+                        recipe: false,
                     },
                     Vec::new(),
                 )
@@ -446,6 +472,7 @@ fn split_recipes(groups: Vec<RecipeGroup>) -> Vec<Group> {
             out.push(Group {
                 style: format!("{}, {r}", base.style),
                 frames,
+                recipe: true,
                 ..base.clone()
             });
         }
@@ -647,6 +674,10 @@ pub enum Existing {
         frames: Option<usize>,
         made_for: MadeFor,
         fit: u32,
+        /// The `(body, style)` the table declares it is for (with
+        /// `body` as [`greycard_core::raw::camera_name`]), when present
+        /// in the header.
+        group: Option<(String, String)>,
     },
     /// Anything else: a table the user put there.
     Own,
@@ -681,12 +712,18 @@ pub fn existing_in(store: &Path) -> HashMap<String, Existing> {
                 .filter(|_| marked)
                 .and_then(|n| n.parse().ok())
                 .or(from_title.and_then(|(_, n)| n));
+            let make = declared(&comments, key::MAKE).unwrap_or_default();
+            let model = declared(&comments, key::MODEL).unwrap_or_default();
+            let group = (!(make.is_empty() && model.is_empty()))
+                .then(|| greycard_core::raw::camera_name(make, model))
+                .zip(declared(&comments, key::STYLE).map(str::to_string));
             let found = match on.filter(|_| marked) {
                 Some(on) => Existing::Fitted {
                     on: on.to_string(),
                     frames,
                     made_for: MadeFor::read(&comments),
                     fit: greycard_edit::look::fit_version(&comments).unwrap_or(1),
+                    group,
                 },
                 None => Existing::Own,
             };
@@ -695,12 +732,26 @@ pub fn existing_in(store: &Path) -> HashMap<String, Existing> {
         .collect()
 }
 
+/// The look's base name from a store stem, stripping the curve suffix
+/// (`.agx`, etc.) when the table declares a non-default display curve.
+fn base_look_name<'a>(stem: &'a str, made_for: &MadeFor) -> &'a str {
+    match made_for {
+        MadeFor::Curve(c) if *c != DisplayCurve::Channels => {
+            stem.strip_suffix(&format!(".{}", c.key())).unwrap_or(stem)
+        }
+        _ => stem,
+    }
+}
+
 /// Where the look of `g` is kept, as the store names it: where a refit
 /// asked; else in [`FITTED_FOLDER`], unless the match's tables for it
-/// are at the top of the store, where it wrote every look before that
-/// folder was, and there are none in the folder. Those are fitted again
-/// where they are, so the edits that name them take the new fit.
-pub(crate) fn stored_name(g: &Group, existing: &HashMap<String, Existing>) -> String {
+/// are at the top of the store (where it wrote every look before that
+/// folder was) or the user renamed the look (found by its declared
+/// `make`, `model`, and `style` header lines), and there are none at
+/// the canonical path in the folder. Those are fitted again where they
+/// are, so the edits that name them take the new fit and a custom name
+/// survives refits.
+pub fn stored_name(g: &Group, existing: &HashMap<String, Existing>) -> String {
     if let Some(look) = &g.look {
         return look.clone();
     }
@@ -715,10 +766,32 @@ pub(crate) fn stored_name(g: &Group, existing: &HashMap<String, Existing>) -> St
         })
     };
     if fitted(&bare) && !fitted(&in_folder) {
-        bare
-    } else {
-        in_folder
+        return bare;
     }
+    if !fitted(&in_folder) {
+        let mut matches = std::collections::BTreeSet::new();
+        for (stem, entry) in existing {
+            if let Existing::Fitted {
+                made_for,
+                group: Some((body, style)),
+                ..
+            } = entry
+                && body.eq_ignore_ascii_case(&g.camera)
+                && style == &g.style
+            {
+                matches.insert(base_look_name(stem, made_for).to_string());
+            }
+        }
+        // Only reuse when one distinct look matches; if two looks
+        // declare the same body and style (e.g. a kept copy or a
+        // half-finished rename), fall back to the group's own name.
+        if matches.len() == 1
+            && let Some(found) = matches.into_iter().next()
+        {
+            return found;
+        }
+    }
+    in_folder
 }
 
 /// Whether a table for `camera`, fitted under `curve`, may be written
@@ -1172,14 +1245,20 @@ pub(crate) fn camera_jpeg(path: &Path) -> Result<Picture, String> {
 }
 
 /// The edit a frame is developed under for the fit: the default, on
-/// the run's display curve. Before tables declared their curve this
-/// was the default edit alone, so every table fitted then was fitted
-/// under per channel whatever the open picture was on; before fit 3
-/// (`greycard_match::FIT_VERSION`) the finish clamped per channel
-/// where it now has the gamut op.
+/// the run's display curve, with capture sharpening off (the fit
+/// downscales to [`LONG_EDGE`] and averages flat blocks, where capture
+/// sharpening adds CPU cost without changing the color table). Before
+/// tables declared their curve this was the default edit alone, so
+/// every table fitted then was fitted under per channel whatever the
+/// open picture was on; before fit 3 (`greycard_match::FIT_VERSION`)
+/// the finish clamped per channel where it now has the gamut op.
 pub(crate) fn fit_edit(curve: DisplayCurve) -> Edit {
     Edit {
         display_curve: curve,
+        sharpen: greycard_edit::Sharpen {
+            enabled: false,
+            ..greycard_edit::Sharpen::default()
+        },
         ..Edit::default()
     }
 }
@@ -1197,6 +1276,10 @@ fn measure(
 ) -> Result<Kept, String> {
     let mut developed =
         crate::worker::FrameDevelop::develop(&frame.path, &fit_edit(curve), lenses)?;
+    // Downscale once in linear light before the registration and
+    // exposure-matching passes, instead of repeating the full-size
+    // resize inside every finish().
+    developed.fit_long_edge(LONG_EDGE);
     let jpeg = camera_jpeg(&frame.path)?;
     let laid = lay(&mut developed, &jpeg, curve)?;
     let m = matched(&mut developed, &laid, curve)?;
@@ -1512,17 +1595,20 @@ fn log_monochrome(name: &str, x: &[[f32; 3]], y: &[[f32; 3]]) {
 }
 
 /// Whether a fitted table may be written: its greys rendered
-/// alike, one cast or none along the axis, and its lightness rising
+/// alike, one cast or none along the axis where its pairs `x` and `y`
+/// (each pair's frame in `frames`) show no grey the fit follows, and its lightness rising
 /// ([`greycard_match::grey`]). The log says the numbers either way.
-fn greys_hold(name: &str, model: &Model) -> bool {
-    let axis = model.grey_axis();
+fn greys_hold(name: &str, model: &Model, x: &[[f32; 3]], y: &[[f32; 3]], frames: &[usize]) -> bool {
+    let axis = model.grey_axis_on(x, y, frames);
     let holds = axis.holds();
     tracing::info!(
         "camera match {name}: greys cast a {:+.4} b {:+.4} per unit of lightness, drifting by up \
-         to {:.4}; lightness falls by up to {:.4} (at {:.2}); {}",
+         to {:.4}, {:.4} where the frames show no grey; lightness falls by up to {:.4} (at \
+         {:.2}); {}",
         axis.cast[0],
         axis.cast[1],
         axis.drift,
+        axis.unseen,
         axis.fall,
         axis.fall_at,
         if holds { "kept" } else { TINTS_GREYS }
@@ -1723,7 +1809,7 @@ fn run_with(
         camera: g.camera.clone(),
         maker: g.maker.clone(),
         style: g.style.clone(),
-        name: g.label(),
+        name: g.label_in(&existing),
         outcome: Outcome::Canceled,
         dropped: Vec::new(),
         left_out: g.left_out(),
@@ -1739,6 +1825,8 @@ fn run_with(
         .chain((0..groups.len()).filter(|&i| !reads(i)))
         .collect();
     let mut kept_for: HashMap<usize, Vec<Kept>> = HashMap::new();
+    // The tables written in this run, so no two groups write one file.
+    let mut claimed: BTreeSet<String> = BTreeSet::new();
     // Frames to develop across the run, for the bar: every group not
     // skipped, less a borrower's when its donor turns out not to be
     // fitted.
@@ -1753,7 +1841,7 @@ fn run_with(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let name = g.label();
+        let name = g.label_in(&existing);
         let mut result = GroupResult {
             camera: g.camera.clone(),
             maker: g.maker.clone(),
@@ -1849,10 +1937,10 @@ fn run_with(
         // is fitted in memory and nothing of it is written.
         if matches!(plans[i], Plan::Donor) {
             if kept.len() >= MIN_FRAMES {
-                let (x, y, _) = stacked(&kept);
+                let (x, y, ids) = stacked(&kept);
                 log_monochrome(&name, &x, &y);
                 let model = Model::fit(&x, &y, LutParams::default());
-                if !greys_hold(&name, &model) {
+                if !greys_hold(&name, &model, &x, &y, &ids) {
                     result.outcome = Outcome::Refused(TINTS_GREYS.to_string());
                     results[i] = Some(result);
                     continue;
@@ -1916,7 +2004,7 @@ fn run_with(
                     }
                 })
             };
-            if !greys_hold(&name, &model) {
+            if !greys_hold(&name, &model, &x, &y, &ids) {
                 // Said with the groups that have no table, below.
                 result.outcome = Outcome::Refused(TINTS_GREYS.to_string());
                 results[i] = Some(result);
@@ -1924,7 +2012,10 @@ fn run_with(
             }
             result.radial = radial_lines(&model, &kept);
             result.replaced = replaces;
-            let written = write_look(store, &stored, g, &g.camera, kept.len(), curve, &model);
+            let written = claim(&mut claimed, &stored, curve).and_then(|()| {
+                write_look(store, &stored, g, &g.camera, kept.len(), curve, &model)
+                    .map_err(|e| e.to_string())
+            });
             result.outcome = match written {
                 Ok(path) => {
                     let coupling = model.coupling();
@@ -1945,8 +2036,9 @@ fn run_with(
                         held_out,
                     }
                 }
-                Err(e) => Outcome::Failed(e.to_string()),
+                Err(why) => Outcome::Failed(why),
             };
+            log_unwritten(&result);
             progress(Progress::Done(result.clone()));
             results[i] = Some(result);
         } else {
@@ -1992,7 +2084,10 @@ fn run_with(
             result.radial = radial_lines(model, &kept);
             result.replaced = replaces.clone();
             let stored = stored_name(g, &existing);
-            result.outcome = match write_look(store, &stored, g, from, frames, curve, model) {
+            let written = claim(&mut claimed, &stored, curve).and_then(|()| {
+                write_look(store, &stored, g, from, frames, curve, model).map_err(|e| e.to_string())
+            });
+            result.outcome = match written {
                 Ok(_) => {
                     result.in_fitted =
                         greycard_edit::look::folder_part(&stored) == Some(FITTED_FOLDER);
@@ -2001,7 +2096,7 @@ fn run_with(
                         measured,
                     }
                 }
-                Err(e) => Outcome::Failed(e.to_string()),
+                Err(why) => Outcome::Failed(why),
             };
         } else if let Outcome::Canceled = result.outcome {
             result.outcome = match &plans[i] {
@@ -2014,13 +2109,51 @@ fn run_with(
                 Plan::Donor => Outcome::Skipped(NOT_CHOSEN.to_string()),
             };
         }
+        log_unwritten(result);
         progress(Progress::Done(result.clone()));
     }
+    // A group the cancel kept the run from reaching.
     groups
         .iter()
         .zip(results)
-        .map(|(g, r)| r.unwrap_or_else(|| canceled(g)))
+        .map(|(g, r)| {
+            r.unwrap_or_else(|| {
+                let result = canceled(g);
+                log_unwritten(&result);
+                result
+            })
+        })
         .collect()
+}
+
+/// Takes the table `stored` writes under `curve` for one group of a
+/// run, or says why not: another group of the run has it already. A
+/// sheet that names groups refuses such a name before the run, but two
+/// groups must never write one file, so the run holds to it too. The
+/// names are compared in any letter case, as a Mac's or Windows' disk
+/// compares them.
+fn claim(claimed: &mut BTreeSet<String>, stored: &str, curve: DisplayCurve) -> Result<(), String> {
+    let stem = variant_stem(stored, curve);
+    if claimed.insert(stem.to_lowercase()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "another group of this run writes {stem}.cube, which is left as it wrote it"
+        ))
+    }
+}
+
+/// Says in the log, in the sheet's words, why a group ends with no
+/// look: once a group, as its result is posted. A refusal is left out,
+/// as [`greys_hold`] has said it.
+fn log_unwritten(result: &GroupResult) {
+    match result.outcome {
+        Outcome::Fitted { .. } | Outcome::Borrowed { .. } | Outcome::Refused(_) => {}
+        Outcome::Failed(_) => tracing::warn!("camera match: {}", result.line()),
+        Outcome::Skipped(_) | Outcome::Canceled => {
+            tracing::info!("camera match: {}", result.line())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2434,6 +2567,7 @@ mod tests {
             style: "Canon Faithful".into(),
             frames,
             look: None,
+            recipe: false,
         };
         assert_eq!(g.left_out(), 30);
         assert!(g.one_folder());
@@ -2448,6 +2582,7 @@ mod tests {
             style: "Canon Faithful".into(),
             frames,
             look: None,
+            recipe: false,
         }
     }
 
@@ -2725,6 +2860,7 @@ mod tests {
                 .map(|i| frame(&format!("{camera}/{}", i % 2), i, true))
                 .collect(),
             look: None,
+            recipe: false,
         };
         let groups = vec![
             group("Canon EOS R6m2", "Canon Faithful", 50),
@@ -2757,6 +2893,7 @@ mod tests {
             style: "Canon Faithful".into(),
             frames: (0..3).map(|i| frame("a", i, true)).collect(),
             look: None,
+            recipe: false,
         }];
         let mut heard = Vec::new();
         let results = run(
@@ -2794,6 +2931,52 @@ mod tests {
         let lin = decode3(x);
         let warm = [lin[0] * 1.06, lin[1], lin[2] * 0.92];
         encode3(warm.map(|v| v.clamp(0.0, 1.0).powf(0.95)))
+    }
+
+    /// A style that tints its shadows and highlights apart (Fujifilm's
+    /// Classic Neg.), over frames that show greys from dark to light:
+    /// the fit follows the greys it saw, so its table is written, though
+    /// its cast drifts past what the check allows on greys never seen.
+    #[test]
+    fn a_split_tone_on_greys_the_frames_show_is_kept() {
+        use greycard_match::color::{decode3, encode3, from_oklab, oklab};
+        let split = |x: [f32; 3]| {
+            let mut lab = oklab(decode3(camera_of(x)));
+            let t = ((lab[0] - 0.6) / 0.3).clamp(-1.0, 1.0);
+            let fade = (1.0 - lab[1].hypot(lab[2]) / 0.15).clamp(0.0, 1.0);
+            lab[1] += 0.003 * t * fade;
+            lab[2] += 0.01 * t * fade;
+            encode3(from_oklab(lab)).map(|v| v.clamp(0.0, 1.0))
+        };
+        let (mut x, mut y, mut ids) = (vec![], vec![], vec![]);
+        for seed in 1..=24 {
+            for p in synthetic_pairs(seed).pairs {
+                x.push(p.render);
+                y.push(split(p.render));
+                ids.push(seed);
+            }
+        }
+        // Greys from dark to light, spread over four of the frames.
+        for k in 0..=1200 {
+            let g = 0.05 + 0.9 * k as f32 / 1200.0;
+            for d in [-0.004f32, 0.0, 0.004] {
+                let r = [g + d, g, g - d];
+                x.push(r);
+                y.push(split(r));
+                ids.push(1 + k % 4);
+            }
+        }
+        let model = Model::fit(&x, &y, LutParams::default());
+        let unseen = model.grey_axis();
+        assert!(!unseen.holds(), "{unseen:?}");
+        assert!(
+            greys_hold("split", &model, &x, &y, &ids),
+            "{:?}",
+            model.grey_axis_on(&x, &y, &ids)
+        );
+        // The same greys, all from one frame, are no camera's grey.
+        let one: Vec<usize> = ids.iter().map(|_| 1).collect();
+        assert!(!greys_hold("split", &model, &x, &y, &one));
     }
 
     /// One synthetic frame's block pairs over a grid, spread through
@@ -2839,10 +3022,11 @@ mod tests {
                 })
                 .collect(),
             look: None,
+            recipe: false,
         }
     }
 
-    fn scratch_store(what: &str) -> PathBuf {
+    fn scratch_store(what: &str) -> crate::testing::Scratch {
         crate::testing::scratch_dir(&format!("match-{what}"))
     }
 
@@ -2959,6 +3143,40 @@ mod tests {
         greycard_core::lut::Lut3d::load(&store.join(format!("{name}.cube")))
             .unwrap()
             .title
+    }
+
+    /// Two groups of one run that resolve to one file, here one named
+    /// for the other's own name in another letter case as a sheet that
+    /// did not check would let it: the first writes, the second fails
+    /// with the reason in its line, and the first's table is left as it
+    /// wrote it.
+    #[test]
+    fn two_groups_of_a_run_never_write_one_file() {
+        let first = synthetic_group("Canon EOS R6m2", "Canon Faithful", 24);
+        let mut second = synthetic_group("Canon EOS R6m2", "Canon Standard", 24);
+        second.look = Some(format!("{FITTED_FOLDER}/{}", first.name().to_uppercase()));
+        let groups = vec![first.clone(), second];
+        let store = scratch_store("one-file");
+        let (results, _) = run_synthetic(&groups, &store, false, &[]);
+        assert!(
+            matches!(results[0].outcome, Outcome::Fitted { .. }),
+            "{:?}",
+            results[0]
+        );
+        let Outcome::Failed(why) = &results[1].outcome else {
+            panic!("{:?}", results[1]);
+        };
+        assert!(why.contains("another group of this run"), "{why}");
+        assert!(
+            results[1].line().contains("not written"),
+            "{}",
+            results[1].line()
+        );
+        let name = format!("{FITTED_FOLDER}/{}", first.name());
+        assert_eq!(written(&store), std::slice::from_ref(&name));
+        let text = std::fs::read_to_string(store.join(format!("{name}.cube"))).unwrap();
+        assert!(text.contains("Canon Faithful"), "{text}");
+        assert!(!text.contains("Canon Standard"), "{text}");
     }
 
     /// Twenty-four synthetic frames of one body fit and write a table
@@ -3324,6 +3542,7 @@ mod tests {
             frames: Some(frames),
             made_for: MadeFor::Curve(CH),
             fit: FIT_VERSION,
+            group: None,
         };
         let r6 = "Canon EOS R6m2";
         // (a) A fit of this body replaces a fit of this body from no
@@ -3347,6 +3566,7 @@ mod tests {
             frames: None,
             made_for: MadeFor::Curve(CH),
             fit: FIT_VERSION,
+            group: None,
         };
         assert_eq!(may_write(Some(&untold), r6, false, 20, CH, false), Ok(None));
         // An earlier fit's table is replaced by this fit from fewer
@@ -3356,6 +3576,7 @@ mod tests {
             frames: Some(40),
             made_for: MadeFor::Curve(CH),
             fit: FIT_VERSION - 1,
+            group: None,
         };
         assert_eq!(
             may_write(Some(&earlier), r6, false, 24, CH, false),
@@ -3369,6 +3590,7 @@ mod tests {
             frames: Some(40),
             made_for: MadeFor::Curve(CH),
             fit: 3,
+            group: None,
         };
         assert_eq!(may_write(Some(&fit3), r6, false, 24, CH, false), Ok(None));
         // A table borrowed from another body is replaced by a fit and
@@ -3378,6 +3600,7 @@ mod tests {
             frames: Some(60),
             made_for: MadeFor::Curve(CH),
             fit: FIT_VERSION,
+            group: None,
         };
         assert_eq!(
             may_write(Some(&borrowed), r6, false, 20, CH, false),
@@ -3465,6 +3688,7 @@ mod tests {
                 frames: Some(22),
                 made_for: MadeFor::Curve(DisplayCurve::Agx),
                 fit: FIT_VERSION,
+                group: Some(("Canon EOS R5m2".into(), "Canon Faithful".into())),
             })
         );
         // A run under per channel writes each look's own file beside
@@ -3883,6 +4107,7 @@ mod tests {
             frames: Some(22),
             made_for,
             fit: FIT_VERSION,
+            group: None,
         };
         let agx = || fitted(MadeFor::Curve(DisplayCurve::Agx));
         let in_store = |files: &[(&str, Existing)]| -> HashMap<String, Existing> {
@@ -3906,6 +4131,139 @@ mod tests {
         g.look = Some("Mine/My R6".into());
         assert_eq!(stored_name(&g, &both), "Mine/My R6");
         assert_eq!((g.name(), g.label()), ("Mine/My R6".into(), "My R6".into()));
+    }
+
+    /// A fitted look that the user renamed keeps its custom name on
+    /// refit: `stored_name` matches it by its declared `(body, style)`
+    /// header lines (ignoring case on the body, as `makes()` does),
+    /// across display curve variants and folders, without touching
+    /// another body's or style's look — and skips reuse when two
+    /// distinct looks declare the same body and style.
+    #[test]
+    fn a_renamed_fitted_look_keeps_its_name_on_refit() {
+        let mut g = synthetic_group("Fujifilm X-H2", "Astia, Color +2", 1);
+        g.make = "Fujifilm".into();
+        g.model = "X-H2".into();
+        let entry = |body: &str, style: &str, curve: DisplayCurve| Existing::Fitted {
+            on: body.into(),
+            frames: Some(40),
+            made_for: MadeFor::Curve(curve),
+            fit: FIT_VERSION,
+            group: Some((body.into(), style.into())),
+        };
+        let in_store = |files: &[(&str, Existing)]| -> HashMap<String, Existing> {
+            files
+                .iter()
+                .map(|(n, e)| (n.to_string(), e.clone()))
+                .collect()
+        };
+        // Renamed inside `fitted/`, under per-channel, AgX, or both
+        // curves of the same look.
+        let renamed = in_store(&[(
+            "fitted/Reggie's Portra",
+            entry("Fujifilm X-H2", "Astia, Color +2", CH),
+        )]);
+        assert_eq!(stored_name(&g, &renamed), "fitted/Reggie's Portra");
+        assert_eq!(g.label_in(&renamed), "Reggie's Portra");
+        let renamed_both_curves = in_store(&[
+            (
+                "fitted/Reggie's Portra",
+                entry("Fujifilm X-H2", "Astia, Color +2", CH),
+            ),
+            (
+                "fitted/Reggie's Portra.agx",
+                entry("Fujifilm X-H2", "Astia, Color +2", DisplayCurve::Agx),
+            ),
+        ]);
+        assert_eq!(
+            stored_name(&g, &renamed_both_curves),
+            "fitted/Reggie's Portra"
+        );
+        // Body match ignores ASCII case, matching `makes()`.
+        let different_case = in_store(&[(
+            "fitted/Reggie's Portra",
+            entry("FUJIFILM X-H2", "Astia, Color +2", CH),
+        )]);
+        assert_eq!(stored_name(&g, &different_case), "fitted/Reggie's Portra");
+        // Renamed at top level (outside `fitted/`) is also found when unique.
+        let top = in_store(&[(
+            "Reggie's Portra",
+            entry("Fujifilm X-H2", "Astia, Color +2", CH),
+        )]);
+        assert_eq!(stored_name(&g, &top), "Reggie's Portra");
+        // Two distinct looks declaring the same body and style: skip
+        // reuse and write the group's own canonical name instead.
+        let ambiguous = in_store(&[
+            (
+                "Reggie's Portra",
+                entry("Fujifilm X-H2", "Astia, Color +2", CH),
+            ),
+            (
+                "fitted/Everyday Astia",
+                entry("Fujifilm X-H2", "Astia, Color +2", CH),
+            ),
+        ]);
+        assert_eq!(stored_name(&g, &ambiguous), at(&g.name()));
+        assert_eq!(g.label_in(&ambiguous), g.label());
+        // Different body, different style, or user's own table is never matched.
+        let other = in_store(&[
+            (
+                "fitted/Other Body",
+                entry("Fujifilm X-Pro2", "Astia, Color +2", CH),
+            ),
+            ("fitted/Other Style", entry("Fujifilm X-H2", "Astia", CH)),
+            ("fitted/Reggie's Portra", Existing::Own),
+        ]);
+        assert_eq!(stored_name(&g, &other), at(&g.name()));
+    }
+
+    /// A whole run on a store with a renamed look updates that look in
+    /// place across display curves, writes no duplicate under the
+    /// canonical name, and reports the renamed look's own name.
+    #[test]
+    fn a_whole_run_updates_a_renamed_look_in_place() {
+        let store = scratch_store("renamed-run");
+        let mut g = synthetic_group("Canon EOS R6m2", "Canon Faithful", 22);
+        g.make = "Canon".into();
+        g.model = "EOS R6m2".into();
+        let groups = vec![g];
+        // First run writes the canonical table under `fitted/`.
+        let (first, _) = run_synthetic_under(&groups, &store, CH, false, &[]);
+        assert!(matches!(first[0].outcome, Outcome::Fitted { .. }));
+        assert_eq!(written(&store), [at("Canon EOS R6m2 Faithful")]);
+        // User renames the file to a custom name.
+        std::fs::rename(
+            store.join("fitted/Canon EOS R6m2 Faithful.cube"),
+            store.join("fitted/My Faithful.cube"),
+        )
+        .unwrap();
+        // The list shows it by its new name before any refit, and
+        // after each.
+        let label = || {
+            let looks = greycard_edit_io::looks::list_in(&store);
+            greycard_edit::look::tables_of(&looks, &at("My Faithful"))
+                .iter()
+                .map(|e| e.label().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(label(), ["My Faithful"]);
+        // Subsequent runs (same curve and AgX) update `fitted/My Faithful`
+        // in place and never recreate `fitted/Canon EOS R6m2 Faithful`.
+        for curve in [CH, DisplayCurve::Agx] {
+            let (results, _) = run_synthetic_under(&groups, &store, curve, false, &[]);
+            assert!(
+                matches!(results[0].outcome, Outcome::Fitted { .. }),
+                "{results:?}"
+            );
+            assert_eq!(results[0].name, "My Faithful");
+            assert!(label().iter().all(|l| l == "My Faithful"), "{:?}", label());
+        }
+        assert_eq!(written(&store), [at("My Faithful"), at("My Faithful.agx")]);
+        assert_eq!(
+            title_in(&store, "fitted/My Faithful").as_deref(),
+            Some("My Faithful (fitted on Canon EOS R6m2, 22 frames)")
+        );
+        crate::testing::remove_dir_retry(&store);
     }
 
     /// A look an earlier greycard wrote at the top is fitted again in
@@ -4394,6 +4752,51 @@ mod tests {
                 max_diff < 0.005,
                 "{curve:?}: expected lifted pairs to match target across highlights, max_diff={max_diff:.4}"
             );
+        }
+    }
+
+    /// Reducing the linear working image once with `fit_long_edge`
+    /// produces the exact same finished pixels at every exposure as
+    /// finishing from full size on each pass.
+    #[test]
+    fn fit_long_edge_matches_finishing_from_full_size() {
+        let (w, h) = (160, 100);
+        let mut data = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f32 / (w - 1) as f32;
+                let fy = y as f32 / (h - 1) as f32;
+                data.extend_from_slice(&[
+                    0.02 + 0.6 * fx,
+                    0.02 + 0.5 * fy,
+                    0.02 + 0.4 * (1.0 - fx),
+                ]);
+            }
+        }
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data,
+        };
+        let mut full = crate::worker::FrameDevelop::of_image(image.clone());
+        let mut reduced = crate::worker::FrameDevelop::of_image(image);
+        reduced.fit_long_edge(64);
+        assert_eq!(reduced.image().width, 64);
+
+        let opts = export::Settings {
+            long_edge: Some(64),
+            ..settings()
+        };
+        for curve in DisplayCurve::ALL {
+            for exposure in [-0.6f32, 0.0, 0.45] {
+                let mut edit = fit_edit(curve);
+                edit.light.exposure = exposure;
+                let a = picture_of(&full.finish(&edit, &opts).unwrap());
+                let b = picture_of(&reduced.finish(&edit, &opts).unwrap());
+                assert_eq!(a.width, b.width);
+                assert_eq!(a.height, b.height);
+                assert_eq!(a.data, b.data);
+            }
         }
     }
 

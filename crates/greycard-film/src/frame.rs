@@ -84,8 +84,30 @@ pub struct Halation {
 
 impl Halation {
     /// Upstream's defaults with its preset for a stock's base and
-    /// antihalation layer (`_HALATION_PRESETS`).
+    /// antihalation layer (`_HALATION_PRESETS`). A black and white
+    /// stock's one emulsion takes the first channel's numbers on all
+    /// three ([`Halation::single_emulsion`]).
     pub fn for_film(p: &Profile) -> Self {
+        let h = Self::color(p);
+        if p.is_bw() { h.single_emulsion() } else { h }
+    }
+
+    /// One emulsion widened to three identical channels: the first
+    /// channel's strength and scatter on each, so the halo is neutral.
+    /// Upstream reaches every per-channel constant of a one-channel
+    /// stock through `match_channels`, which takes the first.
+    pub fn single_emulsion(self) -> Self {
+        Self {
+            scatter_core_um: [self.scatter_core_um[0]; 3],
+            scatter_tail_um: [self.scatter_tail_um[0]; 3],
+            scatter_tail_weight: [self.scatter_tail_weight[0]; 3],
+            strength: [self.strength[0]; 3],
+            first_sigma_um: [self.first_sigma_um[0]; 3],
+            ..self
+        }
+    }
+
+    fn color(p: &Profile) -> Self {
         let sigma = match p.use_ {
             Use::Still => 65.0,
             Use::Cine => 50.0,
@@ -204,24 +226,59 @@ impl Image {
 /// The halation resolved for a pitch: per channel, the scatter's
 /// mixture and the bounces' mixture.
 #[derive(Debug, Clone)]
-struct HalationPlan {
-    scatter: Option<(f64, [Mixture; 3])>,
-    halo: Option<([f64; 3], [Mixture; 3], bool)>,
+pub struct HalationPlan {
+    /// The scatter's share and, per channel, its mixture.
+    pub scatter: Option<(f64, [Mixture; 3])>,
+    /// Per channel the bounces' share, their mixture, and whether the
+    /// sum is divided by one plus the share.
+    pub halo: Option<([f64; 3], [Mixture; 3], bool)>,
 }
 
 /// The grain resolved for a pitch and a film.
 #[derive(Debug, Clone)]
-struct GrainPlan {
-    layers: [[Layer; 3]; 3],
-    clouds: [[Blur; 3]; 3],
+pub struct GrainPlan {
+    /// `[sublayer][dye]`.
+    pub layers: [[Layer; 3]; 3],
+    /// Each layer's dye clouds' blur, `[sublayer][dye]`.
+    pub clouds: [[Blur; 3]; 3],
     /// Per channel, the axis the density is read on (the normalized
     /// curve, negated for a positive) and each sublayer's density.
-    axis: [Vec<f64>; 3],
-    sub: [[Vec<f64>; 3]; 3],
-    positive: bool,
-    micro: Option<(f64, Blur)>,
-    density_min: [f64; 3],
-    last: Blur,
+    pub axis: [Vec<f64>; 3],
+    pub sub: [[Vec<f64>; 3]; 3],
+    pub positive: bool,
+    /// One emulsion widened to three channels, a black and white
+    /// stock's: every channel draws the first's random numbers
+    /// ([`GrainPlan::stream_channel`]), so its grain is neutral.
+    pub mono: bool,
+    /// The micro-structure's spread and blur, where it acts.
+    pub micro: Option<(f64, Blur)>,
+    pub density_min: [f64; 3],
+    /// The last blur, in pixels.
+    pub last: Blur,
+}
+
+impl GrainPlan {
+    /// The channel whose random streams channel `c` draws: its own, or
+    /// for one emulsion the first's.
+    pub fn stream_channel(&self, c: usize) -> u32 {
+        if self.mono { 0 } else { c as u32 }
+    }
+}
+
+/// A film's spatial passes resolved for its pitch, laid out for a twin
+/// elsewhere (the GPU's), as [`Model::baked`] lays out the model: what
+/// each pass of [`Film::render_rect`] reads, none for a pass off.
+#[derive(Debug, Clone, Copy)]
+pub struct Plans<'a> {
+    pub seed: u64,
+    pub halation: Option<&'a HalationPlan>,
+    /// The couplers' diffusion.
+    pub couplers: Option<&'a Mixture>,
+    pub grain: Option<&'a GrainPlan>,
+    /// The glare and its blur.
+    pub glare: Option<&'a (GlareParams, Blur)>,
+    /// The unsharp mask's blur and amount.
+    pub unsharp: Option<&'a (Blur, f32)>,
 }
 
 /// A film, printed or scanned, with its spatial passes, for frames of
@@ -229,7 +286,7 @@ struct GrainPlan {
 #[derive(Debug, Clone)]
 pub struct Film {
     model: Model,
-    seed: u64,
+    pub(crate) seed: u64,
     halation: Option<HalationPlan>,
     couplers: Option<Mixture>,
     grain: Option<GrainPlan>,
@@ -415,6 +472,18 @@ impl Film {
 
     pub fn model(&self) -> &Model {
         &self.model
+    }
+
+    /// The passes as they are resolved for this film's pitch.
+    pub fn plans(&self) -> Plans<'_> {
+        Plans {
+            seed: self.seed,
+            halation: self.halation.as_ref(),
+            couplers: self.couplers.as_ref(),
+            grain: self.grain.as_ref(),
+            glare: self.glare.as_ref(),
+            unsharp: self.unsharp.as_ref(),
+        }
     }
 
     /// The reach of each pass, pixels: the halation (scatter and
@@ -769,6 +838,8 @@ fn grain_plan(film: &Profile, g: &GrainParams, px: f64) -> Result<GrainPlan, Err
             why: "a sublayer curve has no positive maximum".into(),
         });
     }
+    let mono = film.is_bw();
+    let g = &if mono { g.single_emulsion() } else { *g };
     let layers = grain::layers(dmax, g, px);
     let clouds =
         std::array::from_fn(|sl| std::array::from_fn(|c| Blur::new(layers[sl][c].cloud_sigma)));
@@ -779,6 +850,7 @@ fn grain_plan(film: &Profile, g: &GrainParams, px: f64) -> Result<GrainPlan, Err
         axis,
         sub,
         positive,
+        mono,
         micro: (ms > 0.0).then(|| (ms, Blur::new(mb))),
         density_min: g.density_min,
         last: Blur::new(g.blur),
@@ -848,9 +920,9 @@ fn grainy(
         let reach = (0..3).map(|sl| g.clouds[sl][c].reach()).max().unwrap_or(0);
         let at = mid.grow(reach, fw, fh);
         let sign = if g.positive { -1.0 } else { 1.0 };
-        let keys: [u32; 3] = std::array::from_fn(|sl| {
-            Rng::key(seed, grain::stream::GRAIN + 3 * c as u32 + sl as u32)
-        });
+        let sc = g.stream_channel(c);
+        let keys: [u32; 3] =
+            std::array::from_fn(|sl| Rng::key(seed, grain::stream::GRAIN + 3 * sc + sl as u32));
         let particles = map_pixels(at, threads, |x, y| {
             let place = Place::on(sign * density[c].at(x, y) as f64, &g.axis[c]);
             std::array::from_fn(|sl| {
@@ -870,7 +942,7 @@ fn grainy(
         }
         if let Some((sigma, blur)) = &g.micro {
             let at = mid.grow(blur.reach(), fw, fh);
-            let key = Rng::key(seed, grain::stream::MICRO + c as u32);
+            let key = Rng::key(seed, grain::stream::MICRO + sc);
             let field = map1(at, threads, |x, y| {
                 Rng::keyed(key, x, y).lognormal(1.0, *sigma)
             });
@@ -910,7 +982,7 @@ impl Place {
         if x >= xs[k - 1] {
             return Self::At(k - 1);
         }
-        let idx = xs.partition_point(|v| *v <= x);
+        let idx = partition_point(xs, x);
         if idx == 0 || idx >= k {
             return Self::Nan;
         }
@@ -930,6 +1002,28 @@ impl Place {
             },
         }
     }
+}
+
+/// The first index of `xs` whose point is over `x`, by the binary
+/// search the standard library's `partition_point` makes today, spelled
+/// out: a real stock's density axis is not quite in order (a few
+/// wiggles of a ten-thousandth along its toe), where any search's
+/// answer is its own, and the GPU's twin must make this one.
+pub fn partition_point(xs: &[f64], x: f64) -> usize {
+    let mut size = xs.len();
+    if size == 0 {
+        return 0;
+    }
+    let mut base = 0;
+    while size > 1 {
+        let half = size / 2;
+        let mid = base + half;
+        if xs[mid] <= x {
+            base = mid;
+        }
+        size -= half;
+    }
+    base + usize::from(xs[base] <= x)
 }
 
 fn crop3(p: &[Plane; 3], r: Rect) -> [Plane; 3] {
@@ -1039,6 +1133,92 @@ mod tests {
             }
         }
         img
+    }
+
+    /// A black and white film's frame, every pass on, is grey: its
+    /// halation, its couplers' spread, and its grain the same on each
+    /// channel to the bit, and its scan alike to the output matrix's
+    /// rounding. With the color passes' numbers (each channel its own
+    /// strength, scatter, coupler column, and random numbers) the
+    /// channels part: the neutral dyes still print them grey, at their
+    /// mean, which is not the one emulsion's density.
+    #[test]
+    fn a_black_and_white_frame_is_grey_through_every_pass() {
+        let pack = crate::testing::synthetic_pack_bw();
+        let p = &pack.profiles["test_bw"];
+        let sp = SpatialParams::for_film(p, 30.0, 42);
+        let h = sp.halation.unwrap();
+        assert!(h.strength[0] > 0.0 && h.strength == [h.strength[0]; 3]);
+        let f = Film::new(&pack, "test_bw", "test_bw_print", &Params::new(), &sp).unwrap();
+        assert!(f.plans().grain.unwrap().mono);
+        let (w, h) = (61, 45);
+        let img = scene(w, h);
+        for path in [Path::Table, Path::Folded] {
+            let out = f.render(&img, path, 3);
+            let worst = out
+                .data
+                .chunks(3)
+                .map(|v| crate::pixel::tests::spread([v[0], v[1], v[2]].map(f64::from)))
+                .fold(0.0, f64::max);
+            assert!(worst < 1e-5, "{path:?}: {worst}");
+        }
+        // Pass by pass, on planes alike, to the bit.
+        let rect = Rect::new(0, 0, w, h);
+        let ramp = |scale: f32| {
+            let mut p = Plane::zeros(rect);
+            for (i, v) in p.data.iter_mut().enumerate() {
+                *v = scale * (0.05 + (i % w) as f32 / w as f32);
+            }
+            [p.clone(), p.clone(), p]
+        };
+        let halo = f.halation(&ramp(1.0), w, h, rect, 2);
+        assert!(halo[0].data == halo[1].data && halo[1].data == halo[2].data);
+        let grain = f.grain(&ramp(2.0), w, h, rect, 2);
+        assert!(grain[0].data == grain[1].data && grain[1].data == grain[2].data);
+        assert!(grain[0].data != ramp(2.0)[0].data);
+
+        let mut color = p.clone();
+        color.channels = crate::pack::Channels::Color;
+        let sp = SpatialParams::for_film(&color, 30.0, 42);
+        let mut pack = pack.clone();
+        pack.profiles.insert(color.id.clone(), color);
+        let f = Film::new(&pack, "test_bw", "test_bw_print", &Params::new(), &sp).unwrap();
+        let grain = f.grain(&ramp(2.0), w, h, rect, 2);
+        assert!(grain[0].data != grain[1].data);
+        let halo = f.halation(&ramp(1.0), w, h, rect, 2);
+        assert!(halo[0].data != halo[2].data);
+        // The full coupler matrix alone, spread: the channels alike
+        // on the flat, apart at an edge, where each channel's
+        // inhibition is its column's.
+        let edges = |pack: &Pack| {
+            let couplers_only = SpatialParams {
+                coupler_diffusion: Some(CouplerDiffusion::default()),
+                ..SpatialParams::off(3.0)
+            };
+            let f = Film::new(
+                pack,
+                "test_bw",
+                "test_bw_print",
+                &Params::new(),
+                &couplers_only,
+            )
+            .unwrap();
+            let mut bars = Plane::zeros(rect);
+            for (i, v) in bars.data.iter_mut().enumerate() {
+                *v = if (i % w) / 8 % 2 == 0 { -1.5 } else { 0.5 };
+            }
+            f.develop(&[bars.clone(), bars.clone(), bars], w, h, rect, 2)
+        };
+        let d = edges(&pack);
+        let apart = d[0]
+            .data
+            .iter()
+            .zip(&d[2].data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(apart > 1e-3, "{apart}");
+        let d = edges(&crate::testing::synthetic_pack_bw());
+        assert!(d[0].data == d[1].data && d[1].data == d[2].data);
     }
 
     #[test]
@@ -1598,6 +1778,67 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    /// The search is its own definition: on an axis out of order its
+    /// answers are these, fixed, whatever another search (or a later
+    /// standard library) would say. Where a first-past-the-point scan
+    /// says 1, 3, and 3 (at 0.25, 0.4, and 0.45), this search's halvings
+    /// land on 3, 6, and 6; the GPU's twin makes the same steps.
+    #[test]
+    fn the_search_on_an_axis_out_of_order_is_its_own() {
+        let xs = [0.0, 0.3, 0.2, 0.5, 0.4, 0.4, 0.9, 0.8, 1.0];
+        for (x, want) in [
+            (-0.1, 0),
+            (0.0, 1),
+            (0.1, 1),
+            (0.25, 3),
+            (0.3, 3),
+            (0.35, 3),
+            (0.4, 6),
+            (0.45, 6),
+            (0.5, 6),
+            (0.85, 6),
+            (0.9, 8),
+            (0.95, 8),
+            (1.0, 9),
+            (1.5, 9),
+        ] {
+            assert_eq!(partition_point(&xs, x), want, "at {x}");
+        }
+        assert_eq!(partition_point(&[], 0.5), 0);
+        assert_eq!(partition_point(&[0.5], 0.5), 1);
+        assert_eq!(partition_point(&[0.5], 0.4), 0);
+    }
+
+    /// The search spelled out was the standard library's when it was
+    /// written, on axes in order and out of it: so spelling it out moved
+    /// no print. Should a later standard library search otherwise, this
+    /// fails and the fixed answers above stand.
+    #[test]
+    fn the_search_is_the_standard_librarys() {
+        let mut state = 7u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for len in [0usize, 1, 2, 3, 7, 16, 255, 256, 257, 1000] {
+            for wiggle in [0.0, 0.01, 0.5] {
+                let xs: Vec<f64> = (0..len)
+                    .map(|i| i as f64 / len.max(1) as f64 + wiggle * (next() - 0.5))
+                    .collect();
+                for _ in 0..200 {
+                    let x = 1.2 * next() - 0.1;
+                    assert_eq!(
+                        partition_point(&xs, x),
+                        xs.partition_point(|v| *v <= x),
+                        "{len} {wiggle} {x}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

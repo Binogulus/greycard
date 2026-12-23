@@ -78,7 +78,7 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
             &region,
             size,
             window,
-            Some("dng-decode-2")
+            Some("dng-decode-3")
         )
     );
     assert_eq!(
@@ -93,13 +93,57 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
                 size,
                 window,
                 Some("linearization-1")
+            ),
+            fill_slot_under(
+                root,
+                dng,
+                &patch,
+                &region,
+                size,
+                window,
+                Some("dng-decode-2")
             )
         ]
     );
     assert_eq!(
         earlier_dng_decodes(),
-        [None, Some("linearization-1".to_string())]
+        [
+            None,
+            Some("linearization-1".to_string()),
+            Some("dng-decode-2".to_string())
+        ]
     );
+    // An ARW's, made on a base the Sony decode moves, likewise; before
+    // it there was no version.
+    let arw = Path::new("/f/DSC00001.ARW");
+    assert_ne!(
+        fill_slot(root, arw, &patch, &region, size, window),
+        old_slot(root, arw, &patch, &region, size, window)
+    );
+    assert_eq!(
+        fill_slot(root, arw, &patch, &region, size, window),
+        fill_slot_under(
+            root,
+            arw,
+            &patch,
+            &region,
+            size,
+            window,
+            Some("sony-decode-1")
+        )
+    );
+    assert_eq!(
+        earlier_fill_slots(root, arw, &patch, &region, size, window),
+        [old_slot(root, arw, &patch, &region, size, window)]
+    );
+    assert_eq!(earlier_sony_decodes(), [None]);
+    // A RAF's slot is the one it had.
+    let raf = Path::new("/f/DSCF0001.RAF");
+    assert_eq!(
+        fill_slot(root, raf, &patch, &region, size, window),
+        old_slot(root, raf, &patch, &region, size, window)
+    );
+    assert!(earlier_fill_slots(root, raf, &patch, &region, size, window).is_empty());
     assert_eq!(
         earlier_headrooms(),
         [
@@ -1000,13 +1044,13 @@ fn past_four_case() -> (WorkingImage, Patch) {
 
 /// An engine on disk whose fills are a test's, on WebGPU, with LaMa's
 /// fill of `patch` kept from before the remove took its window when
-/// `kept`: what it kept.
+/// `kept`: what it kept, and the scratch folder it keeps them in.
 fn past_four_ai(
     name: &str,
     image: &WorkingImage,
     patch: &Patch,
     kept: bool,
-) -> (Ai, Option<FillData>) {
+) -> (Ai, Option<FillData>, crate::testing::Scratch) {
     let dir = crate::testing::scratch_dir(name);
     let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
     ai.providers = vec![Provider::WebGpu, Provider::Cpu];
@@ -1022,7 +1066,7 @@ fn past_four_ai(
         ai.keep_fill(patch, &region, image, window, (Engine::Lama, false), made)
     });
     ai.forget(Some(PathBuf::from("open.CR3")));
-    (ai, kept)
+    (ai, kept, dir)
 }
 
 /// The reviewer's probes: a removal past four times the remove's side,
@@ -1052,7 +1096,7 @@ fn a_removal_past_four_times_the_remove_cannot_make_here_stays_lama_s() {
         ("no-f16", &no_f16),
     ];
     for (name, set) in cases {
-        let (mut ai, kept) = past_four_ai(&format!("past-four-{name}"), &image, &patch, true);
+        let (mut ai, kept, _dir) = past_four_ai(&format!("past-four-{name}"), &image, &patch, true);
         set(&mut ai);
         let kept = kept.unwrap();
         match ai.fill(&patch, &region, &image) {
@@ -1069,7 +1113,8 @@ fn a_removal_past_four_times_the_remove_cannot_make_here_stays_lama_s() {
         assert!(ai.fill_kept(&patch, &region, &image), "{name}");
         assert!(ai.rooms_by_test.len() <= 1, "{name}");
 
-        let (mut ai, _) = past_four_ai(&format!("past-four-{name}-new"), &image, &patch, false);
+        let (mut ai, _, _dir) =
+            past_four_ai(&format!("past-four-{name}-new"), &image, &patch, false);
         set(&mut ai);
         match ai.fill(&patch, &region, &image) {
             Ok((data, engine)) => {
@@ -1093,7 +1138,7 @@ fn a_removal_past_four_times_the_remove_cannot_make_here_stays_lama_s() {
 #[test]
 fn a_lama_fill_past_the_old_cap_is_made_again_by_the_remove() {
     let (image, wide) = past_four_case();
-    let (mut ai, kept) = past_four_ai("fill-past-cap", &image, &wide, true);
+    let (mut ai, kept, _dir) = past_four_ai("fill-past-cap", &image, &wide, true);
     let thin = Patch {
         id: 2,
         radius: 0.002,

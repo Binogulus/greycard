@@ -98,8 +98,33 @@ use crate::worker::ThumbCache;
 /// their picture through it, but only with Texture on, and as at 7 a
 /// raster keeps its key rather than every mask be made again.
 ///
+/// 0x8011: the X-Trans CA's shift fitted as a lens and its guards
+/// widened above green's noise (process 9), 2026-12-15. Here for
+/// 0x800d's reason: the CA is before the masks' tap, so a learned
+/// mask's raster of an X-Trans frame keeps its key.
+///
+/// 0x8013: the profiled denoise's inverse corrects for the share of
+/// the noise the demosaic kept (process 11), 2026-12-18. Here for
+/// 0x800d's reason: the denoise is before the masks' tap, so a learned
+/// mask's raster of a denoised frame keeps its key.
+///
+/// 0x8015: the X-Trans default demosaic blends Markesteijn with
+/// bilinear where the picture is flat (process 12), 2026-12-18. Here
+/// for 0x800d's reason: the demosaic is before the masks' tap, so a
+/// learned mask's raster of an X-Trans frame keeps its key.
+///
+/// 0x8017: Dehaze scales its guided filter's epsilon and airlight floor
+/// by a merge's headroom (process 15), 2026-12-20. Here and not in
+/// `DEVELOP_RECIPE`: Dehaze is past the masks' tap, so no mask's raster
+/// moves.
+///
+/// 0x8019: local contrast shifts Clarity's and Structure's shadow fade
+/// and luminance floor by a merge's headroom (process 17), 2026-12-21.
+/// Here and not in `DEVELOP_RECIPE`: the Detail section is past the
+/// masks' tap.
+///
 /// On a Mac it also carries [`FP16_CHECKED_MAC`].
-pub const EDITED_RECIPE: u16 = 0x800f | FP16_CHECKED_MAC;
+pub const EDITED_RECIPE: u16 = 0x8019 | FP16_CHECKED_MAC;
 
 /// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
 /// learned denoiser's fp16 file, which ran on Core ML only, answered
@@ -118,23 +143,27 @@ pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else {
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x8010 with [`EDITED_RECIPE`]'s 0x800f.
-pub const REDUCED_RECIPE: u16 = 0x8010;
+/// take these ones' place. 0x801a with [`EDITED_RECIPE`]'s 0x8019.
+pub const REDUCED_RECIPE: u16 = 0x801a;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
 /// alone, or the develop past the masks' tap, raises both recipes and
-/// this with it. One re-keyed by the DNG decode alone
-/// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`) leaves both.
+/// this with it. One re-keyed by the DNG or the Sony decode alone
+/// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`,
+/// `greycard_edit::key::PROCESS_BY_SONY_DECODE`), or by the Negative's
+/// measure in the develop key
+/// (`greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE`) or conversion
+/// (`greycard_edit::key::PROCESS_BY_NEGATIVE_CONVERT`), leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (8, 0x800f);
+const RECIPE_FOR_PROCESS: (u32, u16) = (17, 0x8019);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 14] = [
+const RETIRED_RECIPES: [u16; 24] = [
     0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
-    0x800d, 0x800e,
+    0x800d, 0x800e, 0x800f, 0x8010, 0x8011, 0x8012, 0x8013, 0x8014, 0x8015, 0x8016, 0x8017, 0x8018,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked
@@ -323,6 +352,12 @@ pub struct Edited {
     /// not known here counts as not kept, and the reduced develop notes
     /// it again without a decode where its map is still not made.
     undepthed: Mutex<HashMap<(String, u64), DepthWait>>,
+    /// The frames a view shows developed whether or not they hold an
+    /// edit (Compare on Developed's tiles), each with what a raw with no
+    /// sidecar starts with by the window's settings: one with no edit
+    /// shows the pictures of the edit the one-frame view opens it with
+    /// ([`Edited::shows_tile`]), its thumbnail the camera's all the same.
+    tiles: Mutex<HashMap<Key, greycard_edit_io::on_disk::Fresh>>,
 }
 
 /// What the reduced develop's pictures wait on when they are made
@@ -568,6 +603,7 @@ impl Edited {
             dirs: Mutex::new(None),
             made_under: Mutex::new(String::new()),
             undepthed: Mutex::new(HashMap::new()),
+            tiles: Mutex::new(HashMap::new()),
         };
         *this.made_under.lock().expect("made under") = this.under_now();
         // The index makes its keys with the same name.
@@ -1064,6 +1100,59 @@ impl Edited {
         }
     }
 
+    /// The frames a view shows developed, with or without an edit, in
+    /// place of those it showed: Compare on Developed's tiles, or none.
+    pub fn set_tiles(
+        &self,
+        tiles: impl IntoIterator<Item = (Key, greycard_edit_io::on_disk::Fresh)>,
+    ) {
+        *self.tiles.lock().expect("developed tiles") = tiles.into_iter().collect();
+    }
+
+    /// What a raw with no sidecar starts with, for a frame shown
+    /// developed with or without an edit ([`Edited::set_tiles`]); none
+    /// for any other.
+    pub fn tile_fresh(&self, frame: &Key) -> Option<greycard_edit_io::on_disk::Fresh> {
+        self.tiles
+            .lock()
+            .expect("developed tiles")
+            .get(frame)
+            .copied()
+    }
+
+    /// What `frame` shows where it is shown developed whether or not it
+    /// holds an edit (a tile of Compare on Developed): what it
+    /// [`shows`](Edited::shows), and for a frame with no edit the
+    /// pictures of the edit the one-frame view opens it with
+    /// ([`opening_edit`]), under that edit's key, the camera's until they
+    /// are kept. Its sidecar read here, so off the window's thread; a
+    /// frame not shown so is [`Edited::shows`]'s.
+    pub fn shows_tile(&self, frame: &Key) -> Shows {
+        let shows = self.shows(frame);
+        match (shows, self.tile_fresh(frame)) {
+            (Shows::Camera, Some(fresh)) => opening_edit(frame, fresh)
+                .map_or(Shows::Camera, |(edit, _)| {
+                    Shows::Edit(self.key_of(&frame.path, &edit))
+                }),
+            _ => shows,
+        }
+    }
+
+    /// The key of the pictures a tile with no edit wants made, when they
+    /// are not all kept: a frame shown developed with or without an edit
+    /// ([`Edited::shows_tile`]) that holds none, with a cache to keep
+    /// them in. None for any other frame, whose thumbnail says.
+    pub fn tile_behind(&self, frame: &Key) -> Option<u64> {
+        if !self.cache_on() || self.holds(frame) || self.tile_fresh(frame).is_none() {
+            return None;
+        }
+        let Shows::Edit(key) = self.shows_tile(frame) else {
+            return None;
+        };
+        let hash = greycard_library::hash_file(&frame.path).ok()?;
+        (!self.all_kept(&hash, key)).then_some(key)
+    }
+
     /// What a frame whose file and sidecar are out of reach shows: the
     /// pictures of the key found when one was, else of the key its row
     /// gave, else the edit's picture kept last for its content, when the
@@ -1545,6 +1634,38 @@ fn read_key(frame: &Key, iso: Iso, key_of: impl Fn(&Edit) -> u64) -> Read {
     Read::Key(key_of(line.current()))
 }
 
+/// The edit the one-frame view opens `frame` with, and its turn: its
+/// line as the window reads its sidecar (`greycard_edit_io::on_disk`'s
+/// load, the XMP beside it included and its lift taken), a raw with no
+/// sidecar starting as `fresh` says, the window's settings. Nothing is
+/// written: a frame only shown keeps no sidecar. None when there is a
+/// sidecar and it cannot be read, or it holds no such version.
+pub fn opening_edit(frame: &Key, fresh: greycard_edit_io::on_disk::Fresh) -> Option<(Edit, u8)> {
+    let (sidecar, trouble) = read_line(frame, fresh);
+    if let Some(greycard_edit_io::on_disk::Trouble::Unreadable(_)) = trouble {
+        return None;
+    }
+    let line = sidecar.line(frame.version())?;
+    Some((line.current().clone(), sidecar.turn))
+}
+
+/// `frame`'s sidecar as the window reads it, a raw with none starting as
+/// `fresh` says: what the reduced develop and [`opening_edit`] read.
+pub fn read_line(
+    frame: &Key,
+    fresh: greycard_edit_io::on_disk::Fresh,
+) -> (
+    greycard_edit::Sidecar,
+    Option<greycard_edit_io::on_disk::Trouble>,
+) {
+    greycard_edit_io::on_disk::read_edit_fresh(
+        &frame.path,
+        fresh,
+        greycard_edit_io::on_disk::frame_shape,
+        greycard_edit_io::on_disk::Lift::Read,
+    )
+}
+
 /// Whether `edit` is an edit of the frame at `path`, by the rule the
 /// cell's edited mark and the index's `edited` go by
 /// (`greycard_library::is_default_edit`), the learned blend judged
@@ -1691,10 +1812,31 @@ pub fn factor_for(
     ((long / BIG as f32).floor() as usize).max(1)
 }
 
-/// The viewport's texture read back `factor` times smaller each way, a
-/// band of rows at a time so the whole picture is never held at full
-/// size on the CPU.
+/// The viewport's texture read back `factor` times smaller each way:
+/// shrunk on the card and the reduced picture read back, an eighth or
+/// less of the bytes of the texture's halves. Where the card cannot
+/// (no room for the reduced picture, a pipeline it will not build), the
+/// texture is read back whole and reduced on the CPU, a band of rows at
+/// a time ([`read_back_reduced_on_cpu`]).
 pub fn read_back_reduced(
+    ctx: &greycard_gpu::Context,
+    texture: &greycard_gpu::wgpu::Texture,
+    factor: usize,
+) -> Result<WorkingImage, String> {
+    match ctx.read_viewport_shrunk(texture, factor.max(1) as u32) {
+        Ok(reduced) => Ok(reduced),
+        Err(e @ greycard_gpu::Error::Lost(_)) => Err(e.to_string()),
+        Err(e) => {
+            tracing::debug!("the edit's pictures: the shrink on the card failed ({e}); on the CPU");
+            read_back_reduced_on_cpu(ctx, texture, factor)
+        }
+    }
+}
+
+/// [`read_back_reduced`] with the reduction on the CPU: the texture
+/// read back a band of rows at a time, so the whole picture is never
+/// held at full size here, each band averaged as it lands.
+pub fn read_back_reduced_on_cpu(
     ctx: &greycard_gpu::Context,
     texture: &greycard_gpu::wgpu::Texture,
     factor: usize,
@@ -1912,6 +2054,44 @@ pub enum Developed {
     Full(Arc<WorkingImage>),
     /// Already reduced, read back from the viewport's texture.
     Reduced(WorkingImage),
+    /// The half floats sent to the window, at full size: a film's
+    /// print (`FrameKept::printed`), reduced here as a texture read
+    /// back is.
+    Halves(Arc<greycard_render::halves::Halves>),
+}
+
+impl Developed {
+    /// The picture's size, before any reduction made here.
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Developed::Full(image) => (image.width as u32, image.height as u32),
+            Developed::Reduced(image) => (image.width as u32, image.height as u32),
+            Developed::Halves(halves) => (halves.width, halves.height),
+        }
+    }
+}
+
+/// `halves` box-averaged by `factor` each way, its alpha dropped: what
+/// [`read_back_reduced_on_cpu`] makes of a texture holding them, and
+/// refused as it refuses a factor that leaves nothing.
+pub fn reduce_halves_by(
+    halves: &greycard_render::halves::Halves,
+    factor: usize,
+) -> Result<WorkingImage, String> {
+    let factor = factor.max(1);
+    let (width, height) = (halves.width as usize, halves.height as usize);
+    let (w, h) = (width / factor, height / factor);
+    if w == 0 || h == 0 {
+        return Err(format!("a {width}x{height} picture reduced by {factor}"));
+    }
+    let mut data = Vec::with_capacity(w * h * 3);
+    let rows = &halves.pixels[..h * factor * width * 4];
+    reduce_halves(bytemuck::cast_slice(rows), width, factor, &mut data);
+    Ok(WorkingImage {
+        width: w,
+        height: h,
+        data,
+    })
 }
 
 /// One keeping: the frame, its content hash and key, the picture and
@@ -1945,6 +2125,16 @@ pub fn keep(edited: &Edited, job: Keeping, done: impl FnOnce(Key)) {
         }
         Developed::Full(full) => &**full,
         Developed::Reduced(r) => r,
+        Developed::Halves(halves) => match reduce_halves_by(halves, job.factor) {
+            Ok(r) => {
+                reduced = r;
+                &reduced
+            }
+            Err(e) => {
+                tracing::warn!("the edit's pictures of {}: not made: {e}", job.frame.said());
+                return;
+            }
+        },
     };
     let (rw, rh) = (image.width, image.height);
     let reducing = started.elapsed().as_secs_f64();
@@ -2024,17 +2214,21 @@ pub mod tests {
     #[test]
     fn the_edits_recipes_are_new_and_apart() {
         // Raised for this build's process (`greycard_edit::key::PROCESS_KEYED`),
-        // unless each process since was the DNG decode's to re-key.
+        // unless each process since was the DNG or the Sony decode's to
+        // re-key.
         assert_eq!(RECIPE_FOR_PROCESS.1, EDITED_RECIPE & !FP16_CHECKED_MAC);
         let by_decode = |p| {
             greycard_edit::key::PROCESS_BY_DNG_DECODE
                 .iter()
+                .chain(greycard_edit::key::PROCESS_BY_SONY_DECODE)
+                .chain(greycard_edit::key::PROCESS_BY_NEGATIVE_MEASURE)
+                .chain(greycard_edit::key::PROCESS_BY_NEGATIVE_CONVERT)
                 .any(|&(q, _)| q == p)
         };
         assert!(
             (RECIPE_FOR_PROCESS.0 + 1..=greycard_edit::PROCESS).all(by_decode),
-            "a new process: raise both recipes (or DEVELOP_RECIPE, or DNG_DECODE) \
-             and RECIPE_FOR_PROCESS"
+            "a new process: raise both recipes (or DEVELOP_RECIPE, DNG_DECODE, or \
+             SONY_DECODE) and RECIPE_FOR_PROCESS"
         );
         assert!(RECIPE_FOR_PROCESS.0 <= greycard_edit::PROCESS);
         assert_ne!(EDITED_RECIPE, REDUCED_RECIPE);
@@ -2141,6 +2335,21 @@ pub mod tests {
         assert_eq!(edited.key_of(Path::new("not-there/a.dng"), &edit), dng);
         let cr3 = edited.key_known(Path::new("not-there/a.CR3"), &edit);
         assert_eq!(cr3, greycard_edit::key::headroom_key(own, true));
+    }
+
+    /// An ARW's pictures are keyed with the Sony decode's version, as
+    /// its index row is; a RAF's and a NEF's are not.
+    #[test]
+    fn an_arws_pictures_take_the_sony_decode_in() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let edit = Edit::default();
+        let raf = Path::new("not-there/a.RAF");
+        let own = edited.key_known(raf, &edit);
+        let arw = greycard_edit::key::sony_decode_key(own, true);
+        assert_ne!(arw, own);
+        assert_eq!(edited.key_known(Path::new("not-there/a.ARW"), &edit), arw);
+        assert_eq!(edited.key_of(Path::new("not-there/a.arw"), &edit), arw);
+        assert_eq!(edited.key_of(Path::new("not-there/a.NEF"), &edit), own);
     }
 
     /// What the camera's frames are known by: a read only where asked
@@ -3607,5 +3816,71 @@ pub mod tests {
         assert!(name.starts_with(&format!("{} 1700000000 ", dir.display())));
         assert!(name.ends_with(&format!("matching {}", greycard_lens::MATCHING)));
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The viewport's texture shrunk on the card is the CPU's reduction
+    /// of it read back whole (`reduce_halves`, the reference), to
+    /// rounding: at sides the factor does not divide, over values from
+    /// below zero to past one, the alpha (the op's mask) left out.
+    /// Skipped where no adapter is, unless GREYCARD_REQUIRE_GPU says
+    /// one must be.
+    #[test]
+    fn the_shrink_on_the_card_is_the_cpus() {
+        use greycard_gpu::wgpu;
+        let ctx = match greycard_gpu::Context::own() {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "no device for the shrink ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("SKIPPED: no device for the shrink ({e})");
+                return;
+            }
+        };
+        let (w, h) = (1031u32, 677u32);
+        let halves: Vec<half::f16> = (0..w * h * 4)
+            .map(|i| {
+                let x = i.wrapping_mul(2_654_435_761) >> 8;
+                half::f16::from_f32((x % 5000) as f32 / 2000.0 - 0.5)
+            })
+            .collect();
+        let texture = ctx.viewport_texture(w, h).unwrap();
+        ctx.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&halves),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        for factor in [1, 2, 3, 5] {
+            let card = ctx.read_viewport_shrunk(&texture, factor as u32).unwrap();
+            let cpu = read_back_reduced_on_cpu(&ctx, &texture, factor).unwrap();
+            assert_eq!((card.width, card.height), (cpu.width, cpu.height));
+            assert_eq!(
+                (card.width, card.height),
+                ((w as usize) / factor, (h as usize) / factor)
+            );
+            for (i, (a, b)) in card.data.iter().zip(&cpu.data).enumerate() {
+                assert!(
+                    (a - b).abs() <= 1e-6 * b.abs().max(1.0),
+                    "factor {factor}, value {i}: {a} on the card, {b} on the CPU"
+                );
+            }
+        }
+        // A factor past the picture's side is refused, on both.
+        assert!(read_back_reduced(&ctx, &texture, 2000).is_err());
     }
 }

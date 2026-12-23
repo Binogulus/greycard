@@ -100,6 +100,21 @@ fn a_new_section_lands_after_its_first_order_neighbor() {
     );
 }
 
+/// The Negative section heads the Film tab, above the film: a scan is
+/// made a positive before any film look. Develop's order has it no
+/// longer, and a saved Develop order that lists it, from before the
+/// move, drops it there.
+#[test]
+fn negative_heads_the_film_tab_and_leaves_develop() {
+    assert_eq!(first_of("film"), ["negative", "film"]);
+    assert!(!first_of("develop").contains(&"negative"));
+    let saved = names_of(&["look", "negative", "white-balance", "camera"]);
+    let order = reconcile(first_of("develop"), &saved);
+    assert!(!order.iter().any(|n| n == "negative"), "{order:?}");
+    let look = order.iter().position(|n| n == "look").unwrap();
+    assert_eq!(order[look + 1], "white-balance");
+}
+
 /// Every move an order of up to six can have: where the section lands
 /// is just before the one it was dropped on, or last for the end, and
 /// a drop onto itself or just under itself moves nothing.
@@ -365,7 +380,8 @@ fn a_header_dragged_down_or_up_moves_its_section() {
     );
     assert!(camera.1 < look.1 && look.1 < light.1);
 
-    // LIGHT up above the first section shown.
+    // LIGHT up to just above WHITE BALANCE, which heads Develop's
+    // order: LIGHT goes first.
     let wb = header(&app, "WhiteBalanceSection");
     let light = header(&app, "LightSection");
     drag_through(
@@ -377,7 +393,7 @@ fn a_header_dragged_down_or_up_moves_its_section() {
         .into_iter()
         .filter(|n| n != "mask")
         .collect();
-    assert_eq!(shown[..3], names_of(&["light", "white-balance", "camera"]));
+    assert_eq!(shown[..2], names_of(&["light", "white-balance"]));
     assert!(app.get_collapsed_light(), "its fold as it was");
     assert_eq!(saved().get("develop"), Some(&order_of(&app, "develop")));
 }
@@ -456,12 +472,19 @@ fn a_drag_past_the_panes_ends_scrolls_it_and_off_its_side_drops_nothing() {
         .next()
         .unwrap();
     let (at, size) = (view.absolute_position(), view.size());
+    // LIGHT's header for the off-the-side release height: NEGATIVE's
+    // folded header above it pushes it past this short window's view,
+    // where the panel does not build it, so scroll it into view to
+    // measure it, then back to the top for the drags below.
+    let (light_at, light_size) = crate::testing::header(&app, "LightSection");
+    let light_y = light_at.y + light_size.height / 2.0;
+    app.set_panel_scroll(0.0);
+    settle(&app);
     let look = header(&app, "LookSection");
-    let light = header(&app, "LightSection");
     drag_through(
         &app,
         look,
-        &[(look.0, look.1 + 12.0), (at.x - 60.0, light.1)],
+        &[(look.0, look.1 + 12.0), (at.x - 60.0, light_y)],
     );
     assert_eq!(order_of(&app, "develop"), names_of(first_of("develop")));
     assert!(app.get_collapsed_look());
@@ -639,7 +662,8 @@ fn develop_and_masks_share_one_order_and_their_six_sections() {
         "the six shared sections are the same ones"
     );
 
-    // A move on one tab is the other's too.
+    // A move on one tab is the other's too: TINT, at 10 now that
+    // NEGATIVE and FILM are the Film tab's, to the front.
     app.invoke_section_moved("develop".into(), 10, 0, 11);
     let order = order_of(&app, "develop");
     assert_eq!(order[0], "tint");
@@ -721,8 +745,15 @@ fn every_name_in_every_order_is_a_section() {
         app.set_panel_tab(tab.into());
         check(&app, id, view, first_of(view));
     }
+    // Develop's pane has its own three, FOLDERS put away. Library's
+    // loupe and its grid have every one of Library's.
     app.set_folder_tree_shown(true);
     check(&app, "left-stack", "loupe", first_of("loupe"));
+    app.set_culling(true);
+    app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
+    check(&app, "left-stack", "library", first_of("library"));
+    app.set_culling(false);
+    app.set_panel_tab("Develop".into());
     app.set_grid_open(true);
     check(&app, "left-stack", "library", first_of("library"));
 }
@@ -1143,12 +1174,18 @@ fn a_switch_of_the_left_panes_view_remakes_no_list_it_keeps() {
             "the tree's scroll lost: {what}: {at:?} {scrolled:?}"
         );
     };
+    // Develop puts FOLDERS away without unmaking it: its scroll is
+    // there again in Cull and back in Library.
+    let kept_away = |app: &App, what: &str| {
+        settle(app);
+        assert!(folders.is_valid(), "FOLDERS remade: {what}");
+    };
     app.set_grid_open(false);
-    keeps(&app, "to the Loupe");
+    kept_away(&app, "to Develop");
     app.set_culling(true);
     keeps(&app, "into culling");
     app.set_culling(false);
-    keeps(&app, "out of culling");
+    kept_away(&app, "out of culling");
     app.set_grid_open(true);
     keeps(&app, "back to Library");
 
@@ -1289,10 +1326,10 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     }
     settle(&app);
     let made = app.get_adjustment_names().row_count();
-    // M, as the button: the list of sixteen may hide the button. M
+    // Shift+M, as the button: the list of sixteen may hide the button. It
     // wants a frame on show.
     app.set_selected(0);
-    press(&app, "m");
+    crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_adjustment_names().row_count(), made, "none made");
     assert_eq!(app.get_target(), 0);
@@ -1389,8 +1426,9 @@ fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
                     continue;
                 }
                 let dragged = model[from].clone();
-                // The tree scrolled a little, to see that it stays so.
-                if dragged != "folders" {
+                // The tree scrolled a little, to see that it stays so:
+                // in Library, the Loupe's Develop putting it away.
+                if grid && dragged != "folders" {
                     let pane =
                         ElementHandle::find_by_element_id(&app, "FoldersSection::folder-pane")
                             .next()
@@ -1398,8 +1436,8 @@ fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
                     pane.scroll(0.0, -60.0);
                     settle(&app);
                 }
-                let folders = element(&app, "FoldersSection").expect("FOLDERS");
-                let scrolled = first_row(&app);
+                let folders = grid.then(|| element(&app, "FoldersSection").expect("FOLDERS"));
+                let scrolled = grid.then(|| first_row(&app));
                 let before = slots(&app, "left-stack");
                 assert_eq!(before.len(), len);
                 moved(&app, name, from, slot, NO_NEXT);
@@ -1408,13 +1446,15 @@ fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
                 let least = kept_rows(&model, &after).len();
                 let kept = before.iter().filter(|s| s.is_valid()).count();
                 assert_eq!(kept, least, "{name} {from} to {slot}: {model:?} {after:?}");
-                if dragged != "folders" {
+                if let (Some(folders), Some(scrolled)) = (&folders, &scrolled)
+                    && dragged != "folders"
+                {
                     assert!(
                         folders.is_valid(),
                         "{name} {from} to {slot}: FOLDERS remade"
                     );
                     assert_eq!(
-                        first_row(&app),
+                        &first_row(&app),
                         scrolled,
                         "{name} {from} to {slot}: the scroll"
                     );
@@ -1516,7 +1556,7 @@ fn a_cancel_lets_the_drag_go_without_a_release() {
     assert!(app.get_collapsed_look(), "LOOK never folded");
 }
 
-/// A frozen frame shows none of the develop tabs, so New mask by M
+/// A frozen frame shows none of the develop tabs, so New mask by Shift+M
 /// makes nothing there, and nothing is left to scroll to MASK when the
 /// frame thaws: the reveal is only ever for a mask just made on show.
 #[test]
@@ -1533,7 +1573,7 @@ fn new_mask_on_a_frozen_frame_leaves_no_reveal_waiting() {
     app.set_selected(0);
     app.set_frozen(true);
     settle(&app);
-    press(&app, "m");
+    crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_target(), 0, "no mask made");
     app.set_frozen(false);
@@ -2095,13 +2135,13 @@ fn capture_the_section_headers() {
     }
 }
 
-/// The Film tab has the FILM section alone, and Develop none: a saved
+/// The Film tab has NEGATIVE and FILM, and Develop neither: a saved
 /// Develop order from the first cut, FILM after Light, loses it there,
-/// and the Film tab starts with it whatever is saved for it.
+/// and the Film tab starts with both whatever is saved for it.
 #[test]
 fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
     let _scratch = Scratch::new("film-tab");
-    assert_eq!(first_of("film"), ["film"]);
+    assert_eq!(first_of("film"), ["negative", "film"]);
     assert!(!first_of("develop").contains(&"film"));
     let mut cut: Vec<String> = names_of(first_of("develop"));
     let light = cut.iter().position(|n| n == "light").unwrap();
@@ -2115,9 +2155,12 @@ fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
     show(&app, &file);
     let kept: Vec<String> = cut.iter().filter(|n| *n != "film").cloned().collect();
     assert_eq!(order_of(&app, "develop"), kept);
-    assert_eq!(order_of(&app, "film"), names_of(&["film"]));
+    assert_eq!(order_of(&app, "film"), names_of(&["negative", "film"]));
     // Reconciled alone: dropped where it is not the view's, put first
     // where the saved one lacks it.
     assert_eq!(reconcile(first_of("develop"), &cut), kept);
-    assert_eq!(reconcile(first_of("film"), &[]), names_of(&["film"]));
+    assert_eq!(
+        reconcile(first_of("film"), &[]),
+        names_of(&["negative", "film"])
+    );
 }

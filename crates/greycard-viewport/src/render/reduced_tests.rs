@@ -331,6 +331,7 @@ fn a_picture_past_the_devices_textures_draws_reduced_in_its_own_geometry() {
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: Vec::new(),
         refined: None,
@@ -474,6 +475,7 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: vec![Some(raster)],
         refined: None,
@@ -624,6 +626,7 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
                         .collect(),
                     ..Default::default()
                 },
+                aspect: 1.0,
                 enabled: true,
                 rasters: Vec::new(),
                 refined: None,
@@ -778,6 +781,9 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
     let Some((big, big_queue)) = device("the whole picture for the drift") else {
         return;
     };
+    // One renderer a device, put to every case: building one compiles
+    // the shader, seconds on a software GPU.
+    let mut big = Renderer::new(&big, &big_queue);
     for (w, h, k) in [
         (701usize, 233usize, 3usize),
         (700, 311, 3),
@@ -799,6 +805,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
         else {
             return;
         };
+        let mut small = Renderer::new(&small, &small_queue);
         // Boxes: near the near edge, the middle, and near the far one
         // (the measure's window of two boxes each side inside the
         // picture), each way.
@@ -835,8 +842,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                 (w as f32 / 2.0, mid)
             };
             for zoom in [1.0f32, 3.0] {
-                let centroid = |d: &gpu::Device, q: &gpu::Queue| {
-                    let mut r = Renderer::new(d, q);
+                let centroid = |r: &mut Renderer| {
                     r.upload(&halves);
                     let v = view_of(w, h, zoom, center);
                     let n = 64u32;
@@ -862,8 +868,8 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                     // In the picture's pixels from the box's center.
                     ((s / m) - f64::from(n) / 2.0) / f64::from(zoom)
                 };
-                let whole = centroid(&big, &big_queue);
-                let reduced = centroid(&small, &small_queue);
+                let whole = centroid(&mut big);
+                let reduced = centroid(&mut small);
                 let what = format!(
                     "{w}x{h} k {k}, {} box {at}, zoom {zoom}",
                     if vertical { "column" } else { "row" }
@@ -879,8 +885,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
             }
             // The pick at the box's middle reads it bright, and just
             // past it dark.
-            let mut r = Renderer::new(&small, &small_queue);
-            r.upload(&halves);
+            small.upload(&halves);
             let (inside, past) = if vertical {
                 (
                     (lo as i64 + k as i64 / 2, h as i64 / 2),
@@ -892,7 +897,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                     (w as i64 / 2, lo as i64 + k as i64),
                 )
             };
-            let read = |(x, y): (i64, i64)| r.sample(x, y, 0).unwrap().expect("on it")[0];
+            let read = |(x, y): (i64, i64)| small.sample(x, y, 0).unwrap().expect("on it")[0];
             assert!(read(inside) > 0.8, "{w}x{h} box {at}: the pick inside");
             assert!(read(past) < 0.1, "{w}x{h} box {at}: the pick past it");
         }
@@ -991,4 +996,32 @@ fn peaking_on_a_reduced_picture_takes_the_texels_spread() {
         0,
         "the tile: the device against the CPU at the texels' spread"
     );
+}
+
+/// The engine's reduce of a held slider's picture
+/// (`greycard_render::reduce::reduce_to_cover`) is the viewport's own of
+/// a picture past the device ([`reduce::plane`]), to the rounding of the
+/// sums, at sides the factor divides and at ones it does not: so its
+/// texture is read at the factor it was made by, each texel where its
+/// block is.
+#[test]
+fn the_engine_s_held_reduce_is_the_viewport_s() {
+    for (w, h) in [(60usize, 40usize), (61, 43), (47, 64)] {
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: (0..w * h * 3)
+                .map(|i| (i * 37 % 101) as f32 / 101.0)
+                .collect(),
+        };
+        for k in [2usize, 3, 5] {
+            let got = greycard_render::reduce::reduce_to_cover(&image, k);
+            let want = reduce::plane::<f32, 3>(&image.data, w, h, k, |v| v, |v| v);
+            let size = reduce::reduced_size(w as u32, h as u32, k as u32);
+            assert_eq!((got.width as u32, got.height as u32), size);
+            for (a, b) in got.data.iter().zip(&want) {
+                assert!((a - b).abs() < 1e-6, "{w}x{h} by {k}: {a}, {b}");
+            }
+        }
+    }
 }

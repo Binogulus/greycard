@@ -110,17 +110,18 @@ pub enum CameraStars {
     /// again.
     Read,
     /// As a reader that knows them has them (the index's row), with no
-    /// file read.
-    Given(xmp::Inside),
+    /// file read. Boxed: the words are a whole meta, which would make
+    /// every `Read` as large.
+    Given(Box<xmp::Inside>),
 }
 
 impl CameraStars {
     /// Given: these stars, and no words.
     pub fn stars(stars: Option<u8>) -> Self {
-        CameraStars::Given(xmp::Inside {
+        CameraStars::Given(Box::new(xmp::Inside {
             stars,
             ..xmp::Inside::default()
-        })
+        }))
     }
 }
 
@@ -349,21 +350,34 @@ pub fn fresh_sidecar_lifted(f: &Path, fresh: Fresh, lift: Lift) -> Sidecar {
     s
 }
 
-/// The start fact of the frame at `f` ([`FrameStart`]): the lift its
-/// capture gives a new edit of it ([`greycard_edit::Edit::lift`],
-/// `baseline::lift`) read from a RAF's head, and whether a DNG carries
-/// its own render, read from its IFDs. What [`Lift::Read`] reads, and
-/// what a maker of a first state with no line to start from asks
-/// (Reset's fallback, a version from the Original). Nothing for a
-/// picture and any other raw, which are not opened.
+/// The start fact of the frame at `f` ([`FrameStart`]): the lift a new
+/// edit of it carries ([`greycard_edit::Edit::lift`],
+/// `baseline::start_lift`), its capture's read from a RAF's head and its
+/// file's from a DNG's own `BaselineExposure` (`baseline::file_lift`),
+/// and whether a DNG carries its own render, read from its IFDs. What
+/// [`Lift::Read`] reads, and what a maker of a first state with no line
+/// to start from asks (Reset's fallback, a version from the Original).
+/// Nothing for a picture and any other raw, which are not opened.
 pub fn frame_start(f: &Path) -> FrameStart {
     if greycard_core::picture::is_picture_path(f) {
         return FrameStart::default();
     }
+    let dng = greycard_core::decode::dng_start_path(f);
     FrameStart {
-        lift: greycard_edit::baseline::lift(greycard_core::decode::exposure_lift_path(f)),
-        own_render: greycard_core::decode::own_render_path(f),
+        lift: greycard_edit::baseline::start_lift(
+            greycard_core::decode::exposure_lift_path(f),
+            greycard_edit::baseline::file_lift(dng.makers_baseline, &dng.make, &dng.model),
+        ),
+        own_render: dng.own_render,
     }
+}
+
+/// The lift a probed raw's file gives a new edit of it
+/// (`baseline::file_lift`): its DNG's own `BaselineExposure` against its
+/// body's number; none for any other file and for none probed.
+pub fn file_lift_of(probe: Option<&greycard_core::decode::Probe>) -> Option<f32> {
+    let p = probe?;
+    greycard_edit::baseline::file_lift(p.makers_baseline, &p.make, &p.model)
 }
 
 /// [`load_sidecar_said`] for a reader that does not know where
@@ -450,7 +464,7 @@ pub fn read_words(f: &Path, fresh: Fresh, inside: xmp::Inside) -> Sidecar {
         false,
         |_, _| None,
         Lift::Left,
-        CameraStars::Given(inside),
+        CameraStars::Given(Box::new(inside)),
         false,
     );
     sidecar
@@ -582,7 +596,7 @@ fn load(
     // fill only what the `.gcd` never said.
     let inside = || match stars {
         CameraStars::Read => inside_read(f),
-        CameraStars::Given(given) => Some(given),
+        CameraStars::Given(given) => Some(*given),
     };
     match &trouble {
         Some(Trouble::Missing) => xmp::inside_under(&mut sidecar, took, inside),
@@ -676,7 +690,10 @@ pub fn starting_of(probe: Option<&greycard_core::decode::Probe>) -> (Edit, Optio
     let mut edit = Edit::default();
     edit.noise.learned_strength = greycard_edit::Noise::blend_for_iso(probe.and_then(|p| p.iso));
     let edit = FrameStart {
-        lift: probe.and_then(|p| p.exposure_lift),
+        lift: greycard_edit::baseline::start_lift(
+            probe.and_then(|p| p.exposure_lift),
+            file_lift_of(probe),
+        ),
         own_render: probe.is_some_and(|p| p.own_render),
     }
     .start(edit);
@@ -764,6 +781,48 @@ mod tests {
         lift_unrecorded(dng, &mut recorded, Lift::Known(own));
         assert_eq!(recorded.line.current().own_render, None);
         assert!(recorded.start.wants_own_render());
+    }
+
+    /// A DNG carrying its maker's `BaselineExposure` starts every new
+    /// edit with the lift that puts it at the neutral plus the tag
+    /// (`baseline::file_lift`), read alike from its head, its probe, and
+    /// its decode; a recorded line keeps what it was recorded with, as
+    /// an edit made before the rule keeps its brightness; and a DNG of
+    /// ours, or one with no tag, starts with none.
+    #[test]
+    fn a_dngs_own_baseline_lifts_its_start() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        use greycard_edit::baseline::{DEFAULT, NEUTRAL};
+        let dir = greycard_core::testing::Scratch::new("dng-baseline-start");
+        let write = |name: &str, baseline: Option<f32>| {
+            let f = dir.path().join(name);
+            let bytes = linear_dng(Linear {
+                level: 1500,
+                gain: None,
+                curve: false,
+                baseline,
+            });
+            std::fs::write(&f, bytes).unwrap();
+            f
+        };
+        let tagged = write("tagged.dng", Some(1.0));
+        let want = ((NEUTRAL + 1.0 - DEFAULT) * 100.0).round() / 100.0;
+        let start = frame_start(&tagged);
+        assert_eq!(start.lift, Some(want));
+        let probe = greycard_core::decode::probe_ends_path(&tagged).unwrap();
+        assert_eq!(probe.makers_baseline, Some(1.0));
+        assert_eq!(starting_of(Some(&probe)).0.lift, Some(want));
+        let frame = greycard_core::decode::decode_path(&tagged).unwrap();
+        assert_eq!(FrameStart::of_frame(&frame), start);
+        let s = fresh_sidecar_lifted(&tagged, Fresh::default(), Lift::Read);
+        assert_eq!(s.line.current().lift, Some(want));
+        let mut recorded = Sidecar::default();
+        let mut step = Edit::default();
+        step.light.exposure = 0.5;
+        assert!(recorded.record(step));
+        lift_unrecorded(&tagged, &mut recorded, Lift::Read);
+        assert_eq!(recorded.line.current().lift, None);
+        assert_eq!(frame_start(&write("plain.dng", None)).lift, None);
     }
 
     /// An import starts a phone's DNG with its own render on, as an
@@ -874,8 +933,7 @@ mod tests {
     /// and no state (§724), starts as it says.
     #[test]
     fn an_existing_sidecar_keeps_its_lens_section() {
-        let dir = std::env::temp_dir().join(format!("greycard-fresh-lens-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = greycard_core::testing::Scratch::new("fresh-lens");
         let raw = dir.join("IMG_0002.CR3");
         let off = Fresh { lens: false };
         let (missing, trouble) =
@@ -903,7 +961,6 @@ mod tests {
         assert!(read.line.current().lens.enabled, "the file's own");
         let (read, _) = read_sidecar_fresh(&raw, off, frame_shape, Lift::Read);
         assert!(read.line.current().lens.enabled);
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// Every line a reader brings into memory with no state carries its
@@ -919,9 +976,8 @@ mod tests {
     fn every_line_with_no_state_carries_its_frames_lift_from_its_read() {
         use greycard_core::testing::raf::raf_head;
         use greycard_edit::{Preset, Section};
-        let dir = std::env::temp_dir().join(format!("greycard-fresh-lift-{}", std::process::id()));
+        let dir = greycard_core::testing::Scratch::new("fresh-lift");
         let heads = || greycard_core::decode::lift_heads_read_under(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
         let dr400 = dir.join("DSCF0400.RAF");
         std::fs::write(&dr400, raf_head(Some(1), Some(400), None)).unwrap();
         let dr100 = dir.join("DSCF0100.RAF");
@@ -1044,7 +1100,6 @@ mod tests {
         assert_eq!(back.line.current(), &Edit::default());
         assert_eq!(lift_of(&back), None);
         assert_eq!(heads(), before, "no head read for a recorded line");
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A version another writer made with no state (one from the
@@ -1054,8 +1109,7 @@ mod tests {
     #[test]
     fn a_version_with_no_state_met_by_a_save_carries_the_lift() {
         use greycard_core::testing::raf::raf_head;
-        let dir = std::env::temp_dir().join(format!("greycard-met-lift-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = greycard_core::testing::Scratch::new("met-lift");
         let dr400 = dir.join("DSCF0400.RAF");
         std::fs::write(&dr400, raf_head(Some(1), Some(400), None)).unwrap();
         let mut rated = Sidecar::default();
@@ -1097,7 +1151,6 @@ mod tests {
             assert!(!v.line.recorded());
             assert_eq!(v.line.current().lift, Some(2.0), "meta {meta_too}");
         }
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A star is not a develop: the sidecar a rating makes still has
@@ -1121,15 +1174,7 @@ mod tests {
     /// not say it.
     #[test]
     fn a_peek_is_quiet_where_a_read_says_what_it_found() {
-        let dir = std::env::temp_dir().join(format!(
-            "greycard-peek-quiet-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = greycard_core::testing::Scratch::new("peek-quiet");
         let raw = dir.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         std::fs::write(Sidecar::path_in(&raw, Placement::Beside), b"{ not json").unwrap();
@@ -1175,7 +1220,6 @@ mod tests {
                 && l.ends_with("; the sidecar's meta stands")),
             "{lines:?}"
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// An uncompressed grey TIFF `w` by `h`, its pixels black: a frame
@@ -1220,8 +1264,7 @@ mod tests {
     /// with nothing waiting reads no header at all.
     #[test]
     fn a_state_waiting_on_the_shape_is_shown_by_its_frame_s_header() {
-        let dir = std::env::temp_dir().join(format!("greycard-header-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = greycard_core::testing::Scratch::new("header");
         let raw = dir.join("IMG_0001.tif");
         std::fs::write(&raw, tiny_tiff(6, 4)).unwrap();
         let mut s = Sidecar::default();
@@ -1260,7 +1303,6 @@ mod tests {
         let (read, _) = read_sidecar_said(&raw, Lift::Read);
         assert_eq!(read.turn, 1);
         assert_eq!(headers(), was + 1, "no header read");
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The packet Lightroom saves into a picture: a title, a caption,
@@ -1299,15 +1341,7 @@ mod tests {
     /// nothing.
     #[test]
     fn a_picture_s_own_words_are_laid_where_nothing_beside_says_any() {
-        let dir = std::env::temp_dir().join(format!(
-            "greycard-words-inside-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = greycard_core::testing::Scratch::new("words-inside");
         let load = |f: &Path| {
             let beside = Some(Placement::Beside);
             load_sidecar_said(f, beside, Fresh::default(), |_, _| None, Lift::Left).0
@@ -1379,6 +1413,5 @@ mod tests {
                 .meta
                 .is_empty()
         );
-        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

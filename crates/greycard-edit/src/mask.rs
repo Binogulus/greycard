@@ -8,6 +8,10 @@
 //! thing and does not survive on its own: it re-orients the
 //! developed picture itself, so the picture under a shape has moved.
 //! [`Turned`] is the map that carries a shape with it.
+//!
+//! The curvature model of the linear gradient (edge distance
+//! `d = y0 - c * x0^2`) is the idea used by darktable's gradient mask;
+//! the formula alone, no code of it.
 
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +122,34 @@ impl Turned {
 /// drag that short is a click and a radius that short is that much.
 pub const MIN_RADIUS: f32 = 0.005;
 
+/// Radial turn handle offset past the axis ends, as a multiple of each radius.
+pub const TURN_REACH: f32 = 1.2;
+
+/// Minimum and maximum offset (in normalized image width) for a linear
+/// gradient's turn handle past its `to` end along the gradient axis.
+pub const LINE_TURN_LEAST: f32 = 0.03;
+pub const LINE_TURN_MOST: f32 = 0.06;
+
+/// Return a linear gradient's midpoint, unit axis vector (`from` -> `to`), and length.
+fn line_axis(from: [f32; 2], to: [f32; 2]) -> ((f32, f32), (f32, f32), f32) {
+    let mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+    let (ax, ay) = (to[0] - from[0], to[1] - from[1]);
+    let len = (ax * ax + ay * ay).sqrt();
+    let dir = if len > f32::EPSILON {
+        (ax / len, ay / len)
+    } else {
+        (0.0, 1.0)
+    };
+    (mid, dir, len)
+}
+
+/// Project `p` onto the line through `anchor` along unit vector `dir` so
+/// end-handle drags resize along the gradient axis without rotating it.
+fn onto_axis(anchor: (f32, f32), dir: (f32, f32), p: (f32, f32)) -> (f32, f32) {
+    let t = (p.0 - anchor.0) * dir.0 + (p.1 - anchor.1) * dir.1;
+    (anchor.0 + dir.0 * t, anchor.1 + dir.1 * t)
+}
+
 /// The point at least `MIN_RADIUS` from `anchor` toward `p` — `p`
 /// itself once that is far enough. `p` on (or all but on) `anchor`
 /// gives no direction to take from it, so it takes the direction from
@@ -161,6 +193,124 @@ pub fn on_angle_step(anchor: (f32, f32), p: (f32, f32)) -> (f32, f32) {
     (anchor.0 + reach * c, anchor.1 + reach * s)
 }
 
+/// The most a linear gradient's curvature is set to, either way: at a
+/// quarter of the picture's diagonal from its axis an edge has moved by
+/// an eighth of the diagonal, and at half of it by a half.
+pub const MAX_CURVATURE: f32 = 2.0;
+
+fn is_straight(curvature: &f32) -> bool {
+    *curvature == 0.0
+}
+
+/// A linear gradient's ramp: where a point lies between its two ends,
+/// 0 on the line through `from`, 1 on the one through `to`.
+///
+/// The curvature model (edge distance `d = y0 - c * x0^2`) is the idea
+/// used by darktable's gradient mask. `x0` runs along the edge and `y0`
+/// across it, toward `to`, both from the middle of the gradient and in
+/// units of the picture's diagonal; `c` is the curvature. The ramp reads
+/// `d` where the straight one reads `y0`, so the fade follows the curve
+/// and is as long along the axis everywhere; square to a steep stretch
+/// of the curve it is narrower. The diagonal, unlike the width, is the
+/// same before and after a quarter turn, so a turned picture keeps its
+/// curvature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinearRamp {
+    from: Pos,
+    axis: Pos,
+    len2: f32,
+    /// What the square of a point's cross product with the axis takes
+    /// off the straight ramp: the curvature, brought from the diagonal
+    /// to the masks' units and over the gradient's length. Exactly zero
+    /// for a straight one. The viewport's shader is handed this number.
+    pub bend: f32,
+}
+
+impl LinearRamp {
+    /// The ramp on a picture `aspect` (height over width) tall; none for
+    /// a gradient of no length.
+    pub fn new(from: Pos, to: Pos, curvature: f32, aspect: f32) -> Option<Self> {
+        let axis = [to[0] - from[0], to[1] - from[1]];
+        let len2 = axis[0] * axis[0] + axis[1] * axis[1];
+        if len2 < 1e-12 {
+            return None;
+        }
+        let bend = if is_straight(&curvature) {
+            0.0
+        } else {
+            curvature / (1f32.hypot(aspect) * len2 * len2.sqrt())
+        };
+        Some(Self {
+            from,
+            axis,
+            len2,
+            bend,
+        })
+    }
+
+    /// Where (u, v) lies on the ramp, past 0 and 1 beyond its ends.
+    pub fn at(&self, u: f32, v: f32) -> f32 {
+        let (x, y) = (u - self.from[0], v - self.from[1]);
+        let t = (x * self.axis[0] + y * self.axis[1]) / self.len2;
+        if self.bend == 0.0 {
+            return t;
+        }
+        let cross = x * self.axis[1] - y * self.axis[0];
+        t - self.bend * cross * cross
+    }
+
+    /// The point `along` the edge from the axis, in the picture's width,
+    /// on the line where the ramp reads `t`: what the guide lines draw.
+    pub fn point(&self, t: f32, along: f32) -> (f32, f32) {
+        let len = self.len2.sqrt();
+        let cross = along * len;
+        self.off_axis(t + self.bend * cross * cross, along)
+    }
+
+    /// The control point of the quadratic Bezier that is the same line
+    /// between `a` and `b` along the edge: a stretch of a parabola is
+    /// one exactly.
+    pub fn control(&self, t: f32, a: f32, b: f32) -> (f32, f32) {
+        self.off_axis(t + self.bend * a * b * self.len2, (a + b) / 2.0)
+    }
+
+    /// The point `t` of the way along the axis and `along` square to it.
+    fn off_axis(&self, t: f32, along: f32) -> (f32, f32) {
+        let k = along / self.len2.sqrt();
+        (
+            self.from[0] + t * self.axis[0] + k * self.axis[1],
+            self.from[1] + t * self.axis[1] - k * self.axis[0],
+        )
+    }
+}
+
+/// The order of a shape's handles in [`Shape::handles`], which the drags
+/// and the view's handle drawing go by.
+pub mod handles {
+    use std::ops::RangeInclusive;
+
+    /// A linear gradient's middle, which moves the whole.
+    pub const LINEAR_MIDDLE: usize = 0;
+    /// A linear gradient's `from` end line.
+    pub const LINEAR_FROM: usize = 1;
+    /// A linear gradient's `to` end line.
+    pub const LINEAR_TO: usize = 2;
+    /// The ring on a linear gradient's axis past `to`, which turns it.
+    pub const LINEAR_TURN: usize = 3;
+    /// How many handles a linear gradient has.
+    pub const LINEAR_COUNT: usize = 4;
+    /// A radial gradient's center, which moves the whole.
+    pub const RADIAL_CENTER: usize = 0;
+    /// A radial gradient's axis ends: +x, -x, +y, -y in its own frame.
+    pub const RADIAL_ENDS: RangeInclusive<usize> = 1..=4;
+    /// The same four ends on the feather's inner ring.
+    pub const RADIAL_FEATHERS: RangeInclusive<usize> = 5..=8;
+    /// The four turn handles just past the axis ends.
+    pub const RADIAL_TURNS: RangeInclusive<usize> = 9..=12;
+    /// How many handles a radial gradient has.
+    pub const RADIAL_COUNT: usize = 13;
+}
+
 /// A shape's value at a point, 0 to 1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -168,8 +318,17 @@ pub enum Shape {
     /// One on the `from` side of the line through `from` at right
     /// angles to `from`-`to`, nothing beyond the like line through
     /// `to`, Hermite's step between: half at the middle line, flat at
-    /// both ends.
-    Linear { from: Pos, to: Pos },
+    /// both ends. `curvature` bends all three lines alike into
+    /// parabolas about the gradient's own axis ([`LinearRamp`]),
+    /// positive with their arms toward `to`; left out of the sidecar
+    /// at zero, the straight gradient, so one written before it reads
+    /// and writes as it did.
+    Linear {
+        from: Pos,
+        to: Pos,
+        #[serde(default, skip_serializing_if = "is_straight")]
+        curvature: f32,
+    },
     /// One inside an ellipse turned by `angle` degrees, fading over
     /// the outer `feather` (0 to 1) of its radii to nothing at the
     /// edge.
@@ -511,7 +670,7 @@ impl Shape {
             return;
         }
         match self {
-            Shape::Linear { from, to } => {
+            Shape::Linear { from, to, .. } => {
                 *from = t.pos(*from);
                 *to = t.pos(*to);
             }
@@ -825,6 +984,7 @@ impl Default for Component {
             shape: Shape::Linear {
                 from: [0.0, 0.0],
                 to: [0.0, 1.0],
+                curvature: 0.0,
             },
             mode: Mode::Add,
             invert: false,
@@ -904,14 +1064,17 @@ impl Shape {
             _ => Shape::Linear {
                 from: [0.0, 0.0],
                 to: [0.0, 0.0],
+                curvature: 0.0,
             },
         }
     }
 
-    /// A shape's handles, in the masks' units: the whole first, then the
-    /// points that reshape it. For a linear gradient the middle, `from`
-    /// and `to`; for a radial one the center, then the ends of its axes
-    /// (+x, -x, +y, -y in its own frame). A brush has none.
+    /// Return handle positions in mask coordinates: center/move handle first,
+    /// followed by reshape handles.
+    /// - Linear: midpoint (0), `from` (1), `to` (2), turn handle past `to` (3).
+    /// - Radial: center (0), axis ends (1..=4), inner feather ring (5..=8),
+    ///   and outer turn handles (9..=12).
+    /// - Other shapes return an empty list.
     pub fn handles(&self) -> Vec<(f32, f32)> {
         match *self {
             Shape::Brush { .. }
@@ -925,25 +1088,40 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => Vec::new(),
-            Shape::Linear { from, to } => vec![
-                ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
-                (from[0], from[1]),
-                (to[0], to[1]),
-            ],
+            Shape::Linear { from, to, .. } => {
+                let (mid, dir, len) = line_axis(from, to);
+                // In line with the other three, a little past `to`.
+                let reach = (len / 5.0).clamp(LINE_TURN_LEAST, LINE_TURN_MOST);
+                vec![
+                    mid,
+                    (from[0], from[1]),
+                    (to[0], to[1]),
+                    (to[0] + dir.0 * reach, to[1] + dir.1 * reach),
+                ]
+            }
             Shape::Radial {
                 center,
                 radius,
                 angle,
-                ..
+                feather,
             } => {
+                // Center (0), axis ends (1..=4), inner feather handles (5..=8),
+                // and outer rotation handles (9..=12).
                 let (s, c) = angle.to_radians().sin_cos();
-                vec![
-                    (center[0], center[1]),
-                    (center[0] + radius[0] * c, center[1] + radius[0] * s),
-                    (center[0] - radius[0] * c, center[1] - radius[0] * s),
-                    (center[0] - radius[1] * s, center[1] + radius[1] * c),
-                    (center[0] + radius[1] * s, center[1] - radius[1] * c),
-                ]
+                let ends = |scale: f32| {
+                    let (a, b) = (radius[0] * scale, radius[1] * scale);
+                    [
+                        (center[0] + a * c, center[1] + a * s),
+                        (center[0] - a * c, center[1] - a * s),
+                        (center[0] - b * s, center[1] + b * c),
+                        (center[0] + b * s, center[1] - b * c),
+                    ]
+                };
+                let mut all = vec![(center[0], center[1])];
+                all.extend(ends(1.0));
+                all.extend(ends(1.0 - feather.clamp(0.0, 1.0)));
+                all.extend(ends(TURN_REACH));
+                all
             }
         }
     }
@@ -951,19 +1129,18 @@ impl Shape {
     /// Whether `p`, in the masks' units, lies on the shape's body: the
     /// part a press can take hold of to move the whole. For a radial
     /// gradient the ellipse at its radii, the feather's outer edge; for
-    /// a linear one the band between its two lines, where it fades. A
-    /// shape with no handles has no body to hold.
-    pub fn on_body(&self, p: (f32, f32)) -> bool {
+    /// a linear one the band between its two lines, where it fades,
+    /// curved as they are on a picture `aspect` (height over width)
+    /// tall. A shape with no handles has no body to hold.
+    pub fn on_body(&self, p: (f32, f32), aspect: f32) -> bool {
         match *self {
-            Shape::Linear { from, to } => {
-                let (ax, ay) = (to[0] - from[0], to[1] - from[1]);
-                let length = ax * ax + ay * ay;
-                if length <= f32::EPSILON {
-                    return false;
-                }
-                let t = ((p.0 - from[0]) * ax + (p.1 - from[1]) * ay) / length;
-                (0.0..=1.0).contains(&t)
-            }
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => LinearRamp::new(from, to, curvature, aspect)
+                .filter(|r| r.len2 > f32::EPSILON)
+                .is_some_and(|r| (0.0..=1.0).contains(&r.at(p.0, p.1))),
             Shape::Radial {
                 center,
                 radius,
@@ -1007,27 +1184,50 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => self.clone(),
-            Shape::Linear { from, to } => match handle {
-                1 | 2 => {
-                    // An end line: the center is the pivot. The other
-                    // end mirrors the dragged one through it.
-                    let mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
-                    let was = if handle == 1 {
-                        (from[0], from[1])
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => match handle {
+                handles::LINEAR_TURN => {
+                    // Turn handle: rotate the gradient around its midpoint while keeping its width.
+                    let (mid, _, len) = line_axis(from, to);
+                    let (dx, dy) = (p.0 - mid.0, p.1 - mid.1);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d <= f32::EPSILON {
+                        return self.clone();
+                    }
+                    // The turn handle sits past `to`, so the axis points toward it.
+                    let dir = (dx / d, dy / d);
+                    let h = len / 2.0;
+                    Shape::Linear {
+                        from: [mid.0 - dir.0 * h, mid.1 - dir.1 * h],
+                        to: [mid.0 + dir.0 * h, mid.1 + dir.1 * h],
+                        curvature,
+                    }
+                }
+                handles::LINEAR_FROM | handles::LINEAR_TO => {
+                    // End handle: move along the gradient axis while keeping the far end fixed.
+                    let (_, dir, _) = line_axis(from, to);
+                    let (near, far) = if handle == handles::LINEAR_FROM {
+                        (from, to)
                     } else {
-                        (to[0], to[1])
+                        (to, from)
                     };
-                    let near = toward_at_least(mid, p, was);
-                    let far = (2.0 * mid.0 - near.0, 2.0 * mid.1 - near.1);
-                    if handle == 1 {
+                    let anchor = (far[0], far[1]);
+                    let p = onto_axis(anchor, dir, p);
+                    let moved = toward_at_least(anchor, p, (near[0], near[1]));
+                    if handle == handles::LINEAR_FROM {
                         Shape::Linear {
-                            from: [near.0, near.1],
-                            to: [far.0, far.1],
+                            from: [moved.0, moved.1],
+                            to,
+                            curvature,
                         }
                     } else {
                         Shape::Linear {
-                            from: [far.0, far.1],
-                            to: [near.0, near.1],
+                            from,
+                            to: [moved.0, moved.1],
+                            curvature,
                         }
                     }
                 }
@@ -1037,6 +1237,7 @@ impl Shape {
                     Shape::Linear {
                         from: [from[0] + dx, from[1] + dy],
                         to: [to[0] + dx, to[1] + dy],
+                        curvature,
                     }
                 }
             },
@@ -1046,7 +1247,7 @@ impl Shape {
                 angle,
                 feather,
             } => {
-                if handle == 0 {
+                if handle == handles::RADIAL_CENTER {
                     return Shape::Radial {
                         center: [p.0, p.1],
                         radius,
@@ -1054,58 +1255,112 @@ impl Shape {
                         feather,
                     };
                 }
+                let (dx, dy) = (p.0 - center[0], p.1 - center[1]);
+                // Feather handles (5..=8): adjust feather from pointer distance along that axis.
+                if handles::RADIAL_FEATHERS.contains(&handle) {
+                    let (s, c) = angle.to_radians().sin_cos();
+                    // Signed toward the handle's own end, so a drag past
+                    // the center holds at full feather.
+                    let (along, r) = match handle - handles::RADIAL_FEATHERS.start() {
+                        0 => (dx * c + dy * s, radius[0]),
+                        1 => (-dx * c - dy * s, radius[0]),
+                        2 => (dy * c - dx * s, radius[1]),
+                        _ => (dx * s - dy * c, radius[1]),
+                    };
+                    let inner = if r > f32::EPSILON { along / r } else { 1.0 };
+                    return Shape::Radial {
+                        center,
+                        radius,
+                        angle,
+                        feather: (1.0 - inner).clamp(0.0, 1.0),
+                    };
+                }
+                // On the center the pointer gives no direction, so the
+                // ellipse keeps its angle rather than snapping to 0.
+                let on_center = dx * dx + dy * dy <= f32::EPSILON * f32::EPSILON;
+                let towards = dy.atan2(dx).to_degrees();
+                // Turn handles (9..=12): rotate the ellipse while keeping its radii fixed.
+                if handles::RADIAL_TURNS.contains(&handle) {
+                    if on_center {
+                        return self.clone();
+                    }
+                    let angle = match handle - handles::RADIAL_TURNS.start() {
+                        0 => towards,
+                        1 => towards + 180.0,
+                        2 => towards - 90.0,
+                        _ => towards + 90.0,
+                    };
+                    return Shape::Radial {
+                        center,
+                        radius,
+                        angle: angle.rem_euclid(360.0),
+                        feather,
+                    };
+                }
                 // An axis end: its distance is that radius, its direction
                 // turns the ellipse.
-                let (dx, dy) = (p.0 - center[0], p.1 - center[1]);
                 let reach = (dx * dx + dy * dy).sqrt().max(MIN_RADIUS);
-                let towards = dy.atan2(dx).to_degrees();
-                let (angle, radius) = match handle {
-                    1 => (towards, [reach, radius[1]]),
-                    2 => (towards + 180.0, [reach, radius[1]]),
-                    3 => (towards - 90.0, [radius[0], reach]),
+                let (turned, radius) = match handle - handles::RADIAL_ENDS.start() {
+                    0 => (towards, [reach, radius[1]]),
+                    1 => (towards + 180.0, [reach, radius[1]]),
+                    2 => (towards - 90.0, [radius[0], reach]),
                     _ => (towards + 90.0, [radius[0], reach]),
                 };
                 Shape::Radial {
                     center,
                     radius,
-                    angle: angle.rem_euclid(360.0),
+                    angle: if on_center {
+                        angle
+                    } else {
+                        turned.rem_euclid(360.0)
+                    },
                     feather,
                 }
             }
         }
     }
 
-    /// `dragged`, but an end line of a linear gradient holds its far
-    /// end fixed instead of pivoting about the center — Alt's reading
-    /// of the same drag, for pinning one edge on the horizon and
-    /// lengthening only the fade. Everything else reads the same as
-    /// `dragged`.
+    /// Same as [`Self::dragged`], except dragging a linear gradient's end
+    /// handle (with Alt held) resizes symmetrically around the midpoint.
     pub fn dragged_free(&self, handle: usize, p: (f32, f32)) -> Self {
         match (self, handle) {
-            (Shape::Linear { from, to }, 1) => {
-                let near = toward_at_least((to[0], to[1]), p, (from[0], from[1]));
+            (
                 Shape::Linear {
-                    from: [near.0, near.1],
-                    to: *to,
-                }
-            }
-            (Shape::Linear { from, to }, 2) => {
-                let near = toward_at_least((from[0], from[1]), p, (to[0], to[1]));
-                Shape::Linear {
-                    from: *from,
-                    to: [near.0, near.1],
+                    from,
+                    to,
+                    curvature,
+                },
+                handles::LINEAR_FROM | handles::LINEAR_TO,
+            ) => {
+                let (mid, dir, _) = line_axis(*from, *to);
+                let p = onto_axis(mid, dir, p);
+                let was = if handle == handles::LINEAR_FROM {
+                    (from[0], from[1])
+                } else {
+                    (to[0], to[1])
+                };
+                let near = toward_at_least(mid, p, was);
+                let far = (2.0 * mid.0 - near.0, 2.0 * mid.1 - near.1);
+                if handle == handles::LINEAR_FROM {
+                    Shape::Linear {
+                        from: [near.0, near.1],
+                        to: [far.0, far.1],
+                        curvature: *curvature,
+                    }
+                } else {
+                    Shape::Linear {
+                        from: [far.0, far.1],
+                        to: [near.0, near.1],
+                        curvature: *curvature,
+                    }
                 }
             }
             _ => self.dragged(handle, p),
         }
     }
 
-    /// `dragged`, or `dragged_free` when `free`, as Shift holds it: a
-    /// linear gradient's end turned by `step` about the point it turns
-    /// on (the center, or the far end when free), `step(anchor, p)`
-    /// being [`on_angle_step`] as the caller sees the picture; a
-    /// radial's axis end giving both radii its reach, a circle. A
-    /// center moves as plainly.
+    /// Constrained drag (Shift held): snaps linear and radial turn handles
+    /// via `step`, and constrains radial axis drags to a circle.
     pub fn dragged_held(
         &self,
         handle: usize,
@@ -1121,15 +1376,17 @@ impl Shape {
             }
         };
         match (self, handle) {
-            (Shape::Linear { from, to }, 1 | 2) => {
-                let anchor = match (free, handle) {
-                    (false, _) => ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0),
-                    (true, 1) => (to[0], to[1]),
-                    (true, _) => (from[0], from[1]),
-                };
-                plain(step(anchor, p))
+            // The turn handle steps the angle about the middle. The
+            // ends do not turn the gradient, so they hold nothing.
+            (Shape::Linear { from, to, .. }, handles::LINEAR_TURN) => {
+                plain(step(((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0), p))
             }
-            (Shape::Radial { .. }, 1..=4) => match plain(p) {
+            // A turn handle steps the angle about the center, as a
+            // linear gradient's turn handle does.
+            (Shape::Radial { center, .. }, h) if handles::RADIAL_TURNS.contains(&h) => {
+                plain(step((center[0], center[1]), p))
+            }
+            (Shape::Radial { .. }, h) if handles::RADIAL_ENDS.contains(&h) => match plain(p) {
                 Shape::Radial {
                     center,
                     radius,
@@ -1185,6 +1442,11 @@ impl Shape {
         )
     }
 
+    /// Whether the shape is a linear gradient bent off its straight line.
+    pub fn is_curved(&self) -> bool {
+        matches!(self, Shape::Linear { curvature, .. } if !is_straight(curvature))
+    }
+
     pub fn is_brush(&self) -> bool {
         matches!(self, Shape::Brush { .. })
     }
@@ -1217,9 +1479,14 @@ impl Shape {
         )
     }
 
-    /// The value at (u, v); nothing for a raster shape, whose raster
-    /// the caller has, or a range shape, whose sample it has.
-    pub fn at(&self, u: f32, v: f32) -> f32 {
+    /// The value at (u, v) of a picture `aspect` (height over width)
+    /// tall, which only a curved linear gradient reads; nothing for a
+    /// raster shape, whose raster the caller has, or a range shape,
+    /// whose sample it has.
+    ///
+    /// The curvature model (edge distance `d = y0 - c * x0^2`) is the
+    /// idea used by darktable's gradient mask ([`LinearRamp`]).
+    pub fn at(&self, u: f32, v: f32, aspect: f32) -> f32 {
         match *self {
             Shape::Brush { .. }
             | Shape::Subject {}
@@ -1232,17 +1499,18 @@ impl Shape {
             | Shape::Color { .. }
             | Shape::Depth { .. }
             | Shape::Unknown => 0.0,
-            Shape::Linear { from, to } => {
-                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-                let len2 = dx * dx + dy * dy;
-                if len2 < 1e-12 {
+            Shape::Linear {
+                from,
+                to,
+                curvature,
+            } => {
+                let Some(ramp) = LinearRamp::new(from, to, curvature, aspect) else {
                     return 0.0;
-                }
-                let d = ((u - from[0]) * dx + (v - from[1]) * dy) / len2;
+                };
                 // Eased as the radial's feather is: a straight ramp's
                 // kink where it meets the flat shows as a Mach band, a
                 // dark line along the 0% end when the look brightens.
-                1.0 - smoothstep(0.0, 1.0, d)
+                1.0 - smoothstep(0.0, 1.0, ramp.at(u, v))
             }
             Shape::Radial {
                 center,
@@ -1264,7 +1532,9 @@ impl Shape {
 
 impl Mask {
     /// The mask's value at (u, v) with its brushes counted as
-    /// nothing; `at_with` gives them their rasters.
+    /// nothing; `at_with` gives them their rasters. Both, and
+    /// `at_sampled`, on a square picture, whose shape only a curved
+    /// linear gradient reads; `at_cut` is given it.
     pub fn at(&self, u: f32, v: f32) -> f32 {
         self.at_with(u, v, |_, _, _| 0.0)
     }
@@ -1293,7 +1563,7 @@ impl Mask {
         sample: Option<Sample>,
         raster: impl Fn(usize, f32, f32) -> f32,
     ) -> f32 {
-        self.at_cut(u, v, sample, None, raster, |_, _, _| 0.0)
+        self.at_cut((u, v), 1.0, sample, None, raster, |_, _, _| 0.0)
     }
 
     /// `at_sampled`, a brush's cut given by `cut` as its paint is by
@@ -1302,11 +1572,12 @@ impl Mask {
     /// is without its raster. A brush that paints on the mask
     /// ([`Component::paints_on_mask`]) takes `acc` to
     /// `acc + p(1 - acc) - c acc`, its paint `p` and its cut `c`: the
-    /// Add join where nothing is cut.
+    /// Add join where nothing is cut. `aspect` is the picture's height
+    /// over its width, for a linear gradient's curvature.
     pub fn at_cut(
         &self,
-        u: f32,
-        v: f32,
+        (u, v): (f32, f32),
+        aspect: f32,
         sample: Option<Sample>,
         depth: Option<f32>,
         raster: impl Fn(usize, f32, f32) -> f32,
@@ -1324,7 +1595,7 @@ impl Mask {
             } else if c.shape.is_depth() {
                 depth.map_or(0.0, |d| c.shape.of_depth(d))
             } else {
-                c.shape.at(u, v)
+                c.shape.at(u, v, aspect)
             };
             if c.paints_on_mask() {
                 acc = (acc + s - acc * s - cut(i, u, v) * acc).clamp(0.0, 1.0);
@@ -1425,6 +1696,196 @@ mod tests {
         assert_eq!(serde_json::from_str::<Mask>(&json).unwrap(), mask);
     }
 
+    /// A gradient down a picture four by three, whose diagonal is 1.25
+    /// of its width: full to 0.2, half at 0.3, nothing from 0.4.
+    fn bent(curvature: f32) -> Shape {
+        Shape::Linear {
+            from: [0.5, 0.2],
+            to: [0.5, 0.4],
+            curvature,
+        }
+    }
+
+    /// With no curvature the mask is, to the bit, the one from before
+    /// there was any, whatever the picture's shape.
+    #[test]
+    fn a_linear_with_no_curvature_is_the_old_one_to_the_bit() {
+        // `Shape::at` as it stood for a linear.
+        let was = |from: Pos, to: Pos, u: f32, v: f32| {
+            let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+            let len2 = dx * dx + dy * dy;
+            if len2 < 1e-12 {
+                return 0.0;
+            }
+            let d = ((u - from[0]) * dx + (v - from[1]) * dy) / len2;
+            1.0 - smoothstep(0.0, 1.0, d)
+        };
+        for (from, to) in [
+            ([0.5, 0.2], [0.5, 0.4]),
+            ([0.13, 0.71], [0.62, 0.05]),
+            ([-0.3, 0.4], [1.7, 0.9]),
+            ([0.3, 0.3], [0.301, 0.3]),
+            ([0.4, 0.4], [0.4, 0.4]),
+        ] {
+            for curvature in [0.0, -0.0] {
+                let shape = Shape::Linear {
+                    from,
+                    to,
+                    curvature,
+                };
+                for aspect in [0.75, 1.0, 1.5] {
+                    for k in 0..101 * 101 {
+                        let (u, v) = ((k % 101) as f32 / 100.0, (k / 101) as f32 / 67.0);
+                        assert_eq!(
+                            shape.at(u, v, aspect).to_bits(),
+                            was(from, to, u, v).to_bits(),
+                            "{from:?} {to:?} at {u}, {v}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The formula by hand. Half a width from the axis `x0` is
+    /// 0.5 / 1.25 = 0.4 of the diagonal, so at a curvature of one the
+    /// edge has moved 0.16 of it, 0.2 of the width: half at 0.5 there,
+    /// full to 0.4, nothing from 0.6; at minus one as far the other way.
+    #[test]
+    fn a_curved_linear_is_the_formula_by_hand() {
+        let near = |shape: &Shape, u: f32, v: f32, want: f32| {
+            let got = shape.at(u, v, 0.75);
+            assert!((got - want).abs() < 1e-5, "{got} for {want} at {u}, {v}");
+        };
+        for (c, half) in [(1.0, 0.5), (-1.0, 0.1), (0.5, 0.4), (-0.5, 0.2)] {
+            let shape = bent(c);
+            for u in [0.0, 1.0] {
+                near(&shape, u, half - 0.1, 1.0);
+                // A quarter of the way: one less 0.25^2 (3 - 0.5).
+                near(&shape, u, half - 0.05, 0.84375);
+                near(&shape, u, half, 0.5);
+                near(&shape, u, half + 0.1, 0.0);
+            }
+            // On the axis it is where it was.
+            near(&shape, 0.5, 0.3, 0.5);
+        }
+        // Across the picture: 0.25 down, `x0` is 0.2 and the edge has
+        // moved 0.04 of the diagonal, 0.05 of the width.
+        let across = Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.4, 0.5],
+            curvature: 1.0,
+        };
+        near(&across, 0.35, 0.75, 0.5);
+        near(&across, 0.35, 0.25, 0.5);
+    }
+
+    /// A quarter turn of the picture carries the curve with it, its
+    /// curvature the same number: it is in the picture's diagonals.
+    #[test]
+    fn a_curved_linear_turns_with_the_picture() {
+        let shape = Shape::Linear {
+            from: [0.3, 0.2],
+            to: [0.5, 0.45],
+            curvature: -0.8,
+        };
+        for quarters in 1..4 {
+            let t = Turned::new(quarters, 4.0 / 3.0);
+            let aspect = if quarters % 2 == 1 { 4.0 / 3.0 } else { 0.75 };
+            let mut turned = shape.clone();
+            turned.turn(t);
+            for k in 0..400 {
+                let p = [(k % 20) as f32 / 19.0, (k / 20) as f32 / 19.0 * 0.75];
+                let q = t.pos(p);
+                let (a, b) = (shape.at(p[0], p[1], 0.75), turned.at(q[0], q[1], aspect));
+                assert!((a - b).abs() < 1e-4, "{quarters}: {a} and {b} at {p:?}");
+            }
+        }
+    }
+
+    /// The guide's points lie on the line they are asked for, and each
+    /// stretch's Bezier is that line between its ends too.
+    #[test]
+    fn a_curves_guide_is_where_the_mask_is_level() {
+        for c in [MAX_CURVATURE, 0.3, -MAX_CURVATURE] {
+            let ramp = LinearRamp::new([0.3, 0.2], [0.5, 0.45], c, 0.75).unwrap();
+            for t in [0.0, 0.5, 1.0] {
+                for (a, b) in [(-0.6, -0.5), (-0.1, 0.1), (0.4, 0.55)] {
+                    let (p, q, m) = (ramp.point(t, a), ramp.point(t, b), ramp.control(t, a, b));
+                    let middle = ((p.0 + 2.0 * m.0 + q.0) / 4.0, (p.1 + 2.0 * m.1 + q.1) / 4.0);
+                    for at in [p, q, middle] {
+                        let got = ramp.at(at.0, at.1);
+                        assert!((got - t).abs() < 1e-4, "{got} for {t} at {at:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The body a drag takes hold of is the curved band, and no drag of
+    /// a handle moves the curvature.
+    #[test]
+    fn a_curved_linears_body_is_its_band_and_a_drag_keeps_its_curvature() {
+        let shape = bent(1.0);
+        assert!(shape.on_body((0.5, 0.3), 0.75));
+        assert!(!shape.on_body((1.0, 0.3), 0.75), "the straight band");
+        assert!(shape.on_body((1.0, 0.5), 0.75));
+        for handle in 0..3 {
+            for moved in [
+                shape.dragged(handle, (0.7, 0.1)),
+                shape.dragged_free(handle, (0.7, 0.1)),
+                shape.dragged_held(handle, (0.7, 0.1), true, on_angle_step),
+            ] {
+                assert!(
+                    matches!(moved, Shape::Linear { curvature: 1.0, .. }),
+                    "{moved:?}"
+                );
+            }
+        }
+    }
+
+    /// The curvature goes round a sidecar; a straight gradient writes
+    /// none, so it writes what it did before there was one; and a
+    /// sidecar from before it reads as straight.
+    #[test]
+    fn a_curvature_round_trips_and_an_old_sidecar_reads_as_straight() {
+        let side = |shape: Shape| {
+            let mut s = crate::Sidecar::default();
+            s.record(crate::Edit {
+                adjustments: vec![crate::Adjustment {
+                    id: 1,
+                    mask: Mask {
+                        components: vec![Component {
+                            shape,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            s.to_json()
+        };
+        let read = |text: &str| {
+            let s = crate::Sidecar::from_json(text, &crate::Edit::default()).unwrap();
+            assert!(!s.read_only());
+            s.current().adjustments[0].mask.components[0].shape.clone()
+        };
+        let straight = side(bent(0.0));
+        assert!(!straight.contains("curvature"), "{straight}");
+        assert_eq!(read(&straight), bent(0.0));
+        for c in [0.35, -2.0] {
+            let text = side(bent(c));
+            assert!(text.contains("\"curvature\""), "{text}");
+            assert_eq!(read(&text), bent(c));
+        }
+        let old = r#"{"floors": {"read": 10, "write": 10}, "current": {"version": 10,
+            "adjustments": [{"id": 1, "mask": {"components": [{"shape":
+            {"kind": "linear", "from": [0.5, 0.2], "to": [0.5, 0.4]}}]}}]}}"#;
+        assert_eq!(read(old), bent(0.0));
+    }
+
     #[test]
     fn a_radial_body_is_its_turned_ellipse() {
         let radial = Shape::Radial {
@@ -1434,16 +1895,20 @@ mod tests {
             feather: 0.5,
         };
         // Turned a quarter, its long axis runs down the picture.
-        assert!(radial.on_body((0.5, 0.4)));
-        assert!(radial.on_body((0.5, 0.59)));
-        assert!(radial.on_body((0.59, 0.4)));
-        assert!(!radial.on_body((0.5, 0.61)));
-        assert!(!radial.on_body((0.65, 0.4)), "the long axis is not across");
-        // Just inside every axis end, and just beyond each.
-        for (u, v) in radial.handles() {
+        assert!(radial.on_body((0.5, 0.4), 1.0));
+        assert!(radial.on_body((0.5, 0.59), 1.0));
+        assert!(radial.on_body((0.59, 0.4), 1.0));
+        assert!(!radial.on_body((0.5, 0.61), 1.0));
+        assert!(
+            !radial.on_body((0.65, 0.4), 1.0),
+            "the long axis is not across"
+        );
+        // Just inside every axis end, and just beyond each: the center
+        // and the four ends, before the feather's and the turn's.
+        for (u, v) in radial.handles().into_iter().take(5) {
             let toward = |k: f32| (0.5 + (u - 0.5) * k, 0.4 + (v - 0.4) * k);
-            assert!(radial.on_body(toward(0.99)));
-            assert!(u == 0.5 && v == 0.4 || !radial.on_body(toward(1.01)));
+            assert!(radial.on_body(toward(0.99), 1.0));
+            assert!(u == 0.5 && v == 0.4 || !radial.on_body(toward(1.01), 1.0));
         }
     }
 
@@ -1452,28 +1917,30 @@ mod tests {
         let linear = Shape::Linear {
             from: [0.5, 0.2],
             to: [0.5, 0.4],
+            curvature: 0.0,
         };
-        assert!(linear.on_body((0.5, 0.3)));
+        assert!(linear.on_body((0.5, 0.3), 1.0));
         // The band runs the whole width, however far from the handles.
-        assert!(linear.on_body((0.0, 0.25)));
-        assert!(linear.on_body((3.0, 0.39)));
-        assert!(!linear.on_body((0.5, 0.19)));
-        assert!(!linear.on_body((0.5, 0.41)));
+        assert!(linear.on_body((0.0, 0.25), 1.0));
+        assert!(linear.on_body((3.0, 0.39), 1.0));
+        assert!(!linear.on_body((0.5, 0.19), 1.0));
+        assert!(!linear.on_body((0.5, 0.41), 1.0));
         let flat = Shape::Linear {
             from: [0.5, 0.5],
             to: [0.5, 0.5],
+            curvature: 0.0,
         };
-        assert!(!flat.on_body((0.5, 0.5)));
+        assert!(!flat.on_body((0.5, 0.5), 1.0));
     }
 
     #[test]
     fn a_shape_without_handles_has_no_body() {
-        assert!(!Shape::Subject {}.on_body((0.5, 0.5)));
+        assert!(!Shape::Subject {}.on_body((0.5, 0.5), 1.0));
         assert!(
             !Shape::Brush {
                 strokes: Vec::new()
             }
-            .on_body((0.5, 0.5))
+            .on_body((0.5, 0.5), 1.0)
         );
     }
 
@@ -1486,17 +1953,72 @@ mod tests {
         assert_eq!(brush.dragged(0, (0.5, 0.5)), brush);
     }
 
+    /// A linear gradient's ends spread it along its axis and never turn
+    /// it, wherever the pointer goes. Its fourth handle, on the axis
+    /// past `to`, turns it about the middle and keeps its width.
+    #[test]
+    fn a_linears_ends_spread_it_and_its_turn_handle_turns_it() {
+        let line = Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.4, 0.5],
+            curvature: 0.0,
+        };
+        let h = line.handles();
+        assert_eq!(h.len(), 4);
+        // The turn handle in line, past `to` by a fifth of the
+        // gradient's width.
+        assert!(
+            (h[3].0 - 0.44).abs() < 1e-6 && (h[3].1 - 0.5).abs() < 1e-6,
+            "{h:?}"
+        );
+        // An end dragged off its axis: wider on its side, not turned.
+        let Shape::Linear { from, to, .. } = line.dragged(2, (0.5, 0.9)) else {
+            panic!()
+        };
+        for (got, want) in [from[0], from[1], to[0], to[1]]
+            .iter()
+            .zip([0.2, 0.5, 0.5, 0.5])
+        {
+            assert!((got - want).abs() < 1e-5, "{from:?} {to:?}");
+        }
+        // With Alt, about the center: the other end mirrors it.
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (0.0, 0.1)) else {
+            panic!()
+        };
+        assert!(
+            (from[1] - 0.5).abs() < 1e-6 && (from[0] - 0.0).abs() < 1e-6,
+            "{from:?}"
+        );
+        assert!(
+            (to[0] - 0.6).abs() < 1e-6 && (to[1] - 0.5).abs() < 1e-6,
+            "{to:?}"
+        );
+        // The turn handle taken a quarter round, below the middle: the
+        // axis upright, `to` toward the pointer, the middle and the
+        // width kept.
+        let Shape::Linear { from, to, .. } = line.dragged(3, (0.3, 0.9)) else {
+            panic!()
+        };
+        for (got, want) in [from[0], from[1], to[0], to[1]]
+            .iter()
+            .zip([0.3, 0.4, 0.3, 0.6])
+        {
+            assert!((got - want).abs() < 1e-5, "{from:?} {to:?}");
+        }
+    }
+
     #[test]
     fn a_shapes_handles_move_and_reshape_it() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
         let handles = line.handles();
         assert_eq!(handles[0], (0.3, 0.2));
         // The middle moves the whole; an end pivots the line about
         // the center.
-        let Shape::Linear { from, to } = line.dragged(0, (0.5, 0.5)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(0, (0.5, 0.5)) else {
             panic!()
         };
         for (got, want) in [from[0], from[1], to[0], to[1]]
@@ -1505,15 +2027,13 @@ mod tests {
         {
             assert!((got - want).abs() < 1e-6, "{from:?} {to:?}");
         }
-        // An end line rotates and widens about the fixed center: the
-        // opposite end mirrors the drag through the midpoint (0.3, 0.2)
-        // rather than staying put.
-        let Shape::Linear { from, to } = line.dragged(2, (0.9, 0.2)) else {
+        // An end line widens the fade on its side: the other end stays.
+        let Shape::Linear { from, to, .. } = line.dragged(2, (0.9, 0.2)) else {
             panic!()
         };
         for (got, want) in [from[0], from[1], to[0], to[1]]
             .iter()
-            .zip([-0.3, 0.2, 0.9, 0.2])
+            .zip([0.2, 0.2, 0.9, 0.2])
         {
             assert!((got - want).abs() < 1e-5, "{from:?} {to:?}");
         }
@@ -1560,25 +2080,92 @@ mod tests {
         assert_eq!(center, [0.1, 0.1]);
     }
 
+    /// A radial gradient's feather handles sit on the fade's inner
+    /// ring, and a drag along an axis sets the feather. Its turn
+    /// handles sit past the ends and turn it, the radii kept.
     #[test]
-    fn dragging_a_linear_gradients_end_pivots_about_its_center() {
+    fn a_radials_feather_and_turn_handles() {
+        let disc = Shape::Radial {
+            center: [0.5, 0.5],
+            radius: [0.2, 0.1],
+            angle: 0.0,
+            feather: 0.5,
+        };
+        let h = disc.handles();
+        assert_eq!(h.len(), 13);
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        // The inner ring, at half the radii.
+        assert!(near(h[5], (0.6, 0.5)), "{:?}", h[5]);
+        assert!(near(h[7], (0.5, 0.55)), "{:?}", h[7]);
+        // The turn handles, a fifth past the ends.
+        assert!(near(h[9], (0.74, 0.5)), "{:?}", h[9]);
+        assert!(near(h[11], (0.5, 0.62)), "{:?}", h[11]);
+        // The +x feather handle out to 0.65: the fade over the outer
+        // quarter. Off its axis, only the part along it counts.
+        let Shape::Radial {
+            feather,
+            radius,
+            angle,
+            ..
+        } = disc.dragged(5, (0.65, 0.58))
+        else {
+            panic!()
+        };
+        assert!((feather - 0.25).abs() < 1e-5, "{feather}");
+        assert_eq!((radius, angle), ([0.2, 0.1], 0.0));
+        // The -y one out past the edge: no fade. Into the center: all.
+        let Shape::Radial { feather, .. } = disc.dragged(8, (0.5, 0.3)) else {
+            panic!()
+        };
+        assert_eq!(feather, 0.0);
+        let Shape::Radial { feather, .. } = disc.dragged(6, (0.5, 0.5)) else {
+            panic!()
+        };
+        assert_eq!(feather, 1.0);
+        // The +x turn handle dragged straight down: a quarter turn,
+        // however far, with the radii and the feather kept.
+        let Shape::Radial {
+            angle,
+            radius,
+            feather,
+            center,
+        } = disc.dragged(9, (0.5, 0.95))
+        else {
+            panic!()
+        };
+        assert!((angle - 90.0).abs() < 1e-3, "{angle}");
+        assert_eq!((radius, feather, center), ([0.2, 0.1], 0.5, [0.5, 0.5]));
+        // The +y one dragged to the left: +y points left, so +x up.
+        let Shape::Radial { angle, .. } = disc.dragged(11, (0.3, 0.5)) else {
+            panic!()
+        };
+        assert!((angle - 90.0).abs() < 1e-3, "{angle}");
+    }
+
+    #[test]
+    fn alt_on_a_linear_gradients_end_spreads_it_about_its_center() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
         let mid = (0.3_f32, 0.2_f32);
 
-        // Dragging either end anywhere lands that end exactly on the
-        // pointer and keeps the center fixed: the gradient pivots
-        // about the center rather than swinging from the other,
-        // unmoved end.
+        // With Alt, either end lands on the pointer brought onto the
+        // axis, and the center stays: the gradient spreads about it,
+        // and does not turn (its turn handle does that).
         for handle in [1, 2] {
             for p in [(0.9, 0.6), (0.0, -0.5), (0.31, 0.19), (-1.0, 2.0)] {
-                let Shape::Linear { from, to } = line.dragged(handle, p) else {
+                let Shape::Linear { from, to, .. } = line.dragged_free(handle, p) else {
                     panic!()
                 };
-                let end = if handle == 1 { from } else { to };
-                assert!((end[0] - p.0).abs() < 1e-5 && (end[1] - p.1).abs() < 1e-5);
+                let end = if handle == handles::LINEAR_FROM {
+                    from
+                } else {
+                    to
+                };
+                assert!((end[0] - p.0).abs() < 1e-5 && (end[1] - mid.1).abs() < 1e-5);
                 let got_mid = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
                 assert!(
                     (got_mid.0 - mid.0).abs() < 1e-5 && (got_mid.1 - mid.1).abs() < 1e-5,
@@ -1591,7 +2178,7 @@ mod tests {
         // pointer onto what was the "from" side, and "from" mirrors
         // it onto what was the "to" side — the labels follow the
         // handle, not a side of the line.
-        let Shape::Linear { from, to } = line.dragged(2, (-0.4, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(2, (-0.4, 0.2)) else {
             panic!()
         };
         assert!((to[0] - -0.4).abs() < 1e-5 && (to[1] - 0.2).abs() < 1e-5);
@@ -1603,7 +2190,7 @@ mod tests {
         // length instead of collapsing toward the center — no dead
         // zone that snaps to the old side until the pointer clears it.
         let tiny = MIN_RADIUS * 0.3;
-        let Shape::Linear { from, to } = line.dragged(1, (mid.0 + tiny, mid.1)) else {
+        let Shape::Linear { from, to, .. } = line.dragged_free(1, (mid.0 + tiny, mid.1)) else {
             panic!()
         };
         assert!((from[0] - (mid.0 + MIN_RADIUS)).abs() < 1e-5 && (from[1] - mid.1).abs() < 1e-6);
@@ -1614,7 +2201,7 @@ mod tests {
         // produce NaN, and it keeps the shape's press-time direction
         // rather than an arbitrary one.
         for handle in [1, 2] {
-            let Shape::Linear { from, to } = line.dragged(handle, mid) else {
+            let Shape::Linear { from, to, .. } = line.dragged_free(handle, mid) else {
                 panic!()
             };
             assert!(from[0].is_finite() && from[1].is_finite());
@@ -1627,29 +2214,37 @@ mod tests {
     }
 
     #[test]
-    fn dragging_a_linear_gradients_end_free_holds_the_other_end() {
+    fn dragging_a_linear_gradients_end_holds_the_other_end() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.0,
         };
-        // Alt's reading of an end drag: only the dragged end moves,
-        // the other stays exactly where it was — for pinning one edge
-        // on the horizon and lengthening only the fade.
-        let Shape::Linear { from, to } = line.dragged_free(1, (0.9, 0.7)) else {
+        // An end drag moves only the dragged end. The other stays
+        // exactly where it was, pinning one edge on the horizon while
+        // the fade lengthens.
+        // Along the axis only, as every end drag is.
+        let Shape::Linear { from, to, .. } = line.dragged(1, (0.9, 0.7)) else {
             panic!()
         };
-        assert_eq!(from, [0.9, 0.7]);
+        assert!(
+            (from[0] - 0.9).abs() < 1e-6 && (from[1] - 0.2).abs() < 1e-6,
+            "{from:?}"
+        );
         assert_eq!(to, [0.4, 0.2]);
-        let Shape::Linear { from, to } = line.dragged_free(2, (-0.3, -0.1)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(2, (-0.3, -0.1)) else {
             panic!()
         };
         assert_eq!(from, [0.2, 0.2]);
-        assert_eq!(to, [-0.3, -0.1]);
+        assert!(
+            (to[0] - -0.3).abs() < 1e-6 && (to[1] - 0.2).abs() < 1e-6,
+            "{to:?}"
+        );
 
-        // The middle, and every other shape, read the same as `dragged`.
+        // The middle, and every other shape, read the same with Alt.
         assert_eq!(
-            line.dragged_free(0, (0.5, 0.5)),
-            line.dragged(0, (0.5, 0.5))
+            line.dragged(0, (0.5, 0.5)),
+            line.dragged_free(0, (0.5, 0.5))
         );
         let disc = Shape::Radial {
             center: [0.5, 0.5],
@@ -1658,37 +2253,33 @@ mod tests {
             feather: 0.5,
         };
         assert_eq!(
-            disc.dragged_free(1, (0.5, 0.8)),
-            disc.dragged(1, (0.5, 0.8))
+            disc.dragged(1, (0.5, 0.8)),
+            disc.dragged_free(1, (0.5, 0.8))
         );
     }
 
     #[test]
     fn a_held_drag_steps_a_linear_and_rounds_a_radial() {
         let deg = |a: (f32, f32), b: (f32, f32)| (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
-        // 20 degrees off the axis, about the center: 15.
+        // The turn handle 20 degrees round about the middle: the axis
+        // stepped to 15, the middle kept.
         let line = Shape::Linear {
             from: [0.2, 0.5],
             to: [0.6, 0.5],
+            curvature: 0.0,
         };
         let t = 20f32.to_radians();
         let p = (0.4 + 0.3 * t.cos(), 0.5 + 0.3 * t.sin());
-        let Shape::Linear { from, to } = line.dragged_held(2, p, false, on_angle_step) else {
+        let Shape::Linear { from, to, .. } = line.dragged_held(3, p, false, on_angle_step) else {
             panic!()
         };
         let a = deg((from[0], from[1]), (to[0], to[1]));
         assert!((a - 15.0).abs() < 1e-3, "{a}");
         assert!((from[0] + to[0] - 0.8).abs() < 1e-5, "the center holds");
-        // Free, about the far end, which stays.
-        let Shape::Linear { from, to } = line.dragged_held(1, (0.25, 0.42), true, on_angle_step)
-        else {
-            panic!()
-        };
-        assert_eq!(to, [0.6, 0.5]);
-        let a = deg((to[0], to[1]), (from[0], from[1]));
-        assert!(
-            (a.rem_euclid(15.0)).min(15.0 - a.rem_euclid(15.0)) < 1e-3,
-            "{a}"
+        // An end held reads as an end plain: it does not turn.
+        assert_eq!(
+            line.dragged_held(2, (0.7, 0.6), false, on_angle_step),
+            line.dragged(2, (0.7, 0.6))
         );
         // A radial's axis end: both radii its reach; its center plain.
         let disc = Shape::Radial {
@@ -1708,16 +2299,64 @@ mod tests {
         );
     }
 
+    /// No drag of a linear gradient's handles changes its curvature.
     #[test]
-    fn dragging_a_linear_gradients_end_free_cannot_collapse_it() {
+    fn a_linears_handles_keep_its_curvature() {
         let line = Shape::Linear {
             from: [0.2, 0.2],
             to: [0.4, 0.2],
+            curvature: 0.7,
+        };
+        for handle in 0..handles::LINEAR_COUNT {
+            let p = (0.6, 0.5);
+            for moved in [
+                line.dragged(handle, p),
+                line.dragged_free(handle, p),
+                line.dragged_held(handle, p, false, on_angle_step),
+                line.dragged_held(handle, p, true, on_angle_step),
+            ] {
+                assert_ne!(moved, line, "handle {handle}");
+                let Shape::Linear { curvature, .. } = moved else {
+                    panic!("{moved:?}")
+                };
+                assert_eq!(curvature, 0.7, "handle {handle}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_radial_handle_on_its_center_keeps_the_angle() {
+        let disc = Shape::Radial {
+            center: [0.5, 0.4],
+            radius: [0.2, 0.1],
+            angle: 30.0,
+            feather: 0.5,
+        };
+        // A turn handle on the center has no direction: nothing moves.
+        for h in 9..=12 {
+            assert_eq!(disc.dragged(h, (0.5, 0.4)), disc, "turn handle {h}");
+        }
+        // An axis end on the center keeps the angle, its radius held
+        // at the least.
+        for h in 1..=4 {
+            let Shape::Radial { angle, .. } = disc.dragged(h, (0.5, 0.4)) else {
+                panic!()
+            };
+            assert_eq!(angle, 30.0, "axis end {h}");
+        }
+    }
+
+    #[test]
+    fn dragging_a_linear_gradients_end_cannot_collapse_it() {
+        let line = Shape::Linear {
+            from: [0.2, 0.2],
+            to: [0.4, 0.2],
+            curvature: 0.0,
         };
         // Dragging "from" onto "to" exactly: no direction from the
         // pointer, so it keeps "from"'s press-time side rather than
         // landing on "to" and making a zero-length line.
-        let Shape::Linear { from, to } = line.dragged_free(1, (0.4, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(1, (0.4, 0.2)) else {
             panic!()
         };
         assert_eq!(to, [0.4, 0.2]);
@@ -1728,14 +2367,14 @@ mod tests {
         // A pointer just past "to", on "from"'s original side, still
         // follows that side, only held out to MIN_RADIUS.
         let tiny = MIN_RADIUS * 0.3;
-        let Shape::Linear { from, to } = line.dragged_free(1, (0.4 - tiny, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(1, (0.4 - tiny, 0.2)) else {
             panic!()
         };
         assert!((from[0] - (0.4 - MIN_RADIUS)).abs() < 1e-5 && (from[1] - 0.2).abs() < 1e-6);
         assert_eq!(to, [0.4, 0.2]);
 
         // Symmetric for the "to" handle dragged onto "from".
-        let Shape::Linear { from, to } = line.dragged_free(2, (0.2, 0.2)) else {
+        let Shape::Linear { from, to, .. } = line.dragged(2, (0.2, 0.2)) else {
             panic!()
         };
         assert_eq!(from, [0.2, 0.2]);
@@ -1748,24 +2387,26 @@ mod tests {
         let g = Shape::Linear {
             from: [0.2, 0.5],
             to: [0.6, 0.5],
+            curvature: 0.0,
         };
-        assert_eq!(g.at(0.0, 0.1), 1.0);
-        assert_eq!(g.at(0.2, 0.9), 1.0);
-        assert!((g.at(0.4, 0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(g.at(0.0, 0.1, 1.0), 1.0);
+        assert_eq!(g.at(0.2, 0.9, 1.0), 1.0);
+        assert!((g.at(0.4, 0.5, 1.0) - 0.5).abs() < 1e-6);
         // Eased: past three quarters at a quarter of the way.
-        assert!((g.at(0.3, 0.5) - 0.84375).abs() < 1e-6);
-        assert!((g.at(0.5, 0.5) - 0.15625).abs() < 1e-6);
-        assert_eq!(g.at(0.6, 0.5), 0.0);
-        assert_eq!(g.at(0.9, 0.5), 0.0);
+        assert!((g.at(0.3, 0.5, 1.0) - 0.84375).abs() < 1e-6);
+        assert!((g.at(0.5, 0.5, 1.0) - 0.15625).abs() < 1e-6);
+        assert_eq!(g.at(0.6, 0.5, 1.0), 0.0);
+        assert_eq!(g.at(0.9, 0.5, 1.0), 0.0);
         // Along the line's own direction only: sideways changes nothing.
-        assert_eq!(g.at(0.3, 0.0), g.at(0.3, 1.0));
+        assert_eq!(g.at(0.3, 0.0, 1.0), g.at(0.3, 1.0, 1.0));
         // A collapsed gradient is nothing.
         assert_eq!(
             Shape::Linear {
                 from: [0.5, 0.5],
-                to: [0.5, 0.5]
+                to: [0.5, 0.5],
+                curvature: 0.0,
             }
-            .at(0.1, 0.1),
+            .at(0.1, 0.1, 1.0),
             0.0
         );
     }
@@ -1780,8 +2421,9 @@ mod tests {
         let g = Shape::Linear {
             from: [0.1, 0.5],
             to: [0.9, 0.5],
+            curvature: 0.0,
         };
-        let along = |t: f32| g.at(0.1 + 0.8 * t, 0.5);
+        let along = |t: f32| g.at(0.1 + 0.8 * t, 0.5, 1.0);
         assert_eq!(along(0.0), 1.0);
         assert_eq!(along(1.0), 0.0);
         assert!((along(0.5) - 0.5).abs() < 1e-6);
@@ -1818,12 +2460,12 @@ mod tests {
             angle: 0.0,
             feather: 0.5,
         };
-        assert_eq!(r.at(0.5, 0.3), 1.0);
-        assert_eq!(r.at(0.55, 0.3), 1.0);
-        assert!(r.at(0.65, 0.3) > 0.0 && r.at(0.65, 0.3) < 1.0);
-        assert_eq!(r.at(0.71, 0.3), 0.0);
+        assert_eq!(r.at(0.5, 0.3, 1.0), 1.0);
+        assert_eq!(r.at(0.55, 0.3, 1.0), 1.0);
+        assert!(r.at(0.65, 0.3, 1.0) > 0.0 && r.at(0.65, 0.3, 1.0) < 1.0);
+        assert_eq!(r.at(0.71, 0.3, 1.0), 0.0);
         // The short axis is the short one.
-        assert_eq!(r.at(0.5, 0.41), 0.0);
+        assert_eq!(r.at(0.5, 0.41, 1.0), 0.0);
         // Turned a quarter, the axes swap.
         let turned = Shape::Radial {
             center: [0.5, 0.3],
@@ -1831,11 +2473,11 @@ mod tests {
             angle: 90.0,
             feather: 0.0,
         };
-        assert_eq!(turned.at(0.5, 0.49), 1.0);
-        assert_eq!(turned.at(0.69, 0.3), 0.0);
+        assert_eq!(turned.at(0.5, 0.49, 1.0), 1.0);
+        assert_eq!(turned.at(0.69, 0.3, 1.0), 0.0);
         // No feather is a hard edge.
-        assert_eq!(turned.at(0.5, 0.499), 1.0);
-        assert_eq!(turned.at(0.5, 0.501), 0.0);
+        assert_eq!(turned.at(0.5, 0.499, 1.0), 1.0);
+        assert_eq!(turned.at(0.5, 0.501, 1.0), 0.0);
     }
 
     #[test]
@@ -1928,7 +2570,7 @@ mod tests {
         let background = Shape::Background {};
         assert!(background.is_raster() && background.is_learned());
         assert!(background.handles().is_empty());
-        assert_eq!(background.at(0.5, 0.5), 0.0);
+        assert_eq!(background.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(background.name(), "Background");
         assert_eq!(Shape::of_kind("Background"), Shape::Background {});
         assert_ne!(Shape::Background {}, Shape::Subject {});
@@ -1947,7 +2589,7 @@ mod tests {
         };
         assert!(sky.is_raster() && sky.is_learned());
         assert!(sky.handles().is_empty());
-        assert_eq!(sky.at(0.5, 0.5), 0.0);
+        assert_eq!(sky.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(sky.name(), "Sky");
         assert_eq!(Shape::of_kind("Sky"), Shape::Sky { picks: Vec::new() });
         let json = serde_json::to_string(&sky).unwrap();
@@ -1982,7 +2624,7 @@ mod tests {
         assert_eq!(lips, lips_of(None));
         assert!(lips.is_raster() && lips.is_learned());
         assert!(lips.handles().is_empty());
-        assert_eq!(lips.at(0.5, 0.5), 0.0);
+        assert_eq!(lips.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(lips.name(), "Lips");
         assert_eq!(
             Shape::of_kind("Part:iris of the eye"),
@@ -2098,8 +2740,8 @@ mod tests {
                 }
             );
             assert!(shape.is_raster() && shape.is_learned() && !shape.is_unknown());
-            assert!(shape.handles().is_empty() && !shape.on_body((0.5, 0.5)));
-            assert_eq!(shape.at(0.5, 0.5), 0.0);
+            assert!(shape.handles().is_empty() && !shape.on_body((0.5, 0.5), 1.0));
+            assert_eq!(shape.at(0.5, 0.5, 1.0), 0.0);
             assert_eq!(shape.name(), group.label());
             let json = serde_json::to_string(&shape).unwrap();
             assert_eq!(
@@ -2410,7 +3052,7 @@ mod tests {
         assert_eq!(Shape::LUMINANCE.of_sample(lab(1.0, 0.0, 0.0)), 1.0);
         assert_eq!(Shape::LUMINANCE.of_sample(lab(0.5, 0.0, 0.0)), 0.0);
         // A place means nothing to it.
-        assert_eq!(w.at(0.5, 0.5), 0.0);
+        assert_eq!(w.at(0.5, 0.5, 1.0), 0.0);
         assert!(w.is_range() && !w.is_raster());
     }
 
@@ -2490,6 +3132,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.0, 0.0],
                         to: [0.0, 0.5],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 },
@@ -2691,8 +3334,8 @@ mod tests {
                 move |i: usize, u: f32, v: f32| rasters[i].as_ref().map_or(0.0, |r| plane(r, u, v))
             };
             mask.at_cut(
-                u,
-                v,
+                (u, v),
+                1.0,
                 None,
                 None,
                 read(crate::brush::Raster::at),
@@ -2852,7 +3495,7 @@ mod tests {
             for y in 0..40 {
                 for x in 0..60 {
                     let (u, v) = ((x as f32 + 0.5) / 60.0, (y as f32 + 0.5) / 60.0);
-                    let lin = a.mask.components[0].shape.at(u, v);
+                    let lin = a.mask.components[0].shape.at(u, v, 1.0);
                     let s = old.at(u, v);
                     let s = if invert { 1.0 - s } else { s };
                     let was = match mode {
@@ -3027,7 +3670,7 @@ mod depth_tests {
         assert_eq!(hard.of_depth(0.4), 1.0);
         assert_eq!(hard.of_depth(0.6), 1.0);
         // A place and a sample mean nothing to it.
-        assert_eq!(w.at(0.5, 0.5), 0.0);
+        assert_eq!(w.at(0.5, 0.5, 1.0), 0.0);
         assert_eq!(w.of_sample(Sample::default()), 0.0);
     }
 
@@ -3097,8 +3740,14 @@ mod depth_tests {
             ..Default::default()
         };
         let none = |_: usize, _: f32, _: f32| 0.0;
-        assert_eq!(mask.at_cut(0.5, 0.5, None, Some(0.1), none, none), 1.0);
-        assert_eq!(mask.at_cut(0.5, 0.5, None, Some(0.9), none, none), 0.0);
-        assert_eq!(mask.at_cut(0.5, 0.5, None, None, none, none), 0.0);
+        assert_eq!(
+            mask.at_cut((0.5, 0.5), 1.0, None, Some(0.1), none, none),
+            1.0
+        );
+        assert_eq!(
+            mask.at_cut((0.5, 0.5), 1.0, None, Some(0.9), none, none),
+            0.0
+        );
+        assert_eq!(mask.at_cut((0.5, 0.5), 1.0, None, None, none, none), 0.0);
     }
 }

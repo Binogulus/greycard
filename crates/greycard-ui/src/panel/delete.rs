@@ -5,6 +5,7 @@
 //! done takes the frames out of the list, their rows out of the index
 //! and their pictures out of the cache.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -50,6 +51,12 @@ pub(crate) struct Asked {
     pub(crate) allowed: Vec<PathBuf>,
     /// What the sheet offered; an answer it did not offer is none.
     pub(crate) offer: Offer,
+    /// Each raw's companions as the sheet found them, with their sizes
+    /// and times then, and whether the JPEGs were apart then: the
+    /// confirm takes them again rather than asking the folders on the
+    /// window's thread twice, and asks again of any that changed
+    /// ([`delete::still_companions`]).
+    pub(crate) companions: (HashMap<PathBuf, Vec<(PathBuf, delete::Stamp)>>, bool),
 }
 
 /// A delete handed to its thread: everything it needs, read on the
@@ -196,7 +203,7 @@ pub(crate) fn offer_note(offer: Offer) -> String {
     match (offer.trash, offer.permanent) {
         // Always "files": a frame goes with its sidecar.
         (true, false) => tr!("The files go to the system trash, where they can be restored from."),
-        (true, true) => tr!("The trash failed here earlier; a permanent delete can't be undone."),
+        (true, true) => tr!("The trash failed here earlier; a permanent delete cannot be undone."),
         _ => tr!("No trash here: this is permanent."),
     }
 }
@@ -273,7 +280,7 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, which: Which) {
                     return;
                 }
             } else if frames.is_empty() {
-                app.set_status(tr!("nothing is chosen to delete").into());
+                app.set_status(tr!("nothing is selected to delete").into());
                 return;
             }
             // The chosen frames' own folders, and the rejects folders
@@ -500,7 +507,13 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
         links,
         archived,
     } = over;
-    let plan = delete::plan(&frames, &st.files, &allowed, st.views.jpegs_apart);
+    // What the index knows of the frames' folders, so the JPEGs beside
+    // the raws are told from exports of ours by their rows rather than
+    // by a read of each on this thread.
+    let marks = delete::marks_of(st.views.index_reader.as_ref(), &frames);
+    let companions =
+        delete::companions_known(&frames, &st.files, st.views.jpegs_apart, marks.as_ref());
+    let plan = delete::plan_with(&frames, companions.clone(), &allowed);
     if plan.frames.is_empty() {
         let why = plan
             .refused
@@ -608,6 +621,7 @@ fn ask_sheet(st: &mut State, app: &App, which: Which, over: Over) {
         frames: planned,
         allowed,
         offer,
+        companions: (delete::stamped(companions), st.views.jpegs_apart),
     });
     app.set_delete_open(true);
 }
@@ -628,7 +642,7 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     if !st.window.deletes_allowed {
         tracing::info!("not deleted: a capture, an export or a timing run never deletes");
         app.set_status(
-            tr!("not deleted: a capture, an export or a timing run never deletes").into(),
+            tr!("not deleted: a capture, an export, or a timing run never deletes").into(),
         );
         return;
     }
@@ -656,12 +670,21 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     // A batch of sidecars still out lands first: renamed after the
     // delete, a sidecar would be put back beside a frame that is gone.
     crate::panel::saves::finish(st, None);
-    let plan = delete::plan(
-        &asked.frames,
-        &st.files,
-        &asked.allowed,
-        st.views.jpegs_apart,
-    );
+    // The sheet's companions, but for a JPEG listed as a frame of its
+    // own since or changed since and now ours; all asked again if the
+    // JPEGs' setting moved.
+    let (companions, apart) = asked.companions;
+    let plan = if apart == st.views.jpegs_apart {
+        let companions = delete::still_companions(companions, &st.files);
+        delete::plan_with(&asked.frames, companions, &asked.allowed)
+    } else {
+        delete::plan(
+            &asked.frames,
+            &st.files,
+            &asked.allowed,
+            st.views.jpegs_apart,
+        )
+    };
     let n = plan.frames.len();
     st.sheets.deleting = Some(plan.frames.iter().map(|d| d.frame.clone()).collect());
     app.set_status(tr!("deleting {n} frame..." | "deleting {n} frames..." % n).into());
@@ -767,9 +790,9 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
             tracing::error!("the delete failed: {message}");
             tr!(
                 "the delete failed, and nothing more was deleted ({n} frame went before it did; \
-                 the log has why)"
+                 see the log)"
                     | "the delete failed, and nothing more was deleted ({n} frames went before it did; \
-                       the log has why)"
+                       see the log)"
                         % done.deleted.frames.len()
             )
         }
@@ -955,7 +978,7 @@ pub(crate) mod tests {
             "2 Frames, 3 Sidecars"
         );
         assert!(app.get_delete_place().ends_with("shoot"));
-        assert!(app.get_delete_note().contains("can't be undone"));
+        assert!(app.get_delete_note().contains("cannot be undone"));
 
         app.invoke_delete_answered(2);
         land_all(&state, &app, &worker);
@@ -1271,7 +1294,7 @@ pub(crate) mod tests {
         assert_eq!(
             app.get_status(),
             "the delete failed, and nothing more was deleted (0 frames went before it \
-             did; the log has why)"
+             did; see the log)"
         );
         assert!(files.iter().all(|f| f.exists()));
         assert_eq!(state.borrow().files.len(), files.len());

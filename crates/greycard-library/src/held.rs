@@ -52,6 +52,8 @@ pub struct FromRow {
     /// The row says the sidecar records an export, for the mark on the
     /// frame's cell while the sidecar stands in.
     pub exported: bool,
+    /// Crop and learned-denoise flags from the index row, used before the sidecar is read.
+    pub edit_marks: crate::EditMarks,
     /// The row says the frame has a `.gcd` ([`RowMeta::gcd`]), marks
     /// alone or more: a read that finds none then is not believed over
     /// it either.
@@ -103,6 +105,7 @@ impl FromRow {
             key: None,
             edited: false,
             exported: false,
+            edit_marks: crate::EditMarks::default(),
             gcd: false,
             iso: None,
             sidecar: None,
@@ -144,6 +147,7 @@ impl FromRow {
             key: Some((row.hash.clone(), row.mtime.max(0) as u64)),
             edited: row.edited,
             exported: row.exported,
+            edit_marks: row.marks,
             gcd: row.gcd,
             iso: Some(row.iso),
             sidecar: row.sidecar_hash.clone(),
@@ -168,6 +172,18 @@ impl FromRow {
                 .iter()
                 .find(|v| v.id == id)
                 .map_or((false, false), |v| (v.edited, v.exported)),
+        }
+    }
+
+    /// Crop and learned-denoise flags from the index row for `version`, or for the file itself when `None`.
+    pub fn edit_marks(&self, version: Option<&str>) -> crate::EditMarks {
+        match version {
+            None => self.edit_marks,
+            Some(id) => self
+                .versions
+                .iter()
+                .find(|v| v.id == id)
+                .map_or_else(crate::EditMarks::default, |v| v.marks),
         }
     }
 }
@@ -291,10 +307,13 @@ pub fn stars_of(
     camera_words: Option<&greycard_edit::Meta>,
 ) -> CameraStars {
     match (camera_stars, camera_words) {
-        (Some(s), Some(words)) => CameraStars::Given(greycard_edit_io::xmp::Inside {
+        (Some(s), Some(words)) => CameraStars::Given(Box::new(greycard_edit_io::xmp::Inside {
             stars: (s > 0).then_some(s),
             words: words.clone(),
-        }),
+            // What an open takes from inside the file, the stars and the
+            // words; the mark is the index's to keep.
+            made_from: None,
+        })),
         _ => CameraStars::Read,
     }
 }
@@ -316,7 +335,7 @@ pub fn from_disk_knowing(
         let mut held = from_nothing(path, fresh, lift);
         let inside = match stars {
             CameraStars::Read => greycard_edit_io::on_disk::inside_read(path),
-            CameraStars::Given(inside) => Some(inside),
+            CameraStars::Given(inside) => Some(*inside),
         };
         let nothing_beside = greycard_edit_io::xmp::Adoption::default();
         greycard_edit_io::xmp::inside_under(&mut held.sidecar, nothing_beside, || inside);

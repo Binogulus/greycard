@@ -138,7 +138,8 @@ impl PackEntry {
     pub fn licenses(&self) -> (Option<FileLicense>, Option<FileLicense>) {
         let one = |profiles: bool| {
             let mut of = self.files.iter().filter(|f| {
-                f.path.starts_with("profiles/") == profiles && f.path != pack::layout::LICENSE
+                (f.path.starts_with("profiles/") || f.path.starts_with("presets/")) == profiles
+                    && f.path != pack::layout::LICENSE
             });
             let first = of.next()?.license;
             (first != FileLicense::Unstated && of.all(|f| f.license == first)).then_some(first)
@@ -182,6 +183,13 @@ impl PackEntry {
             .map(|f| (f.path.to_string(), f.sha256.to_string()))
             .collect();
         pack::pack_id(&hashes)
+    }
+
+    /// Whether `pack` holds every file this entry pins, each at its
+    /// hash: the entry was read into it.
+    pub fn is_in(&self, pack: &Pack) -> bool {
+        self.model_files()
+            .all(|f| pack.hashes.get(f.path).is_some_and(|h| h == f.sha256))
     }
 
     /// The files [`Pack::open`] reads: all but the license.
@@ -405,8 +413,225 @@ pub const SPEKTRAFILM: PackEntry = PackEntry {
     ],
 };
 
+/// darktable's three black and white profiles, unmodified, as its
+/// darktable-spektrafilm repository holds them at commit b15cfe1 (its
+/// pack 0.3.3): Double-X 5222, print film 2302, and Tri-X Reversal
+/// 7266, by Andrea Volpato, CC BY-SA 4.0 as the repository's LICENSE
+/// states. Profiles alone, read into [`SPEKTRAFILM`]'s pack
+/// ([`Store::load_with_couplers`]). The repository's LICENSE is not fetched: we
+/// have no copy to pin it from, so the note beside the files names the
+/// license and links it, in our own words.
+pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
+    id: "darktable-spektrafilm-b15cfe1",
+    name: "spektrafilm black and white profiles (Andrea Volpato, via darktable)",
+    source: "Andrea Volpato's black and white profiles from darktable-spektrafilm, https://github.com/darktable-org/darktable-spektrafilm (packs/0.3.3 at b15cfe1), under its LICENSE, https://github.com/darktable-org/darktable-spektrafilm/blob/b15cfe18fb35ec15084f78c986b0ebc730338e6e/LICENSE",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/darktable-org/darktable-spektrafilm",
+        commit: "b15cfe18fb35ec15084f78c986b0ebc730338e6e",
+        dir: "packs/0.3.3",
+    }),
+    mirror: None,
+    files: &[
+        PackFile {
+            path: "profiles/kodak_2302.json",
+            bytes: 135_641,
+            sha256: "fdb9f61dd85f5777a53c8d814723a056e318e5e50078b12e5fcb4d01b27a05f4",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_doublex.json",
+            bytes: 135_754,
+            sha256: "63bb493885e1d00dfe717166ffcca316fa462d875c6909fdc0573212debeb5d2",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_trix.json",
+            bytes: 54_287,
+            sha256: "cc7c388a8772705b3d44ac5cecaff4b5b54e0c74d4522142e5ac412751482422",
+            license: CC_BY_SA_4,
+        },
+    ],
+};
+
+/// Per-stock DIR-coupler gamma presets (`presets/couplers.toml`) from
+/// Negs (`spektrafilm` `experimental` `28bf883` base tables plus the
+/// anti-folding entries for the ported slides), pinned at one commit of
+/// `noahhaasis/negs`, fetched unmodified as required base film data
+/// alongside [`SPEKTRAFILM`] ([`Store::load_with_couplers`]). Only
+/// [`NEGS`]'s color slides take them ([`Pack::preset_stocks`]); every
+/// other stock keeps `spektrafilm` `main`'s gammas. CC BY-SA 4.0.
+pub const COUPLERS: PackEntry = PackEntry {
+    id: "negs-couplers-980849c",
+    name: "DIR coupler presets (spektrafilm / Negs)",
+    source: "presets/couplers.toml from Negs, https://github.com/noahhaasis/negs (data/ at 980849c), adapted from spektrafilm by Andrea Volpato (experimental 28bf883) with ported-slide entries, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/980849c9d5b6ddcde4f85db2f0877c46f1576857/data/SPEKTRAFILM_LICENSE.txt)",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/noahhaasis/negs",
+        commit: "980849c9d5b6ddcde4f85db2f0877c46f1576857",
+        dir: "data",
+    }),
+    mirror: None,
+    files: &[PackFile {
+        path: "presets/couplers.toml",
+        bytes: 7_561,
+        sha256: "43c6b9ca12e7cbd9f49bb33ecbaf0ed6c4ebf80327387c2deaebb1d25d40cc54",
+        license: CC_BY_SA_4,
+    }],
+};
+
+/// Additional black and white and slide profiles from Negs (profiles
+/// adapted from Fotufilm by MUAStudio Inc. and datasheet-derived
+/// profiles prepared by Negs), pinned at one commit of
+/// `noahhaasis/negs`, fetched unmodified with the film data and read into
+/// [`SPEKTRAFILM`]'s pack ([`Store::load_with_couplers`]). Every file
+/// is CC BY-SA 4.0, as each file's `metadata.license` and the
+/// repository's `data/FOTUFILM_LICENSE.txt` and
+/// `data/SPEKTRAFILM_LICENSE.txt` state.
+pub const NEGS: PackEntry = PackEntry {
+    id: "negs-bw-slides-980849c",
+    name: "Negs film profiles (Negs, Fotufilm / MUAStudio, Andrea Volpato)",
+    source: "Additional black and white and slide profiles from Negs, https://github.com/noahhaasis/negs (data/ at 980849c), including profiles adapted from Fotufilm by MUAStudio Inc. (https://fotufilm.com) and datasheet profiles in spektrafilm's format, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/980849c9d5b6ddcde4f85db2f0877c46f1576857/data/FOTUFILM_LICENSE.txt and data/SPEKTRAFILM_LICENSE.txt)",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/noahhaasis/negs",
+        commit: "980849c9d5b6ddcde4f85db2f0877c46f1576857",
+        dir: "data",
+    }),
+    mirror: None,
+    files: &[
+        PackFile {
+            path: "profiles/agfa_agfachrome_100.json",
+            bytes: 73_040,
+            sha256: "9b29e7dd61afac4a944737ec84d26d70698ecf614808acc6e32d0ba8289b3212",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/agfa_agfachrome_200.json",
+            bytes: 72_510,
+            sha256: "2926532e96a8c4b382ae9f3e591e4ff5b4a234b8ed492881a2b6b60147c92624",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/agfa_agfachrome_50.json",
+            bytes: 72_831,
+            sha256: "b38579c6f39a43d9291f661ca6dff250567e6e0dea2a68ad82ff22d98a584e43",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_64t_type_ii.json",
+            bytes: 160_221,
+            sha256: "ff4272b4a9dccc5fa3dba011ea307257e3a916e5d4c8f1bed5500ca3522ad308",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_acros_100_ii.json",
+            bytes: 86_422,
+            sha256: "15fbc8294c13677fc861526e9f17e4bfdc85a33418913406b81646f3fb0b9576",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_astia_100f.json",
+            bytes: 73_259,
+            sha256: "4ae2bffa8a61d6b410731f58e3ff743bff05186f24ab0b1eb0d9a635939dd79e",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_provia_400f.json",
+            bytes: 161_377,
+            sha256: "1eb0d135bf8f53592db146b309fa111fb9e6da8e62e782687843d49db7450687",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_provia_400x.json",
+            bytes: 158_429,
+            sha256: "aaca666a9e3513dd60866ba0e037c9876d58011026ba15e15bdd2b3ab216bf12",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_sensia_100.json",
+            bytes: 160_649,
+            sha256: "9b3aff077047b8769daabd3bb538838e2c5af0a7737eff35a632d584c3c24e9b",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_sensia_200.json",
+            bytes: 159_310,
+            sha256: "df0fc90c965bebc4ebaf5a41582c66e8ad17813ccd81442e165171094c482b91",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_sensia_400.json",
+            bytes: 159_322,
+            sha256: "9b21077edd08eda55168b549ff5108e24e98d02eef5a6ce718c014e167c6d4df",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_velvia_100f.json",
+            bytes: 159_898,
+            sha256: "a343ee561f89c4b0e9e40e4bdb8fa1f2a4700b13695aa0f2f0e3ddbd4569b8cd",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_velvia_50.json",
+            bytes: 72_047,
+            sha256: "166e55e8343d8e74965d176a64b93e92d6d3895647f001e2ff017f7fc902969d",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_delta_3200.json",
+            bytes: 103_367,
+            sha256: "b83c32d1dffd9770cc94a8eeaa47a8cf23a9a2d4550a295416c74dd4461c4773",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_fp4_plus.json",
+            bytes: 84_799,
+            sha256: "942e8ed067e381af98c202f86c4b5b6813e43c170cb8acd5016e7274d0df3903",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_hp5_plus.json",
+            bytes: 86_228,
+            sha256: "372a13c189606f20a3ba85e1c57b086ed84c097a054f77a3192cd63a1326755c",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/ilford_mgrc_deluxe_grade2.json",
+            bytes: 69_155,
+            sha256: "12c5cb28e875b687bcc9a21078b8c95b8faa4b5ba7051e13f71e2a60f0f308da",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_kodachrome_200.json",
+            bytes: 71_251,
+            sha256: "ffd72e753b7041279ee3d9631be4fbce6c1d1732a3df08acbc626a7f508adf6b",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_kodachrome_25.json",
+            bytes: 70_257,
+            sha256: "c6600945458075d317bcad8b0dd234913e99988c03f1fb491791d88019c5ddbf",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_tmax_100.json",
+            bytes: 66_507,
+            sha256: "b8bb051bf838e64dc0a3b1e07a15c50f8127c81b03e7701dc9b648ddcbc45bec",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_trix400_d76_8min.json",
+            bytes: 82_407,
+            sha256: "9f75031fbd6afe8a40b4ed91d4aa7d7855a536fba8487d92713698b18c57f381",
+            license: CC_BY_SA_4,
+        },
+    ],
+};
+
 /// The packs this build knows, newest first.
-pub const PACKS: &[PackEntry] = &[SPEKTRAFILM];
+pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, COUPLERS, SPEKTRAFILM_BW, NEGS];
+
+/// The entries of profiles alone read into [`SPEKTRAFILM`]'s pack when
+/// they are here ([`Store::load_with_couplers`]).
+pub const EXTRA_PROFILES: &[PackEntry] = &[SPEKTRAFILM_BW, NEGS];
 
 /// The store tests hand in for the user's ([`Store::user`]).
 #[cfg(any(test, feature = "testing"))]
@@ -507,6 +732,71 @@ impl Store {
         );
         Ok(pack)
     }
+
+    /// `entry`'s profiles read into `pack`, checked against the entry
+    /// first ([`Pack::add_profiles_pinned`]): an entry of profiles
+    /// alone, its directory holding exactly them, each at its hash.
+    /// All or nothing.
+    pub fn add_profiles(&self, entry: &PackEntry, pack: &mut Pack) -> Result<(), Error> {
+        let pin: BTreeMap<String, String> = entry
+            .model_files()
+            .map(|f| (f.path.to_string(), f.sha256.to_string()))
+            .collect();
+        pack.add_profiles_pinned(&self.dir(entry), &pin)?;
+        log::info!(
+            "film pack {}: {} profiles added",
+            entry.id,
+            entry.files.len()
+        );
+        Ok(())
+    }
+
+    fn add_extras(&self, extras: &[PackEntry], pack: &mut Pack) {
+        for extra in extras {
+            if !self.have(extra) {
+                log::info!("film pack {}: not here", extra.id);
+                continue;
+            }
+            if let Err(e) = self.add_profiles(extra, pack) {
+                log::warn!("film pack {}: left out: {e}", extra.id);
+            }
+        }
+    }
+
+    /// `base` read ([`Store::load`]), with required `couplers` read
+    /// into it ([`Pack::add_couplers_pinned`]), and each of `extras`
+    /// that is here read into it ([`Store::add_profiles`]): missing or
+    /// invalid `base` or `couplers` is an error so every machine with
+    /// film renders the extras' color slides, which take the presets,
+    /// identically; optional profile extras remain all-or-nothing and
+    /// logged.
+    pub fn load_with_couplers(
+        &self,
+        base: &PackEntry,
+        couplers: &PackEntry,
+        extras: &[PackEntry],
+    ) -> Result<Pack, Error> {
+        let mut pack = self.load(base)?;
+        let pin: BTreeMap<String, String> = couplers
+            .model_files()
+            .map(|f| (f.path.to_string(), f.sha256.to_string()))
+            .collect();
+        pack.add_couplers_pinned(&self.dir(couplers), &pin)?;
+        log::info!("film pack {}: coupler presets added", couplers.id);
+        self.add_extras(extras, &mut pack);
+        Ok(pack)
+    }
+
+    /// `base` read ([`Store::load`]), with each of `extras` that is
+    /// here read into it ([`Store::add_profiles`]): an extra wholly
+    /// here or not at all, its absence or its failure to read leaving
+    /// the base as it is, said in the log. Only `base` failing is an
+    /// error.
+    pub fn load_with(&self, base: &PackEntry, extras: &[PackEntry]) -> Result<Pack, Error> {
+        let mut pack = self.load(base)?;
+        self.add_extras(extras, &mut pack);
+        Ok(pack)
+    }
 }
 
 #[cfg(test)]
@@ -577,6 +867,470 @@ mod tests {
             mirror: None,
             files: Box::leak(pinned.into_boxed_slice()),
         }
+    }
+
+    /// Three made-up black and white profiles (a negative, a print
+    /// film, and a slide) at `root`, as [`SPEKTRAFILM_BW`] lays its
+    /// files out; and an entry pinning exactly them.
+    fn synthetic_bw(root: &Path) -> PackEntry {
+        use crate::testing::{BwKind, synthetic_bw_profile};
+        let mut pinned = Vec::new();
+        for (id, kind) in [
+            ("test_bw", BwKind::Negative),
+            ("test_bw_print", BwKind::Print),
+            ("test_bw_slide", BwKind::Slide),
+        ] {
+            let rel = format!("profiles/{id}.json");
+            let bytes = synthetic_bw_profile(id, kind, true)
+                .to_string()
+                .into_bytes();
+            write(root, &rel, &bytes);
+            pinned.push(PackFile {
+                path: Box::leak(rel.into_boxed_str()),
+                bytes: bytes.len() as u64,
+                sha256: Box::leak(pack::sha256_hex(&bytes).into_boxed_str()),
+                license: CC_BY_SA_4,
+            });
+        }
+        PackEntry {
+            id: "test-bw",
+            files: Box::leak(pinned.into_boxed_slice()),
+            ..SPEKTRAFILM_BW
+        }
+    }
+
+    /// A made-up base pack and black and white entry in `store`.
+    fn base_and_bw(store: &Store) -> (PackEntry, PackEntry) {
+        let base = synthetic_pack(&store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        }));
+        let bw = synthetic_bw(&store.dir(&PackEntry {
+            id: "test-bw",
+            ..SPEKTRAFILM_BW
+        }));
+        (base, bw)
+    }
+
+    fn ids<'a>(of: impl Iterator<Item = &'a Pack>) -> Vec<(Vec<String>, Vec<String>)> {
+        of.map(|p| {
+            (
+                p.films().map(|p| p.id.clone()).collect(),
+                p.prints().map(|p| p.id.clone()).collect(),
+            )
+        })
+        .collect()
+    }
+
+    /// Without the black and white entry the pack lists the base's
+    /// stocks alone; with it, the three join the films and the prints,
+    /// the pack's id moves, and both entries are in it.
+    #[test]
+    fn the_black_and_white_profiles_join_the_pack_when_here() {
+        let root = scratch("bw-join");
+        let store = Store::at(&root);
+        let base = synthetic_pack(&store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        }));
+        let bw_dir = store.dir(&PackEntry {
+            id: "test-bw",
+            ..SPEKTRAFILM_BW
+        });
+        // The entry pinned, its files not yet here.
+        let bw = synthetic_bw(&bw_dir);
+        greycard_core::testing::remove_dir_retry(&bw_dir);
+        let without = store.load_with(&base, &[bw]).unwrap();
+        assert_eq!(
+            ids([&without].into_iter()),
+            [(vec!["test_film".into()], vec!["test_paper".into()])]
+        );
+        assert_eq!(without.id(), base.pack_id());
+        assert!(base.is_in(&without) && !bw.is_in(&without));
+
+        let bw = synthetic_bw(&bw_dir);
+        assert!(store.have(&bw));
+        let with = store.load_with(&base, &[bw]).unwrap();
+        assert_eq!(
+            ids([&with].into_iter()),
+            [(
+                vec!["test_bw".into(), "test_bw_slide".into(), "test_film".into()],
+                vec!["test_bw_print".into(), "test_paper".into()]
+            )]
+        );
+        assert!(with.profiles["test_bw"].is_bw());
+        assert!(with.profiles["test_bw_slide"].is_slide());
+        assert_ne!(with.id(), without.id(), "caches key again");
+        assert!(base.is_in(&with) && bw.is_in(&with));
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The black and white entry is all three or none: one missing, one
+    /// changed, one more, or a stock the base has already, and the pack
+    /// is the base's as it was.
+    #[test]
+    fn a_half_present_or_wrong_black_and_white_entry_is_left_out() {
+        let root = scratch("bw-half");
+        let store = Store::at(&root);
+        let (base, bw) = base_and_bw(&store);
+        let dir = store.dir(&bw);
+        let alone = store.load(&base).unwrap();
+        let left_out = |store: &Store| {
+            let mut pack = store.load(&base).unwrap();
+            let refused = store.add_profiles(&bw, &mut pack);
+            assert!(
+                matches!(refused, Err(Error::Mismatch { .. })),
+                "{refused:?}"
+            );
+            assert_eq!(pack.id(), alone.id(), "the pack as it was");
+            assert_eq!(pack.profiles.len(), alone.profiles.len());
+            let read = store.load_with(&base, &[bw]).unwrap();
+            assert_eq!(read.id(), alone.id());
+            assert!(!bw.is_in(&read));
+        };
+
+        // One of the three missing.
+        let slide = dir.join("profiles/test_bw_slide.json");
+        let kept = std::fs::read(&slide).unwrap();
+        std::fs::remove_file(&slide).unwrap();
+        assert!(!store.have(&bw));
+        left_out(&store);
+        std::fs::write(&slide, &kept).unwrap();
+
+        // One changed, the same size: a wrong hash.
+        let mut bad = kept.clone();
+        let at = bad.iter().position(|b| b.is_ascii_digit()).unwrap();
+        bad[at] = if bad[at] == b'1' { b'2' } else { b'1' };
+        std::fs::write(&slide, &bad).unwrap();
+        assert!(store.have(&bw), "have() looks at sizes only");
+        left_out(&store);
+        std::fs::write(&slide, &kept).unwrap();
+
+        // One more than the entry pins.
+        write(&dir, "profiles/extra.json", &kept);
+        left_out(&store);
+        std::fs::remove_file(dir.join("profiles/extra.json")).unwrap();
+
+        // A stock the base has already, pinned as the entry's.
+        let paper = std::fs::read(store.dir(&base).join("profiles/test_paper.json")).unwrap();
+        let twice = PackEntry {
+            files: Box::leak(
+                vec![PackFile {
+                    path: "profiles/test_paper.json",
+                    bytes: paper.len() as u64,
+                    sha256: Box::leak(pack::sha256_hex(&paper).into_boxed_str()),
+                    license: CC_BY_SA_4,
+                }]
+                .into_boxed_slice(),
+            ),
+            id: "test-twice",
+            ..bw
+        };
+        write(&store.dir(&twice), "profiles/test_paper.json", &paper);
+        let mut pack = store.load(&base).unwrap();
+        assert!(store.add_profiles(&twice, &mut pack).is_err());
+        assert_eq!(pack.id(), alone.id());
+
+        // Whole again, it reads in.
+        assert!(bw.is_in(&store.load_with(&base, &[bw]).unwrap()));
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The black and white entry: darktable-spektrafilm's three
+    /// profiles at the whole commit, each pinned, CC BY-SA 4.0, no file
+    /// but profiles, none of the base's paths.
+    #[test]
+    fn the_black_and_white_entry_is_whole() {
+        let e = SPEKTRAFILM_BW;
+        assert_eq!(EXTRA_PROFILES, [SPEKTRAFILM_BW, NEGS]);
+        assert!(PACKS.contains(&e));
+        assert!(e.mirror.is_none());
+        let paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
+        assert_eq!(
+            paths,
+            [
+                "profiles/kodak_2302.json",
+                "profiles/kodak_doublex.json",
+                "profiles/kodak_trix.json"
+            ]
+        );
+        for f in e.files {
+            assert_eq!(f.sha256.len(), 64);
+            assert!(
+                f.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert_eq!(f.license, CC_BY_SA_4);
+            assert!(SPEKTRAFILM.files.iter().all(|b| b.path != f.path));
+        }
+        assert!((300_000..400_000).contains(&e.bytes()));
+        assert!(e.offerable());
+        assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(e.id.ends_with(&up.commit[..7]));
+        assert_eq!(
+            e.url(&e.files[1]).unwrap(),
+            "https://raw.githubusercontent.com/darktable-org/darktable-spektrafilm/b15cfe18fb35ec15084f78c986b0ebc730338e6e/packs/0.3.3/profiles/kodak_doublex.json"
+        );
+        let note = e.license_note();
+        assert_eq!(note.matches("CC BY-SA 4.0").count(), 3);
+        assert!(note.contains("Andrea Volpato"));
+        assert!(note.contains(&format!("darktable-spektrafilm/blob/{}/LICENSE", up.commit)));
+    }
+
+    /// The couplers entry: `presets/couplers.toml` alone at one whole
+    /// commit, CC BY-SA 4.0, required by [`Store::load_with_couplers`].
+    #[test]
+    fn the_couplers_entry_is_whole_and_required_by_load_with_couplers() {
+        let e = COUPLERS;
+        assert!(PACKS.contains(&e));
+        assert!(!EXTRA_PROFILES.contains(&e));
+        assert!(e.mirror.is_none());
+        assert_eq!(e.files.len(), 1);
+        let f = e.files[0];
+        assert_eq!(f.path, layout::COUPLERS_PRESETS);
+        assert_eq!(f.sha256.len(), 64);
+        assert!(
+            f.sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(f.license, CC_BY_SA_4);
+        assert!(e.offerable());
+        assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(e.id.ends_with(&up.commit[..7]));
+
+        let root = scratch("couplers-req");
+        let store = Store::at(&root);
+        let base = synthetic_pack(&store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        }));
+        let couplers_dir = store.dir(&PackEntry {
+            id: "test-couplers",
+            ..COUPLERS
+        });
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
+"#;
+        let couplers = PackEntry {
+            id: "test-couplers",
+            files: Box::leak(
+                vec![PackFile {
+                    path: layout::COUPLERS_PRESETS,
+                    bytes: toml.len() as u64,
+                    sha256: Box::leak(pack::sha256_hex(toml).into_boxed_str()),
+                    license: CC_BY_SA_4,
+                }]
+                .into_boxed_slice(),
+            ),
+            ..COUPLERS
+        };
+        assert!(store.load_with_couplers(&base, &couplers, &[]).is_err());
+        write(&couplers_dir, layout::COUPLERS_PRESETS, toml);
+        let pack = store.load_with_couplers(&base, &couplers, &[]).unwrap();
+        assert!(pack.couplers.is_some());
+        assert!(base.is_in(&pack) && couplers.is_in(&pack));
+        assert_ne!(pack.id(), base.pack_id());
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The presets are for the color slides an extra entry adds. The
+    /// base's stocks, a color negative and a Fuji slide with gammas of
+    /// its own, and the extra's black and white ones keep the gammas and
+    /// the linear couplers they had before the presets, though the file
+    /// has numbers for each.
+    #[test]
+    fn only_an_extra_entrys_color_slides_take_the_coupler_presets() {
+        use crate::curves::Couplers;
+        use crate::pack::{CouplersPresets, Polarity};
+        use crate::testing::{BwKind, synthetic_bw_profile};
+
+        let root = scratch("couplers-who");
+        let store = Store::at(&root);
+        let pinned = |dir: &Path, rel: &str, bytes: &[u8]| {
+            write(dir, rel, bytes);
+            PackFile {
+                path: Box::leak(rel.to_string().into_boxed_str()),
+                bytes: bytes.len() as u64,
+                sha256: Box::leak(pack::sha256_hex(bytes).into_boxed_str()),
+                license: CC_BY_SA_4,
+            }
+        };
+        let slide = |id: &str| {
+            let mut v = synthetic_profile(id, true);
+            v["info"]["type"] = serde_json::json!("positive");
+            v["info"]["target_print"] = serde_json::json!(null);
+            v.to_string().into_bytes()
+        };
+
+        let base_dir = store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        });
+        let base = synthetic_pack(&base_dir);
+        let mut files = base.files.to_vec();
+        files.push(pinned(
+            &base_dir,
+            "profiles/fujifilm_velvia_100.json",
+            &slide("fujifilm_velvia_100"),
+        ));
+        let base = PackEntry {
+            files: Box::leak(files.into_boxed_slice()),
+            ..base
+        };
+
+        let extra = PackEntry {
+            id: "test-extra",
+            ..NEGS
+        };
+        let dir = store.dir(&extra);
+        let bw = |id, kind| {
+            synthetic_bw_profile(id, kind, true)
+                .to_string()
+                .into_bytes()
+        };
+        let extra = PackEntry {
+            files: Box::leak(
+                vec![
+                    pinned(
+                        &dir,
+                        "profiles/test_bw.json",
+                        &bw("test_bw", BwKind::Negative),
+                    ),
+                    pinned(
+                        &dir,
+                        "profiles/test_bw_slide.json",
+                        &bw("test_bw_slide", BwKind::Slide),
+                    ),
+                    pinned(&dir, "profiles/test_slide.json", &slide("test_slide")),
+                ]
+                .into_boxed_slice(),
+            ),
+            ..extra
+        };
+
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
+[fujifilm_velvia_100]
+gamma_samelayer_rgb = [0.7, 0.8, 0.9]
+[test_slide]
+gamma_interlayer_r_to_gb = [0.25, 0.15]
+"#;
+        let couplers = PackEntry {
+            id: "test-couplers",
+            ..COUPLERS
+        };
+        let file = pinned(&store.dir(&couplers), layout::COUPLERS_PRESETS, toml);
+        let couplers = PackEntry {
+            files: Box::leak(vec![file].into_boxed_slice()),
+            ..couplers
+        };
+
+        let pack = store
+            .load_with_couplers(&base, &couplers, &[extra])
+            .unwrap();
+        assert!(extra.is_in(&pack) && couplers.is_in(&pack));
+        let of = |id: &str| pack.couplers_for(&pack.profiles[id]);
+
+        let negative = of("test_film");
+        assert_eq!(
+            negative,
+            Couplers::for_film("test_film", Polarity::Negative)
+        );
+        assert!(!negative.langmuir);
+        let fuji = of("fujifilm_velvia_100");
+        assert_eq!(
+            fuji,
+            Couplers::for_film("fujifilm_velvia_100", Polarity::Positive)
+        );
+        assert!(!fuji.langmuir);
+        for id in ["test_bw", "test_bw_slide"] {
+            let c = of(id);
+            assert_eq!(c, Couplers::for_profile(&pack.profiles[id]), "{id}");
+            assert!(!c.langmuir, "{id}");
+        }
+
+        let added = of("test_slide");
+        assert!(added.langmuir);
+        assert_eq!(added.samelayer, [0.3, 0.2, 0.4]);
+        assert_eq!(added.r_to_gb, [0.25, 0.15]);
+        assert_eq!(
+            added,
+            CouplersPresets::from_toml(toml)
+                .unwrap()
+                .for_profile(&pack.profiles["test_slide"])
+        );
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The Negs entry: 7 additional B&W profiles and 14 datasheet-backed
+    /// slide profiles at one whole commit, each pinned, CC BY-SA 4.0,
+    /// profiles only, none overlapping `SPEKTRAFILM` or `SPEKTRAFILM_BW`.
+    #[test]
+    fn the_negs_entry_is_whole() {
+        let e = NEGS;
+        assert!(PACKS.contains(&e));
+        assert!(EXTRA_PROFILES.contains(&e));
+        assert!(e.mirror.is_none());
+        assert_eq!(e.files.len(), 21);
+        let mut paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), e.files.len());
+        for f in e.files {
+            assert!(
+                f.path.starts_with("profiles/") && f.path.ends_with(".json"),
+                "{}",
+                f.path
+            );
+            assert_eq!(f.sha256.len(), 64);
+            assert!(
+                f.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert_eq!(f.license, CC_BY_SA_4);
+            assert!(SPEKTRAFILM.files.iter().all(|b| b.path != f.path));
+            assert!(SPEKTRAFILM_BW.files.iter().all(|b| b.path != f.path));
+        }
+        assert!((2_000_000..2_500_000).contains(&e.bytes()));
+        assert!(e.offerable());
+        assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(e.id.ends_with(&up.commit[..7]));
+        assert_eq!(
+            e.url(&e.files[0]).unwrap(),
+            format!(
+                "https://raw.githubusercontent.com/noahhaasis/negs/{}/data/{}",
+                up.commit, e.files[0].path
+            )
+        );
+        let note = e.license_note();
+        assert_eq!(note.matches("CC BY-SA 4.0").count(), e.files.len() + 1);
+        assert!(note.contains("fotufilm.com"));
+        assert!(note.contains("noahhaasis/negs"));
     }
 
     #[test]

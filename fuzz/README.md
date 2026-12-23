@@ -17,7 +17,8 @@ crash.
 | `lightroom_template` | an older Lightroom preset, `.lrtemplate`, through the mapper |
 | `lightroom_table`    | a catalog's develop settings table, its curves, and crop     |
 | `pp3`                | a RawTherapee profile                                        |
-| `xmp_meta`           | the rating, flag, label, keywords, and text of an XMP        |
+| `xmp_meta`           | the rating, flag, label, keywords, text, and GPS of an XMP   |
+| `gpx`                | a GPX track, its segments in time order                      |
 | `filter`             | the filter language, printed back and parsed again           |
 | `dng_opcodes`        | a DNG's opcode list, its gain maps applied to a buffer       |
 | `dcp`                | a DCP camera profile, its map and look table on pixels       |
@@ -26,6 +27,9 @@ crash.
 | `camera_rating`      | a raw's head to the rating its camera wrote, and its stars   |
 | `maker_note_lens`    | a Panasonic's or an Olympus's maker note to its lens's name  |
 | `camera_frame`       | a raw's head to its camera frame: an ORF's, a DNG's mask     |
+| `dng_shape`          | a DNG's tags to its raw image's size, the read held to a cap |
+| `dng_preview_pieces` | a DNG's preview from its pieces, matched to the whole file's |
+| `half_copy`          | a raw's bytes to whether it looks half-copied, never a panic |
 
 The seeds in `corpus/<target>/seed-*` are taken from the crates' own
 tests and fixtures (`canon_modes`'s notes by the core's ignored
@@ -35,6 +39,10 @@ What a run adds to a corpus is ignored by git.
 striped one with a packet crop) are built by the core's ignored
 `write_camera_frame_seeds`, with `GREYCARD_FRAME_SEEDS` naming the
 folder, `corpus/camera_frame` to run from them.
+`dng_preview_pieces`'s seeds are small hand-built DNGs, written by the
+core's ignored `write_dng_preview_seeds` with `GREYCARD_PREVIEW_SEEDS`
+naming the folder; it writes larger `probe-*` files beside them, of
+bulk values the walk leaves out, which are not committed.
 `dcp` has none: a camera profile is not ours to commit, so the target
 lays each input over a small profile it builds itself
 (`greycard_core::testing::dcp`). Without cargo-fuzz, the same checks

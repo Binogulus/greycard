@@ -3,15 +3,21 @@
 A mask limits an adjustment to part of the picture: a brighter face,
 a darker sky, a warmer lamp. You build masks on the **Masks** tab.
 Each mask has its own shapes and its own sliders, and the global edit
-on the **Develop** tab stays under all of them.
+on the **Edit** tab stays under all of them.
 
 ## The Masks tab
+
+- **M** opens the Masks tab, and pressing **M** again hides the right
+  panel. **Shift+M** creates a new mask with a **Radial** ready to
+  drag on the picture.
 
 The **ADJUSTMENTS** list at the top of the tab holds **Global** and
 then your masks. Click a row to choose it. The sections below edit
 what you chose.
 
-- The dot before a mask switches it on and off.
+- The dot before a mask switches it on and off. An off mask's name is
+  dimmed, and **Show mask** does not paint it. A hover on its row
+  still does.
 - The bin on the chosen row deletes that mask.
 - **New mask** adds an empty mask named "Mask 1", "Mask 2" and so on,
   and takes the sections back to their top. Its name field has the
@@ -28,14 +34,16 @@ what you chose.
 
 The list stays put while the sections scroll under it, so **Global**
 or another mask is one click away from any slider. It shows up to six
-rows, fewer in a short window, and scrolls inside itself past them.
+rows, fewer in a short window, and scrolls inside itself past them. Drag
+its bottom edge to show more, up to twelve; double-click the edge to
+go back.
 Click its title to fold it to one line, which names what you are
 editing.
 
 With a mask chosen, you see, top to bottom:
 
 1. **MASK**, headed with the mask's name: its name field, **Show
-   mask**, **Invert**, **Refine edge**, and **Opacity**, then **Shapes**, one row
+   mask**, **Invert**, **Refine edge**, and **Opacity**, then one row
    per shape in the mask, the chosen shape's settings when it has
    any, and **Add a shape**, the buttons that add another shape.
 2. **The mask's own sliders:** **WHITE BALANCE**, **LIGHT**,
@@ -67,8 +75,10 @@ the shapes are not.
 
 Rest the pointer on a mask's row in the list and that mask is painted
 red too, so the one to fix is found among many; on a shape's row, that
-shape alone is, whether **Show mask** is on or off. On the Retouch
-tab, a repair's row draws its outline.
+shape alone is, whether **Show mask** is on or off, and it stays
+painted while the pointer is on the row's dot, its half-filled circle
+or its **×**: press the circle there and the red turns inside out as
+you watch. On the Retouch tab, a repair's row draws its outline.
 
 **Refine edge** fits the whole mask's edge to the picture's, after
 its shapes are combined and inverted. At 0, the default, the mask is
@@ -101,9 +111,25 @@ its kind, such as "+ Radial".
 - The dot switches the shape on and off without deleting it.
 - The half-filled circle inverts that shape alone. It lights when on.
 - **×** deletes the shape. Deleting the last one leaves the mask empty, as **New mask** makes it.
-- Click a row to choose it and see its settings.
+- Click a row to choose it and see its settings. **Delete** then
+  deletes that shape alone. On a mask with no shape, it deletes the
+  mask. With Global chosen, it does nothing. On a Mac, so does the
+  key marked delete.
+- A small turning ring on a row means a model is still finding that
+  shape; until it is done the shape covers nothing and the mask's
+  sliders show nothing for it. The mask's row in the **ADJUSTMENTS**
+  list shows the same ring, and the status line's bar runs with its
+  words ("finding the sky...").
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
+
+Each shape in the selected mask displays a round pin with its icon over
+the picture: at a radial's center, a linear gradient's midpoint, the start
+of a brush stroke, the center of an AI-detected region, or along the top
+edge for Luminance and Color ranges. Click a pin to select that shape
+(then press **Delete** to remove it). Pins and the
+active shape's handles appear while the pointer is over the viewport and
+fade out when it moves to a panel. Pins hide while placing a new shape.
 
 ## Adding shapes
 
@@ -125,18 +151,30 @@ Press **Esc** to put a drawing tool down, or click its button again.
 With no tool in hand, **Esc** hides a Linear or Radial shape's handles
 so you can see the picture. With them away, a drag over the shape
 pans the picture; click its row, or its mask's row, to bring them
-back.
+back. Press **Esc** again (or once on a shape with no handles) to
+step out of the mask back to **Global**.
 
 ### Linear
 
 Drag across the picture. The adjustment is full where you start and
 fades to nothing where you let go. Afterwards, drag anywhere in the
-band between the end lines, or the middle line, to move it, or an end
-line to turn and stretch it about the middle. Hold **Alt** while
-dragging an end line to move that end alone. A drag outside the band
-moves the picture. Hold **Shift** during the drag, placing it or
-moving an end, to keep its angle to steps of 15 degrees.
+band between the end lines, or the middle line, to move it. Drag an end
+line to move that end alone along the gradient, the other end staying,
+so the fade lengthens or shortens on that side. Hold **Alt**
+(**Option** on a Mac) while dragging an end line to spread or narrow it
+about the middle instead. Some Linux desktops keep Alt and a drag for
+moving windows. Hold **Ctrl+Alt** there, which does the same.
+The ring on the axis just past the far end turns the gradient about
+its middle without changing its width. A drag outside the band moves
+the picture. Hold **Shift** during the drag, placing it or turning it
+by its ring, to keep its angle to steps of 15 degrees.
 Pressing the **middle button** during the drag does the same.
+
+**Curvature** (0 to start, from -100 to +100) bends the gradient into
+an arc, to follow a hill or a shoreline, and the fade follows the
+curve. Or point at the middle handle and turn the scroll wheel; hold
+**Shift** for finer steps. A negative value bends it the other way. On
+a steep curve the fade looks slightly narrower.
 
 ### Radial
 
@@ -144,14 +182,21 @@ Press at the center and drag outward. Drag anywhere inside the
 ellipse, or its center handle, to move it; the pointer turns to a
 move arrow there. Drag a handle at the end of either axis to change
 that radius and turn the ellipse. **Feather** (50% to start) is how
-much of the ellipse fades out toward its edge. Hold **Shift** during
-the drag, placing it or moving an axis handle, to keep it a circle.
+much of the ellipse fades out toward its edge. The four dots on the
+inner ring are where the fade begins: drag one out to fade less, in
+to fade more. With **Feather** near 0% or 100% they stay a little
+clear of the other handles, so each can still be grabbed. The four
+rings just past the axis ends turn the ellipse without changing its
+size. Hold **Shift** to turn it in steps. Hold **Shift** during the
+drag, placing it or moving an axis handle, to keep it a circle.
 Pressing the **middle button** during the drag does the same.
 
 ### Brush
 
-Click **Brush** and paint. While a brush is chosen, the button reads
-**Paint**, and new strokes go into the same brush.
+Click **Brush** and paint. The brush stays active while a brush shape is
+selected, so selecting its row or pin lets you add more strokes to it.
+Select another shape or mask, leave the Masks tab, or press **Esc** to
+put the brush down.
 
 | Setting | Does |
 |---|---|
@@ -282,14 +327,14 @@ you were on another tab, the outlines come back when you return to
 the status line says so. Nothing stops a paste or sync onto many
 pictures: each one asks when you open it. After a paste or sync onto
 several pictures, a person clicked on one of them brings up **Use this
-person on all N pictures** under the shapes: press it and greycard
+person on all N frames** under the shapes: press it and greycard
 looks for that person on the other pictures that still have the mask
 as it came, by their clothes, hair and skin and by where they stood on
 the picture you clicked, and gives it to them where it finds them
 (each picture's history gets a step, "Person from" the picture you
 clicked, that undoes on its own). Where it can't tell, the picture
 keeps asking, and the status line counts them ("used this person on 6
-of 8 pictures; 2 not found"); the cross beside it puts the offer away.
+of 8 frames; 2 not found"); the cross beside it puts the offer away.
 An export with a People
 shape that hasn't found its person writes the mask empty and says so
 in its result line and the log ("a People mask needs a person picked",
@@ -334,17 +379,25 @@ runs, not in the edit.
 
 ### Depth
 
-A depth shape takes the part of the picture between its **Near** and
-**Far** distance, fading out over **Near fade** nearer than Near and
+A depth shape takes the part of the picture between its Near and
+Far distance, fading out over **Near fade** nearer than Near and
 **Far fade** farther than Far. A new one takes 0 to 30, with a Far
 fade of 10: the near part of the picture, where a subject usually is.
+
+Near and Far are the two handles of one slider, **Range**: the left
+handle is Near, the right is Far, and each has its number beside its
+end of the track. Each handle works as any slider does: drag it,
+click the track to bring the nearer handle there, click its number
+to type one, or give it the keys and use the arrows. Double-click a
+handle to put it back where a new shape has it, or the word Range
+for both.
 
 The scale runs from 0, the nearest thing in the frame, to 100, the
 farthest; the sky is always 100. It is the frame's own: 50 is halfway
 through that frame's depth, not a distance, so the same numbers can
 take different things on two pictures. A Near of 0 takes in the
 nearest, and a Far of 100 everything out to the sky, whatever the
-fades. Dragging Near past Far pushes Far along, and the other way
+fades. Moving Near past Far pushes Far along, and the other way
 round.
 
 Depth uses a learned model, which reads one depth map for the whole
@@ -369,7 +422,7 @@ capture sharpen. Exposure moves them.
 
 Under the mask, **LIGHT**, **COLOR**, **CURVES**, **COLOR MIXER**,
 **COLOR GRADING**, **TINT**, **DETAIL**, and **GRAIN** work as they
-do on the Develop tab, but only where the mask reaches. **BLACK & WHITE** and
+do on the Edit tab, but only where the mask reaches. **BLACK & WHITE** and
 the **Display curve** switch are global only. A mask's tone sliders
 act even when the global **LIGHT** section is switched off. Each of
 the mask's sections has its own switch, **TINT** included, so you can
@@ -382,15 +435,15 @@ as the global one does.
 ### Detail in a mask
 
 The mask's **DETAIL** has **Texture**, **Clarity**, **Structure**,
-**Dehaze**, and **Sharpen**, the first four as the Develop tab's: smooth
+**Dehaze**, and **Sharpen**, the first four as the Edit tab's: smooth
 the skin of a face and leave the rest sharp, or clear the haze from a
 distant ridge and leave the foreground. It shows in the viewport, the
 export, and the thumbnails alike, and its steps land in the history like
 any other.
 
-**Sharpen** is a share of the capture sharpen, by the Develop tab's
-radius, iterations, and threshold: -100 takes the Develop tab's Sharpen
-off under the mask, +100 puts it on once more; with the Develop tab's
+**Sharpen** is a share of the capture sharpen, by the Edit tab's
+radius, iterations, and threshold: -100 takes the Edit tab's Sharpen
+off under the mask, +100 puts it on once more; with the Edit tab's
 Sharpen off, a positive amount sharpens inside the mask alone.
 
 **Output sharpen** is the mask's own, with its own **Radius** and
@@ -457,7 +510,7 @@ can tint them if you pull exposure well down.
 ## Models download on first use
 
 Subject, Background, Sky, Landscape, Object, People, and Depth use learned models that greycard
-downloads the first time you need one. A sheet names the model, its
+downloads the first time you need one. greycard names the model, its
 size, where it comes from and its license before anything downloads;
 choose **Download** or **Not now**.
 To get them all at once, use **Download all** in Settings, Models. The
@@ -488,7 +541,7 @@ The models run on ONNX Runtime, and the copy that comes with greycard
 needs a processor with AVX2 (most Intel Core processors from 2013 on, and
 AMD's from 2015 on). On an older one, on Linux or Windows, greycard
 still starts and edits as usual, but the first time you ask for a
-learned mask, the eraser or the learned denoiser, the same sheet
+learned mask, the eraser or the learned denoiser, greycard
 offers Microsoft's own ONNX Runtime instead: a 139 MB download from
 nuget.org, of which about 24 MB on Linux and 16 MB on Windows is kept
 beside the models, under the MIT license. It
@@ -503,7 +556,7 @@ picture without the learned masks and exits 2, naming it.
 
 No copy of ONNX Runtime comes with greycard on Windows on ARM, so
 there it is the same on every processor: the first time you ask for
-a learned mask, the eraser, or the learned denoiser, the sheet offers
+a learned mask, the eraser, or the learned denoiser, greycard offers
 Microsoft's ARM64 build, 139 MB from nuget.org and 16 MB kept, under
 the MIT license. The models run on the CPU alone, and the status line
 says so. **Not now** and `greycard models --fetch onnxruntime` work
@@ -527,15 +580,21 @@ it by name. **Replace masks** takes each frame's own away; **Add to
 masks** keeps them and puts the copied ones after. See
 [Presets and history](presets-and-history.md).
 
-To take one mask across without the sheet, right-click it in the
-**ADJUSTMENTS** list and choose **Copy mask**, then on another frame
-right-click any row and choose **Paste mask**. It goes onto the open
-frame and every other selected frame, after their own masks,
-as **Add to masks** does; a frame that has it already is left as it
-is. Each frame takes it as one step of its history, "Paste from" the
-frame it came from. **Copy mask** leaves the copied settings of
-**Ctrl+C** as they were.
+To take one mask across without the Sync settings menu, right-click it
+in the **ADJUSTMENTS** list and choose **Copy mask**, then on another
+frame right-click any row and choose **Paste mask**. It goes onto the
+open frame and every other selected frame, after their own masks, as
+**Add to masks** does; a frame that has it already is left as it is.
+Each frame takes it as one step of its history, "Paste from" the frame
+it came from. **Copy mask** leaves the copied settings of **Ctrl+C** as
+they were.
 
 A Subject, Background, Sky, Landscape or People mask copied onto another frame is
 made again for that frame, from that frame's own picture. A paste of
 masks onto the frame on screen shows at once.
+
+The other frames' masks are made in the background, so their
+thumbnails show the edit: a job, **Find masks on other frames**, counts
+the frames on the jobs list at the right of the top bar. It runs while
+the grid or Cull shows, and waits, dimmed, while a frame is open in
+Develop or the Loupe, where the model's time goes to that frame.

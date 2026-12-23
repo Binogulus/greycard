@@ -11,6 +11,7 @@ import { Section, Typing, Folds, TextField } from "../controls.slint";
 // every frame. One that only some of the frames carry is dimmed, and
 // a click on its word puts it on the rest.
 component WordChip inherits Rectangle {
+    // The word as it reads (`KeywordChip::shown`).
     in property <string> word;
     in property <bool> all;
     callback removed();
@@ -120,6 +121,10 @@ export component MetaSection inherits Section {
     /// which of them differ.
     in property <FrameTexts> frame-texts;
     in property <FrameMarks> frame-texts-mixed;
+    /// Where the frames chosen were taken, in words: read-only, set by
+    /// a geotag or Paste position; empty for none, Mixed where two
+    /// differ.
+    in property <string> frame-position;
     /// The fields' texts and which were typed in since they were last
     /// put out or sent; the window's own, so a click on a frame can
     /// send them first (`commit-texts` in app.slint).
@@ -141,7 +146,6 @@ export component MetaSection inherits Section {
     callback focus-keys();
 
     title: @tr("METADATA");
-    icon: @image-url("../icons/pencil.svg");
     collapsed <=> root.collapsed-metadata;
 
     // The completion `i` or, below zero, what is typed: put on and
@@ -206,7 +210,7 @@ export component MetaSection inherits Section {
             height: self.preferred-height;
             spacing: Theme.space-1;
             for chip in root.frame-keywords: WordChip {
-                word: chip.word;
+                word: chip.shown;
                 all: chip.all;
                 removed => { root.keyword-removed(chip.word); root.focus-keys(); }
                 spread => { root.keyword-added(chip.word); root.focus-keys(); }
@@ -386,8 +390,19 @@ export component MetaSection inherits Section {
         sent(t) => { root.text-edited(5, t); }
         focus-keys => { root.focus-keys(); }
     }
+    // Where the frames were taken, read-only: a geotag or the frame
+    // menu's Paste position sets it.
+    if root.frame-position != "": Rectangle { height: Theme.space-1; }
+    // METADATA section: the read-only line of the frames' GPS position
+    if root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
+    if root.frame-position != "": Text {
+        text: root.frame-position;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
     if root.set-count > 1: Text {
-        text: @tr("What is typed goes on all {n} frame chosen; a dimmed word is on some of them." | "What is typed goes on all {n} frames chosen; a dimmed word is on some of them." % root.set-count);
+        text: @tr("What is typed goes on all {n} frame selected; a dimmed keyword is on some of them." | "What is typed goes on all {n} frames selected; a dimmed keyword is on some of them." % root.set-count);
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;

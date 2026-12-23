@@ -1,12 +1,15 @@
-// Top bar across the window above the strips and body: the banner for a
-// lost GPU in the middle, and at its right, in this order: the jobs
-// running (what they are doing in words, then the ring of how far they
-// have got), a newer release while there is one, and the Help menu.
-// The jobs' list opens under the bar on a click.
+// Top bar across the window above the strips and body. On the left are
+// back and forward buttons for screen history (`panel::visited`), with
+// back aligned above the module strip and each dimmed when unavailable.
+// On the right, in order, are running jobs (what they are doing in
+// words, then the ring of how far they have got), Export with its menu,
+// a rule, a newer release while there is one, and the Help menu. The
+// jobs' list and Export's menu open under the bar on a click.
 
-import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
+import { PopMenu, PopItem, PopLine, PopSub, PopHead } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
 import { JobRow } from "../structs.slint";
+import { ExportMenuState } from "../stores/export-menu.slint";
 import { PanelButton } from "../kit/button.slint";
 import { ScrollPane } from "../kit/scroll.slint";
 import { StripIcon, StripCard } from "sidebars.slint";
@@ -98,6 +101,52 @@ export component TopBar inherits Rectangle {
             jobs-list.close();
         }
     }
+    /// Export button state: enabled when `can-export()` holds, and the number
+    /// of selected frames for the menu title.
+    in property <bool> export-enabled;
+    in property <int> export-count: 1;
+    /// Whether the keys are the Export button's (Tab reaches it).
+    out property <bool> export-focused: export-button.focused;
+    /// Fired right before the Export menu opens so `App` can focus `keys`.
+    callback export-opening();
+    /// Separate callbacks per row type so preset names cannot collide with
+    /// built-in actions.
+    callback export-dialog-picked();
+    callback export-last-picked();
+    callback export-quick-picked(id: string);
+    callback export-preset-picked(name: string);
+    // Reuse the Export dialog's title for the menu heading and accessible label.
+    property <string> export-title: root.export-count > 1
+        ? @tr("Export {n} frame" | "Export {n} frames" % root.export-count) : @tr("Export");
+    function export-show() {
+        if (!root.export-enabled) {
+            return;
+        }
+        root.export-opening();
+        ExportMenuState.opening();
+        export-menu.open(root.width - Theme.space-2 - export-menu.menu-width, root.height + Theme.space-1);
+    }
+    // Close the menu if exporting becomes unavailable while it is open.
+    changed export-enabled => {
+        if (!self.export-enabled) {
+            export-menu.shut-it();
+        }
+    }
+    // Watch `ExportMenuState.asked` so `--sheet export-menu` can open the menu.
+    property <bool> export-asked: ExportMenuState.asked;
+    changed export-asked => {
+        if (self.export-asked) {
+            ExportMenuState.asked = false;
+            root.export-show();
+        }
+    }
+    /// Navigate back (true) or forward through screen history, and whether
+    /// each direction is available.
+    callback visit(bool);
+    in property <bool> back-on;
+    in property <bool> forward-on;
+    in property <string> back-key: "Alt+Left";
+    in property <string> forward-key: "Alt+Right";
     /// Set by Rust (`--sheet jobs`) to show the list; cleared at once.
     in-out property <bool> jobs-shown;
     changed jobs-shown => {
@@ -123,14 +172,6 @@ export component TopBar inherits Rectangle {
     in property <string> update-version;
     callback update-open();
     callback update-dismissed();
-    /// The banner: the ops are on the CPU after a lost GPU.
-    in property <bool> gpu-banner;
-    /// The GPU was lost again in the run the retry started: the banner
-    /// says so and offers no retry (`gpu_lost::Offer::FailedAgain`).
-    in property <bool> gpu-retry-failed;
-    /// Attempt to Re-Enable GPU (`gpu_lost::offer_gpu_again`).
-    callback gpu-again();
-    callback gpu-banner-dismissed();
 
     background: Theme.base;
     accessible-role: groupbox;
@@ -140,6 +181,44 @@ export component TopBar inherits Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: Theme.border;
+    }
+    HorizontalLayout {
+        alignment: start;
+        // The first button sits above the module strip's column, as the
+        // last one at the right sits above the tool strip's.
+        padding-left: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        spacing: Theme.space-1;
+        back-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "visit-back",
+                // Top bar button that goes back to the previous screen
+                name: @tr("Back"),
+                key: root.back-key,
+                icon: @image-url("../icons/arrow-left.svg"),
+            };
+            checkable: false;
+            card-below: true;
+            card-start: true;
+            enabled: root.back-on;
+            chosen => { root.visit(true); }
+        }
+        forward-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "visit-forward",
+                // Top bar button that goes forward again after going
+                // back
+                name: @tr("Forward"),
+                key: root.forward-key,
+                icon: @image-url("../icons/arrow-right.svg"),
+            };
+            checkable: false;
+            card-below: true;
+            card-start: true;
+            enabled: root.forward-on;
+            chosen => { root.visit(false); }
+        }
     }
     right-row := HorizontalLayout {
         alignment: end;
@@ -155,6 +234,35 @@ export component TopBar inherits Rectangle {
             label-more: root.jobs-label-more;
             lit: jobs-list.is-open;
             clicked => { jobs-list.show(); }
+        }
+        // Export menu trigger. No shortcut on the hover card because
+        // Ctrl+Shift+E opens the Export dialog directly, not this menu.
+        export-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "export",
+                name: @tr("Export"),
+                key: "",
+                icon: @image-url("../icons/share.svg"),
+            };
+            checkable: false;
+            expandable: true;
+            spoken: root.export-title;
+            card-below: true;
+            enabled: root.export-enabled;
+            focusable: true;
+            lit: export-menu.shown;
+            chosen => { root.export-show(); }
+        }
+        // Divider separating Export from Update and Help.
+        Rectangle {
+            width: Theme.space-2 * 2 + 1px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 1px;
+                height: 16px;
+                background: Theme.border;
+            }
         }
         if root.update-version != "": Rectangle {
             y: (parent.height - self.height) / 2;
@@ -196,66 +304,6 @@ export component TopBar inherits Rectangle {
             chosen => {
                 root.help-opened();
                 help-menu.open(0, 0);
-            }
-        }
-    }
-    // A lost GPU put the ops on the CPU: said in the middle of the
-    // bar, with the GPU to ask for again once, until dismissed. As
-    // wide as its words, and never into the row at the right (the
-    // jobs' words grow it): its width, and at least two buttons', is
-    // kept clear on each side.
-    property <length> banner-clear: max(2 * Theme.sidebar-strip, right-row.preferred-width) + Theme.space-2;
-    // Top bar banner: an error on the GPU turned acceleration off
-    property <string> gpu-failed: @tr("Error encountered on the GPU: Disabling GPU acceleration");
-    // Top bar banner: the GPU failed again after a retry
-    property <string> gpu-failed-again: @tr("Error encountered on the GPU again: GPU acceleration stays off");
-    if root.gpu-banner: gpu-banner := Rectangle {
-        width: min(self.preferred-width, root.width - 2 * root.banner-clear);
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        height: Theme.control-height + 2 * Theme.space-1;
-        background: Theme.raised;
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.warn-yellow;
-        accessible-role: groupbox;
-        accessible-label: banner-text.text;
-        HorizontalLayout {
-            padding-left: Theme.space-2;
-            padding-right: Theme.space-1;
-            spacing: Theme.space-2;
-            Image {
-                source: @image-url("../icons/triangle-alert.svg");
-                colorize: Theme.warn-yellow;
-                width: Theme.icon;
-                height: Theme.icon;
-                y: (parent.height - self.height) / 2;
-            }
-            banner-text := Text {
-                text: root.gpu-retry-failed ? root.gpu-failed-again : root.gpu-failed;
-                font-size: Theme.font-sm;
-                color: Theme.text;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if !root.gpu-retry-failed: gpu-again-button := PanelButton {
-                y: (parent.height - self.height) / 2;
-                // Top bar banner: turns GPU acceleration back on
-                text: @tr("Attempt to Re-Enable GPU");
-                // Top bar banner: what Attempt to Re-Enable GPU does
-                words: @tr("Saves and restarts greycard on the GPU");
-                horizontal-stretch: 0;
-                clicked => { root.gpu-again(); }
-            }
-            gpu-banner-dismiss := PanelButton {
-                y: (parent.height - self.height) / 2;
-                icon: @image-url("../icons/x.svg");
-                // Top bar banner: hides the banner for this run
-                words: @tr("Dismiss");
-                width: Theme.control-height;
-                horizontal-stretch: 0;
-                clicked => { root.gpu-banner-dismissed(); }
             }
         }
     }
@@ -346,6 +394,85 @@ export component TopBar inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+    // Export menu popover anchored to the top bar's right edge.
+    export-menu := PopMenu {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        menu-width: min(340px, root.width - 2 * Theme.space-2);
+        popover: true;
+        export-head := PopHead {
+            title: true;
+            text: root.export-title.to-uppercase();
+        }
+        export-dialog-row := PopItem {
+            code: "dialog";
+            text: @tr("Export...");
+            // The Export menu: under Export..., what its dialog is for
+            detail: @tr("Choose format, size, and more");
+            hint: ExportMenuState.dialog-key;
+            icon: @image-url("../icons/sliders-horizontal.svg");
+            icon-size: 16px;
+            activated => { root.export-dialog-picked(); }
+        }
+        if ExportMenuState.last: export-last-row := PopItem {
+            code: "last";
+            text: @tr("Export with the last settings");
+            detail: ExportMenuState.last-detail;
+            place: ExportMenuState.last-place;
+            hint: ExportMenuState.last-key;
+            icon: @image-url("../icons/rotate-cw-clock.svg");
+            icon-size: 16px;
+            activated => { root.export-last-picked(); }
+        }
+        PopLine { }
+        export-quick-head := PopHead {
+            // The Export menu: over the two exports that need no settings
+            text: @tr("QUICK EXPORT");
+        }
+        for quick in ExportMenuState.quick: export-quick-row := PopItem {
+            code: quick.id;
+            text: quick.name;
+            detail: quick.detail;
+            place: quick.place;
+            icon: @image-url("../icons/image.svg");
+            // Visually distinguish Small JPEG with a smaller icon.
+            icon-size: quick.id == "small" ? 11px : 16px;
+            activated => { root.export-quick-picked(quick.id); }
+        }
+        if ExportMenuState.presets.length > 0: PopLine { }
+        if ExportMenuState.presets.length > 0: export-presets-head := PopHead {
+            // The Export menu: over the saved export presets
+            text: @tr("PRESETS");
+        }
+        for preset in ExportMenuState.presets: export-preset-row := PopItem {
+            code: "preset:" + preset.id;
+            text: preset.name;
+            detail: preset.detail;
+            place: preset.place;
+            icon: @image-url("../icons/bookmark.svg");
+            icon-size: 16px;
+            activated => { root.export-preset-picked(preset.id); }
+        }
+        if ExportMenuState.more.length > 0: export-more-row := PopSub {
+            // The Export menu: opens the presets not listed in it
+            text: @tr("More presets");
+            code: "more";
+            roomy: true;
+            popover: true;
+            sub-width: min(300px, root.width - 2 * Theme.space-2);
+            for preset in ExportMenuState.more: export-more-preset := PopItem {
+                code: "preset:" + preset.id;
+                text: preset.name;
+                detail: preset.detail;
+                place: preset.place;
+                icon: @image-url("../icons/bookmark.svg");
+                icon-size: 16px;
+                activated => { root.export-preset-picked(preset.id); }
             }
         }
     }

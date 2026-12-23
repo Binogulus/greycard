@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::curves;
-use crate::pack::{CurvesModel, NeutralFilters, Pack, Profile, SpectraTable};
+use crate::pack::{CurvesModel, NeutralFilters, Pack, Profile, SpectraTable, layout};
 use crate::spectra::{self, BANDS, Illuminant};
 
 /// A small profile in upstream's JSON, the shape a real one has
@@ -64,6 +64,13 @@ pub fn synthetic_profile(id: &str, film: bool) -> Value {
     })
 }
 
+/// Note in `pack`'s hashes that `part` is `made`, as a read notes a
+/// file's: what is kept by the pack's id (the engine's models and
+/// matches) is then never another made pack's.
+fn note(pack: &mut Pack, part: impl Into<String>, made: &str) {
+    pack.hashes.insert(part.into(), made.to_string());
+}
+
 /// A pack small enough to reason about: a flat spectral table of
 /// 8 by 8 cells (every chromaticity's spectrum is flat, so the film
 /// sees every color as grey), a film with three band sensitivities
@@ -117,6 +124,8 @@ pub fn synthetic_pack() -> Pack {
         neutral_filters: NeutralFilters::default(),
         kg3: [1.0; BANDS],
         spectra,
+        couplers: None,
+        preset_stocks: Default::default(),
         hashes: BTreeMap::new(),
     }
 }
@@ -153,6 +162,8 @@ pub fn synthetic_pack_in_color() -> Pack {
         .map(|&x| std::array::from_fn(|_| 0.1 + 3.0 * curves::norm_cdf(-x / 1.2)))
         .collect();
     pack.profiles.insert(slide.id.clone(), slide);
+    note(&mut pack, layout::SPECTRA, "made in color");
+    note(&mut pack, "profiles/test_slide.json", "made");
     pack
 }
 
@@ -170,6 +181,242 @@ pub fn synthetic_pack_for_frames() -> Pack {
                 .map(|r| [0.5, 0.3, 0.2].map(|f| r.map(|v| v * f)))
                 .collect(),
         );
+        note(&mut pack, format!("profiles/{id}.json"), "made in layers");
     }
     pack
+}
+
+/// `film` with its grain and glare drawn from another seed: what a
+/// fresh draw of the same grain looks like beside the first.
+pub fn with_seed(film: &crate::Film, seed: u64) -> crate::Film {
+    let mut f = film.clone();
+    f.seed = seed;
+    f
+}
+
+/// A small black and white profile in the shape darktable's pack
+/// writes one (darktable-spektrafilm, pack 0.3.3), with made-up
+/// numbers: one panchromatic emulsion, its three channels' columns
+/// alike; the window, surface, and mid-scale neutral `null`; a
+/// `norm_cdfs` model. With `developments`, a family of them (4, 6, and
+/// 9 minutes, each denser than the last): the curves, the base, the
+/// sublayers, and the model a column or row a time. A `print` is a
+/// print film, as Kodak 2302 is; a `slide`, a reversal film whose one
+/// development is written widened to three, as Tri-X Reversal's is.
+pub fn synthetic_bw_profile(id: &str, kind: BwKind, developments: bool) -> Value {
+    let wl: Vec<f64> = (0..BANDS).map(spectra::wavelength).collect();
+    // A broad sensitivity from 420 to 650 nm, none past it either way.
+    let sens: Vec<Value> = (0..BANDS)
+        .map(|l| {
+            let nm = spectra::wavelength(l);
+            if !(420.0..=650.0).contains(&nm) {
+                return json!([null, null, null]);
+            }
+            let v = -0.6 - ((nm - 540.0) / 120.0).powi(2);
+            json!([v, v, v])
+        })
+        .collect();
+    let le: Vec<f64> = (0..64).map(|i| -3.0 + 7.0 * i as f64 / 63.0).collect();
+    let times: Vec<f64> = if developments {
+        vec![4.0, 6.0, 9.0]
+    } else {
+        vec![1.0]
+    };
+    let gain = |k: usize| 2.0 + 0.4 * k as f64;
+    let positive = kind == BwKind::Slide;
+    let curve = |x: f64, k: usize| {
+        let z = if positive { -x / 1.2 } else { x / 1.5 };
+        0.05 + gain(k) * curves::norm_cdf(z)
+    };
+    let row = |f: &dyn Fn(usize) -> f64| -> Value {
+        if developments {
+            json!((0..times.len()).map(f).collect::<Vec<_>>())
+        } else if positive {
+            let v = f(0);
+            json!([v, v, v])
+        } else {
+            json!([f(0)])
+        }
+    };
+    let dc: Vec<Value> = le.iter().map(|&x| row(&|k| curve(x, k))).collect();
+    let layers: Vec<Value> = le
+        .iter()
+        .map(|&x| {
+            let d = |k: usize| curve(x, k) - 0.05;
+            json!([
+                row(&|k| 0.5 * d(k)),
+                row(&|k| 0.3 * d(k)),
+                row(&|k| 0.2 * d(k))
+            ])
+        })
+        .collect();
+    let base: Vec<Value> = (0..BANDS)
+        .map(|_| {
+            if developments {
+                json!(
+                    (0..times.len())
+                        .map(|k| 0.2 + 0.01 * k as f64)
+                        .collect::<Vec<_>>()
+                )
+            } else {
+                json!(0.2)
+            }
+        })
+        .collect();
+    let model_rows = |f: &dyn Fn(usize) -> f64| -> Vec<Vec<f64>> {
+        (0..times.len()).map(|k| vec![f(k)]).collect()
+    };
+    let print = kind == BwKind::Print;
+    json!({
+        "metadata": {"version": "0.3.3", "copyright": "test", "created": "2026-01-01", "license": "test"},
+        "info": {
+            "stock": id, "name": format!("Test {id}"),
+            "type": if positive { "positive" } else { "negative" },
+            "support": "film",
+            "stage": if print { "printing" } else { "filming" },
+            "use": "cine", "antihalation": "strong",
+            "target_print": Value::Null,
+            "channel_model": "bw", "densitometer": "diffuse_visual",
+            "log_sensitivity_density_over_min": 1.0,
+            "reference_illuminant": "D55",
+            "viewing_illuminant": "D50"
+        },
+        "data": {
+            "wavelengths": wl,
+            "log_sensitivity": sens,
+            "channel_density": (0..BANDS).map(|_| json!([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0])).collect::<Vec<_>>(),
+            "base_density": base,
+            "midscale_neutral_density": Value::Null,
+            "log_exposure": le,
+            "density_curves": dc,
+            "density_curves_layers": layers,
+            "density_curves_model": {
+                "model_type": "norm_cdfs",
+                "centers": model_rows(&|_| 0.0),
+                "amplitudes": model_rows(&|k| gain(k)),
+                "sigmas": model_rows(&|_| if positive { 1.2 } else { 1.5 })
+            },
+            "development_time": times,
+            "hanatos2025_adaptation_window_params": Value::Null,
+            "hanatos2025_adaptation_surface_params": Value::Null
+        }
+    })
+}
+
+/// What a [`synthetic_bw_profile`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BwKind {
+    Negative,
+    Print,
+    Slide,
+}
+
+/// [`synthetic_pack_for_frames`] with three black and white stocks
+/// read from [`synthetic_bw_profile`]: `test_bw`, a negative with a
+/// family of developments; `test_bw_print`, a print film with one; and
+/// `test_bw_slide`, a reversal film.
+pub fn synthetic_pack_bw() -> Pack {
+    let mut pack = synthetic_pack_for_frames();
+    for (id, kind, family) in [
+        ("test_bw", BwKind::Negative, true),
+        ("test_bw_print", BwKind::Print, true),
+        ("test_bw_slide", BwKind::Slide, false),
+    ] {
+        let v = synthetic_bw_profile(id, kind, family);
+        let p = Profile::from_json(v.to_string().as_bytes(), id).expect("a made profile reads");
+        pack.profiles.insert(p.id.clone(), p);
+        note(&mut pack, format!("profiles/{id}.json"), "made");
+    }
+    pack
+}
+
+/// A spectral table whose cells are spectra of their own chromaticity,
+/// roughly as a real one's are: each cell a blend of three smooth
+/// bands (450, 540, and 610 nm, 30 nm deviations) solved to land on
+/// the cell's chromaticity, the bands held to no less than none outside
+/// their triangle, and scaled to the flat table's X + Y + Z. A red
+/// scene color reads a spectrum heavy at the long end, a blue one at
+/// the short end: what a filter in front of the lens tells apart.
+pub fn plausible_spectra(side: usize) -> SpectraTable {
+    let band = |c: f64| -> spectra::Spectrum {
+        std::array::from_fn(|l| (-((spectra::wavelength(l) - c) / 30.0).powi(2) / 2.0).exp())
+    };
+    let bands = [band(450.0), band(540.0), band(610.0)];
+    let xyz = bands.map(|b| spectra::xyz(&b));
+    // Columns the bands' XYZ.
+    let m = std::array::from_fn(|r| std::array::from_fn(|c| xyz[c][r]));
+    let to_weights = crate::color::inv(&m);
+    let flat = spectra::xyz(&[1.0; BANDS]).iter().sum::<f64>();
+    let top = (side - 1) as f64;
+    let mut values = Vec::with_capacity(side * side * BANDS);
+    for i in 0..side {
+        for j in 0..side {
+            let [x, y] = crate::upsample::quad2tri([i as f64 / top, j as f64 / top]);
+            let w = crate::color::mulv(&to_weights, [x, y, 1.0 - x - y]).map(|v| v.max(0.0));
+            let s: spectra::Spectrum =
+                std::array::from_fn(|l| 1e-3 + (0..3).map(|k| w[k] * bands[k][l]).sum::<f64>());
+            let k = flat / spectra::xyz(&s).iter().sum::<f64>();
+            values.extend(s.iter().map(|v| (v * k) as f32));
+        }
+    }
+    SpectraTable::from_npy(&crate::npy::write_f16(&[side, side, BANDS], &values)).unwrap()
+}
+
+/// [`synthetic_pack_bw`] on [`plausible_spectra`]: black and white
+/// stocks that see a red scene as red light and a blue one as blue.
+pub fn synthetic_pack_bw_plausible() -> Pack {
+    let mut pack = synthetic_pack_bw();
+    pack.spectra = plausible_spectra(24);
+    note(&mut pack, layout::SPECTRA, "made plausible");
+    pack
+}
+
+/// [`synthetic_pack_bw`] with `test_color_paper`, a color paper made to
+/// print a neutral as a real one can: broad dyes, cyan, magenta, and
+/// yellow, each over its third of the spectrum, and layers whose curves
+/// part a little in speed and contrast, so a print balanced at mid grey
+/// still drifts warm or cool along the scale, as a real paper's does.
+/// The table of neutral filters has nothing for it.
+pub fn synthetic_pack_bw_on_color() -> Pack {
+    let mut pack = synthetic_pack_bw();
+    let mut paper = pack.profiles["test_paper"].clone();
+    paper.id = "test_color_paper".to_string();
+    let dye = |l: usize, nm: f64| (-((spectra::wavelength(l) - nm) / 45.0).powi(2) / 2.0).exp();
+    for l in 0..BANDS {
+        paper.channel_density[l] = [dye(l, 650.0), dye(l, 545.0), dye(l, 445.0)];
+    }
+    paper.curves_model = CurvesModel {
+        centers: vec![vec![0.05], vec![0.0], vec![-0.08]],
+        amplitudes: vec![vec![2.3], vec![2.4], vec![2.5]],
+        sigmas: vec![vec![0.62], vec![0.7], vec![0.8]],
+    };
+    pack.profiles.insert(paper.id.clone(), paper);
+    note(&mut pack, "profiles/test_color_paper.json", "made");
+    pack
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No two made packs share an id. The engine keeps a model's parts
+    /// and a pairing's match by it, for every test in the process: two
+    /// packs under one id print each other's film.
+    #[test]
+    fn every_made_pack_has_an_id_of_its_own() {
+        let ids = [
+            ("plain", synthetic_pack()),
+            ("in color", synthetic_pack_in_color()),
+            ("for frames", synthetic_pack_for_frames()),
+            ("black and white", synthetic_pack_bw()),
+            ("plausible", synthetic_pack_bw_plausible()),
+            ("on color", synthetic_pack_bw_on_color()),
+        ]
+        .map(|(what, pack)| (what, pack.id()));
+        for (i, (a, id)) in ids.iter().enumerate() {
+            for (b, other) in &ids[i + 1..] {
+                assert_ne!(id, other, "{a} and {b}");
+            }
+        }
+    }
 }

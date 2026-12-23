@@ -651,7 +651,7 @@ export component MapSheet inherits Rectangle {
                         alignment: center;
                         spacing: 2px;
                         Text {
-                            text: @tr("Click on the map to place photo");
+                            text: @tr("Click on the map to place frame");
                             color: #38bdf8;
                             font-size: 12px;
                             font-weight: 700;
@@ -721,7 +721,7 @@ export component MapSheet inherits Rectangle {
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: @tr("None of the photos in this folder contain geographic information in EXIF metadata.");
+                        text: @tr("None of the frames in this folder contain geographic information in EXIF metadata.");
                         color: #9ca3af;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -767,7 +767,7 @@ export component MapSheet inherits Rectangle {
                 MapIconButton {
                     icon: @image-url("../icons/map-pin-off.svg");
                     active: root.dock-open;
-                    tooltip: @tr("Unlocated photos panel");
+                    tooltip: @tr("Unlocated frames panel");
                     clicked => { root.toggle-dock(); }
                 }
 
@@ -784,7 +784,7 @@ export component MapSheet inherits Rectangle {
                 // 3. Fit All Photos in View
                 MapIconButton {
                     icon: @image-url("../icons/maximize.svg");
-                    tooltip: @tr("Fit all photos in view");
+                    tooltip: @tr("Fit all frames in view");
                     clicked => { root.fit-bounds(); }
                 }
 
@@ -793,8 +793,8 @@ export component MapSheet inherits Rectangle {
                     icon: @image-url("../icons/image.svg");
                     active: root.show-thumbnails;
                     tooltip: root.show-thumbnails
-                        ? @tr("Photo thumbnail cards active (click for compact pins)")
-                        : @tr("Compact pins active (click for photo cards)");
+                        ? @tr("Frame thumbnail cards active (click for compact pins)")
+                        : @tr("Compact pins active (click for frame cards)");
                     clicked => { root.toggle-thumbnails(); }
                 }
 
@@ -1151,7 +1151,7 @@ export component MapSheet inherits Rectangle {
                             vertical-alignment: center;
                         }
                         Text {
-                            text: @tr("All photos have GPS coordinates");
+                            text: @tr("All frames have GPS coordinates");
                             color: Theme.text;
                             font-size: 12px;
                             font-weight: 600;
@@ -1291,7 +1291,7 @@ export component MapSheet inherits Rectangle {
                             root.dock-drag-thumb = picked.thumb;
                             root.dock-drag-has-thumb = picked.has-thumb;
                             root.dock-drag-label = (picked.selected && root.selected-count > 1)
-                                ? @tr("{} photos", root.selected-count)
+                                ? @tr("{} frames", root.selected-count)
                                 : picked.filename;
                             root.dock-drag-x = cur-x - root.absolute-position.x;
                             root.dock-drag-y = cur-y - root.absolute-position.y;

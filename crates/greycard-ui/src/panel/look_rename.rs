@@ -6,7 +6,9 @@
 //! picture's sidecar, every state of it (the history, what was undone,
 //! the snapshots), the presets, the settings clipboard and the export
 //! queue. The table's TITLE line, which the list shows when it has one,
-//! is inside the file and stays as it is.
+//! is inside the file and stays as it is; a title the camera match
+//! wrote under the old name is not shown once the name is another
+//! (`Entry::label`), so a fitted look is listed by its new name.
 //!
 //! The order is what keeps a stop midway from leaving an edit
 //! "(missing)": every file is first made under the new name beside the
@@ -46,7 +48,7 @@ use greycard_edit::look::{self, Entry};
 use greycard_edit::{Placement, Sidecar};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::panel::assets::{refresh_presets, show_looks};
+use crate::panel::assets::{refresh_presets, show_looks_again};
 use crate::panel::browser::show_badges_of_file;
 use crate::panel::history::show_history;
 use crate::panel::look_remove::{files_of, folder_of, list_in, store};
@@ -242,14 +244,14 @@ fn busy(st: &State) -> Option<String> {
         Some(tr!("a look is still being renamed"))
     } else if st.sheets.deleting.is_some() {
         Some(tr!(
-            "pictures are being deleted; rename the look when that is done"
+            "frames are being deleted; rename the look when that is done"
         ))
     } else if st.sheets.moving.is_some() {
         Some(tr!(
-            "pictures are being moved; rename the look when that is done"
+            "frames are being moved; rename the look when that is done"
         ))
     } else if st.sheets.look_removing {
-        Some(tr!("a look is still being removed"))
+        Some(tr!("a look is still being deleted"))
     } else if st.camera_match.running() {
         Some(tr!(
             "the camera match is running; rename the look when it is done"
@@ -308,7 +310,7 @@ pub(crate) fn looks_on_disk(paths: &[PathBuf]) -> Vec<(PathBuf, BTreeSet<String>
 }
 
 fn pictures(n: usize) -> String {
-    tr!("{n} picture" | "{n} pictures" % n)
+    tr!("{n} frame" | "{n} frames" % n)
 }
 
 fn presets_of(n: usize) -> String {
@@ -318,12 +320,12 @@ fn presets_of(n: usize) -> String {
 /// The sheet's line on what names the look and what it becomes.
 pub(crate) fn uses_line(named: usize, pending: usize, presets: usize, place: &str) -> String {
     let mut out = match (named, pending) {
-        (0, 0) => tr!("No picture {place} uses it.", place = place),
+        (0, 0) => tr!("No frame {place} uses it.", place = place),
         (0, _) => String::new(),
         (n, _) => tr!(
-            "{n} picture {place} uses it; its edit, history, and snapshots will use the new \
+            "{n} frame {place} uses it; its edit, history, and snapshots will use the new \
              name."
-                | "{n} pictures {place} use it; their edits, history, and snapshots will use the \
+                | "{n} frames {place} use it; their edits, history, and snapshots will use the \
                    new name."
                     % n,
             place = place
@@ -336,10 +338,9 @@ pub(crate) fn uses_line(named: usize, pending: usize, presets: usize, place: &st
         out.push_str(&s);
     };
     if pending > 0 {
-        add(tr!(
-            "Reading the edits of {n} more picture to count them..."
-                | "Reading the edits of {n} more pictures to count them..." % pending
-        ));
+        add(tr!("Reading the edits of {n} more frame to count them..."
+            | "Reading the edits of {n} more frames to count them..."
+                % pending));
     }
     if presets > 0 {
         add(tr!("{n} preset uses it and will use the new name."
@@ -412,7 +413,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         return;
     }
     let Some(dir) = store() else {
-        app.set_status(tr!("there is no look directory on this machine").into());
+        app.set_status(tr!("there is no look folder on this machine").into());
         return;
     };
     // The directory as it is now, as removal reads it.
@@ -421,7 +422,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     if files.is_empty() {
         app.set_status(
             tr!(
-                "{name} has no file in the look directory to rename",
+                "{name} has no file in the look folder to rename",
                 name = name
             )
             .into(),
@@ -849,7 +850,7 @@ fn summary(
     let stale = done.stale + done.presets_stale;
     let mut why = Vec::new();
     if stale > 0 {
-        let edits = |n: usize| tr!("{n} picture's edit" | "{n} pictures' edits" % n);
+        let edits = |n: usize| tr!("{n} frame's edit" | "{n} frames' edits" % n);
         let what = match (done.stale, done.presets_stale) {
             (p, 0) => edits(p),
             (0, p) => presets_of(p),
@@ -865,19 +866,19 @@ fn summary(
         why.push(tr!(
             "{} could not be reached (offline, on an archive and not read yet, or sidecars \
              off) and may still name {old}",
-            tr!("{n} picture's sidecar" | "{n} pictures' sidecars" % done.unreachable),
+            tr!("{n} frame's sidecar" | "{n} frames' sidecars" % done.unreachable),
             old = old
         ));
     }
     if done.archived > 0 {
         why.push(tr!(
             "{} to an archive's copy, which is written later",
-            tr!("{n} picture's edit goes" | "{n} pictures' edits go" % done.archived)
+            tr!("{n} frame's edit goes" | "{n} frames' edits go" % done.archived)
         ));
     }
     if !why.is_empty() {
         out.push_str(&tr!(
-            "; {}, so {old}'s files stay under that name too until you remove them",
+            "; {}, so {old}'s files stay under that name too until they are deleted",
             why.join("; "),
             old = old
         ));
@@ -910,7 +911,7 @@ pub(crate) fn start(st: &mut State, app: &App, asked: &Asked, new: &str) -> Resu
     let files = files_of(&looks, old, &asked.store);
     if files.is_empty() {
         return Err(tr!(
-            "{old} has no file in the look directory now; nothing was renamed",
+            "{old} has no file in the look folder now; nothing was renamed",
             old = old
         ));
     }
@@ -1415,7 +1416,7 @@ fn settle(st: &mut State, app: &App) {
         greycard_edit_io::looks::forget();
         st.develop.looks = list_in(store());
         st.develop.look_for = None;
-        show_looks(st, &st.develop.edit.look_lut, app);
+        show_looks_again(st, app);
         crate::edited::looks_moved(st);
         show_history(st, app);
         app.set_look_rename_working(false);
@@ -1489,7 +1490,7 @@ pub(crate) fn answered(st: &mut State, app: &App, yes: bool) {
     let new = app.get_look_rename_name().trim().to_string();
     let refused = if !st.window.deletes_allowed {
         Some(tr!(
-            "not renamed: a capture, an export or a timing run never renames"
+            "not renamed: a capture, an export, or a timing run never renames"
         ))
     } else if let Some(why) = busy(st) {
         Some(why)

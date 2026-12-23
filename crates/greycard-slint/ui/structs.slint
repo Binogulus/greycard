@@ -162,8 +162,26 @@ export struct ScopeMark {
     channel: int,
 }
 
+export struct RgbReadout {
+    id: int,
+    x: float,
+    y: float,
+    red: string,
+    green: string,
+    blue: string,
+    luma: string,
+    luma-only: bool,
+}
+
 export struct Thumb {
     name: string,
+    /// The name as its caption shows it: without its extension, which
+    /// `kind` says. "X.y.NEF" is "X.y".
+    stem: string,
+    /// The file's kind, from its extension, in capitals ("NEF"), with
+    /// those of the camera's JPEG beside a raw ("NEF + JPG"). Empty for
+    /// a name with no extension.
+    kind: string,
     image: image,
     /// The lightbox's picture of the frame, the size of its tile: the
     /// picture of its edit, or the camera's for a frame with none.
@@ -195,10 +213,15 @@ export struct Thumb {
     /// owns what they mean; see `greycard_library::develop_marks`.
     edited: bool,
     exported: bool,
-    /// The picture is in a collection: a third mark beside those two.
+    /// The edit crops the picture or turns it off level: a crop mark
+    /// beside the edit's.
+    cropped: bool,
+    /// The edit runs the learned denoiser: sparkles beside them.
+    denoised: bool,
+    /// The picture is in a collection: a mark beside those.
     collected: bool,
     /// The camera's JPEG of the frame is beside its raw, and goes where
-    /// it goes: a fourth mark. Only on the file's own cell.
+    /// it goes, as `kind` says. Only on the file's own cell.
     paired: bool,
     /// The picture is behind the frame's edit: from a change to the
     /// edit until the picture made from it shows (`behind`), or its
@@ -223,8 +246,8 @@ export struct Thumb {
     stack-place: int,
     stack-open: bool,
     /// In the export queue's view while it runs: the frame's export is
-    /// written (the exported mark), or it is the one being written (the
-    /// status plate's running bar, on the tile).
+    /// written, which the cell does not draw, or it is the one being
+    /// written (the status plate's running bar, on the tile).
     queue-done: bool,
     queue-busy: bool,
 }
@@ -326,10 +349,20 @@ export struct Panes {
     left: bool,
     right: bool,
     strip: bool,
+    top: bool,
+    modules: bool,
+    tools: bool,
 }
 
 /// What Tab leaves: the panes put away, and what it will bring back.
 export struct TabPanes {
+    hidden: Panes,
+    kept: Panes,
+}
+
+/// One workspace's saved pane layout: which panes are hidden, and what
+/// Tab will bring back.
+export struct WorkspaceLayout {
     hidden: Panes,
     kept: Panes,
 }
@@ -347,10 +380,38 @@ export struct FilterChip {
     code: int,
 }
 
-/// A keyword on the selection, in the METADATA section: the word, and
+/// One frame on the Geotag from GPX sheet: its name, its capture time,
+/// what a geotag would do to it, in words, and whether it is left as it
+/// is, off the track or with no time to match by; whether Geotag writes
+/// its position (`will`), and whether it was left out by hand (`left`):
+/// a click on the line of either turns it to the other; and whether
+/// Geotag moves a position it had further than a street's width
+/// (`far`), its line in red.
+export struct GeotagRow {
+    name: string,
+    time: string,
+    said: string,
+    off: bool,
+    will: bool,
+    left: bool,
+    far: bool,
+}
+
+/// Single item in the filmstrip filter pill summary.
+/// `kind` is "pick", "unflagged", "reject", "stars" (`value`+), "stars-exact",
+/// "no-label", "label" (label code in `value`), "text", "facets", "dot", or "more".
+export struct FilterMark {
+    kind: string,
+    value: int,
+}
+
+/// A keyword on the selection, in the METADATA section: the word as
+/// the meta keeps it (what taking it off or spreading it sends), the
+/// word as it is shown (`meta::shown`, a `\/` read as a slash), and
 /// whether every frame chosen carries it (one on only some is dimmed).
 export struct KeywordChip {
     word: string,
+    shown: string,
     all: bool,
 }
 
@@ -544,6 +605,7 @@ export struct SectionResets {
     curves: bool,
     mixer: bool,
     black-and-white: bool,
+    negative: bool,
     grading: bool,
     tint: bool,
     detail: bool,
@@ -564,11 +626,21 @@ export struct SectionResets {
 }
 
 /// One group on the camera match sheet: its look's name, the line that
-/// says what the fit will do with it, and whether it is checked.
+/// says what the fit will do with it, whether it is checked, and
+/// optional custom naming state for new (unfitted) camera recipes.
 export struct MatchGroup {
     name: string,
     text: string,
     checked: bool,
+    /// True for a new (unfitted) camera recipe group that can be given
+    /// a custom look name before its first fit.
+    can-name: bool,
+    /// User-typed custom name for this recipe (empty = default name).
+    custom-name: string,
+    /// Validation or collision refusal for `custom-name` (empty = valid).
+    name-error: string,
+    /// Whether the inline name input is open on this row.
+    editing-name: bool,
 }
 
 /// One row of the LOOK section's list: a group's heading (a body, or
@@ -688,6 +760,22 @@ export struct SidebarEntry {
     name: string,
     key: string,
     icon: image,
+}
+
+/// Row data for the top bar's Export menu (quick export or saved preset).
+export struct ExportMenuRow {
+    id: string,
+    name: string,
+    detail: string,
+    place: string,
+}
+
+/// An entry of a section header's + menu: its words, the key the
+/// section's callback is given, and whether it can be chosen now.
+export struct SectionAdd {
+    text: string,
+    key: string,
+    enabled: bool,
 }
 
 /// One clustered pin on the Map View canvas (`panel::map`).

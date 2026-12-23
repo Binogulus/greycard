@@ -33,13 +33,11 @@ pub const LEAST_PHOTO: f32 = 60.0;
 /// take the strip.
 pub const NARROWEST: f32 = 0.5;
 pub const WIDEST: f32 = 3.0;
-/// The narrowest a cell is, so a camera's twelve-character name shows
-/// whole under a portrait: "4Z4A2978.CR3" and "DSCF0438.RAF" are 74 px
-/// wide in the theme's 11 px Noto Sans, "_DSC0001.ARW" 78; 80 leaves
-/// room for a wider system face, and the floor leaves the theme's
-/// `space-2` of slack either side of that (the name has no padding of
-/// its own). A picture narrower sits centered in its cell.
-pub const FLOOR: f32 = 96.0;
+/// Minimum cell width in the filmstrip so the bottom line fits both 11 px
+/// flags, an open stack control ("1/12"), and five stars (shrinking from
+/// 11 px as needed) with 3 px horizontal padding. Narrower pictures sit
+/// centered inside the cell.
+pub const FLOOR: f32 = 124.0;
 
 /// A picture's width for `aspect`, height over width as the grid's
 /// shapes are (zero or less for not known, which is laid out as most
@@ -180,6 +178,48 @@ impl Layout {
         };
         wanted.clamp(0.0, self.max_scroll(view))
     }
+
+    /// The least scroll from `offset` that shows row `row` whole with a
+    /// whole cell either side of it, the one before and the one after,
+    /// the pad beyond them, so a step along the row never leaves the
+    /// frame chosen at the very edge with nothing of what comes next.
+    /// A view too narrow for the three centers the row's cell instead,
+    /// as far as the row's range allows; one too narrow for the cell
+    /// alone is [`reveal`](Self::reveal)'s. The first and the last row
+    /// have only the one neighbor, so they rest against the row's ends.
+    pub fn reveal_ahead(&self, offset: f32, view: f32, row: i32) -> f32 {
+        let Some((left, width)) = self.place(row) else {
+            return offset.clamp(0.0, self.max_scroll(view));
+        };
+        let right = left + width;
+        if width + 2.0 * PAD > view {
+            return self.reveal(offset, view, row);
+        }
+        let from = self.place(row - 1).map_or(left, |(l, _)| l) - PAD;
+        let to = self.place(row + 1).map_or(right, |(l, w)| l + w) + PAD;
+        let wanted = if to - from > view {
+            (left + right - view) / 2.0
+        } else if from < offset {
+            from
+        } else if to > offset + view {
+            to - view
+        } else {
+            offset
+        };
+        wanted.clamp(0.0, self.max_scroll(view))
+    }
+
+    /// The scroll that puts row `row`'s cell's center at the center of
+    /// a view `view` wide, held to the row's range: the frames near
+    /// either end rest against it, and a row shorter than the view
+    /// does not move. From anywhere, the same.
+    pub fn reveal_centered(&self, offset: f32, view: f32, row: i32) -> f32 {
+        let wanted = match self.place(row) {
+            Some((left, width)) => left + width / 2.0 - view / 2.0,
+            None => offset,
+        };
+        wanted.clamp(0.0, self.max_scroll(view))
+    }
 }
 
 /// The scroll that keeps a view `view` wide still, scrolled `scroll`
@@ -233,7 +273,7 @@ mod tests {
         assert_eq!(cell_width(10.0, PHOTO), FLOOR);
         // A taller row, a wider picture at its height.
         assert_eq!(photo_width(LANDSCAPE, 180.0), 270.0);
-        assert_eq!(cell_width(PORTRAIT, 180.0), 120.0 + 4.0);
+        assert_eq!(cell_width(PORTRAIT, 200.0), 133.0 + 4.0);
     }
 
     /// The pool's long edge follows the row's height up past the
@@ -250,13 +290,13 @@ mod tests {
     fn a_picture_narrower_than_the_floor_sits_centered_in_its_cell() {
         let shapes = [PORTRAIT, LANDSCAPE, 1.0, 10.0];
         let l = Layout::new(shapes.len(), PHOTO, |i| shapes[i]);
-        // 61 and the ring in 96: 15.5 a side, 15 in whole pixels.
-        assert_eq!(l.photo(0), Some((15.0, 61.0)));
+        // 61 and the ring in 124: 29.5 a side, 29 in whole pixels.
+        assert_eq!(l.photo(0), Some((29.0, 61.0)));
         // A landscape fills its cell.
         assert_eq!(l.photo(1), Some((0.0, 137.0)));
-        // A square's ring is 95 of the 96.
-        assert_eq!(l.photo(2), Some((0.0, 91.0)));
-        assert_eq!(l.photo(3), Some((23.0, 46.0)));
+        // A square's ring, 95, in the 124: 14.5 a side.
+        assert_eq!(l.photo(2), Some((14.0, 91.0)));
+        assert_eq!(l.photo(3), Some((37.0, 46.0)));
         assert_eq!(l.photo(4), None);
         assert_eq!(l.photo(-1), None);
     }
@@ -266,12 +306,12 @@ mod tests {
         let shapes = [LANDSCAPE, PORTRAIT, 1.0, 0.0];
         let l = Layout::new(shapes.len(), PHOTO, |i| shapes[i]);
         assert_eq!(l.place(0), Some((12.0, 141.0)));
-        assert_eq!(l.place(1), Some((12.0 + 141.0 + 8.0, 96.0)));
-        assert_eq!(l.place(2), Some((161.0 + 96.0 + 8.0, 96.0)));
-        assert_eq!(l.place(3), Some((265.0 + 96.0 + 8.0, 141.0)));
+        assert_eq!(l.place(1), Some((12.0 + 141.0 + 8.0, 124.0)));
+        assert_eq!(l.place(2), Some((161.0 + 124.0 + 8.0, 124.0)));
+        assert_eq!(l.place(3), Some((293.0 + 124.0 + 8.0, 141.0)));
         assert_eq!(l.place(4), None);
         assert_eq!(l.place(-1), None);
-        assert_eq!(l.length(), 369.0 + 141.0 + 12.0);
+        assert_eq!(l.length(), 425.0 + 141.0 + 12.0);
         // Empty: the pads alone.
         let empty = Layout::new(0, PHOTO, |_| 0.0);
         assert_eq!(empty.length(), 24.0);
@@ -281,13 +321,13 @@ mod tests {
 
     #[test]
     fn a_scroll_shows_the_cells_it_touches() {
-        // Portraits, the floor's 96 wide at a pitch of 104 from 12.
+        // Portraits, the floor's 124 wide at a pitch of 132 from 12.
         let l = Layout::new(100, PHOTO, |_| PORTRAIT);
-        assert_eq!(l.shown(0.0, 1500.0), Some((0, 14)));
+        assert_eq!(l.shown(0.0, 1500.0), Some((0, 11)));
         // The left edge in the gap after row 1: row 2 is the first.
-        assert_eq!(l.shown(12.0 + 104.0 + 97.0, 300.0).unwrap().0, 2);
+        assert_eq!(l.shown(12.0 + 132.0 + 125.0, 300.0).unwrap().0, 2);
         // On row 1's last pixel: still row 1.
-        assert_eq!(l.shown(12.0 + 104.0 + 95.5, 300.0).unwrap().0, 1);
+        assert_eq!(l.shown(12.0 + 132.0 + 123.5, 300.0).unwrap().0, 1);
         // A right edge on a cell's left edge does not show that cell.
         let left_of_3 = l.place(3).unwrap().0;
         assert_eq!(l.shown(0.0, left_of_3).unwrap().1, 2);
@@ -306,7 +346,7 @@ mod tests {
             }
         };
         let l = Layout::new(40, PHOTO, shapes);
-        let view = 1000.0;
+        let view = 1050.0;
         // Row 7 runs past the right edge of the view at the start.
         let (left, width) = l.place(7).unwrap();
         assert!(left < view && left + width > view);
@@ -320,6 +360,151 @@ mod tests {
         // The last frame: the strip's end.
         assert_eq!(l.reveal(0.0, view, 39), l.max_scroll(view));
         assert_eq!(l.reveal(0.0, view, 0), 0.0);
+    }
+
+    /// Mixed widths: portraits at the floor, landscapes, and a
+    /// panorama now and then.
+    fn mixed() -> Layout {
+        Layout::new(40, PHOTO, |i| match i % 5 {
+            0 | 3 => PORTRAIT,
+            4 => 0.3,
+            _ => LANDSCAPE,
+        })
+    }
+
+    /// Row `row`'s cell whole in a view `view` wide scrolled `s`.
+    fn whole(l: &Layout, s: f32, view: f32, row: i32) -> bool {
+        let (left, width) = l.place(row).unwrap();
+        left >= s && left + width <= s + view
+    }
+
+    #[test]
+    fn a_step_right_keeps_the_next_frame_whole_in_view() {
+        let l = mixed();
+        let view = 900.0;
+        let mut s = 0.0;
+        for row in 0..40 {
+            s = l.reveal_ahead(s, view, row);
+            assert!(whole(&l, s, view, row), "row {row}");
+            if row < 39 {
+                assert!(whole(&l, s, view, row + 1), "after {row}");
+            }
+            if row > 0 {
+                assert!(whole(&l, s, view, row - 1), "before {row}");
+            }
+            // Asked again, it stays.
+            assert_eq!(l.reveal_ahead(s, view, row), s);
+        }
+        assert_eq!(s, l.max_scroll(view));
+    }
+
+    #[test]
+    fn a_step_left_keeps_the_frame_before_whole_in_view() {
+        let l = mixed();
+        let view = 900.0;
+        let mut s = l.max_scroll(view);
+        for row in (0..40).rev() {
+            s = l.reveal_ahead(s, view, row);
+            assert!(whole(&l, s, view, row), "row {row}");
+            if row > 0 {
+                assert!(whole(&l, s, view, row - 1), "before {row}");
+                // The frame before rests a pad in from the left edge.
+                assert!(l.place(row - 1).unwrap().0 - PAD >= s, "{row}");
+            }
+        }
+        assert_eq!(s, 0.0);
+    }
+
+    #[test]
+    fn a_frame_in_the_middle_of_the_view_moves_nothing() {
+        let l = mixed();
+        let view = 1500.0;
+        let s = l.place(10).unwrap().0 - 30.0;
+        let (first, last) = l.shown(s, view).unwrap();
+        // Every frame with whole neighbors on screen leaves the strip be.
+        for row in first + 2..=last - 2 {
+            assert_eq!(l.reveal_ahead(s, view, row), s, "row {row}");
+        }
+        // The one at the right edge with its next cut: moved to show it.
+        let (left, width) = l.place(last).unwrap();
+        let (nl, nw) = l.place(last + 1).unwrap();
+        assert!(left < s + view && nl + nw > s + view);
+        let to = l.reveal_ahead(s, view, last);
+        assert_eq!(to, nl + nw + PAD - view);
+        assert!(to > s && left + width <= to + view);
+    }
+
+    #[test]
+    fn the_first_and_last_frames_rest_against_the_rows_ends() {
+        let l = mixed();
+        let view = 900.0;
+        assert_eq!(l.reveal_ahead(500.0, view, 0), 0.0);
+        assert_eq!(l.reveal_ahead(0.0, view, 39), l.max_scroll(view));
+        // A row shorter than the view never moves.
+        let short = Layout::new(3, PHOTO, |_| LANDSCAPE);
+        for row in 0..3 {
+            assert_eq!(short.reveal_ahead(0.0, 1500.0, row), 0.0);
+        }
+        // Rows that are not there: held to the range.
+        assert_eq!(l.reveal_ahead(1e6, view, 40), l.max_scroll(view));
+        let empty = Layout::new(0, PHOTO, |_| 0.0);
+        assert_eq!(empty.reveal_ahead(40.0, 1500.0, 0), 0.0);
+    }
+
+    #[test]
+    fn a_view_too_narrow_for_three_centers_the_frame() {
+        let l = mixed();
+        // Room for a landscape and a pad either side, not for three.
+        let view = 300.0;
+        for row in 1..39 {
+            let (left, width) = l.place(row).unwrap();
+            let s = l.reveal_ahead(0.0, view, row);
+            if width + 2.0 * PAD > view {
+                // A panorama wider than the view: the old reveal's.
+                assert_eq!(s, l.reveal(0.0, view, row), "row {row}");
+                continue;
+            }
+            assert!(whole(&l, s, view, row), "row {row}");
+            assert_eq!(s, left + width / 2.0 - view / 2.0, "row {row}");
+            // From anywhere, the same.
+            assert_eq!(l.reveal_ahead(s + 77.0, view, row), s);
+        }
+        // The ends still rest at the ends.
+        assert_eq!(l.reveal_ahead(400.0, view, 0), 0.0);
+        assert_eq!(l.reveal_ahead(0.0, view, 39), l.max_scroll(view));
+    }
+
+    #[test]
+    fn centered_the_selected_frame_sits_mid_view_but_at_the_ends() {
+        let l = mixed();
+        let view = 900.0;
+        let max = l.max_scroll(view);
+        for row in 0..40 {
+            let (left, width) = l.place(row).unwrap();
+            let s = l.reveal_centered(123.0, view, row);
+            assert_eq!(s, l.reveal_centered(4000.0, view, row), "row {row}");
+            let mid = left + width / 2.0 - view / 2.0;
+            if mid <= 0.0 {
+                assert_eq!(s, 0.0, "row {row} at the start");
+            } else if mid >= max {
+                assert_eq!(s, max, "row {row} at the end");
+            } else {
+                // Its center at the view's, whatever its width.
+                assert_eq!(s + view / 2.0, left + width / 2.0, "row {row}");
+            }
+        }
+        // The middle frames are centered, the ends rest at the ends.
+        assert_eq!(l.reveal_centered(0.0, view, 0), 0.0);
+        assert_eq!(l.reveal_centered(0.0, view, 39), max);
+        let (left, width) = l.place(20).unwrap();
+        assert_eq!(l.reveal_centered(0.0, view, 20), left + width / 2.0 - 450.0);
+        // A row shorter than the view does not move.
+        let short = Layout::new(3, PHOTO, |_| LANDSCAPE);
+        for row in 0..3 {
+            assert_eq!(short.reveal_centered(0.0, 1500.0, row), 0.0);
+        }
+        // A row that is not there: held to the range.
+        assert_eq!(l.reveal_centered(1e6, view, 40), max);
     }
 
     #[test]

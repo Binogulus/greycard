@@ -304,13 +304,13 @@ fn a_failed_read_keeps_the_stand_in() {
 /// their `.gcd`s, `c` rated in an XMP beside it and no `.gcd`, `d` with
 /// nothing; the all-roots view of it landed, every frame standing in.
 struct Marked {
-    dir: PathBuf,
     root: PathBuf,
     files: Vec<PathBuf>,
     writer: greycard_library::Library,
     app: App,
     state: Rc<Shared>,
     worker: Rc<Worker>,
+    dir: crate::testing::Scratch,
 }
 
 fn marked_under_a_root(what: &str) -> Marked {
@@ -457,7 +457,7 @@ fn a_marks_only_frame_whose_sidecar_is_out_of_reach_is_left_alone() {
         .collect();
     let share = OnAShare::put(&m.root);
     let one = "a.tif: sidecar missing, left alone";
-    let two = "2 photos: sidecars missing, left alone";
+    let two = "2 frames: sidecars missing, left alone";
     // Opened: it stands in, said.
     crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, 0, false);
     crate::rows::land_pending(state, app, worker);
@@ -633,6 +633,57 @@ fn a_pass_while_a_sidecar_cannot_be_looked_at_keeps_the_guard() {
     m.done();
 }
 
+/// A frame whose sidecar cannot be read still shows its picture:
+/// the open goes to the worker under the default edit standing in,
+/// the panel is the stand-in's so nothing is recorded for it, the
+/// status line says why, and the file is left as it was. Before,
+/// the frame was opened as if its root were offline and nothing
+/// was developed, so the viewport stayed black.
+#[test]
+fn a_frame_whose_sidecar_will_not_read_still_develops() {
+    let (dir, files, writer, app, state, worker) = rated_under_a_root("rows-unread-develops");
+    let gcd = Sidecar::path_for(&files[1]);
+    let newer = format!(
+        r#"{{"current": {{"version": {}}}}}"#,
+        greycard_edit::VERSION + 1
+    );
+    std::fs::write(&gcd, &newer).unwrap();
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert_eq!(crate::rows::land_pending(&state, &app, &worker), 1);
+    {
+        let st = state.borrow();
+        assert_eq!(st.current, Some(1));
+        assert!(!st.from_row[1].read, "stands in still");
+        assert_eq!(
+            st.views.panel_stand_in.as_deref(),
+            Some(files[1].as_path()),
+            "nothing of the panel is recorded for it"
+        );
+        let (_, (sent, _)) = st.develop.open_sent.clone().expect("the open sent");
+        assert_eq!(sent, files[1], "developed under the stand-in");
+        assert_eq!(
+            st.develop.edit.geometry.turns, 0,
+            "the default edit, not the row's"
+        );
+        assert!(!crate::rows::panel_is_frames(&st, 1));
+        assert!(!crate::panel::edit::develops_here(&st));
+        assert!(app.get_busy(), "the stand-in's develop is in flight");
+        assert!(
+            app.get_status()
+                .starts_with("y.tif's sidecar could not be read"),
+            "{}",
+            app.get_status()
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&gcd).unwrap(), newer);
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A pick whose read was started under a list a view's read has
 /// since moved on from (the generation bumped) is not opened on the
 /// stand-in as if offline: its sidecar is asked for again, and the
@@ -773,8 +824,7 @@ fn a_preset_on_a_given_up_pick_goes_over_its_own_edit() {
 
 /// Export on a frame on screen whose panel is the stand-in's (its
 /// sidecar could not be read) is refused and said: nothing is sent
-/// under the default edit while the worker holds another frame's
-/// picture.
+/// under the default edit the picture developed under.
 #[test]
 fn an_export_of_a_stand_in_on_screen_is_refused() {
     let (dir, files, writer, app, state, worker) = rated_under_a_root("rows-export-stand-in");
@@ -794,7 +844,7 @@ fn an_export_of_a_stand_in_on_screen_is_refused() {
         "y.tif's sidecar could not be read: nothing is exported"
     );
     assert!(!state.borrow().work.export_choosing);
-    assert!(!app.get_busy());
+    assert!(app.get_busy(), "the stand-in's develop is in flight");
     state.borrow_mut().views.index_reader = None;
     drop(state);
     drop(writer);
@@ -871,7 +921,7 @@ fn following_the_frame_on_screen_moves_the_stand_in_flag() {
 fn offline_view(
     what: &str,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     PathBuf,
     Vec<PathBuf>,
     greycard_library::Library,
@@ -1187,7 +1237,7 @@ fn a_middle_click_while_the_last_waits_is_dropped() {
     assert!(state.borrow().from_row[1].read);
     let said = match &state.borrow().develop.status_after_develop {
         Some((_, said)) => said.text().to_string(),
-        None => app.get_status().to_string(),
+        None => crate::testing::toast(&app),
     };
     assert!(
         said.starts_with("synced") || said.ends_with("had these already"),
@@ -1293,7 +1343,7 @@ fn many_under_a_root(
     what: &str,
     n: usize,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     Vec<PathBuf>,
     greycard_library::Library,
     App,
@@ -1960,7 +2010,7 @@ fn frames_gone_before_their_request_ran_are_said_together() {
 fn three_picks_culling(
     what: &str,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     Vec<PathBuf>,
     greycard_library::Library,
     App,
@@ -2590,6 +2640,98 @@ fn a_capture_of_an_empty_view_ends() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Rewriting a file on disk drops its cached capture time without
+/// touching other files, and refreshes the info line if that file is
+/// currently selected.
+#[test]
+fn a_changed_file_has_its_camera_time_asked_again() {
+    use crate::panel::time_shift::{camera_time_kept, forget_changed, seed, show_shot_time};
+    use greycard_library::fixture::Frame;
+    let dir = scratch("changed-times");
+    let folder = dir.join("photos");
+    std::fs::create_dir_all(&folder).unwrap();
+    let a = folder.join("a.tif");
+    let b = folder.join("b.tif");
+    write_frame(
+        &a,
+        &Frame {
+            taken: "2026:04:25 10:00:00",
+            ..R5
+        },
+        0,
+    );
+    write_frame(
+        &b,
+        &Frame {
+            taken: "2026:04:25 11:00:00",
+            ..R5
+        },
+        1,
+    );
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_folder(&folder, &mut |_| {}).unwrap();
+
+    let files = vec![a.clone(), b.clone()];
+    let app = window(2);
+    let (state, _worker) = state_for(&app, files);
+    let mut st = state.borrow_mut();
+    st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+    crate::library::refresh_ids(&mut st);
+    seed(&mut st, 0, "2026-04-25 10:00:00".into());
+    st.current = Some(1);
+    show_shot_time(&mut st, &app);
+    assert_eq!(app.get_shot_time(), "2026-04-25 11:00:00");
+    assert_eq!(app.get_shot_when(), "Apr 25, 11:00");
+
+    // An empty change list leaves cached entries intact.
+    forget_changed(&mut st, &app, &[]);
+    assert_eq!(
+        camera_time_kept(&st, 1).as_deref(),
+        Some("2026-04-25 11:00:00")
+    );
+
+    // Rewrite b.tif with a new capture time and different size so the
+    // indexer sees it changed.
+    write_frame(
+        &b,
+        &Frame {
+            taken: "2026:01:01 09:30:00",
+            model: "EOS R5 Mark II",
+            ..R5
+        },
+        1,
+    );
+    let report = writer.index_folder(&folder, &mut |_| {}).unwrap();
+    assert_eq!(report.changed, 1);
+
+    // When b.tif is selected, forget_changed evicts the old entry and
+    // refreshes the info line from the updated index row.
+    forget_changed(&mut st, &app, &report.changed_files);
+    assert_eq!(app.get_shot_time(), "2026-01-01 09:30:00");
+    assert_eq!(app.get_shot_when(), "Jan 1, 09:30");
+    assert_eq!(
+        camera_time_kept(&st, 0).as_deref(),
+        Some("2026-04-25 10:00:00")
+    );
+
+    // When another file is selected, b.tif's cached entry is dropped
+    // without disturbing the selected file.
+    st.current = Some(0);
+    forget_changed(&mut st, &app, &report.changed_files);
+    assert_eq!(camera_time_kept(&st, 1), None);
+    assert_eq!(
+        camera_time_kept(&st, 0).as_deref(),
+        Some("2026-04-25 10:00:00")
+    );
+
+    st.views.index_reader = None;
+    drop(st);
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// M2: a pass that found one file changed asks for that file's
 /// picture again, and no other under the root.
 #[test]
@@ -2625,7 +2767,9 @@ fn the_last_frame_of_a_folder_deleted_goes_from_the_window() {
     let db = dir.join("index").join("library.sqlite");
     let mut writer = greycard_library::Library::open(&db).unwrap();
     writer.index_tree(&dir, &mut |_| {}).unwrap();
-    let listed = writer.paths_under(std::slice::from_ref(&dir)).unwrap();
+    let listed = writer
+        .paths_under(std::slice::from_ref(&dir.to_path_buf()))
+        .unwrap();
     let app = window(3);
     let (state, worker) = state_for(&app, listed.clone());
     {
@@ -2686,6 +2830,82 @@ fn an_offline_frame_asks_no_develop() {
     crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
     assert_eq!(state.borrow().current, Some(1));
     asks_no_develop(&app, &state, &worker, "offline");
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Info's shot lines: camera, exposure, size, time, and short time.
+fn shot_lines(app: &App) -> [String; 5] {
+    [
+        app.get_shot_camera(),
+        app.get_shot_exposure(),
+        app.get_shot_size(),
+        app.get_shot_time(),
+        app.get_shot_when(),
+    ]
+    .map(Into::into)
+}
+
+/// Info's shot lines as an open left them for some other frame.
+fn say_another_shot(app: &App) {
+    app.set_shot_camera("Another body".into());
+    app.set_shot_exposure("1/3 s".into());
+    app.set_shot_size("6000 x 4000".into());
+    app.set_shot_time("2020-02-02 02:02:02".into());
+    app.set_shot_when("Feb 2, 02:02".into());
+}
+
+/// An offline frame opened after another shows none of that one's shot
+/// in Info: its own time, which the index has, and nothing else.
+#[test]
+fn an_offline_frame_does_not_keep_the_last_ones_shot() {
+    let (dir, _away, _files, writer, app, state, worker) = offline_view("offline-shot");
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+    crate::rows::land_pending(&state, &app, &worker);
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert_eq!(state.borrow().current, Some(1));
+    let time = crate::panel::time_shift::time_words(&mut state.borrow_mut(), 1);
+    assert!(!time.is_empty(), "the index has its time");
+    let short = crate::panel::time_shift::short_when(&time, false);
+    assert_eq!(
+        shot_lines(&app),
+        [String::new(), String::new(), String::new(), time, short]
+    );
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A pick shows none of the last frame's shot in Info while its sidecar
+/// is read, nor from its open until the worker says its own. In culling
+/// the index's lines are up from the pick.
+#[test]
+fn a_pick_does_not_keep_the_last_ones_shot() {
+    let (dir, _files, writer, app, state, worker) = rated_under_a_root("pick-shot");
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    let none: [String; 5] = Default::default();
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert!(state.borrow().views.pick_pending.is_some());
+    assert_eq!(shot_lines(&app), none, "while its sidecar is read");
+    say_another_shot(&app);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert!(state.borrow().views.pick_pending.is_none());
+    assert_eq!(shot_lines(&app), none, "once it opens");
+
+    crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 2, false);
+    assert!(state.borrow().views.pick_pending.is_some());
+    let picked = shot_lines(&app);
+    assert!(!picked[0].is_empty() && !picked[3].is_empty(), "{picked:?}");
+    crate::rows::land_pending(&state, &app, &worker);
+    assert_eq!(shot_lines(&app), picked, "the same once it is read");
     state.borrow_mut().views.index_reader = None;
     drop(state);
     drop(writer);

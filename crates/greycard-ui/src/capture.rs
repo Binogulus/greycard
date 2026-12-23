@@ -136,6 +136,8 @@ pub(crate) enum Shown {
     /// The jobs list under the top bar's jobs button, open over a
     /// sample: an export running, a root's index pass, and one waiting.
     Jobs,
+    /// The top bar's Export menu, open.
+    ExportMenu,
     /// The Fit button's menu of zooms, open.
     Zoom,
     /// The white balance's presets, open off Auto's chevron.
@@ -144,6 +146,10 @@ pub(crate) enum Shown {
     Guides,
     /// The Crop tab's Aspect list, open.
     Aspects,
+    /// Filmstrip bar filter popover open.
+    StripFilter,
+    /// Filmstrip bar selection marks revealed (as on hover).
+    StripMarks,
 }
 
 /// Which step of the RawTherapee profiles' offer and sheet a capture
@@ -204,10 +210,13 @@ impl Shown {
             "keys" => Ok(Self::Keys),
             "help" => Ok(Self::Help),
             "jobs" => Ok(Self::Jobs),
+            "export-menu" => Ok(Self::ExportMenu),
             "zoom" => Ok(Self::Zoom),
             "wb-presets" => Ok(Self::WhitePresets),
             "guides" => Ok(Self::Guides),
             "aspects" => Ok(Self::Aspects),
+            "strip-filter" => Ok(Self::StripFilter),
+            "strip-marks" => Ok(Self::StripMarks),
             _ => Err(format!(
                 "want export, preset, fetch, lenses, settings, sync, synced, \
                  preset-onto-set, preset-remove, preset-report, paste, pasted, import, \
@@ -215,7 +224,8 @@ impl Shown {
                  time-shift, root-name, \
                  delete, archive, archive-rejects, parts, landscape, lightroom, \
                  lightroom-report, lightroom-written, rawtherapee-offer, rawtherapee, \
-                 rawtherapee-written, sort, keys, help, jobs, zoom, or wb-presets, not {name}"
+                 rawtherapee-written, sort, keys, help, jobs, export-menu, zoom, wb-presets, strip-filter, \
+                 or strip-marks, not {name}"
             )),
         }
     }
@@ -447,6 +457,7 @@ impl Shown {
                 sample_jobs(app);
                 app.set_jobs_shown(true);
             }
+            Self::ExportMenu => app.global::<crate::ExportMenuState>().set_asked(true),
             Self::Zoom => app.set_zoom_menu_shown(true),
             Self::WhitePresets => {
                 app.set_panel_tab("Develop".into());
@@ -460,6 +471,8 @@ impl Shown {
                 app.set_panel_tab("Crop".into());
                 app.set_crop_aspects_shown(true);
             }
+            Self::StripFilter => app.global::<crate::FilterState>().set_popover_shown(true),
+            Self::StripMarks => app.global::<crate::StripMarks>().set_pointer_in(true),
         }
         app.window().request_redraw();
     }
@@ -678,9 +691,11 @@ pub(crate) fn schedule_snapshot(
                         "tab" => Key::Tab.into(),
                         "home" => Key::Home.into(),
                         "end" => Key::End.into(),
+                        "f5" => Key::F5.into(),
                         "f6" => Key::F6.into(),
                         "f7" => Key::F7.into(),
                         "f8" => Key::F8.into(),
+                        "f9" => Key::F9.into(),
                         "f11" => Key::F11.into(),
                         other => other.into(),
                     };

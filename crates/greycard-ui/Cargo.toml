@@ -47,6 +47,14 @@ greycard-engine = { path = "../greycard-engine" }
 greycard-viewport = { path = "../greycard-viewport" }
 # winit's window behind Slint's, for the monitor the window opens on.
 slint.workspace = true
+# Used by `panel::pop_menu` to read an open popover's window origin
+# (`PopupWindowLocation`) and by tests to read open menu bounds.
+i-slint-core = { version = "=1.19.0", default-features = false }
+# The renderer the window ships with, Slint's femtovg on wgpu, our
+# vendored copy (`vendor/README.md`), which Slint already carries: the
+# interface re-encoded for a Mac's tagged layer (`layer_space`), and
+# no frame drawn on a surface a failed configure left (`gpu_errors`).
+i-slint-renderer-femtovg = { version = "=1.19.0", default-features = false, features = ["wgpu-30"] }
 bytemuck.workspace = true
 # greycard-render's half and lcms2, feature for feature.
 half = { workspace = true, features = ["bytemuck"] }
@@ -93,6 +101,9 @@ sys-locale = "0.3"
 [features]
 # Nikon High Efficiency raws; off by default, see greycard-core.
 nikon-he = ["greycard-core/nikon-he"]
+# Hooks for checking the window by hand, off by default: `gpu_errors`'s
+# resizes during the first develop (GREYCARD_TEST_RESIZES).
+testing = []
 
 # The icon and the version fields Explorer, the taskbar and the file
 # properties sheet read out of the executable itself. Windows only:
@@ -106,15 +117,9 @@ winresource.workspace = true
 # software renderer draws the window for a capture of a state only a
 # test can set (`testing::drawing_backend`).
 i-slint-backend-testing = { version = "1.19", features = ["renderer-software"] }
-# Slint's core, for where an open menu stands in the window, which
-# the testing backend's element places (the menu's own) leave out.
-i-slint-core = { version = "1.19", default-features = false }
 # Slint's own list of the generic families its text asks for, which
 # `i18n::face` mirrors and a test holds it to.
 i-slint-common = { version = "1.19", features = ["shared-fontique"] }
-# The renderer the window ships with, our vendored copy, for the test
-# of the interface's re-encoding a Mac sets (`layer_space`).
-i-slint-renderer-femtovg = { version = "=1.19.0", default-features = false }
 # The render crate's test helpers, which these tests share (a camera
 # profile, a scratch folder's removal, a watermark picture).
 greycard-render = { path = "../greycard-render", features = ["testing"] }
@@ -174,9 +179,13 @@ x11rb = { version = "0.13", default-features = false }
 # launch hands its path over (CreateNamedPipeW, overlapped I/O), the
 # user's SID it is named by and kept to (the process token, an SDDL
 # DACL), the session (ProcessIdToSessionId), and the foreground given
-# to the running editor (AllowSetForegroundWindow) are more.
+# to the running editor (AllowSetForegroundWindow) are more. And the
+# monitors' profiles for the MONITOR section's System: the display
+# configuration (QueryDisplayConfig), mscms' profile calls, the loader
+# that finds them at run time, and the System32 folder (GetSystemDirectoryW)
+# the color directory falls back to.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_ColorSystem", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
 
 # The Finder's open: a method added to winit's application delegate,
 # and the URLs it is handed. winit carries both already on the Mac.
@@ -191,7 +200,3 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # The window's Metal layer tagged with the monitor's space
 # (`layer_space`). wgpu-hal already carries it on the Mac.
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-graphics"] }
-# The interface re-encoded for that space as it is drawn: Slint's
-# femtovg renderer, our vendored copy (`vendor/README.md`), which Slint
-# already carries.
-i-slint-renderer-femtovg = { version = "=1.19.0", default-features = false }

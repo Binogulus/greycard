@@ -39,6 +39,7 @@ pub(crate) const SECTIONS: &[&str] = &[
     "curves",
     "mixer",
     "black-and-white",
+    "negative",
     "grading",
     "tint",
     "detail",
@@ -119,6 +120,7 @@ pub(crate) fn reset_section(
         "curves" => edit.curves = original.curves.clone(),
         "mixer" => edit.mixer = original.mixer,
         "black-and-white" => edit.bw = original.bw,
+        "negative" => edit.negative = original.negative.clone(),
         "grading" => edit.grading = original.grading,
         "tint" => edit.tint = original.tint,
         "detail" => edit.detail = original.detail,
@@ -136,6 +138,7 @@ pub(crate) fn reset_section(
         "lens-blur" => edit.lens_blur = original.lens_blur,
         "demosaic" => {
             edit.demosaic = original.demosaic;
+            edit.hot_pixels = original.hot_pixels;
             edit.highlight_fill = original.highlight_fill.clone();
         }
         "crop" => {
@@ -157,13 +160,15 @@ pub(crate) fn reset_section(
             back.angle = o.angle;
             *g = back;
         }
-        // What a new edit has, no keystone, stretch, or shear, reads
-        // the same whichever way the picture is turned.
+        // What a new edit has, no keystone, stretch, or shear and the
+        // strength at full, reads the same whichever way the picture
+        // is turned.
         "perspective" => {
             g.vertical = o.vertical;
             g.horizontal = o.horizontal;
             g.stretch = o.stretch;
             g.shear = o.shear;
+            g.strength = o.strength;
         }
         _ => return false,
     }
@@ -208,6 +213,7 @@ pub(crate) fn section_at_reset(
         "curves" => edit.curves == original.curves,
         "mixer" => edit.mixer == original.mixer,
         "black-and-white" => edit.bw == original.bw,
+        "negative" => edit.negative == original.negative,
         "grading" => edit.grading == original.grading,
         "tint" => edit.tint == original.tint,
         "detail" => edit.detail == original.detail,
@@ -222,7 +228,9 @@ pub(crate) fn section_at_reset(
         "diffusion" => edit.effects.diffusion == original.effects.diffusion,
         "lens-blur" => edit.lens_blur == original.lens_blur,
         "demosaic" => {
-            edit.demosaic == original.demosaic && edit.highlight_fill == original.highlight_fill
+            edit.demosaic == original.demosaic
+                && edit.hot_pixels == original.hot_pixels
+                && edit.highlight_fill == original.highlight_fill
         }
         "crop" => {
             g.crop == o.crop
@@ -236,6 +244,7 @@ pub(crate) fn section_at_reset(
                 && g.horizontal == o.horizontal
                 && g.stretch == o.stretch
                 && g.shear == o.shear
+                && g.strength == o.strength
         }
         _ => true,
     }
@@ -253,6 +262,7 @@ fn field<'a>(live: &'a mut SectionResets, name: &str) -> Option<&'a mut bool> {
         "curves" => &mut live.curves,
         "mixer" => &mut live.mixer,
         "black-and-white" => &mut live.black_and_white,
+        "negative" => &mut live.negative,
         "grading" => &mut live.grading,
         "tint" => &mut live.tint,
         "detail" => &mut live.detail,

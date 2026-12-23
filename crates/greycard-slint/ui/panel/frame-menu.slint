@@ -13,6 +13,8 @@ import { MenuFit } from "../theme.slint";
 // sheet (`ChoiceSheet`).
 
 export component FrameMenu inherits Rectangle {
+    in property <bool> can-add-readout;
+    callback add-readout();
     /// How many frames the menu acts on, the current one among them.
     in property <int> count: 1;
     /// The frame right-clicked, whose settings Copy takes.
@@ -31,8 +33,8 @@ export component FrameMenu inherits Rectangle {
     in property <int> rating: -1;
     in property <int> flag: -1;
     in property <int> label: -1;
-    /// Whether Export... can be asked for: a frame open, not culling,
-    /// no export under way. A develop in progress does not gray it;
+    /// Whether Export... can be asked for: a frame open, no export
+    /// under way. A develop in progress does not gray it;
     /// the sheet waits for the develop instead.
     in property <bool> can-export;
     /// "Back up" over the selection to an archive, or "Bring back" from
@@ -79,6 +81,17 @@ export component FrameMenu inherits Rectangle {
     callback turn(int);
     /// The shift-capture-time sheet over the selection.
     callback time-shift();
+    /// Copy position, when the frame right-clicked shows one; Paste
+    /// position, when one is copied; Clear position, when a frame
+    /// chosen has one set here.
+    in property <bool> can-copy-position;
+    in property <bool> can-paste-position;
+    in property <bool> can-clear-position;
+    callback copy-position();
+    callback paste-position();
+    callback clear-position();
+    /// The Geotag from GPX sheet over the selection.
+    callback geotag();
     callback reveal();
     /// Go to folder: the frame's own folder opened in the browser, the
     /// frame chosen in it; left out where that folder is the place
@@ -113,6 +126,11 @@ export component FrameMenu inherits Rectangle {
     /// something between the Original and the current state.
     in property <bool> can-clear-history;
     callback clear-history();
+    /// Compress history on the open frame's version on screen: offered
+    /// when the menu is over the open frame and its history has a run
+    /// of steps it would make fewer, each setting one step.
+    in property <bool> can-compress-history;
+    callback compress-history();
     /// The frame on screen, which a sync takes its settings from.
     in property <string> current;
     /// Whether the lightbox is on, for its item's words, and the item.
@@ -181,6 +199,12 @@ export component FrameMenu inherits Rectangle {
 
     area := PopMenu {
         // The surfaces open it. It takes no click of its own.
+        if root.can-add-readout: PopItem {
+            // Frame menu: pin a readout at the point right-clicked
+            text: @tr("Add RGB readout");
+            activated => { root.add-readout(); }
+        }
+        if root.can-add-readout: PopLine { }
         PopItem {
             text: root.file == "" ? @tr("Copy settings") : @tr("Copy settings of {}", root.file);
             activated => { root.copy(); }
@@ -203,8 +227,13 @@ export component FrameMenu inherits Rectangle {
             activated => { root.sync(); }
         }
         if !root.queue: PopItem {
-            text: @tr("Reset to Original");
+            text: @tr("Reset to original");
             activated => { root.reset(); }
+        }
+        if !root.queue: PopItem {
+            text: @tr("Compress history");
+            enabled: root.can-compress-history;
+            activated => { root.compress-history(); }
         }
         if !root.queue: PopItem {
             text: @tr("Clear history");
@@ -248,7 +277,7 @@ export component FrameMenu inherits Rectangle {
             activated => { root.stack-make(); }
         }
         if root.stack > 0: PopItem {
-            text: root.stack-open ? @tr("Collapse stack") : @tr("Expand stack");
+            text: root.stack-open ? @tr("Fold stack") : @tr("Unfold stack");
             activated => { root.stack-toggle(); }
         }
         if root.stack > 0 && !root.stack-top: PopItem {
@@ -276,16 +305,16 @@ export component FrameMenu inherits Rectangle {
             activated => { root.merge-hdr(); }
         }
         if !root.queue && root.count > 1: PopItem {
-            text: @tr("Merge to Panorama");
+            text: @tr("Merge to panorama");
             activated => { root.merge-pano(); }
         }
         if !root.queue && root.count > 1: PopItem {
-            text: @tr("Merge to Focus stack");
+            text: @tr("Merge to focus stack");
             activated => { root.merge-focus(); }
         }
         if root.can-stack || root.stack > 0 || !root.queue: PopLine { }
         PopItem {
-            text: root.lightbox ? @tr("Leave lightbox") : @tr("Lightbox");
+            text: root.lightbox ? @tr("Close lightbox") : @tr("Lightbox");
             activated => { root.lightbox-toggled(); }
         }
         PopLine { }
@@ -336,6 +365,32 @@ export component FrameMenu inherits Rectangle {
                 : @tr("Shift capture time...");
             enabled: root.can-meta;
             activated => { root.time-shift(); }
+        }
+        PopItem {
+            // Frame menu: places the frames chosen on a GPX track by the time
+            // each was taken
+            text: @tr("Geotag from GPX...");
+            enabled: root.can-meta && !root.queue;
+            activated => { root.geotag(); }
+        }
+        PopItem {
+            // Frame menu: copies the frame's GPS position
+            text: @tr("Copy position");
+            enabled: root.can-copy-position;
+            activated => { root.copy-position(); }
+        }
+        PopItem {
+            // Frame menu: puts the GPS position copied on the frames chosen
+            text: @tr("Paste position");
+            enabled: root.can-meta && root.can-paste-position;
+            activated => { root.paste-position(); }
+        }
+        PopItem {
+            // Frame menu: takes the frames' GPS positions away, from the window
+            // and from every export
+            text: @tr("Clear position");
+            enabled: root.can-meta && root.can-clear-position;
+            activated => { root.clear-position(); }
         }
         // The frame's own turn, with what else is the file's and
         // not the edit's: the stars, the flag, the label, the time.

@@ -38,6 +38,9 @@ pub(crate) struct Sheets {
     /// The shift-capture-time sheet's question, the camera times read
     /// so far, and the rows a list by capture time waits on.
     pub(crate) time_shift: panel::time_shift::Shifts,
+    /// The position copied, and the XMPs' and cameras' positions read
+    /// so far (`panel::position`).
+    pub(crate) position: panel::position::Positions,
     /// A delete is out on its thread, with the frames it has planned:
     /// another is refused until it lands, and so is Move rejects, and
     /// no sidecar of those frames is written meanwhile
@@ -92,6 +95,9 @@ pub(crate) struct Sheets {
     pub(crate) models: panel::models::FetchAll,
     /// The film data's download (`panel::film_data`).
     pub(crate) film: panel::film_data::FilmFetch,
+    /// Make local previews...: the sheet's count and the run
+    /// (`panel::local_previews`).
+    pub(crate) local_previews: panel::local_previews::LocalPreviews,
     /// The save sheet's checks of sections, parts and masks, and the
     /// rows the sheet shows of them (`carry`).
     pub(crate) preset_checks: carry::Checks,

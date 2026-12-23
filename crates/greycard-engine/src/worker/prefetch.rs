@@ -29,9 +29,8 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::develop::CaRan;
 use super::engine::file_label;
-use super::shelf::{FileKey, Shelf};
+use super::shelf::{Decoded, Ends, FileKey, Shelf};
 use super::*;
 use crate::stages::{Facts, Purpose, Stage, Step, stages};
 use crate::walk::{Hold, Kept, NoModels, Place, Stopped, plan, walk};
@@ -375,6 +374,10 @@ pub(super) struct Idle<'a> {
     pub landed: Option<u64>,
     /// What the open frame's walks kept.
     pub open: Option<&'a FrameKept>,
+    /// The bytes the open frame's decode costs kept beside a base
+    /// ([`super::shelf::kept_bytes`]), as a prefetched base of its size
+    /// carries one: none when no decode is kept.
+    pub decode: u64,
     /// A save of the open frame waits on a develop still to come.
     pub waiting: bool,
     pub shelf: Option<&'a Shelf>,
@@ -449,9 +452,10 @@ pub(super) fn due(
         return Due::Wait(quiet - now.idle);
     }
     // Counted in bases as a prefetch makes them, without the guide
-    // plane the open frame's carries; each put is checked at its own
-    // size besides (`Shelf::pushes_out_before`).
-    let room = shelf.room_for(open.picture_bytes());
+    // plane the open frame's carries and with the decode kept beside
+    // each; each put is checked at its own size besides
+    // (`Shelf::pushes_out_before`).
+    let room = shelf.room_for(open.picture_bytes() + now.decode);
     let deep = depth(room, neighbors.heading);
     let walking = neighbors.heading.ahead;
     if *said != Some((deep, walking)) {
@@ -939,8 +943,8 @@ pub(super) enum Fetched {
 /// Make neighbor `n`'s base and put it on `shelf`, as an open of it
 /// would make it under the edit it carries, unless it is not worth a
 /// place: an edit asking for the learned denoiser (whose model runs for
-/// seconds and cannot stop part way, and whose pair would be a
-/// gigabyte on the shelf), a picture's file (whose base is its decode),
+/// seconds and cannot stop part way), a picture's file (whose base is
+/// its decode),
 /// a frame whose base is the one in hand (`in_hand`, the open file and
 /// what its walks kept), or one already on the shelf. The base is a
 /// walk of the frame's list to it ([`Purpose::Prefetch`]); `ahead` is
@@ -1000,8 +1004,11 @@ pub(super) fn prefetch(
     }
     let started = Instant::now();
     let mut stages_ran = Stages::new();
-    let input = match timed(&mut stages_ran, "decode", || super::decode::open(&n.path)) {
-        Ok((input, _)) => input,
+    // Hashed before the decode, as the worker's open hashes them.
+    let ends = Ends::of(&n.path);
+    let (input, metadata) = match timed(&mut stages_ran, "decode", || super::decode::open(&n.path))
+    {
+        Ok((input, metadata)) => (input, Arc::new(metadata)),
         Err(e) => return skipped(format!("its decode failed: {e:#}")),
     };
     if !input.is_raw() {
@@ -1009,7 +1016,9 @@ pub(super) fn prefetch(
     }
     let walking = input.walked();
     let facts = walking.facts(turn);
-    if let Some(out) = shelf.pushes_out_before(&key, base_estimate(&facts), keep) {
+    // The base and the decode kept beside it ([`Decoded`]).
+    let estimate = base_estimate(&facts) + super::shelf::kept_bytes(&input);
+    if let Some(out) = shelf.pushes_out_before(&key, estimate, keep) {
         return skipped(format!(
             "its base would push the base of {} off the shelf",
             file_label(&out)
@@ -1030,9 +1039,13 @@ pub(super) fn prefetch(
         .charged(kind)
     });
     let making = super::shelf::COST
-        .making(pixels, kind)
+        .making(
+            pixels,
+            kind,
+            super::shelf::Uses::of_frame(&n.edit, &facts).xtrans_blend,
+        )
         .saturating_add(sharpen);
-    let made_room = match shelf.room_to_make(&key, (base_estimate(&facts), making), keep) {
+    let made_room = match shelf.room_to_make(&key, (estimate, making), keep) {
         Ok(gone) => gone,
         Err(short) => {
             let mb = |b: u64| b.div_ceil(1 << 20);
@@ -1142,26 +1155,7 @@ pub(super) fn prefetch(
         }
         Err(Stopped::Failed(e)) => return skipped(format!("its base failed: {e}")),
     };
-    let ca = steps
-        .steps
-        .iter()
-        .zip(&walked.places)
-        .find(|(s, _)| matches!(s, Step::Op(Stage::Ca(_))))
-        .map(|(_, place)| {
-            let ran = if *place == Place::Gpu {
-                CaRan::Gpu
-            } else {
-                CaRan::Cpu
-            };
-            let s = walked
-                .seconds
-                .iter()
-                .filter(|(n, _)| *n == "CA")
-                .map(|(_, s)| s)
-                .sum::<f64>();
-            (ran, s)
-        });
-    stages_ran.extend(walked.seconds.iter().filter(|(n, _)| *n != "CA").copied());
+    stages_ran.extend(walked.seconds.iter().cloned());
     let mut held = FrameKept::new(&facts);
     held.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     held.kept = kept;
@@ -1173,25 +1167,29 @@ pub(super) fn prefetch(
         held.image = image.clone();
     }
     let key = key.decoded(&input);
-    drop(input);
+    // Kept with the base, so the open of this frame need not decode it.
+    let decoded = ends.map(|ends| Decoded {
+        input,
+        metadata,
+        ends,
+    });
     drop(walking);
     // As the shelf will hold it, its working copies let go.
     held.kept.shelve();
-    if let Some(out) = shelf.pushes_out_of(&key, &held, keep) {
+    if let Some(out) = shelf.pushes_out_of(&key, &held, decoded.as_ref(), keep) {
         return skipped(format!(
             "its base would push the base of {} off the shelf",
             file_label(&out)
         ));
     }
     // A prefetch makes no learned frame's base, so none stands in.
-    if !shelf.put(key, held, false) {
+    if !shelf.put_decoded(key, held, false, decoded) {
         return skipped("its base is over the shelf's whole budget".into());
     }
     let gone = shelf.fit() + made_room;
     note(prefetched_line(
         &name,
         side,
-        ca,
         &stages_ran,
         started.elapsed().as_secs_f64(),
         &shelf.said(),
@@ -1213,35 +1211,21 @@ pub(super) fn base_estimate(facts: &Facts) -> u64 {
 }
 
 /// The line for a prefetch landed, on the develop line's shape: the
-/// frame, then its CA and each stage with its seconds, the total, and
-/// the shelf as it now stands.
+/// frame, then each stage, its decode first, with where it ran and its
+/// seconds, what went where, the total, and the shelf as it now stands.
 fn prefetched_line(
     name: &str,
     side: &str,
-    ca: Option<(CaRan, f64)>,
     stages: &Stages,
     total: f64,
     shelf: &str,
     gone: usize,
 ) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut stages = stages.iter();
-    // The decode first, as it ran, then the CA, which ran inside the
-    // prepare after it.
-    if let Some((name, s)) = stages.next() {
-        parts.push(format!("{name} {s:.2} s"));
-    }
-    match ca {
-        Some((CaRan::Gpu, s)) => parts.push(format!("CA on the GPU {s:.2} s")),
-        Some((CaRan::Cpu, s)) => parts.push(format!("CA {s:.2} s")),
-        None => {}
-    }
-    for (name, s) in stages {
-        parts.push(format!("{name} {s:.2} s"));
-    }
+    let parts: Vec<String> = stages.iter().map(|t| t.to_string()).collect();
     format!(
-        "prefetched {name}, the {side} frame: {}, total {total:.2} s; the shelf: {shelf}{}",
+        "prefetched {name}, the {side} frame: {}; {}; the shelf: {shelf}{}",
         parts.join(", "),
+        spent(stages, 0.0, total),
         if gone > 0 {
             format!(", {gone} let go")
         } else {
@@ -1389,6 +1373,7 @@ mod tests {
         Idle {
             landed,
             open,
+            decode: 0,
             waiting,
             shelf,
             idle,
@@ -2088,35 +2073,42 @@ mod tests {
         );
     }
 
-    /// The landed line names the frame, its CA after its decode, each
-    /// stage with its seconds, the total, and the shelf.
+    /// The landed line names the frame, each stage with where it ran
+    /// and its seconds from the decode on, the total, and the shelf.
     #[test]
     fn the_prefetch_s_line_times_its_stages() {
+        use crate::walk::{On, StageTime};
+        let at = |name, on, seconds| StageTime {
+            name,
+            on,
+            seconds,
+            steps: Vec::new(),
+        };
         let stages: Stages = vec![
-            ("decode", 0.25),
-            ("prepare", 0.19),
-            ("demosaic", 1.14),
-            ("finish", 0.07),
-            ("lens", 0.7),
-            ("guide", 0.02),
+            at("decode", On::Cpu, 0.25),
+            at("prepare", On::Cpu, 0.19),
+            at("CA", On::Gpu, 0.1),
+            at("demosaic", On::Cpu, 1.14),
+            at("lens", On::Gpu, 0.7),
+            at("guide", On::Cpu, 0.02),
         ];
         assert_eq!(
             prefetched_line(
                 "B.CR3",
                 "next",
-                Some((CaRan::Gpu, 0.1)),
                 &stages,
                 2.47,
                 "2 base(s), 1030 MB of 4096 MB",
                 0
             ),
-            "prefetched B.CR3, the next frame: decode 0.25 s, CA on the GPU 0.10 s, \
-             prepare 0.19 s, demosaic 1.14 s, finish 0.07 s, lens 0.70 s, guide 0.02 s, \
-             total 2.47 s; the shelf: 2 base(s), 1030 MB of 4096 MB"
+            "prefetched B.CR3, the next frame: decode on the CPU 0.25 s, \
+             prepare on the CPU 0.19 s, CA on the GPU 0.10 s, demosaic on the CPU 1.14 s, \
+             lens on the GPU 0.70 s, guide on the CPU 0.02 s; \
+             1.60 s on the CPU, 0.80 s on the GPU, 0.07 s between stages, total 2.47 s; \
+             the shelf: 2 base(s), 1030 MB of 4096 MB"
         );
         assert!(
-            prefetched_line("C.CR3", "previous", None, &stages, 2.0, "x", 1)
-                .ends_with(", 1 let go")
+            prefetched_line("C.CR3", "previous", &stages, 2.47, "x", 1).ends_with(", 1 let go")
         );
     }
 

@@ -6,18 +6,50 @@ use greycard_edit::retouch::Patch;
 
 use super::*;
 use crate::stages::{Facts, Keep, Purpose, Step, Steps, stages};
-use crate::walk::{Kept, Meta, NoLearned, Place};
+use crate::walk::{Kept, Meta, NoLearned, On, Place, StageTime, StepTimes};
 
-/// The seconds each stage of a develop took, in the order they ran,
-/// for its log line ([`super::develop`]'s `note_developed`).
-pub(super) type Stages = Vec<(&'static str, f64)>;
+/// The seconds each stage of a develop took and where, in the order
+/// they ran, for its log line ([`super::develop`]'s `note_developed`).
+pub(super) type Stages = Vec<StageTime>;
 
-/// `run`, its seconds noted in `stages` as `name`.
+/// `run`, its seconds on the CPU noted in `stages` as `name`.
 pub(super) fn timed<T>(stages: &mut Stages, name: &'static str, run: impl FnOnce() -> T) -> T {
     let started = Instant::now();
     let out = run();
-    stages.push((name, started.elapsed().as_secs_f64()));
+    stages.push(StageTime::since(name, On::Cpu, started));
     out
+}
+
+/// The end of a develop's line: how much of its `total` seconds went on
+/// the CPU, on the GPU, queuing work for the GPU, in models (`fills` of
+/// them in the retouch, made or failed, which is the CPU's but for
+/// them), and in none of its `stages`, and the total. What would show as no time is left out.
+pub(super) fn spent(stages: &[StageTime], fills: f64, total: f64) -> String {
+    let sum = |of: &[On]| {
+        stages
+            .iter()
+            .filter(|t| of.contains(&t.on))
+            .map(|t| t.seconds)
+            .sum::<f64>()
+    };
+    let cpu = sum(&[On::Cpu]) - fills;
+    let gpu = sum(&[On::Gpu, On::GivenUp]);
+    let queued = sum(&[On::Queued]);
+    let models = sum(&[On::Model]) + fills;
+    let parts = [
+        (cpu, "on the CPU"),
+        (gpu, "on the GPU"),
+        (queued, "queuing for the GPU"),
+        (models, "in models"),
+        (total - cpu - gpu - queued - models, "between stages"),
+    ];
+    let mut said: Vec<String> = parts
+        .iter()
+        .filter(|(s, _)| *s >= StageTime::WORTH_SAYING)
+        .map(|(s, at)| format!("{s:.2} s {at}"))
+        .collect();
+    said.push(format!("total {total:.2} s"));
+    said.join(", ")
 }
 
 /// A frame's develop as its walks kept it: the points they kept, and
@@ -62,6 +94,18 @@ pub(super) struct FrameKept {
     /// the frame makes its pictures from that develop when it is of the
     /// edit saved, and says nothing kept when it went without.
     pub developed_as: Option<(Edit, u8)>,
+    /// The last develop's picture where it ended at a film's whole
+    /// print: the half floats sent to the window, which a save's
+    /// pictures are made of (`keep::developed_picture`). The developed
+    /// picture kept before the film is the scene it had yet to print,
+    /// and on a device there is no texture of the print. The window
+    /// lets its copy go once the picture is up, so this is a picture
+    /// of the frame's size held here alone, eight bytes a pixel,
+    /// charged to the open frame by the memory policy
+    /// (`memory::Cost::printed`); let go as the next develop starts (a
+    /// fill round's at its end, when it replaces it), on the shelf, and
+    /// with the frame. None with no film acting.
+    pub printed: Option<Arc<greycard_render::halves::Halves>>,
     pub left_out: Vec<String>,
     /// The last develop left fills for the worker to make after it: its
     /// picture is not yet the edit's.
@@ -107,6 +151,36 @@ impl FrameKept {
             on_gpu: false,
             mask_picture: None,
             developed_as: None,
+            printed: None,
+            left_out: Vec::new(),
+            filling: false,
+        }
+    }
+
+    /// The frame as it is kept, for walks of its own that write nothing
+    /// of it: its pictures in memory shared, and nothing on the device.
+    pub(super) fn beside(&self) -> Self {
+        let mut kept = self.kept.clone();
+        kept.forget_device();
+        Self {
+            kept,
+            facts: self.facts.clone(),
+            edit: self.edit.clone(),
+            turn: self.turn,
+            stamp: self.stamp,
+            print: self.print,
+            from_shelf: false,
+            image: self.image.clone(),
+            meta: self.meta.clone(),
+            guide: self.guide.clone(),
+            planes: self.planes.clone(),
+            on_gpu: self.on_gpu,
+            mask_picture: self.mask_picture.as_ref().map(|k| KeptMaskPicture {
+                patched: k.patched.clone(),
+                picture: k.picture.clone(),
+            }),
+            developed_as: None,
+            printed: None,
             left_out: Vec::new(),
             filling: false,
         }
@@ -120,8 +194,11 @@ impl FrameKept {
             .map_or_else(|| self.image.clone(), |p| p.image.clone())
     }
 
-    /// The bytes of the guide plane and the refined masks' picture,
-    /// unless that is the one the walk's own count has.
+    /// The bytes of the guide plane, the refined masks' picture unless
+    /// that is the one the walk's own count has, and a film's print
+    /// ([`FrameKept::printed`]): none on the shelf, which lets it go,
+    /// and the open frame's counted by the memory policy's figures
+    /// (`memory::Cost::printed`).
     fn beside_bytes(&self) -> u64 {
         let picture = self
             .mask_picture
@@ -133,7 +210,10 @@ impl FrameKept {
                     .is_some_and(|p| Arc::ptr_eq(p, &k.picture))
             })
             .map_or(0, |k| k.picture.bytes());
-        (self.guide.data.len() * std::mem::size_of::<f32>()) as u64 + picture
+        let printed = self.printed.as_ref().map_or(0, |p| {
+            (p.pixels.len() * std::mem::size_of::<half::f16>()) as u64
+        });
+        (self.guide.data.len() * std::mem::size_of::<f32>()) as u64 + picture + printed
     }
 
     /// The frame's facts at `turn`.
@@ -147,7 +227,12 @@ impl FrameKept {
     /// The white balance the last walk used, as the window reads it.
     pub(super) fn white(&self) -> WhiteBase {
         match &self.meta.white {
-            Some(wb) => WhiteBase::from(wb, self.meta.clip_level),
+            // A converting Negative's white stage on the positive
+            // says its own white beside the scan's gains.
+            Some(wb) => WhiteBase {
+                picture: self.meta.picture,
+                ..WhiteBase::from(wb, self.meta.clip_level)
+            },
             None => WhiteBase {
                 clip: self.meta.clip_level,
                 picture: self.meta.picture,
@@ -167,13 +252,14 @@ impl FrameKept {
         edit: &Edit,
     ) -> Option<Arc<greycard_render::detail::DetailPlanes>> {
         let wants = edit.detail_wants();
+        let headroom = greycard_edit::baseline::shown(self.facts.headroom());
         self.kept.planes_for(
             &wants,
-            edit.detail.options().filter(|_| wants.haze),
-            &edit
-                .sharpen
-                .settings()
-                .at_headroom(greycard_edit::baseline::shown(self.facts.headroom())),
+            edit.detail
+                .options()
+                .filter(|_| wants.haze)
+                .map(|o| o.at_headroom(headroom)),
+            &edit.sharpen.settings().at_headroom(headroom),
         )
     }
 
@@ -253,6 +339,25 @@ pub(super) fn window_steps(
     (steps, plan)
 }
 
+/// A held slider's list for `edit`, its picture reduced by `factor`
+/// ([`Purpose::Held`]), and where each step runs with a device lent. It
+/// ends at the viewport's texture, and keeps nothing past the reduced
+/// picture: every move changes what follows it.
+pub(super) fn held_steps(
+    edit: &Edit,
+    facts: &Facts,
+    lenses: Option<&greycard_lens::Database>,
+    factor: u32,
+) -> (Steps, Vec<Place>) {
+    let purpose = Purpose::Held(factor);
+    let mut steps = stages(edit, &purpose, facts, lenses);
+    steps
+        .steps
+        .retain(|s| !matches!(s, Step::Keep(Keep::Developed | Keep::PreSharpen)));
+    let plan = crate::walk::plan(&steps, &purpose, true);
+    (steps, plan)
+}
+
 /// Why the learned denoiser is not to be had, as the walk says it.
 fn no_learned(e: NoDenoiser, model: &'static greycard_ai::Model) -> NoLearned {
     match e {
@@ -267,6 +372,11 @@ fn no_learned(e: NoDenoiser, model: &'static greycard_ai::Model) -> NoLearned {
 /// noted in the words the window and the export say it in.
 pub(super) struct WorkerModels<'a> {
     ai: &'a mut Ai,
+    /// The worker's other models, where they are not lent to `ai`: what
+    /// a film's print may need let go too.
+    others: Vec<&'a mut Ai>,
+    /// The bytes the open frame holds while the walk is of another.
+    open_beside: u64,
     cache: Option<&'a greycard_ai::DenoiseCache>,
     deliver: &'a Deliver,
     /// The job's generation, which its fills are said under.
@@ -286,6 +396,9 @@ pub(super) struct WorkerModels<'a> {
     pub turn: u8,
     /// How the learned denoiser's answer was had, for the log line.
     pub learned: LearnedReport,
+    /// What the learned denoiser's last ask spent its time on
+    /// ([`Models::denoise_steps`]).
+    denoise_steps: StepTimes,
     pub fills: FillReport,
     /// Each learned mask not made, in words.
     pub masks: Vec<String>,
@@ -302,9 +415,31 @@ pub(super) struct WorkerModels<'a> {
     /// What an export's walk stops on: its set's cancel
     /// ([`crate::queue::Set::stop`]); never set for any other.
     pub stop: greycard_core::stop::Stop,
+    /// The size a window's drag prints the film at on the CPU should
+    /// the device it was planned on decline or fail it
+    /// ([`Models::film_on_cpu`]): none for any other walk.
+    pub film_quick: Option<(usize, usize)>,
+    /// The walk printed the film at [`WorkerModels::film_quick`].
+    pub film_printed_quick: bool,
+    /// A unified machine's memory and what its system could give, for a
+    /// test of a film's print ahead.
+    #[cfg(test)]
+    machine_by_test: Option<(u64, Option<u64>)>,
 }
 
 impl<'a> WorkerModels<'a> {
+    /// With the worker's other models at hand, not lent.
+    pub(super) fn with_others(mut self, others: Vec<&'a mut Ai>) -> Self {
+        self.others = others;
+        self
+    }
+
+    /// With the open frame, of so many bytes, held beside the walk's.
+    pub(super) fn with_open_beside(mut self, bytes: u64) -> Self {
+        self.open_beside = bytes;
+        self
+    }
+
     pub(super) fn new(
         ai: &'a mut Ai,
         cache: Option<&'a greycard_ai::DenoiseCache>,
@@ -313,6 +448,8 @@ impl<'a> WorkerModels<'a> {
     ) -> Self {
         Self {
             ai,
+            others: Vec::new(),
+            open_beside: 0,
             cache,
             deliver,
             generation,
@@ -322,12 +459,17 @@ impl<'a> WorkerModels<'a> {
             edit: Edit::default(),
             turn: 0,
             learned: LearnedReport::Off,
+            denoise_steps: Vec::new(),
             fills: FillReport::default(),
             masks: Vec::new(),
             run_unmade: false,
             patient: false,
             short: None,
             stop: greycard_core::stop::Stop::new(),
+            film_quick: None,
+            film_printed_quick: false,
+            #[cfg(test)]
+            machine_by_test: None,
         }
     }
 
@@ -441,6 +583,92 @@ impl WorkerModels<'_> {
     ) -> Result<&mut greycard_ai::Denoiser, NoLearned> {
         self.ai.denoiser(model).map_err(|e| no_learned(e, model))
     }
+
+    /// [`cached`], with the read's time kept as the walk's report and a
+    /// step of the denoise, a miss's too.
+    fn cached(
+        &mut self,
+        cache: &greycard_ai::DenoiseCache,
+        model: &'static greycard_ai::Model,
+        tiling: greycard_ai::denoise::Tiling,
+        runs: greycard_ai::denoise::Runs,
+        prepared: &Prepared,
+    ) -> Option<Vec<f32>> {
+        let start = Instant::now();
+        let Some(rgb) = cached(cache, model, tiling, runs, prepared) else {
+            let looked = start.elapsed().as_secs_f64();
+            self.denoise_steps.push(("cache missed".into(), looked));
+            return None;
+        };
+        self.learned = LearnedReport::Cached {
+            seconds: start.elapsed().as_secs_f64(),
+        };
+        self.denoise_steps.extend(learned_step(&self.learned));
+        Some(rgb)
+    }
+
+    /// The network's run for a frame the disk cache has no answer for,
+    /// once the card has the room.
+    fn denoise_run(
+        &mut self,
+        model: &'static greycard_ai::Model,
+        frame: &RawFrame,
+        prepared: &Prepared,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, NoLearned> {
+        let cache = self.cache;
+        self.load_denoiser(model)?;
+        let on = match self.ai.denoise_room_for(model) {
+            Ok(on) => on,
+            Err(short) => {
+                if self.patient {
+                    self.short = Some(format!("the learned denoiser: {short}"));
+                }
+                return Err(NoLearned::Short(short.0));
+            }
+        };
+        // Loaded again when the card was given back on the way.
+        self.load_denoiser(model)?;
+        let denoiser = self.denoiser(model)?;
+        let tiling = run_tiling(on, denoiser.tiling());
+        let started = Instant::now();
+        let ran = network(frame, prepared, model, denoiser, cache, tiling, stop);
+        if ran.is_err() {
+            let seconds = started.elapsed().as_secs_f64();
+            self.denoise_steps.push(("network failed".into(), seconds));
+        }
+        let (rgb, report) = ran.map_err(|e| learned_failure(&e))?;
+        self.denoise_steps.extend(learned_step(&report));
+        self.learned = report;
+        Ok(rgb)
+    }
+
+    /// [`WorkerModels::denoiser`], its time a step of the denoise.
+    fn load_denoiser(&mut self, model: &'static greycard_ai::Model) -> Result<(), NoLearned> {
+        let started = Instant::now();
+        let loaded = self.denoiser(model).map(|_| ());
+        let seconds = started.elapsed().as_secs_f64();
+        let step = match loaded {
+            Ok(()) => "model loaded",
+            Err(_) => "model not loaded",
+        };
+        self.denoise_steps.push((step.into(), seconds));
+        loaded
+    }
+}
+
+/// The network's run, or its answer read from the cache, as a step of
+/// the denoise.
+fn learned_step(report: &LearnedReport) -> Option<(std::borrow::Cow<'static, str>, f64)> {
+    match report {
+        LearnedReport::Ran {
+            version,
+            provider,
+            seconds,
+        } => Some((format!("denoiser {version} on {provider}").into(), *seconds)),
+        LearnedReport::Cached { seconds } => Some(("denoiser cached".into(), *seconds)),
+        _ => None,
+    }
 }
 
 /// What the models' cache knows an export's picture by: each frame of
@@ -475,37 +703,43 @@ impl crate::walk::Models for WorkerModels<'_> {
             return Err(NoLearned::Short(why.clone()));
         }
         let cache = self.cache;
+        self.denoise_steps.clear();
         // The disk cache by the tier's tiling, kept when its session was
-        // dropped to give the card back: a hit loads nothing.
-        if self.ai.denoiser_tiling(model).is_none() {
-            self.denoiser(model)?;
-        }
-        if let (Some(c), Some((tiling, runs))) = (cache, self.ai.denoiser_tiling(model)) {
-            let start = Instant::now();
-            if let Some(rgb) = cached(c, model, tiling, runs, prepared) {
-                self.learned = LearnedReport::Cached {
-                    seconds: start.elapsed().as_secs_f64(),
-                };
-                return Ok(rgb);
-            }
-        }
-        self.denoiser(model)?;
-        let on = match self.ai.denoise_room_for(model) {
-            Ok(on) => on,
-            Err(short) => {
-                if self.patient {
-                    self.short = Some(format!("the learned denoiser: {short}"));
-                }
-                return Err(NoLearned::Short(short.0));
-            }
+        // dropped to give the card back, or, before this session has
+        // loaded it, as its last load settled (`kept_runs`): a hit
+        // loads nothing.
+        let Some(c) = cache else {
+            return self.denoise_run(model, frame, prepared, stop);
         };
-        // Loaded again when the card was given back on the way.
-        let denoiser = self.denoiser(model)?;
-        let tiling = run_tiling(on, denoiser.tiling());
-        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling, stop)
-            .map_err(|e| learned_failure(&e))?;
-        self.learned = report;
-        Ok(rgb)
+        let held = self.ai.denoiser_tiling(model);
+        let kept = held.or_else(|| {
+            let store = self.ai.store()?.clone();
+            let providers = self.ai.providers().to_vec();
+            c.kept_runs(&store, model, &providers)
+        });
+        if let Some(rgb) = kept.and_then(|(t, r)| self.cached(c, model, t, r, prepared)) {
+            if held.is_none() {
+                self.ai.denoiser_answered_unloaded(model);
+            }
+            return Ok(rgb);
+        }
+        // Missed, or nothing to read by: loaded, the provider it settled
+        // on kept for the next process, and read again where the load
+        // settled on another key than the one tried.
+        self.load_denoiser(model)?;
+        let provider = self.denoiser(model)?.provider();
+        c.keep_runs(model, provider);
+        if let Some((tiling, runs)) = self.ai.denoiser_tiling(model)
+            && kept.map(key_of) != Some(key_of((tiling, runs)))
+            && let Some(rgb) = self.cached(c, model, tiling, runs, prepared)
+        {
+            return Ok(rgb);
+        }
+        self.denoise_run(model, frame, prepared, stop)
+    }
+
+    fn denoise_steps(&mut self) -> StepTimes {
+        std::mem::take(&mut self.denoise_steps)
     }
 
     fn shown(&mut self, shown: Option<&crate::shown::Shown>) {
@@ -514,6 +748,24 @@ impl crate::walk::Models for WorkerModels<'_> {
 
     fn stepped_down(&mut self) -> bool {
         self.ai.take_stepped_down()
+    }
+
+    fn film_on_cpu(&mut self) -> Option<(usize, usize)> {
+        self.film_printed_quick |= self.film_quick.is_some();
+        self.film_quick
+    }
+
+    fn film_ahead(&mut self, pixels: u64, need: u64) {
+        let machine = super::unified::Here::of(None)
+            .fitted_ram()
+            .map(|ram| (ram, super::unified::available_now(None)));
+        #[cfg(test)]
+        let machine = self.machine_by_test.or(machine);
+        let Some(machine) = machine else {
+            return;
+        };
+        self.ai
+            .give_back_for_film(&mut self.others, machine, (pixels, self.open_beside), need);
     }
 
     // Only for a fill still to come: one failed or refused is said so,
@@ -593,6 +845,10 @@ impl crate::walk::Models for WorkerModels<'_> {
             && let Some(b) = self.budget.as_mut()
         {
             *b = b.saturating_sub(1);
+        }
+        // One that ran and failed took the model's time too.
+        if !kept && short.is_none() && matches!(fill, Err(NoFill::Failed(_))) {
+            self.fills.failed_seconds += started.elapsed().as_secs_f64();
         }
         match fill {
             Ok((data, engine)) => {
@@ -783,6 +1039,15 @@ pub(crate) fn run_tiling(
         DenoiseOn::Tile(tile) => greycard_ai::denoise::Tiling { tile, ..held },
         DenoiseOn::Card => held,
     }
+}
+
+/// What of a tiling and a run the disk cache's key takes: the fp16-ness
+/// as it is now ([`greycard_ai::denoise::Runs::fp16`]), not as loaded,
+/// so two that key alike compare alike.
+pub(crate) fn key_of(
+    (tiling, runs): (greycard_ai::denoise::Tiling, greycard_ai::denoise::Runs),
+) -> (greycard_ai::denoise::Tiling, bool) {
+    (tiling, runs.fp16())
 }
 
 /// The learned denoiser's answer for `prepared` kept in `cache` at
@@ -1041,5 +1306,108 @@ mod learned_tests {
         put(1024);
         assert!(cached(&cache, model, at(512), cpu, &prepared).is_none());
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame the disk cache has answered is read by the provider the
+    /// last load settled on, with nothing loaded: the store here holds
+    /// no model, so a load would fail. With no record the walk must load
+    /// to know the key, and so fails.
+    #[test]
+    fn an_answered_frame_loads_nothing() {
+        use crate::walk::Models as _;
+        let frame = frame(8);
+        let prepared = prepare(&frame, &DevelopSettings::default(), false).unwrap();
+        let model = &greycard_ai::registry::DENOISE_FAST;
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-learned-unloaded-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        crate::testing::remove_dir_retry(&dir);
+        let cache = greycard_ai::DenoiseCache::at(dir.join("denoise"));
+        let store = greycard_ai::Store::at(dir.join("models"));
+        let mut ai = Ai::for_test(store, vec![greycard_ai::Provider::Cpu]);
+        let deliver: Deliver = std::sync::Arc::new(|_| {});
+        let tiling = Tiling {
+            tile: greycard_ai::denoise::choose_tile(
+                greycard_ai::Provider::Cpu,
+                None,
+                greycard_ai::denoise::Tier::of(model),
+                None,
+                None,
+                std::env::var("GREYCARD_DENOISE_TILE").ok().as_deref(),
+            )
+            .0,
+            ..Tiling::default()
+        };
+        let cpu = greycard_ai::denoise::Runs::new(false);
+        let rgb = vec![0.25f32; prepared.width * prepared.height * 3];
+        let key = greycard_ai::DenoiseCache::key(model, tiling, cpu, &prepared);
+        cache.write(key, &frame, &prepared, &rgb).unwrap();
+
+        let mut models = WorkerModels::new(&mut ai, Some(&cache), &deliver, 0);
+        assert!(
+            models.denoise(model, &frame, &prepared).is_err(),
+            "no record: loaded, and the store has no model"
+        );
+
+        cache.keep_runs(model, greycard_ai::Provider::Cpu);
+        let mut models = WorkerModels::new(&mut ai, Some(&cache), &deliver, 0);
+        let back = models
+            .denoise(model, &frame, &prepared)
+            .expect("read by the record, nothing loaded");
+        assert_eq!(back.len(), rgb.len());
+        assert!(matches!(models.learned, LearnedReport::Cached { .. }));
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    /// The denoiser's answer is a step of its stage, by the words its
+    /// report has: the network with its version and provider, or the
+    /// cache.
+    #[test]
+    fn the_denoiser_s_answer_is_a_step() {
+        let ran = LearnedReport::Ran {
+            version: "3".into(),
+            provider: "WebGPU",
+            seconds: 4.0,
+        };
+        assert_eq!(
+            learned_step(&ran),
+            Some(("denoiser 3 on WebGPU".into(), 4.0))
+        );
+        assert_eq!(
+            learned_step(&LearnedReport::Cached { seconds: 0.5 }),
+            Some(("denoiser cached".into(), 0.5))
+        );
+        assert_eq!(learned_step(&LearnedReport::Kept), None);
+    }
+
+    /// A set's frame printed under a film has the window's models let go
+    /// of what a removal left, as they ran it and not the set's own; and
+    /// where the machine is not unified nothing goes.
+    #[test]
+    fn a_sets_film_print_lets_go_what_the_windows_models_hold() {
+        use crate::walk::Models;
+        let store = || greycard_ai::Store::at("no-store");
+        let whole = greycard_gpu::Context::film_print_bytes(8736, 11648);
+        let deliver: Deliver = std::sync::Arc::new(|_| {});
+        for unified in [false, true] {
+            let mut window = Ai::for_test(store(), vec![greycard_ai::Provider::WebGpu]);
+            window.freed_by_test = 1 << 30;
+            window.set_removes_ran_by_test(true);
+            let mut set = Ai::for_test(store(), vec![greycard_ai::Provider::WebGpu]);
+            let mut models =
+                WorkerModels::new(&mut set, None, &deliver, 0).with_others(vec![&mut window]);
+            models.machine_by_test = unified.then_some((24 << 30, None));
+            models.film_ahead(8736 * 11648, whole);
+            drop(models);
+            assert_eq!(window.removes_ran(), !unified);
+            assert_eq!(window.holds_other_webgpu_sessions(), !unified);
+        }
     }
 }

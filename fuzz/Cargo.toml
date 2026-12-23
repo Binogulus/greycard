@@ -27,7 +27,7 @@ greycard-library = { path = "../crates/greycard-library" }
 # root of the workspace it is in, and this is its own. Kept in step
 # with the root Cargo.toml's, which has the reason.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "227dbe575328bcd6dcca7990e2c38657b869734d" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "6b2bf7c7f1b74b972878d7bc6abea0b4b675719d" }
 
 [workspace]
 members = ["."]
@@ -96,6 +96,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "gpx"
+path = "fuzz_targets/gpx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "filter"
 path = "fuzz_targets/filter.rs"
 test = false
@@ -154,6 +161,27 @@ bench = false
 [[bin]]
 name = "camera_frame"
 path = "fuzz_targets/camera_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dng_shape"
+path = "fuzz_targets/dng_shape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dng_preview_pieces"
+path = "fuzz_targets/dng_preview_pieces.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "half_copy"
+path = "fuzz_targets/half_copy.rs"
 test = false
 doc = false
 bench = false

@@ -230,14 +230,25 @@ pub(crate) fn forget_original(st: &mut State) {
 /// it is not asked for again for the same frame, turn, and lens drawing
 /// until Y is pressed again, so the loan keeps what it freed.
 pub(crate) fn card_took(st: &mut State) {
+    let up = st.develop.beside.up.take();
+    let_renderer_go(st);
     let b = &mut st.develop.beside;
-    b.renderer = None;
-    if let Some(of) = b.up.take() {
+    if let Some(of) = up {
         b.let_go = Some(of);
     }
-    b.shown = false;
     b.look = None;
     b.matrix = None;
+}
+
+/// The view's renderer let go, and what was up on it. The window's
+/// rendering teardown lets it go with the viewport's: left for the
+/// state's own drop, as the thread's storage is torn down at exit, its
+/// queue drops after wgpu's storage has, and the process aborts.
+pub(crate) fn let_renderer_go(st: &mut State) {
+    let b = &mut st.develop.beside;
+    b.renderer = None;
+    b.up = None;
+    b.shown = false;
     b.lut_for = None;
     b.encoded_lut_for = None;
 }
@@ -282,11 +293,7 @@ pub(crate) fn left_frame(st: &mut State) {
     b.look = None;
     b.matrix = None;
     if !b.on {
-        b.renderer = None;
-        b.up = None;
-        b.shown = false;
-        b.lut_for = None;
-        b.encoded_lut_for = None;
+        let_renderer_go(st);
     }
 }
 
@@ -465,6 +472,8 @@ fn keep(st: &mut State, app: &App, of: &Of, under: Edit, landed: &Landed) {
         .unwrap_or((landed.image.width(), landed.image.height()));
     let (texture, texture_size) = match &landed.image {
         Developed::Texture(texture) => (texture.clone(), landed.full),
+        // A held slider's is the edit's, and never the Original.
+        Developed::Reduced { .. } => return,
         Developed::Halves(halves) => {
             let Some(r) = renderer(st) else {
                 return;
@@ -694,9 +703,7 @@ fn read_look(
     kind: finish::Source,
     frame: Option<&greycard_core::raw::RawFrame>,
 ) -> Look {
-    let own_curve = frame
-        .filter(|f| f.own_render())
-        .and_then(|f| f.dng.tone_curve.clone());
+    let own_curve = frame.and_then(|f| f.own_curve().or_else(|| f.own_tone_curve()));
     let tone = greycard_render::profile_tone::ProfileTone::of(
         edit,
         &greycard_edit::ForFrame {
@@ -1467,15 +1474,6 @@ mod tests {
         assert_eq!(pane.size(), view.size(), "one size");
         let gap = view.absolute_position().x - (pane.absolute_position().x + pane.size().width);
         assert!((gap - 4.0).abs() < 0.01, "a gap of {gap}");
-        // The edit's status line clear of the filmstrip's arrow.
-        let arrow = element("App::strip-arrow").expect("the strip's arrow");
-        let plate = element("Viewport::plate").expect("the status line's plate");
-        let arrow_right = arrow.absolute_position().x + arrow.size().width;
-        assert!(
-            plate.absolute_position().x >= arrow_right,
-            "the plate at {} under the arrow to {arrow_right}",
-            plate.absolute_position().x
-        );
         assert!((pane.size().width * 2.0 + gap - whole).abs() < 0.5);
         with_modifier(&app, Key::Shift, || press(&app, "Y"));
         crate::testing::settle(&app);
@@ -1652,6 +1650,22 @@ mod tests {
         Some(Unset(state.clone()))
     }
 
+    /// The window's rendering teardown lets both renderers go, the
+    /// view's with the viewport's: one left in the state is dropped with
+    /// the thread's storage, and the process aborts at exit.
+    #[test]
+    fn the_rendering_teardown_lets_both_renderers_go() {
+        let (_app, state, _worker) = developed_frame();
+        let Some(_unset) = on_a_device(&state) else {
+            return;
+        };
+        let mut st = state.borrow_mut();
+        assert!(renderer(&mut st).is_some(), "the view's renderer is made");
+        crate::panel::startup::rendering_torn_down(&mut st);
+        assert!(st.develop.renderer.is_none(), "the viewport's");
+        assert!(st.develop.beside.renderer.is_none(), "the view's");
+    }
+
     /// An edit of the light alone develops the Original's very picture:
     /// Y takes the edit's develop on screen up as the Original, with
     /// nothing developed, so it shows at once.
@@ -1794,40 +1808,43 @@ mod tests {
         assert_eq!(app.get_status(), "Original", "split");
     }
 
-    /// Past the time a finished action's word stays up (`plate`).
+    /// Past the time a finished action's toast stays up (`toast`).
     fn past_the_fade() {
         i_slint_backend_testing::mock_elapsed_time(
-            crate::panel::plate::WORD_UP + std::time::Duration::from_millis(100),
+            crate::toast::UP + std::time::Duration::from_millis(100),
         );
         slint::platform::update_timers_and_animations();
     }
 
-    /// A finished action's word over the split view goes down to the
-    /// word, not to an empty line; side by side, to the edit's line.
+    /// A finished action's word over the split view is a toast, and
+    /// the status line keeps the view's word, not an empty line. Side
+    /// by side, it keeps the edit's line.
     #[test]
-    fn a_finished_word_fades_back_to_the_word() {
+    fn a_finished_word_leaves_the_views_word_up() {
         let (app, state, worker) = developed_frame();
         let Some(_unset) = on_a_device(&state) else {
             return;
         };
         split_and_drawn(&app, &state, &worker);
         crate::panel::plate::say_done(&mut state.borrow_mut(), &app, "preset saved");
-        assert_eq!(app.get_status(), "preset saved");
+        assert_eq!(state.borrow().window.toasts.texts(), ["preset saved"]);
+        assert_eq!(app.get_status(), "Original", "split");
         past_the_fade();
         assert_eq!(app.get_status(), "Original", "split");
         with_modifier(&app, Key::Shift, || press(&app, "Y"));
-        assert_eq!(app.get_status(), "", "side by side, the line it covered");
+        assert_eq!(app.get_status(), "", "side by side, the edit's line");
         crate::panel::plate::say_done(&mut state.borrow_mut(), &app, "preset saved");
+        assert_eq!(app.get_status(), "", "side by side");
         past_the_fade();
         assert_eq!(app.get_status(), "", "side by side");
         crate::STATE.with(|s| *s.borrow_mut() = None);
     }
 
     /// The edit's landing with a finished action's word ("applied"):
-    /// once the word fades, the split view's word is back over the
+    /// the word is a toast, and the split view's word is over the
     /// line the develop left, which says nothing.
     #[test]
-    fn a_landings_finished_word_fades_back_to_the_word() {
+    fn a_landings_finished_word_leaves_the_views_word_up() {
         let (app, state, worker) = developed_frame();
         let Some(_unset) = on_a_device(&state) else {
             return;
@@ -1841,13 +1858,18 @@ mod tests {
             st.develop.generation
         };
         deliver_picture(&app, edits);
-        assert_eq!(app.get_status(), "Muted Slide applied");
+        assert_eq!(
+            state.borrow().window.toasts.texts(),
+            ["Muted Slide applied"]
+        );
+        assert_eq!(app.get_status(), "Original");
         past_the_fade();
         assert_eq!(app.get_status(), "Original");
         crate::STATE.with(|s| *s.borrow_mut() = None);
     }
 
-    /// An undo takes a finished word down to the split view's word.
+    /// An undo takes a finished word's toast down, and the split
+    /// view's word stays.
     #[test]
     fn a_finished_word_taken_down_leaves_the_word() {
         let (app, state, worker) = developed_frame();
@@ -1858,6 +1880,7 @@ mod tests {
         let mut st = state.borrow_mut();
         crate::panel::plate::say_done(&mut st, &app, "preset saved");
         crate::panel::plate::take_down(&mut st, &app);
+        assert!(st.window.toasts.texts().is_empty());
         assert_eq!(app.get_status(), "Original");
         drop(st);
         crate::STATE.with(|s| *s.borrow_mut() = None);
@@ -2305,7 +2328,7 @@ mod tests {
         assert_eq!(line("before-after").chords, &["Y"]);
         assert_eq!(
             line("before-after").does,
-            "Show the Original beside the edit, and back"
+            "Show the original beside the edit, and back"
         );
         assert_eq!(line("before-after-layout").chords, &["Shift+Y"]);
         assert_eq!(line("before-after-layout").does, "Side by side or split");

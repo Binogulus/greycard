@@ -1,37 +1,43 @@
 import { Theme } from "../theme.slint";
 import { TipArea } from "../kit/tip.slint";
 
-// The arrow on a panel's edge that puts the panel away and brings it
-// back: a small plate over the viewport's edge, its chevron pointing
-// the way the edge will move. Quiet, it shows only under the pointer,
-// so a picture with everything put away is the picture alone and the
-// arrows are still there to be found.
-export component EdgeArrow inherits Rectangle {
-    in property <image> icon;
-    in property <bool> quiet: false;
+/// Thin strip along one of the window's edges that restores a
+/// collapsed panel or bar without overlapping the viewport, with a
+/// chevron at its middle pointing the way the panel will move.
+export component EdgeStrip inherits Rectangle {
     in property <string> words;
     in property <string> label;
-    /// Over a light surround: a denser plate, the same at rest and
-    /// under the pointer, where the chevron's brightening says it.
-    in property <bool> light-ground: false;
+    /// Which window edge the handle sits on: "left", "right", "top", or "bottom".
+    in property <string> edge: "left";
+    /// Draw a 1 px border on the content-facing inner edge.
+    in property <bool> inner-border: false;
     callback clicked();
+    property <bool> across: root.edge == "top" || root.edge == "bottom";
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+    background: touch.has-hover ? Theme.hover : Theme.base;
+    animate background { duration: Theme.quick; }
+    if root.inner-border: Rectangle {
+        x: root.edge == "left" ? parent.width - 1px : 0px;
+        y: root.edge == "top" ? parent.height - 1px : 0px;
+        width: root.across ? parent.width : 1px;
+        height: root.across ? 1px : parent.height;
+        background: Theme.border;
+    }
     touch := TipArea {
         words: root.words;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    Rectangle {
-        opacity: root.quiet && !touch.has-hover ? 0 : 1;
-        border-radius: Theme.radius-sm;
-        background: root.light-ground ? Theme.over-plate-dense : touch.has-hover ? #000000c0 : #00000080;
-        Image {
-            width: 14px;
-            height: 14px;
-            source: root.icon;
-            colorize: touch.has-hover ? Theme.over-text : Theme.over-text-secondary;
-        }
+    Image {
+        width: root.across ? 10px : 8px;
+        height: root.across ? 8px : 10px;
+        source: root.edge == "right" ? @image-url("../icons/chevron-left.svg")
+            : root.edge == "top" ? @image-url("../icons/chevron-down.svg")
+            : root.edge == "bottom" ? @image-url("../icons/chevron-up.svg")
+            : @image-url("../icons/chevron-right.svg");
+        colorize: touch.has-hover ? Theme.text : Theme.text-muted;
     }
+    @children
 }

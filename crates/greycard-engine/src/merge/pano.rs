@@ -237,11 +237,12 @@ pub fn edit_for_pano(reference: &Edit) -> Edit {
 }
 
 /// Whether frames walked under edit `a` and under edit `b` come out
-/// alike for a panorama: the same demosaic, camera profile, lens
-/// section, and learned denoiser. What else an edit holds, a merge's
-/// walk does not read.
+/// alike for a panorama: the same demosaic, hot pixel repair, camera
+/// profile, lens section, and learned denoiser. What else an edit
+/// holds, a merge's walk does not read.
 pub fn walks_alike(a: &Edit, b: &Edit) -> bool {
     a.demosaic == b.demosaic
+        && a.hot_pixels == b.hot_pixels
         && a.camera == b.camera
         && a.lens == b.lens
         && a.noise.tier() == b.noise.tier()
@@ -415,7 +416,11 @@ fn laid(
     let mut raw_size = (0usize, 0usize);
     // The reference fits the CA once; every other frame takes its fit,
     // or fits its own where the reference made none.
-    let mut ca = MergeCa::Make;
+    let fits = super::CaFits::Once.under(edit);
+    let mut ca = match fits {
+        super::CaFits::Off => MergeCa::Off,
+        _ => MergeCa::Make,
+    };
     let mut ref_walked: Option<Walked> = None;
     // Each frame's tags, its samples let go: the reference's go into
     // the file.
@@ -510,6 +515,7 @@ fn laid(
         if k == anchor {
             ca = match &f.ca_fit {
                 Some(fit) => MergeCa::Take(CaFitRef(fit.clone())),
+                None if fits == super::CaFits::Off => MergeCa::Off,
                 None => MergeCa::Own,
             };
             size = (f.width, f.height);
@@ -699,7 +705,7 @@ fn laid(
                 width: w,
                 height: h,
             }
-            .span(&frame_lens);
+            .span_as_laid(&frame_lens);
             let focal = match &g.placed {
                 merge::Placed::Turned { focal, .. } => Some((exif_focal, *focal)),
                 merge::Placed::Planar { .. } => None,
@@ -745,13 +751,15 @@ fn laid(
                 &frame_lens,
             ));
             // Leveled, the field is the panorama's own: a camera
-            // tipped as it turned read taller than it is.
+            // tipped as it turned read taller than it is. Measured about
+            // the cylinder's own axis, so the check below cannot choose
+            // the other one.
             let span = Placement {
                 model: placed.model(),
                 width: w,
                 height: h,
             }
-            .span(&frame_lens)
+            .span_as_laid(&frame_lens)
             .unwrap_or(span);
             if projection != geo::Projection::Planar {
                 geo::projection_for(span.0, span.1).map_err(anyhow::Error::msg)?;
@@ -1088,7 +1096,7 @@ fn laid(
         wholes,
         unread: None,
         recipe: Some(Recipe {
-            ca: super::CaFits::Once.name().into(),
+            ca: fits.name().into(),
             // The tier that ran: one asked that stood down did not.
             denoise: options
                 .denoiser
@@ -1184,7 +1192,7 @@ fn lens_of(
     let lens = edit
         .lens
         .over_file(facts.file_corrects())
-        .over_measured_ca(facts.measures_ca());
+        .over_measured_ca(edit.lens.measures_ca() && facts.measures_ca());
     let profile = crate::lens::profile_correction(
         size,
         Orientation::Normal,
@@ -1487,7 +1495,7 @@ mod tests {
     use super::*;
     use crate::merge::Step;
     use greycard_core::merge::Noise;
-    use greycard_core::merge::testing::{mosaic_of, turned, write_dng_shot};
+    use greycard_core::merge::testing::{mosaic_of, turned, turned_on_side, write_dng_shot};
     use greycard_core::register::Homography;
 
     const W: usize = 960;
@@ -1526,16 +1534,25 @@ mod tests {
     /// Frames of the scene all round the camera, turned by `yaws`, in a
     /// scratch folder for test `what`.
     fn frames(what: &str, yaws: &[f64]) -> (PathBuf, Vec<PathBuf>) {
+        frames_of(what, yaws, turned)
+    }
+
+    /// [`frames`] of `scene`, each frame turned by its angle.
+    fn frames_of(
+        what: &str,
+        angles: &[f64],
+        scene: fn(usize, usize, usize, usize, usize, f64, f64) -> f32,
+    ) -> (PathBuf, Vec<PathBuf>) {
         let dir = std::env::temp_dir().join(format!("greycard-pano-{what}-{}", std::process::id()));
         greycard_core::testing::remove_dir_retry(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let files = yaws
+        let files = angles
             .iter()
             .enumerate()
-            .map(|(k, &yaw)| {
+            .map(|(k, &angle)| {
                 let path = dir.join(format!("IMG_{k}.dng"));
                 let samples = mosaic_of(W, H, 1.0, Noise::ASSUMED, 40 + k as u64, |x, y, c| {
-                    turned(x, y, c, W, H, FOCAL, yaw)
+                    scene(x, y, c, W, H, FOCAL, angle)
                 });
                 write_dng_shot(&path, samples, (W, H), (1, 100), 100, "Pano", Some(30));
                 path
@@ -1693,6 +1710,55 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// Seven frames of a level sweep shot with the camera on its side,
+    /// 29 degrees apart about the sensor's width, whose outer ones pass
+    /// straight up in the sensor's terms, and five 26 apart, which do
+    /// not: the field is the sweep's plus a frame's height, laid on the
+    /// cylinder across the frames, the canvas a frame wide and the
+    /// sweep long.
+    #[test]
+    fn a_portrait_sweep_is_merged_into_a_panorama() {
+        for (n, step) in [(7, 0.5), (5, 0.45)] {
+            portrait_sweep(n, step);
+        }
+    }
+
+    fn portrait_sweep(n: i32, step: f64) {
+        let pitches: Vec<f64> = (0..n).map(|k| (k - n / 2) as f64 * step).collect();
+        let (dir, files) = frames_of(&format!("portrait-{n}"), &pitches, turned_on_side);
+        let report = pano(
+            &files,
+            &Edit::default(),
+            &options(),
+            &mut crate::walk::NoModels,
+            &|_: Step| {},
+        )
+        .unwrap();
+        assert_eq!(report.reference, n as usize / 2);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(
+            report.projection.contains("across the frames"),
+            "{}",
+            report.projection
+        );
+        let (across, down) = report.span.unwrap();
+        let height = 2.0 * (H as f64 / 2.0 / FOCAL).atan().to_degrees();
+        let width = 2.0 * (W as f64 / 2.0 / FOCAL).atan().to_degrees();
+        let around = ((n - 1) as f64 * step).to_degrees() + height;
+        assert!((down - around).abs() < 2.0, "{across}, {down}");
+        assert!((across - width).abs() < 2.0, "{across}, {down}");
+        for p in &report.pairs {
+            assert!(p.placed_rms < 0.3, "{p:?}");
+        }
+        let long = FOCAL * around.to_radians();
+        assert!(
+            report.crop.height as f64 > 0.9 * long && report.crop.width > W * 3 / 4,
+            "{:?}",
+            report.crop
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A merged file's samples and its tag.
     fn samples_and_tag(file: &Path) -> (Vec<f32>, merge::Tag) {
         let back = greycard_core::decode::decode_path(file).unwrap();
@@ -1757,6 +1823,41 @@ mod tests {
                 .zip(&after)
                 .all(|(a, b)| a.to_bits() == b.to_bits())
         );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A panorama merged with the aberration by hand measures none, as
+    /// its recipe says, and is made again as it was under an edit at
+    /// Auto; one that measured it is made again so under one at Manual.
+    #[test]
+    fn a_panorama_made_again_keeps_its_recipes_ca() {
+        let (dir, files) = frames("again-ca", &[-0.45, 0.0, 0.45]);
+        let mut manual = Edit::default();
+        manual.lens.ca_mode = Some(greycard_edit::LensMode::Manual);
+        let auto = Edit::default();
+        for (made, since, ca) in [(&manual, &auto, "off"), (&auto, &manual, "once")] {
+            let report = pano(
+                &files,
+                made,
+                &options(),
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (before, tag) = samples_and_tag(&report.out);
+            assert_eq!(tag.recipe.as_ref().unwrap().ca, ca);
+            super::super::again(
+                &report.out,
+                &super::super::Overrides::default(),
+                since,
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            )
+            .unwrap();
+            let (after, tag_after) = samples_and_tag(&report.out);
+            assert_eq!(tag_after, tag);
+            assert!(before == after, "{ca}");
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

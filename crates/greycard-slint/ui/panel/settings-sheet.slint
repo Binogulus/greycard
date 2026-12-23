@@ -7,8 +7,7 @@
 // profile and the soft proof's, the same choices the panel's MONITOR
 // and SOFT PROOF sections make, bound to the window's own properties
 // so a change in either place shows in both, with whether opening a
-// panel section folds the rest, whether the panels' arrows
-// wait for the pointer, and whether a frame chosen keeps the zoom of
+// panel section folds the rest, and whether a frame chosen keeps the zoom of
 // the frame left, beside the canvas. Library: the folder a launch opens
 // and the view it opens in; the grid's filter bar and cell size;
 // where the sidecars go and whether an XMP goes beside them, and with
@@ -104,6 +103,12 @@ export component SettingsSheet inherits Rectangle {
     /// Which view Library comes back to: "Last view" or "Grid".
     in-out property <string> library-return;
     callback library-return-changed();
+    /// What a mouse's side buttons do in the Loupe and Compare:
+    /// "Back and forward" or "Frame".
+    in-out property <string> side-buttons;
+    callback side-buttons-changed();
+    in property <string> visit-back-key: "Alt+Left";
+    in property <string> visit-forward-key: "Alt+Right";
     in-out property <string> scroll-bar-size;
     callback scroll-bar-size-changed();
     /// The Language row: "System" and each language a catalog holds,
@@ -151,9 +156,11 @@ export component SettingsSheet inherits Rectangle {
     /// Opening one of the panel's sections folds the others.
     in-out property <bool> one-section;
     callback one-section-changed();
-    /// The panels' arrows show only under the pointer.
-    in-out property <bool> quiet-arrows;
-    callback quiet-arrows-changed();
+    // Where the menu bar is drawn in the window (Linux), whether it is
+    // shown: the View menu's Menu bar and Ctrl+M as well.
+    in property <bool> menu-bar-hideable;
+    in-out property <bool> menu-bar-shown;
+    callback menu-bar-changed();
     // Whether any view's sections are out of their first order, and the
     // button that puts them all back.
     in property <bool> section-order-moved;
@@ -220,6 +227,9 @@ export component SettingsSheet inherits Rectangle {
     /// A frame chosen keeps the zoom of the frame left.
     in-out property <bool> keep-zoom;
     callback keep-zoom-changed();
+    /// The filmstrip keeps the selected frame at its center.
+    in-out property <bool> strip-centered;
+    callback strip-centered-changed();
     /// The monitor's profile: as the panel's MONITOR section has it.
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
@@ -748,12 +758,20 @@ export component SettingsSheet inherits Rectangle {
                                     checked <=> root.one-section;
                                     toggled => { root.one-section-changed(); }
                                 }
-                                Toggle {
-                                    // Interface: the panels' edge arrows
-                                    // show only under the pointer
-                                    label: @tr("Hide panel arrows until hovered");
-                                    checked <=> root.quiet-arrows;
-                                    toggled => { root.quiet-arrows-changed(); }
+                                if root.menu-bar-hideable: Toggle {
+                                    // Workspace: the menu bar drawn in the window (Linux)
+                                    label: @tr("Show the menu bar");
+                                    checked <=> root.menu-bar-shown;
+                                    toggled => { root.menu-bar-changed(); }
+                                }
+                                strip-centered-toggle := Toggle {
+                                    // Interface: the filmstrip scrolls so the
+                                    // frame chosen sits at its middle, rather
+                                    // than only far enough to show it and a
+                                    // frame either side
+                                    label: @tr("Keep the selected frame centered in the filmstrip");
+                                    checked <=> root.strip-centered;
+                                    toggled => { root.strip-centered-changed(); }
                                 }
                                 HorizontalLayout {
                                     reset-order-button := PanelButton {
@@ -959,7 +977,7 @@ export component SettingsSheet inherits Rectangle {
                                 // One press instead of two: the key and
                                 // then the arrow. Off until asked for.
                                 move-on-toggle := Toggle {
-                                    label: @tr("Move on after a rating, flag or label");
+                                    label: @tr("Move on after a rating, flag, or label");
                                     checked <=> root.move-on;
                                     toggled => { root.move-on-changed(); }
                                 }
@@ -1051,7 +1069,7 @@ export component SettingsSheet inherits Rectangle {
                                         toggled => { root.xmp-changed(); }
                                     }
                                     Text {
-                                        text: @tr("Rating, label and keywords, for Lightroom and darktable.");
+                                        text: @tr("Rating, label, and keywords, for Lightroom and darktable.");
                                         font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
@@ -1073,8 +1091,8 @@ export component SettingsSheet inherits Rectangle {
                                         options: ["together", "apart"];
                                         labels: [@tr("One frame"), @tr("Separate frames")];
                                         tips: [
-                                            @tr("IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG."),
-                                            @tr("IMG_0001.JPG is a frame of its own, with its own rating."),
+                                            @tr("IMG_0001.JPG goes with IMG_0001.CR3: one frame, marked +JPEG"),
+                                            @tr("IMG_0001.JPG is a frame of its own, with its own rating"),
                                         ];
                                         // The host keeps the choice as a switch.
                                         picks: false;
@@ -1153,7 +1171,7 @@ export component SettingsSheet inherits Rectangle {
                                         }
                                     }
                                     Text {
-                                        text: @tr("Previews let you cull offline drives; about 0.5 MB a frame.");
+                                        text: @tr("Previews allow culling on offline drives; about 0.5 MB a frame.");
                                         font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
@@ -1173,7 +1191,7 @@ export component SettingsSheet inherits Rectangle {
                                         toggled => { root.network-poll-changed(); }
                                     }
                                     Text {
-                                        text: @tr("Shares can't be watched, so they're rescanned.");
+                                        text: @tr("Shares cannot be watched, so they are rescanned.");
                                         font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
@@ -1363,8 +1381,8 @@ export component SettingsSheet inherits Rectangle {
                                                 // Edit in: what an app is handed, a rendered TIFF or the raw itself
                                                 labels: ["TIFF", @tr("Raw")];
                                                 tips: [
-                                                    @tr("Hand the app the frame rendered with its edit, as a 16-bit TIFF"),
-                                                    @tr("Hand the app the raw itself, for a tool that develops raws, such as PureRAW"),
+                                                    @tr("Hands the app the frame rendered with its edit, as a 16-bit TIFF"),
+                                                    @tr("Hands the app the raw itself, for a tool that develops raws, such as PureRAW"),
                                                 ];
                                                 // Rust keeps the choice and shows it back through the list.
                                                 picks: false;
@@ -1693,6 +1711,38 @@ export component SettingsSheet inherits Rectangle {
                                     font-size: Theme.font-xs;
                                     color: Theme.warn-red;
                                     wrap: word-wrap;
+                                }
+                                // Below the back and forward keys under
+                                // Moving around: what a mouse's side
+                                // buttons do in the Loupe and Compare.
+                                // Everywhere else they go back and
+                                // forward. It is not a key chord to
+                                // listen for, but it belongs with the
+                                // keys for the same actions.
+                                if row.id == "visit-back": HorizontalLayout {
+                                    padding-top: root.row-gap - 2px;
+                                    spacing: Theme.space-2;
+                                    // Keys: a mouse's side buttons in the Loupe and Compare
+                                    side-buttons-words := Text { accessible-role: none; text: @tr("Mouse side buttons in Loupe and Compare views"); color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                                    side-buttons-row := Segmented {
+                                        height: Theme.input-height;
+                                        // At least as wide as the two chips of
+                                        // the row above, while expanding for
+                                        // longer translated labels.
+                                        min-width: 2 * 112px + Theme.space-1;
+                                        name: side-buttons-words.text;
+                                        options: ["Back and forward", "Frame"];
+                                        // Keys: what a mouse's side buttons do
+                                        labels: [@tr("Go back or forward"), @tr("Previous or next frame")];
+                                        tips: [
+                                            root.visit-back-key != "" && root.visit-forward-key != ""
+                                                ? @tr("Goes back or forward as {0} and {1} do, as in the other views", root.visit-back-key, root.visit-forward-key)
+                                                : "",
+                                            @tr("Steps the frames as the arrow keys do, adding to the selection with Shift"),
+                                        ];
+                                        current <=> root.side-buttons;
+                                        selected => { root.side-buttons-changed(); }
+                                    }
                                 }
                             }
                             HorizontalLayout {

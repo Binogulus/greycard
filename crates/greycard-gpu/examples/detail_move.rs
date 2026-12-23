@@ -85,8 +85,9 @@ fn main() -> anyhow::Result<()> {
         texture: 0.0,
         clarity: 0.5,
         structure: 0.0,
+        ..Default::default()
     };
-    let haze = DehazeOptions { amount: 0.3 };
+    let haze = DehazeOptions::new(0.3);
     let sharpen = SharpenOptions::default();
     let planes_only = SharpenOptions {
         iterations: 0,

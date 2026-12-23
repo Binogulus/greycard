@@ -730,7 +730,7 @@ pub fn fit_from(
             "a homography is fitted by fit_homography_from".to_string(),
         ));
     }
-    let mut fit = fit_warp(reference, moving, width, height, options, initial)?;
+    let (mut fit, finest) = fit_warp_keeping(reference, moving, width, height, options, initial)?;
     if options.refine == Refine::Phase {
         match refine_by_phase(
             reference,
@@ -744,10 +744,11 @@ pub fn fit_from(
                 // The residual a caller gates on is the placing's it
                 // gets, so it is scored again where the refinement put
                 // the frame; the gradient fit's would vouch for a
-                // transform that is no longer the answer.
-                if let Some((residual, overlap)) =
-                    scored_at(reference, moving, width, height, options, &phased.transform)
-                {
+                // transform that is no longer the answer. Scored on the
+                // planes the fit itself ran on at its finest level.
+                let at = phased.transform.at_scale(0.5f64.powi(finest.level as i32));
+                let (residual, overlap) = residual_of(&finest.template, &finest.moved, &at);
+                if overlap >= options.min_overlap {
                     log::debug!(
                         "register: refined by the phase in {} passes, {} patches agreeing to \
                          {:.3} px; residual {:.4} -> {residual:.4}",
@@ -765,60 +766,6 @@ pub fn fit_from(
         }
     }
     Ok(fit)
-}
-
-/// The residual and overlap a fit would report for `t`: the error over
-/// the overlap at `options.finest_level`, scored as [`fit_from`] scores
-/// its own answer. None when the overlap is under `options.min_overlap`
-/// or a plane has nothing to score.
-fn scored_at(
-    reference: &[f32],
-    moving: &[f32],
-    width: usize,
-    height: usize,
-    options: &Options,
-    t: &Transform,
-) -> Option<(f32, f32)> {
-    let mut a = Plane {
-        data: log_plane(reference, options.floor_stops),
-        width,
-        height,
-    };
-    let mut b = Plane {
-        data: log_plane(moving, options.floor_stops),
-        width,
-        height,
-    };
-    // Down to the finest level the fit descends to, as its pyramid does.
-    let mut level = 0;
-    while level < options.finest_level
-        && level + 1 < options.max_levels.max(1)
-        && a.width.min(a.height) / 2 >= options.min_side.max(3)
-    {
-        a = downsample(&a);
-        b = downsample(&b);
-        level += 1;
-    }
-    let (reference_mean, deviation) = moments(&a);
-    let (moving_mean, _) = moments(&b);
-    if !(deviation.is_finite() && deviation as f32 >= options.min_contrast) {
-        return None;
-    }
-    // Each log plane let go once standardized: three full planes at the
-    // most, under what the fit's own pyramids held.
-    let template = standardized(&a, reference_mean, deviation);
-    drop(a);
-    let moved = standardized(&b, moving_mean, deviation);
-    drop(b);
-    let scored = score(&template, &moved, &t.at_scale(0.5f64.powi(level as i32)));
-    let countable = ((template.width - 2) * (template.height - 2)) as f32;
-    let overlap = scored.count as f32 / countable;
-    if overlap < options.min_overlap {
-        return None;
-    }
-    let count = scored.count.max(1) as f64;
-    let variance = (scored.sse - scored.error_sum * scored.error_sum / count) / count;
-    Some((variance.max(0.0).sqrt() as f32, overlap))
 }
 
 /// [`fit_from`] onto a [`Homography`], for frames a turn of the camera
@@ -844,6 +791,27 @@ fn fit_warp<W: Warp + std::fmt::Debug>(
     options: &Options,
     initial: &W,
 ) -> Result<Fit<W>> {
+    fit_warp_keeping(reference, moving, width, height, options, initial).map(|(fit, _)| fit)
+}
+
+/// The standardized planes a fit ran on at its finest level, and that
+/// level: what a later score of another transform over the same frames
+/// is taken on, rather than built again from the luminance.
+struct Finest {
+    template: Plane,
+    moved: Plane,
+    level: usize,
+}
+
+/// [`fit_warp`], with the finest level's planes it scored its answer on.
+fn fit_warp_keeping<W: Warp + std::fmt::Debug>(
+    reference: &[f32],
+    moving: &[f32],
+    width: usize,
+    height: usize,
+    options: &Options,
+    initial: &W,
+) -> Result<(Fit<W>, Finest)> {
     if reference.len() != width * height || moving.len() != width * height {
         return Err(Error::Unsupported(format!(
             "registration wants two {width}x{height} planes, got {} and {}",
@@ -927,9 +895,7 @@ fn fit_warp<W: Warp + std::fmt::Debug>(
             ));
         }
     };
-    let scored = score(&template, &moved, &t);
-    let countable = ((template.width - 2) * (template.height - 2)) as f32;
-    let overlap = scored.count as f32 / countable;
+    let (residual, overlap) = residual_of(&template, &moved, &t);
     if overlap < options.min_overlap {
         return Err(Error::NoFit(format!(
             "the frames overlap over {:.0}% of the reference, under the {:.0}% asked for",
@@ -937,20 +903,36 @@ fn fit_warp<W: Warp + std::fmt::Debug>(
             options.min_overlap * 100.0
         )));
     }
+
+    Ok((
+        Fit {
+            transform: t.at_scale(2f64.powi(finest as i32)),
+            residual,
+            overlap,
+            levels,
+            finest,
+            coarsest: (a[levels - 1].width, a[levels - 1].height),
+            iterations,
+            converged,
+        },
+        Finest {
+            template,
+            moved,
+            level: finest,
+        },
+    ))
+}
+
+/// The residual of `moved` under `t` against `template`, and the share
+/// of the template's interior the warped samples reached: the deviation
+/// of the error over the overlap, its mean taken out.
+fn residual_of<W: Warp>(template: &Plane, moved: &Plane, t: &W) -> (f32, f32) {
+    let scored = score(template, moved, t);
+    let countable = ((template.width - 2) * (template.height - 2)) as f32;
+    let overlap = scored.count as f32 / countable;
     let count = scored.count.max(1) as f64;
     let variance = (scored.sse - scored.error_sum * scored.error_sum / count) / count;
-    let residual = variance.max(0.0).sqrt() as f32;
-
-    Ok(Fit {
-        transform: t.at_scale(2f64.powi(finest as i32)),
-        residual,
-        overlap,
-        levels,
-        finest,
-        coarsest: (a[levels - 1].width, a[levels - 1].height),
-        iterations,
-        converged,
-    })
+    (variance.max(0.0).sqrt() as f32, overlap)
 }
 
 /// A single-channel image.
@@ -1869,49 +1851,64 @@ fn warp_interleaved(
         return vec![outside; out_width * out_height * channels];
     }
     let mut out = vec![0.0f32; out_width * out_height * channels];
-    let wide = kernel != Kernel::Bilinear;
     out.par_chunks_mut(out_width * channels)
         .enumerate()
-        .for_each(|(y, line)| {
-            let (mut u, mut v) = t.apply(0.0, y as f64);
-            for px in line.chunks_mut(channels) {
-                let inside =
-                    u >= 0.0 && v >= 0.0 && u <= (width - 1) as f64 && v <= (height - 1) as f64;
-                match (inside, edge) {
-                    (false, Edge::Fill(value)) => px.fill(value),
-                    _ if wide => {
-                        let cu = u.clamp(0.0, (width - 1) as f64);
-                        let cv = v.clamp(0.0, (height - 1) as f64);
-                        wide_sample(src, size, (cu, cv), kernel, px);
-                    }
-                    _ => {
-                        let cu = u.clamp(0.0, (width - 1) as f64);
-                        let cv = v.clamp(0.0, (height - 1) as f64);
-                        let x0 = cu.floor();
-                        let y0 = cv.floor();
-                        let fx = (cu - x0) as f32;
-                        let fy = (cv - y0) as f32;
-                        let i = x0 as usize;
-                        let j = y0 as usize;
-                        let i1 = (i + 1).min(width - 1);
-                        let j1 = (j + 1).min(height - 1);
-                        let (r0, r1) = (j * width, j1 * width);
-                        for (c, o) in px.iter_mut().enumerate() {
-                            let p00 = src[(r0 + i) * channels + c];
-                            let p01 = src[(r0 + i1) * channels + c];
-                            let p10 = src[(r1 + i) * channels + c];
-                            let p11 = src[(r1 + i1) * channels + c];
-                            let a = p00 + fx * (p01 - p00);
-                            let b = p10 + fx * (p11 - p10);
-                            *o = a + fy * (b - a);
-                        }
-                    }
-                }
-                u += t.m[0];
-                v += t.m[3];
-            }
-        });
+        .for_each(|(y, line)| warp_row(line, y, src, size, t, edge, kernel));
     out
+}
+
+/// Row `y` of a warp into `line`. Out of the closure, so `line` and
+/// what it reads are arguments: the closure's row comes from memory,
+/// and every write through it would make the compiler read the
+/// captured source, sizes, and transform again (§165).
+#[inline(never)]
+fn warp_row(
+    line: &mut [f32],
+    y: usize,
+    src: &[f32],
+    size: (usize, usize, usize),
+    t: &Transform,
+    edge: Edge,
+    kernel: Kernel,
+) {
+    let (width, height, channels) = size;
+    let wide = kernel != Kernel::Bilinear;
+    let (mut u, mut v) = t.apply(0.0, y as f64);
+    for px in line.chunks_mut(channels) {
+        let inside = u >= 0.0 && v >= 0.0 && u <= (width - 1) as f64 && v <= (height - 1) as f64;
+        match (inside, edge) {
+            (false, Edge::Fill(value)) => px.fill(value),
+            _ if wide => {
+                let cu = u.clamp(0.0, (width - 1) as f64);
+                let cv = v.clamp(0.0, (height - 1) as f64);
+                wide_sample(src, size, (cu, cv), kernel, px);
+            }
+            _ => {
+                let cu = u.clamp(0.0, (width - 1) as f64);
+                let cv = v.clamp(0.0, (height - 1) as f64);
+                let x0 = cu.floor();
+                let y0 = cv.floor();
+                let fx = (cu - x0) as f32;
+                let fy = (cv - y0) as f32;
+                let i = x0 as usize;
+                let j = y0 as usize;
+                let i1 = (i + 1).min(width - 1);
+                let j1 = (j + 1).min(height - 1);
+                let (r0, r1) = (j * width, j1 * width);
+                for (c, o) in px.iter_mut().enumerate() {
+                    let p00 = src[(r0 + i) * channels + c];
+                    let p01 = src[(r0 + i1) * channels + c];
+                    let p10 = src[(r1 + i) * channels + c];
+                    let p11 = src[(r1 + i1) * channels + c];
+                    let a = p00 + fx * (p01 - p00);
+                    let b = p10 + fx * (p11 - p10);
+                    *o = a + fy * (b - a);
+                }
+            }
+        }
+        u += t.m[0];
+        v += t.m[3];
+    }
 }
 
 /// One pixel of `src` (`size` its width, height, and channels) at

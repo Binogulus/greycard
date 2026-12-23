@@ -519,7 +519,9 @@ impl NativeGpsCache {
                             } else {
                                 greycard_core::picture::probe_path(path)
                             };
-                            let gps = probe.ok().and_then(|p| p.gps);
+                            let gps = probe.ok().and_then(|p| p.gps).and_then(|pos| {
+                                GpsCoord::from_degrees(pos.latitude(), pos.longitude())
+                            });
                             let entry = CachedGpsEntry {
                                 size,
                                 mtime,

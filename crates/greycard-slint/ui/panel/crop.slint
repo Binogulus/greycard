@@ -99,7 +99,6 @@ export component CropSection inherits Section {
     property <string> flipped-text: root.portrait-shown ? root.wide-text(root.aspect-name) : root.tall-text(root.aspect-name);
 
     title: @tr("CROP");
-    icon: @image-url("../icons/crop.svg");
     collapsed <=> root.collapsed-crop;
     VerticalLayout {
         spacing: Theme.space-2;
@@ -158,19 +157,19 @@ export component CropSection inherits Section {
             portrait-toggle := Rectangle {
                 property <string> greyed: root.aspect-name == "1:1"
                         // Crop section: the orientation button's hover text under 1:1
-                        ? @tr("A square is the same either way up.")
+                        ? @tr("A square is the same either way up")
                     : !root.portrait-live
                         // Crop section: the orientation button's hover text under Free
-                        ? @tr("Pick a ratio to turn it upright.")
+                        ? @tr("Pick a ratio to turn it upright")
                     : "";
                 property <string> turns: root.flipped-text == ""
                         // Crop section: the orientation button's hover text, no ratio named
-                        ? @tr("Stands the crop up, or lays it down.")
+                        ? @tr("Stands the crop up, or lays it down")
                     : root.portrait-shown
                         // Crop section, upright now: tall ratio now, wide ratio after
-                        ? @tr("Lays {} down as {}.", root.shown-text, root.flipped-text)
+                        ? @tr("Lays {} down as {}", root.shown-text, root.flipped-text)
                         // Crop section, lying now: wide ratio now, tall ratio after
-                        : @tr("Stands {} up as {}.", root.shown-text, root.flipped-text);
+                        : @tr("Stands {} up as {}", root.shown-text, root.flipped-text);
                 property <bool> usable: self.greyed == "";
                 // The ratio as landscape: the list's, or 3:2 for an
                 // entry with no shape of its own (Free, Original, Custom).
@@ -276,7 +275,7 @@ export component CropSection inherits Section {
             // Crop section: the switch that lets the crop past the picture's edge
             label: @tr("Past the edge");
             // Crop section: the Past the edge switch's hover text
-            tip: @tr("Lets the crop reach past the picture after a turn or a perspective. What the picture does not cover is exported black.");
+            tip: @tr("Lets the crop reach past the picture after a rotation or a perspective. What the picture does not cover is exported black.");
             checked: root.past-edge;
             follows: true;
             toggled => {
@@ -345,7 +344,6 @@ export component RotateSection inherits Section {
     callback focus-keys();
 
     title: @tr("ROTATE");
-    icon: @image-url("../icons/rotate-cw.svg");
     collapsed <=> root.collapsed-rotate;
     VerticalLayout {
         spacing: Theme.space-2;
@@ -441,11 +439,13 @@ export component PerspectiveSection inherits Section {
     in-out property <float> geo-horizontal;
     in-out property <float> geo-stretch;
     in-out property <float> geo-shear;
+    in-out property <float> geo-strength: 100;
     /// One of the section's sliders being set, as the Angle slider's
     /// `angle-moving`: the viewport lays its grid on.
     in-out property <bool> perspective-moving;
     function moved() {
-        root.perspective-moving = vertical.moving || horizontal.moving || stretch.moving || shear.moving;
+        root.perspective-moving = vertical.moving || horizontal.moving || strength.moving
+            || stretch.moving || shear.moving;
     }
     callback geometry-settled();
     callback crop-toggled();
@@ -453,17 +453,51 @@ export component PerspectiveSection inherits Section {
     callback geometry-reset();
     callback guide-dropped();
     callback focus-keys();
+    /// The Auto button: the turn, the tilts, and the shear set from the
+    /// picture's own straight lines.
+    callback perspective-auto();
     title: @tr("PERSPECTIVE");
-    icon: @image-url("../icons/keystone.svg");
     collapsed <=> root.collapsed-perspective;
     VerticalLayout {
         spacing: Theme.space-2;
+        // Found rather than traced: the guide's answer for the lines the
+        // picture has, as Auto level is the level's.
+        HorizontalLayout {
+            alignment: start;
+            PanelButton {
+                // Perspective section: set the perspective from the picture's own lines
+                text: @tr("Auto");
+                clicked => {
+                    root.level-mode = false;
+                    if (root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); }
+                    root.perspective-auto();
+                }
+            }
+        }
         // The guide: two strokes along lines of the
         // picture that should run one way give the
-        // turn and that way's keystone at once.
-        HorizontalLayout {
-            spacing: Theme.space-2;
+        // turn and that way's keystone at once; four,
+        // two each way, give both keystones and the
+        // shear between them.
+        // The three stand in one row where their words fit,
+        // which the narrower padding has them do at the
+        // panel's own width in English, else Four lines has a row of its own beneath.
+        guides := Rectangle {
+            property <length> pair-width: verticals-button.preferred-width + Theme.space-2
+                + horizontals-button.preferred-width;
+            property <length> row-width: self.pair-width + Theme.space-2 + four-lines-button.preferred-width;
+            property <bool> one-row: self.width >= self.row-width;
+            // What each button in the first row takes past its words.
+            property <length> spare: self.one-row
+                ? (self.width - self.row-width) / 3
+                : (self.width - self.pair-width) / 2;
+            min-width: verticals-button.min-width + Theme.space-2 + horizontals-button.min-width;
+            height: self.one-row ? Theme.input-height : 2 * Theme.input-height + Theme.space-2;
             verticals-button := PanelButton {
+                x: 0;
+                y: 0;
+                width: self.preferred-width + guides.spare;
+                side-padding: Theme.space-2;
                 // Perspective section: the slider
                 text: @tr("Verticals");
                 icon: @image-url("../icons/guide-verticals.svg");
@@ -477,6 +511,10 @@ export component PerspectiveSection inherits Section {
                 }
             }
             horizontals-button := PanelButton {
+                x: verticals-button.width + Theme.space-2;
+                y: 0;
+                width: self.preferred-width + guides.spare;
+                side-padding: Theme.space-2;
                 // Perspective section: the slider
                 text: @tr("Horizontals");
                 icon: @image-url("../icons/guide-horizontals.svg");
@@ -489,8 +527,48 @@ export component PerspectiveSection inherits Section {
                     root.focus-keys();
                 }
             }
+            four-lines-button := PanelButton {
+                x: guides.one-row ? parent.width - self.width : 0;
+                y: parent.height - self.height;
+                width: guides.one-row ? self.preferred-width + guides.spare : parent.width;
+                side-padding: Theme.space-2;
+                // Perspective guide: trace four lines, two upright and two level
+                text: @tr("Four lines");
+                icon: @image-url("../icons/guide-four-lines.svg");
+                primary: root.guide-mode == "Four";
+                clicked => {
+                    if (!root.crop-mode) { root.crop-mode = true; root.crop-toggled(); }
+                    root.level-mode = false;
+                    root.guide-dropped();
+                    root.guide-mode = root.guide-mode == "Four" ? "" : "Four";
+                    root.focus-keys();
+                }
+            }
         }
         VerticalLayout {
+            // How much of the two tilts below shows: below full, the
+            // lines keep some of the lean they were shot with, which
+            // reads as more natural on a tall building.
+            strength := EditSlider {
+                // Perspective section: the slider
+                label: @tr("Strength");
+                // greycard_edit::geometry::FULL_STRENGTH.
+                minimum: 0;
+                maximum: 100;
+                default: 100;
+                step: 1;
+                steps: Steps.whole;
+                value <=> root.geo-strength;
+                text: round(root.geo-strength) + "%";
+                changed(v) => {
+                    root.moved();
+                    root.geometry-changed();
+                }
+                changed moving => {
+                    root.moved();
+                    if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
             vertical := EditSlider {
                 // Perspective section: the slider
                 label: @tr("Vertical");

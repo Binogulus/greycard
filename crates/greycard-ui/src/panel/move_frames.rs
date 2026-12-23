@@ -161,21 +161,23 @@ fn sources_allowed(st: &State, frames: &[PathBuf]) -> Result<(), String> {
 /// Check that `dest` is allowed as a move destination: never inside an
 /// archive root, and when library roots are configured, always inside one
 /// of the non-archive roots so moved frames stay in the library with their
-/// catalog rows.
+/// catalog rows. An archive path, as written or resolved, is refused. For
+/// the library, `dest` is judged by the folder it resolves to, so a link
+/// inside a root that leads out of the library is refused. A `dest` that
+/// cannot be resolved (some Windows drives that are there do not) is
+/// judged as written; a missing folder is refused by the move itself.
 fn dest_allowed(st: &State, dest: &Path) -> Result<(), String> {
-    let dest_c = dunce::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
     let archives = st.views.library.roots.archives();
     if under(dest, &resolved(archives)) {
         return Err(tr!("frames cannot be moved into an archive root"));
     }
     let roots = st.views.library.roots.list();
     if !roots.is_empty() {
-        let in_root = roots.iter().any(|r| {
-            if archives.contains(r) {
-                return false;
-            }
-            let rc = dunce::canonicalize(r).unwrap_or_else(|_| r.clone());
-            dest.starts_with(r) || dest_c.starts_with(&rc)
+        let dest_c = dunce::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
+        // A resolved path holds no link, so it starts with a root as
+        // written only when it is really in it.
+        let in_root = resolved(roots).iter().any(|(r, rc)| {
+            !archives.contains(r) && (dest_c.starts_with(rc) || dest_c.starts_with(r))
         });
         if !in_root {
             return Err(tr!("destination is outside the library roots"));
@@ -232,7 +234,7 @@ pub(crate) fn confirm_answered(st: &mut State, app: &App, worker: &Worker, confi
     if confirmed {
         start_move(st, app, worker, pending.frames, pending.dest);
     } else {
-        app.set_status(tr!("move canceled").into());
+        crate::panel::plate::say_done(st, app, tr!("move canceled"));
     }
 }
 
@@ -305,7 +307,7 @@ fn picked(
 ) {
     match chosen {
         Ok(Some(dest)) => begin(st, app, worker, frames, dest),
-        Ok(None) => app.set_status(tr!("move canceled").into()),
+        Ok(None) => crate::panel::plate::say_done(st, app, tr!("move canceled")),
         Err(e) => {
             tracing::warn!("file chooser: {e:#}");
             app.set_status(chooser::chooser_failed(&e).into());
@@ -419,6 +421,9 @@ pub(crate) struct Job {
     dest: PathBuf,
     apart: bool,
     far: bool,
+    /// What the index knew of the frames' folders when the move was
+    /// asked for.
+    marks: Option<HashMap<PathBuf, greycard_library::Mark>>,
     cancel: Arc<AtomicBool>,
     done: Arc<AtomicUsize>,
     bytes: Arc<AtomicU64>,
@@ -442,6 +447,7 @@ impl Job {
             bytes: Some(&self.bytes),
             beat,
             on_moved,
+            marks: self.marks.as_ref(),
             ..MoveOptions::default()
         };
         move_frames::move_into(
@@ -547,6 +553,7 @@ pub(crate) fn start_move(
     app.set_status(tr!("moving {n} frame..." | "moving {n} frames..." % n).into());
 
     let job = Job {
+        marks: crate::delete::marks_of(st.views.index_reader.as_ref(), &frames),
         chosen: frames,
         listed: st.files.clone(),
         dest,
@@ -629,7 +636,13 @@ fn send_off(_app: &App, job: Job) -> bool {
 fn flush_detached_save(st: &State, target: &Path, mut pending: PendingSave) {
     if pending.xmp_sidecars {
         let taken = pending.taken;
-        match xmp::save_dated(target, &pending.sidecar.meta, pending.turn, || taken) {
+        match xmp::save_dated(
+            target,
+            &pending.sidecar.meta,
+            pending.turn,
+            || taken,
+            pending.sidecar.xmp.as_ref(),
+        ) {
             Ok(Some(mark)) => pending.sidecar.xmp = Some(mark),
             Ok(None) => {}
             Err(e) => tracing::warn!("{}: xmp not written: {e}", file_name(target)),
@@ -738,7 +751,7 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
     if let Some((_, why)) = result.skipped.first() {
         status.push_str(&tr!(
             "; {n} left where it was ({why})"
-                | "; {n} left where they were ({why}; the log has each)" % result.skipped.len(),
+                | "; {n} left where they were ({why}; see the log for each)" % result.skipped.len(),
             why = why
         ));
     }
@@ -1387,6 +1400,66 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&root);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_judged_by_where_it_leads() {
+        let root = scratch("dest-link");
+        std::fs::create_dir_all(root.join("lib").join("sub")).unwrap();
+        std::fs::create_dir_all(root.join("archive")).unwrap();
+        std::fs::create_dir_all(root.join("outside")).unwrap();
+
+        let app = window(1);
+        let (state, _worker) = state_for(&app, Vec::new());
+        let mut st = state.borrow_mut();
+        let _ = st.views.library.roots.add(&root.join("lib")).unwrap();
+        let _ = st.views.library.roots.add(&root.join("archive")).unwrap();
+        // The roots as stored, so each destination starts as a folder
+        // row's path does.
+        let lib = st.views.library.roots.list()[0].clone();
+        let archive = st.views.library.roots.list()[1].clone();
+        assert!(st.views.library.roots.set_archive(&archive, true));
+        let outside = dunce::canonicalize(root.join("outside")).unwrap();
+        std::os::unix::fs::symlink(&outside, lib.join("out")).unwrap();
+        std::os::unix::fs::symlink(&archive, lib.join("vault")).unwrap();
+        std::os::unix::fs::symlink(&lib, root.join("lib-link")).unwrap();
+        std::os::unix::fs::symlink(lib.join("sub"), archive.join("back")).unwrap();
+
+        // A link inside a root that leads out of the library.
+        assert_eq!(
+            dest_allowed(&st, &lib.join("out")),
+            Err("destination is outside the library roots".to_string())
+        );
+        // A link inside a root that leads into the archive.
+        assert_eq!(
+            dest_allowed(&st, &lib.join("vault")),
+            Err("frames cannot be moved into an archive root".to_string())
+        );
+        // A folder that cannot be resolved is judged as written.
+        assert_eq!(dest_allowed(&st, &lib.join("gone")), Ok(()));
+        assert_eq!(
+            dest_allowed(&st, &root.join("gone")),
+            Err("destination is outside the library roots".to_string())
+        );
+        assert_eq!(
+            dest_allowed(&st, &archive.join("gone")),
+            Err("frames cannot be moved into an archive root".to_string())
+        );
+        // A real folder in the root, and one reached through a link to it.
+        assert_eq!(dest_allowed(&st, &lib.join("sub")), Ok(()));
+        assert_eq!(
+            dest_allowed(&st, &root.join("lib-link").join("sub")),
+            Ok(())
+        );
+        // A link inside the archive is an archive path, wherever it leads.
+        assert_eq!(
+            dest_allowed(&st, &archive.join("back")),
+            Err("frames cannot be moved into an archive root".to_string())
+        );
+
+        drop(st);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
     #[test]
     fn frames_in_an_archive_root_are_not_moved_out() {
         let root = scratch("archive-source");
@@ -1617,7 +1690,7 @@ mod tests {
         let (state, worker) = state_for(&app, vec![a.clone()]);
         let mut st = state.borrow_mut();
         picked(&mut st, &app, &worker, vec![a.clone()], Ok(None));
-        assert_eq!(app.get_status(), "move canceled");
+        assert_eq!(crate::testing::toast(&app), "move canceled");
 
         CROSS.with(|c| c.set(Some(true)));
         picked(
@@ -1662,7 +1735,7 @@ mod tests {
             assert!(!app.get_move_confirm_open());
             assert!(st.sheets.move_confirm.is_none());
             assert!(st.sheets.moving.is_none());
-            assert_eq!(app.get_status(), "move canceled");
+            assert_eq!(crate::testing::toast(&app), "move canceled");
 
             // Confirming closes the sheet and starts the move.
             open_confirm(&mut st, &app, vec![a.clone()], dst.clone());

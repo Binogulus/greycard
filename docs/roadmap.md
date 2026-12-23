@@ -22,12 +22,9 @@ and Diffusion, and a Lens blur by the picture's depth.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
-- [ ] On an Apple M4 the viewport's shader variants drew far from
-      the full shader after §904's rewrite (issue 620; master only,
-      `GREYCARD_SHADER_VARIANTS=off` avoids it). The gamut walk now
-      holds no arrays, the likely cause; unproven until
-      `cargo test -p greycard-viewport` passes on a Mac. If it still
-      fails, the bands' arrays in `fs_main` are next
+- [ ] Edit levels 23 and 24 are promised to PRs 619 and 690: before
+      the cut each is merged or its level given up, since a release
+      that knows 27 reads a file at 23 or 24 as its own
 - [ ] The Effects tab's name and key, and its sections' look and
       words, judged in the app and signed off (§874, §875, §894)
 - [ ] The Library filter's words signed off (§893): about 45 strings,
@@ -54,6 +51,60 @@ and Diffusion, and a Lens blur by the picture's depth.
       the import again", "the source changed after checking; start
       the import again", and "the duplicate check changed; start the
       import again"
+- [ ] The Library toolbar's and VIEW section's words signed off (§921):
+      "VIEW", "Picture", "Side by side" (used twice), "Pinned", "Tile
+      size", "Double-click opens", "Back to Library", "Last view",
+      and "Pin this photo on the left" and "swap the pinned photo",
+      where the rest of the window says frames
+- [ ] The Import sheet's choices' words signed off (§923): "All
+      files", "Raws only", "Days", "{day}, {n} frames", "no raws
+      here", "reading the capture days; the counts are checked when
+      import starts", and the report's ", {n} frames left out by
+      their days"
+- [ ] The hot pixel repair's words signed off (§924): "Hot pixels",
+      "Off", "Normal", "Aggressive", and the four tooltips, the first "Leave
+      hot and dead photosites as shot"
+- [ ] The vectorscope's target letters signed off (PR 651): "R", "Mg",
+      "B", "Cy", "G", "Yl"
+- [ ] The filmstrip bar's words signed off (§926): "Source: {}", "No
+      folder open", "All frames", "Clear recent folders", "{} of {}
+      frames", "{n} frame", "{n} selected", "{n} criterion in use",
+      "Hide filmstrip", and "Marks"
+- [ ] A failed develop's status line with the sidecar's reason signed
+      off (PR 691): "failed: {message}; {why}"
+- [ ] The demosaic menu's "mimizan" signed off (§927)
+- [ ] The Negative section's words signed off (§937): "NEGATIVE",
+      "Film type", "Black and white negative", "Color negative",
+      "Slide", "A slide is shown as it is.", "Base: sampled", "Base:
+      manual", "Base: fallback", the two "Film base not sampled" lines,
+      "Sample film base", "Base red/green/blue", "Balance
+      red/green/blue", "Plus brightens that channel in the positive.",
+      "Auto black and white points", "Use this base for the roll",
+      "Raw scans and 16-bit TIFFs only.", "Film base", "Black and
+      white points", and the dropper's hint
+- [ ] The Look switch's history words signed off (§938): "Look on",
+      "Look off"
+- [ ] The side panels' words signed off (§939): "LIBRARY", "DEVELOP",
+      "Add, import or save", "Add this folder", "Add a root...", "Take
+      snapshot", "Import preset...", "Save current settings as
+      preset...", and "Add to {}" (read aloud only)
+- [ ] The top bar's Export menu words signed off (§945): "Choose format,
+      size and more" (wants its Oxford comma), "QUICK EXPORT", "More
+      presets", "Small JPEG", "Full-size JPEG", "Full size", "{format},
+      quality {quality}", "{n} px", and "{}, next to each original"
+- [ ] The four-line guide's words signed off (§944): "Four lines" and
+      the status line for lines that need more turn or shear
+- [ ] The LOOK section's line under a running fit signed off (PR 708):
+      "Fitting look..."
+- [ ] Alt's frame step's words signed off (§1007, §1012): "In the
+      Loupe, Compare, and Develop, previous or next frame (with Shift,
+      added)" (0.15.0 ships it without "and Develop"), "wheel", and
+      "side buttons"
+- [ ] Shortcuts under the Korean input: a table from the 2-set letters
+      to the keys under them (issue 720)
+- [ ] Mimizan stays on the processor where the GPU is the slower of the
+      two: an integrated Radeon took about 20 s against the processor's 7
+      (§935)
 - [ ] The lost-GPU banner's words signed off: the two messages, the
       button, its tooltip, and Dismiss (§887)
 - [ ] The filter's reasons for a bad value signed off: "iso wants a
@@ -62,6 +113,27 @@ and Diffusion, and a Lens blur by the picture's depth.
 - [ ] Hierarchical keywords from the slash paths: a tree view of
       keywords, a place to rename and move them, and a filter on a
       parent keyword that finds its children (issue 505)
+
+0.15.1: what a review of 0.15.0 found, fixed.
+
+- [ ] A save with XMP writing on keeps what another program wrote to
+      the XMP since we last read it, the unreject's write included:
+      today our rating, label, title, caption, keywords, and place
+      go over it, and a field empty here is deleted there. Where the
+      file no longer matches the mark, a field this save did not
+      change takes the file's value, into the sidecar too; the
+      archive's copy stays as it is (§233) (an outside review,
+      2026-12-21)
+- [ ] A panic between an open's metadata and its input leaves the new
+      file's EXIF beside the old file's pixels, and an export of the
+      old file then carries it: the two set together (an outside
+      review, 2026-12-21)
+- [ ] A sidecar that could not follow its moved frame is tried again:
+      today the row takes the new path either way, the edit stays at
+      the old place, and no later pass moves it; a destination that
+      never takes a write must not keep the frame out of the index.
+      An aside left behind the same way, and a copy cut by a crash
+      (a temporary name, then a rename that replaces nothing)
 
 ## Planned
 
@@ -137,18 +209,11 @@ What we mean to build, in no order within a theme.
 - [ ] A DNG's own embedded hue map and look table on the embedded
       route, which reads the matrices only (§639); a Pixel 9's own
       render stays 9 to 13 ΔE00 from its preview without it (§808).
-      With it, a DNG's tone curve offered where the file has no gain
-      table, and a GainMap in OpcodeList3 applied after the demosaic:
-      Adobe-converted drone DNGs open flat and green without the
-      three (issue 422; PR 438 builds the tone curve and the
-      GainMap). An Oppo's linear DNG, likely a gain table with no
+      The tone curve alone and the GainMap in OpcodeList3 are in
+      (§962); the hue map and look table are what is left of issue
+      422. An Oppo's linear DNG, likely a gain table with no
       tone curve as a Galaxy's is (§839), wants checking on a file
       (issue 222)
-- [ ] The monitor's own profile on Windows: read it from WCS, so
-      "System" means the display rather than sRGB, as colord does on
-      Linux and ColorSync on a Mac (§428). Today the viewport falls
-      back to sRGB there unless an ICC file is picked by hand, which a
-      wide-gamut monitor makes wrong (§137)
 - [ ] The guided plane's halo at a hard edge, measured; darktable's
       exposure-independent guided filter if it shows (§85)
 - [ ] A picture with a grey ICC profile read by its curve, not as
@@ -180,19 +245,11 @@ What we mean to build, in no order within a theme.
       low end leaves the mottling and color noise it asks to keep;
       the default renders as now, other stored values move, so it
       needs a look at renders first
-- [ ] The X-Trans CA correction's shortfall against Bayer's (86% and
-      98% of the error left where Bayer leaves 80% and 90%, §343): the
-      green the resample reads is the limit, a demosaic's green gains
-      0.4-0.9 dB in experiments; a sharper green that uses the red and
-      blue around each site as Markesteijn's first step does, at a
-      cost the correction can carry, then the vote again (the
-      stand-in's 0.77 under-read; a gain and votes on the sites were
-      both measured and not kept); a GPU version if the CPU's 0.65 s
-      becomes what a develop waits on
-- [ ] A per-photo switch for the hot pixel repair in the edit schema,
-      since a misfire (a colored point light one site across on busy
-      texture) has no escape in the editor; only the CLI turns it off
-      (§229)
+- [ ] A sharper green for the X-Trans CA correction's resample, one
+      that uses the red and blue around each site as Markesteijn's
+      first step does: the corner fringes are fitted as a lens now
+      (§925), and the bench's figure against Bayer's (§343) has not
+      been taken again since
 - [ ] A tool for a broad out-of-focus color cast: §61's lavender bokeh
       discs, which the defringe cannot reach because the cast is wider
       than any local mean it takes (§74)
@@ -408,8 +465,9 @@ What we mean to build, in no order within a theme.
       film; the ochre yellow-greens and Crystal Archive's cyan
       blacks are upstream's own). A first cut of the section and its
       stage is in (§911), the per-pixel model's GPU twin (§909), and
-      the Film tab with the first cut's leftovers paid (§917); next
-      the GPU's spatial passes and the engine's use of the twin.
+      the Film tab with the first cut's leftovers paid (§917), and
+      the print on the GPU, spatial passes and all, whole in a drag
+      where the card is quick (§928).
       Decided 2026-12-13: the print exposure counts from a match
       of mid grey to our display's, not upstream's meter, and Pro
       400H prints on Portra Endura by default; an edit records its
@@ -458,13 +516,6 @@ What we mean to build, in no order within a theme.
       (the owner, 2026-11-29)
 - [ ] White balance presets from the camera's own, where a maker
       note carries them (Canon, Nikon), under the fixed six (§636)
-- [ ] History said by the setting: a step for each setting touched,
-      not one named for its section when two move within the rest;
-      then Compress history beside Clear history, a step kept for
-      each setting by its last change, never past a preset, a sync, a
-      paste, an export, or a mask added. Compress makes states where
-      Clear only removes them, so the sidecars' join is settled first
-      (issue 436)
 - [ ] The `.gcp` preset format written down in the guide: it is
       plain JSON, and nothing says so (issue 420)
 
@@ -646,13 +697,6 @@ What we mean to build, in no order within a theme.
       X-Trans: the hold wants all three at once, about a fifth of a
       blown area, and fires on no X-Trans frame; tell the clip a
       channel at a time (§747)
-- [ ] Clarity on a merge with headroom: its shadow fade reads the
-      file's levels and starts early (weight 0.62 against 1.0 five
-      stops under grey at 1.55 stops); decide where the highlight
-      fade sits with it (§741)
-- [ ] Dehaze on a merge with headroom: the guide's epsilon is off by
-      the headroom squared (69 times on a 3 stop HDR merge), so the
-      transmission is softer and halos wider (§741)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
 - [ ] A bracket finder: a burst whose EXIF exposures step marked as a
@@ -661,14 +705,12 @@ What we mean to build, in no order within a theme.
       grouped into brackets by their exposure steps, each bracket
       merged, and the results stitched; today each bracket is merged
       by hand first (issue 246)
+- [ ] A Lightroom catalog import adds as roots only the folders that
+      hold the catalog's photos, not Lightroom's top folders whole
+      (issue 642)
 
 ### Export and interop with other apps
 
-- [ ] `develop --dng` with `--ai-denoise` writes the learned
-      denoiser's samples: today the DNG is the plain demosaic and only
-      its embedded preview, `--preview`, and `-o` are denoised, with
-      no word that the flag was passed over (issue 433; PR 413 builds
-      it, with the DNG's highlights left unclipped)
 - [ ] A frame whose export failed leaves the queue (§213) with its
       reason only in the status line, when it is the one failure, and
       in the log; nowhere to read why afterwards
@@ -682,8 +724,6 @@ What we mean to build, in no order within a theme.
       elsewhere, and the queued frames marked in the strip and the
       grid; the Folder row, the list, removal, Export the queue, and
       Clear landed (§409, §416, §430)
-- [ ] An export written to a temporary name and renamed: a quit
-      during a slow write leaves a cut-off file under the final name
 - [ ] Check that Immich reads greycard's XMPs from an external library:
       which fields land (keywords above all) and whether it writes back
       into the sidecar; an Immich in a container over a copied shoot
@@ -787,6 +827,10 @@ What we mean to build, in no order within a theme.
       59, 2026-11-06); a batch from the command line is timed (§761)
 - [ ] The walk of the looks folder off the window's thread: it runs
       at each open of LOOK (§790)
+- [ ] The learned denoiser on an Intel NPU through ONNX Runtime's
+      OpenVINO provider, its libraries fetched only on machines with an
+      NPU, used where the race finds it quicker (issue 696, offered as a
+      pull request)
 
 ### Platforms, packaging, and code health
 
@@ -873,8 +917,10 @@ What we mean to build, in no order within a theme.
 - [ ] The worker's `run` given an `OpenFrame` that owns what is owed
       to the frame on screen: `run` is 1,995 lines with three
       hand-rolled state machines, and each deferred phase costs about
-      300 (an outside review, 2026-11-28)
-- [ ] `Ai` cut down after its split into `ai/`: 65 fields, 11 of them
+      300 (an outside review, 2026-11-28); 2,745 lines and about
+      23 loose variables for the open frame by 2026-12-21
+- [ ] `Ai` cut down after its split into `ai/`: 65 fields (102 by
+      2026-12-21), 11 of them
       test-only, `Side` repeating seven; a fill ledger, a short's
       state, and the sessions as structs of their own; a request
       struct for the raster chain's eight arguments; `fill_or_run`
@@ -890,7 +936,9 @@ What we mean to build, in no order within a theme.
 - [ ] The lens database's fetch given a timeout, a size cap, and a
       hash (an outside review, 2026-11-28)
 - [ ] The three durable-write variants made one (an outside review,
-      2026-11-28)
+      2026-11-28); at least eight by a second review's count
+      (2026-12-21), some without the disk sync or the Windows retry:
+      the sidecar's writer moved into core first
 - [ ] Split symbols kept for each release, so a stripped build's
       backtrace can be named (review, 2026-11-11; the read-only tokens
       and SHA256SUMS are §657)
@@ -901,9 +949,19 @@ What we mean to build, in no order within a theme.
 - [ ] SignPath's padded version check changed for a version that is
       not six characters long (1.0.0), in `packaging/signpath` and in
       SignPath's copies (§732)
+- [ ] A workflow that refreshes the translation catalogs on master
+      after a merge that changes the window's strings, its tools
+      pinned; after 0.15.0, and only if the batches leave translators
+      behind (master's template may run behind meanwhile; a release
+      branch or a tag fails on one)
 
 ### The interface
 
+- [ ] A setting changed by a held key and the wheel, a two-finger
+      scroll, a drag, or the arrows, a key a slider, each bound on the
+      Keys page, the whole hold one step in the history; its name not
+      settled (issues 375 and 804, discussion 303, PR 821; aimed at
+      0.16.0)
 - [ ] A crop that cannot stay about its own center under Angle or the
       tilts jumps to the frame's middle; step it toward the center
       instead (PR 336, discussion 149)
@@ -937,15 +995,6 @@ What we mean to build, in no order within a theme.
       edit, side by side or split, is there since §863. The full version,
       the reference redeveloped at the viewport's size and following
       a proof, waits for someone to ask
-- [ ] A menu bar: File, Edit, View, Frame and Help through Slint's
-      MenuBar, which the winit backend hands to the native bar on
-      macOS and Windows (muda, already in the build; SLINT_NO_MUDA
-      turns it off for a snapshot) and draws in the window on Linux;
-      each entry a callback the window already has, its chord shown
-      from the keys table so the menus and the help sheet never
-      drift; the app menu with Quit comes with the backend. On all
-      three platforms, the drawn bar on Linux included. Offered by a
-      contributor, macOS first (discussion 89, 2026-11-12)
 - [ ] The UI scale changed live, without a restart: the scale-changed
       event dispatched on the open window, then every cached size
       checked (the window fit, the strip's row heights, the viewport
@@ -964,6 +1013,13 @@ What we mean to build, in no order within a theme.
       label is cut short (issue 127; §642: three French labels are cut
       at the default panel width); the labels' one width, with a cap,
       landed in §672
+- [ ] A color and a weight for the crop's guide lines, thin and white
+      today and hard to see on a bright picture, the perspective
+      guide's and the level's with them, thin on a dense screen (a
+      tester, 2026-12-02; issue 307; asked again on reddit,
+      2026-12-21)
+- [ ] Perspective's Auto moved into the section's header, as Light's
+      is, so the section is a row shorter
 
 ## Waiting
 
@@ -971,12 +1027,6 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 
 ### Color, tone, and camera matching
 
-- [ ] A name of the user's own for a camera recipe's group, such as
-      "Reggie's Portra", that its look carries and a refit keeps;
-      waits on the Fujifilm recipe groups of pull request 580
-- [ ] System and File display profiles differ with the same profile
-      picked (issue 53): waits on the reporter's profile; a table-based
-      monitor profile is the lead
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate
@@ -1357,6 +1407,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       frame on the 24 GB Mac run again on the landed build, the
       sessions seen let go; and an integrated GPU on Linux or Windows,
       which shares memory too and is left as it was
+- [ ] The film's GPU print in bands, for under the nine full-frame
+      planes it holds now (§1015): 3.7 GB at 102 MP
 - [ ] The background readers' memory measured on a Mac (§800): the
       log's buffer line beside the footprint, on 100 MP raws
 - [ ] §753 on Metal: the pan after a Detail move at 102 MP, and what

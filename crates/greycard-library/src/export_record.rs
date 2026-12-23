@@ -167,7 +167,7 @@ pub fn record_on_disk(
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || camera_time_of(source);
-        match xmp::save_dated(source, &sidecar.meta, turn, taken) {
+        match xmp::save_dated(source, &sidecar.meta, turn, taken, sidecar.xmp.as_ref()) {
             Ok(Some(mark)) => sidecar.xmp = Some(mark),
             Ok(None) => {}
             Err(e) => log::warn!("{}: xmp not written: {e}", file_name(source)),
@@ -237,12 +237,18 @@ pub fn take_seed(
 /// the file itself (the EXIF, no samples), in the index's form. For a
 /// caller with no window state: an XMP written off the window's thread.
 pub fn camera_time_of(path: &Path) -> Option<String> {
-    let probe = if greycard_core::picture::is_picture_path(path) {
+    crate::normalize_taken(probe_of(path)?.taken.as_deref()?)
+}
+
+/// The file at `path`'s probe, a picture's or a raw's, read from its
+/// head: what a caller with no row for it goes by. Slow on a share.
+pub fn probe_of(path: &Path) -> Option<greycard_core::decode::Probe> {
+    if greycard_core::picture::is_picture_path(path) {
         greycard_core::picture::probe_path(path)
     } else {
         greycard_core::decode::probe_path(path)
-    };
-    crate::normalize_taken(probe.ok()?.taken.as_deref()?)
+    }
+    .ok()
 }
 
 #[cfg(test)]
@@ -338,7 +344,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 22}, "current": {"version": 22, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()

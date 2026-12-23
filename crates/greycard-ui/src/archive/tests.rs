@@ -2,17 +2,8 @@ use super::*;
 use greycard_edit::Placement;
 use greycard_library::fixture::{A7, R5, R6, write_frame};
 
-pub fn scratch(what: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "greycard-ui-archive-{what}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dunce::canonicalize(&dir).unwrap()
+pub fn scratch(what: &str) -> greycard_engine::testing::Scratch {
+    greycard_engine::testing::scratch_dir(&format!("ui-archive-{what}"))
 }
 
 /// A rated sidecar on `frame`, saved `times` times, in `placement`.
@@ -1098,7 +1089,7 @@ fn a_newer_build_s_sidecar_on_either_side_holds_the_pair() {
     let mut ours = Sidecar::default();
     ours.meta.rating = 2;
     ours.save(&mine).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 22}, "meta": {"rating": 4}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 35}, "meta": {"rating": 4}}"#;
     std::fs::write(Sidecar::path_for(&theirs), newer).unwrap();
     for (a, b) in [(&mine, &theirs), (&theirs, &mine)] {
         let (sends, held, join) = compare_sidecars(a, b);

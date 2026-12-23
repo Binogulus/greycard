@@ -16,11 +16,10 @@
 //! A section the tab on show does not have takes no room there, so
 //! each tab sees its own sections in the shared order.
 //!
-//! Library and the Loupe share the left pane's one model too, so that
-//! FOLDERS, theirs both, is one instance across a switch between them,
-//! as it always was: the model holds both views' sections, each view's
-//! in its own order and FOLDERS once (`pane_order`), and each slot's
-//! `if` shows only the view's own. Each view's order is still its own.
+//! Library and Develop share the left pane's one model too: the model
+//! holds both views' sections, each view's in its own order
+//! (`pane_order`, which would split two orders at a section they
+//! shared), and each slot's `if` shows only the view's own.
 //!
 //! The settings keep a view's order only once it differs from the
 //! first (`read`), so a section a later version adds lands where that
@@ -55,7 +54,7 @@ pub(crate) const VIEWS: &[View] = &[
     },
     View {
         name: "loupe",
-        first: &["folders", "presets", "snapshots", "history"],
+        first: &["presets", "snapshots", "history"],
         pane: "left",
         get: App::get_left_order,
         set: App::set_left_order,
@@ -114,12 +113,12 @@ pub(crate) const VIEWS: &[View] = &[
         get: App::get_retouch_order,
         set: App::set_retouch_order,
     },
-    // The Film tab's: the film simulation, one section for now. A saved
-    // Develop order from the first cut lists it there: `reconcile`
-    // drops it.
+    // The Film tab's: the negative's conversion, then the film
+    // simulation, as the develop runs them. A saved Develop order from
+    // before either moved here lists it there: `reconcile` drops it.
     View {
         name: "film",
-        first: &["film"],
+        first: &["negative", "film"],
         pane: "film",
         get: App::get_film_order,
         set: App::set_film_order,

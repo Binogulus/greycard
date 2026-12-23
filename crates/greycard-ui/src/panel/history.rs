@@ -127,7 +127,7 @@ fn state_name(sidecar: &greycard_edit::Line, i: usize) -> String {
 /// panel and into its edit, and the picture developed again; nothing
 /// else of the panel moves, so a slider moved and not yet saved stays.
 fn lens_seeded(st: &mut State, app: &App, on: bool) {
-    st.develop.edit.lens.enabled = on;
+    crate::panel::edit::landed_under_panel(st, |e| e.lens.enabled = on);
     app.set_lens_enabled(on);
     let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
         return;
@@ -578,7 +578,8 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     // to keep (issue 634: an undo of a Bloom, a Lens blur, or a Film
     // move only redrew).
     let develop = !crate::panel::beside::develops_alike(st, app, &edit, &st.develop.edit)
-        || crate::panel::crop::fills_see_otherwise(st, &edit.geometry);
+        || crate::panel::crop::fills_see_otherwise(st, &edit.geometry)
+        || crate::panel::crop::negative_auto_sees_otherwise(st, &edit.geometry);
     st.develop.edit = edit;
     // The history's read of the panel after the state is its edit,
     // so the strip's dots and the headers' resets are the step's,
@@ -641,13 +642,16 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         effects,
         lens_blur,
         film,
+        negative,
         demosaic,
+        hot_pixels,
         highlight_fill,
         camera,
         adjustments: _,
         retouch,
         lift,
         own_render,
+        own_tone_curve: _,
         placed_under: _,
         unturned: _,
     } = a;
@@ -657,6 +661,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
     *white_balance == b.white_balance
         && *noise == b.noise
         && *demosaic == b.demosaic
+        && *hot_pixels == b.hot_pixels
         && *highlight_fill == b.highlight_fill
         && *camera == b.camera
         && *lens == b.lens
@@ -668,8 +673,10 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && *film == b.film
         && *lift == b.lift
         && *own_render == b.own_render
+        && *negative == b.negative
         && a.detail_wants() == b.detail_wants()
-        && (!(exposure_read(a) || exposure_read(b)) || a.light.exposure == b.light.exposure)
+        && (!(exposure_read(a) || exposure_read(b))
+            || a.light.effective().exposure == b.light.effective().exposure)
 }
 
 /// The mark an undo (`back`) or a redo out of culling would step, as
@@ -724,13 +731,8 @@ pub(crate) fn marks_first(st: &State, app: &App, back: bool) -> Option<Option<cr
 
 /// An undo (`back`) or redo out of culling, in its turn: the panel
 /// recorded, then the mark or the edit, whichever [`marks_first`]
-/// says. The row to select and the word, from a mark's step.
-fn step_last(
-    st: &mut State,
-    app: &App,
-    worker: &Worker,
-    back: bool,
-) -> (Option<usize>, Option<String>) {
+/// says. The row to select, from a mark's step.
+fn step_last(st: &mut State, app: &App, worker: &Worker, back: bool) -> Option<usize> {
     if st.current.is_some() {
         record_panel(st, app);
     }
@@ -738,7 +740,7 @@ fn step_last(
         return crate::panel::browser::step_tags_at(st, app, back, at);
     }
     step_edit(st, app, worker, back);
-    (None, None)
+    None
 }
 
 /// The current frame's edit a step back (`back`) or forward.
@@ -773,7 +775,7 @@ fn step_held(state: &Rc<Shared>, app: &App, worker: &Worker, back: bool) {
         if st.current.is_none() {
             return;
         }
-        let (next, _) = crate::panel::browser::step_tags(&mut st, app, back);
+        let next = crate::panel::browser::step_tags(&mut st, app, back);
         drop(st);
         if let Some(row) = next {
             app.invoke_select(row as i32);
@@ -783,25 +785,11 @@ fn step_held(state: &Rc<Shared>, app: &App, worker: &Worker, back: bool) {
     if crate::panel::queue_view::refused(&st, if back { "an undo" } else { "a redo" }) {
         return;
     }
-    let (next, said) = step_last(&mut st, app, worker, back);
+    let next = step_last(&mut st, app, worker, back);
     drop(st);
-    show_marks_step(state, app, next, said);
-}
-
-/// After a mark's step out of culling: over to the frame it put back,
-/// and its word on the status line, there being none over the picture
-/// there; held for the develop the move asked for, as a key's word is.
-fn show_marks_step(state: &Rc<Shared>, app: &App, next: Option<usize>, said: Option<String>) {
-    let generation = state.borrow().develop.generation;
+    // Over to the frame a mark's step put back.
     if let Some(row) = next {
         app.invoke_select(row as i32);
-    }
-    if let Some(said) = said {
-        let mut st = state.borrow_mut();
-        if st.develop.generation != generation {
-            crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
-        }
-        app.set_status(said.into());
     }
 }
 
@@ -820,6 +808,52 @@ pub(crate) fn can_clear_history(st: &State, c: usize) -> bool {
             .and_then(|f| st.sidecars.get(f))
             .is_none_or(|s| !s.read_only())
         && st.line(c).is_some_and(|l| l.can_clear_history())
+}
+
+/// Whether the frame menu offers Compress history for the frame `c` it
+/// was opened over: as [`can_clear_history`] asks, with a run of steps
+/// to compress ([`greycard_edit::Line::can_compress_history`]).
+pub(crate) fn can_compress_history(st: &State, c: usize) -> bool {
+    st.current == Some(c)
+        && !crate::panel::queue_view::frozen(st)
+        && crate::rows::not_kept(st, c).is_none()
+        && st
+            .file_at(c)
+            .and_then(|f| st.sidecars.get(f))
+            .is_none_or(|s| !s.read_only())
+        && st
+            .line(c)
+            .is_some_and(|l| l.can_compress_history(&crate::panel::edit::held_edits(st)))
+}
+
+/// Compress history on the open frame's version on screen
+/// ([`greycard_edit::Line::compress_history`]), the sidecar written.
+/// What the panel holds is a state first, so it is compressed with the
+/// rest; the edit, and so the picture, does not change. The edits a job
+/// still to finish holds stay states, so its record has them to land on.
+fn compress_history(st: &mut State, app: &App) {
+    if crate::panel::queue_view::refused(st, "a compress of the history") {
+        return;
+    }
+    let Some(c) = st.current else {
+        return;
+    };
+    // In culling the panel is not the frame's.
+    if st.culling.cull.is_none() {
+        record_panel(st, app);
+    }
+    if !can_compress_history(st, c) {
+        return;
+    }
+    let held = crate::panel::edit::held_edits(st);
+    if !st
+        .line_mut(c)
+        .is_some_and(|mut l| l.compress_history(&held))
+    {
+        return;
+    }
+    write_sidecar(st, c);
+    show_history(st, app);
 }
 
 /// Clear history on the open frame's version on screen
@@ -890,7 +924,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         crate::rows::Request::Redo
                     },
                     Box::new(move |state, app, _, _| {
-                        let (next, _) =
+                        let next =
                             crate::panel::browser::step_tags(&mut state.borrow_mut(), app, back);
                         if let Some(row) = next {
                             app.invoke_select(row as i32);
@@ -1089,6 +1123,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             clear_history(&mut state.borrow_mut(), &app);
         });
     }
+    // The frame menu's Compress history: the open frame's version on
+    // screen, each setting left with one step; one step Undo takes back
+    // this session.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_menu_compress_history(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            compress_history(&mut state.borrow_mut(), &app);
+        });
+    }
     // The snapshots: taken from the current state, restored as a
     // step, shown on hover, renamed, removed.
     {
@@ -1170,7 +1216,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // showing the command line's overrides is not: it
                 // takes the snapshot's state all the same.
                 if st.launch.overridden.is_some() {
-                    app.set_status(tr!("{name} restored", name = name).into());
+                    crate::panel::plate::say_done(
+                        &mut st,
+                        &app,
+                        tr!("{name} restored", name = name),
+                    );
                     take_current(&mut st, &app, &worker);
                 } else {
                     let said = tr!("{name} is the current state", name = name);
@@ -1178,7 +1228,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 return;
             }
-            app.set_status(tr!("{name} restored", name = name).into());
+            crate::panel::plate::say_done(&mut st, &app, tr!("{name} restored", name = name));
             take_current(&mut st, &app, &worker);
         });
     }

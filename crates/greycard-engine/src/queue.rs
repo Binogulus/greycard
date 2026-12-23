@@ -67,10 +67,11 @@ pub struct Frame {
 
 impl Frame {
     /// The position beside the frame's source into its words, when the
-    /// frame asks for it ([`Self::read_position`]); a frame that does
-    /// not keeps whatever its words hold.
+    /// frame asks for it ([`Self::read_position`]) and its own words say
+    /// nothing of where (no position set here, none withheld); a frame
+    /// that does not keeps whatever its words hold.
     pub fn take_position(&mut self) {
-        if self.read_position {
+        if self.read_position && !self.said.says_where() {
             self.said.position = greycard_edit_io::xmp::position_beside(&self.source);
         }
     }
@@ -1074,7 +1075,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::Increment,
         );
@@ -1351,7 +1352,7 @@ mod tests {
         s.record_export(&edit, record(&out, 200, "current"));
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         );
@@ -1434,7 +1435,7 @@ mod tests {
         s.record_export(&edit, record(&out, 200, "laptop"));
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         );
@@ -1464,7 +1465,7 @@ mod tests {
         s.record_export(&edit, record(&mine, 200, "current"));
         let set = Set::new(
             2,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         )
@@ -1504,7 +1505,7 @@ mod tests {
         s.record_export(&edit, theirs);
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         );

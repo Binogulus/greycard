@@ -7,9 +7,12 @@ pub mod archive;
 pub mod carried;
 pub mod collections;
 pub mod cull;
+#[cfg(test)]
+mod data_for_tests;
 pub mod delete;
 pub mod display;
 pub mod edit_in;
+pub mod export_menu;
 pub mod export_queue;
 pub mod files;
 pub mod filter;

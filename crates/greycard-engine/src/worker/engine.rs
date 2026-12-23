@@ -2,7 +2,7 @@
 
 use super::handle::{Holds, holds};
 use super::prefetch::{self, Due, Fetched};
-use super::shelf::{FileKey, Shelf};
+use super::shelf::{Decoded, Ends, FileKey, Shelf};
 use super::supersede::Superseded;
 use super::unified;
 use super::*;
@@ -188,6 +188,9 @@ pub(super) fn run(
     let mut opened_file: Option<FileKey> = None;
     // What the file said about itself, for the export's EXIF.
     let mut metadata: Option<Arc<greycard_core::decode::RawMetadata>> = None;
+    // The open file's ends as they hashed before its decode, kept with
+    // the decode when the frame is left.
+    let mut ends: Option<Ends> = None;
     // The open file's quarter turns, from the job that opened it and
     // from every develop after.
     let mut turn: u8 = 0;
@@ -223,6 +226,9 @@ pub(super) fn run(
     // The viewport's develop as a texture on the device, for the edit's
     // pictures to be read back from; none while a develop runs.
     let mut shown: Option<ShownTexture> = None;
+    // The open frame as a held slider's develops keep it, its reduced
+    // picture among it, from a drag's first to the develop after it.
+    let mut held_frame: Option<FrameKept> = None;
     // A save of the open frame whose develop is still to land.
     let mut pending: Option<Keep> = None;
     // The generation of the last open whose develop landed: the
@@ -311,6 +317,7 @@ pub(super) fn run(
             let redo = lose_gpu(&mut gpu, &mut base, &mut shown, again)
                 .or_else(|| fill_redo.take().filter(|_| again));
             whole_due = None;
+            held_frame = None;
             if let Some(job) = redo {
                 lock.lock()
                     .expect("worker queue")
@@ -609,7 +616,7 @@ pub(super) fn run(
                     shelf.size_for(
                         crate::memory::pixels(&b.facts),
                         super::shelf::Gpu::of(gpu.as_ref()),
-                        super::shelf::Uses::of(edit),
+                        super::shelf::Uses::of_frame(edit, &b.facts),
                     );
                 }
                 // What the remove holds between fills on unified memory,
@@ -648,6 +655,7 @@ pub(super) fn run(
                 let now = prefetch::Idle {
                     landed,
                     open: base.as_ref(),
+                    decode: input.as_ref().map_or(0, super::shelf::kept_bytes),
                     waiting: pending.is_some() || keep_in.is_some(),
                     shelf: shelf.as_ref(),
                     idle,
@@ -923,6 +931,36 @@ pub(super) fn run(
         if matches!(job, Job::Gpu) {
             continue;
         }
+        // A held slider's develop is a develop in all that follows but
+        // the walk it takes (its arm, below). What one keeps of the
+        // frame goes with the first open or develop that is not one:
+        // the release's, as a rule, before it makes a picture.
+        let (job, held_by) = match job {
+            Job::DevelopHeld {
+                edit,
+                generation,
+                turn,
+                of,
+                factor,
+            } => (
+                Job::Develop {
+                    edit,
+                    generation,
+                    turn,
+                    of,
+                },
+                Some(factor),
+            ),
+            job => (job, None),
+        };
+        if held_by.is_none()
+            && matches!(
+                job,
+                Job::Open { .. } | Job::Develop { .. } | Job::DevelopAside { .. }
+            )
+        {
+            held_frame = None;
+        }
         // A develop asked for gives up the fills of the last; any job
         // but the next fill or a save lets go of what the remove held
         // for them, so another model never loads beside it.
@@ -953,6 +991,13 @@ pub(super) fn run(
         {
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut round = Round::settle();
+                // Lent as for a round of fills: a film's print may need what
+                // their sessions keep ([`Ai::give_back_for_film`]).
+                ai.lend_others(unified::lend_others([
+                    &mut masks_ai,
+                    &mut people_ai,
+                    &mut set_ai,
+                ]));
                 let (outcome, _) = develop_round(
                     f,
                     &due.edit,
@@ -968,6 +1013,11 @@ pub(super) fn run(
                 );
                 ShownTexture::of(&due.edit, due.turn, &outcome, base.as_ref())
             }));
+            // After a panic too.
+            unified::take_others(
+                ai.take_others(),
+                [&mut masks_ai, &mut people_ai, &mut set_ai],
+            );
             match made {
                 Ok(Some(s)) => shown = Some(s),
                 Ok(None) => {}
@@ -1283,7 +1333,13 @@ pub(super) fn run(
                                 // Its fills are said under the generation
                                 // no develop has, as a set frame's are.
                                 &mut WorkerModels::new(&mut ai, cache.as_ref(), &deliver, 0)
-                                    .with_stop(set.stop().clone()),
+                                    .with_stop(set.stop().clone())
+                                    .with_others(
+                                        [&mut masks_ai, &mut people_ai, &mut set_ai]
+                                            .into_iter()
+                                            .filter_map(Option::as_mut)
+                                            .collect(),
+                                    ),
                                 lenses.as_deref(),
                                 &mut gpu,
                                 Written {
@@ -1307,6 +1363,13 @@ pub(super) fn run(
                             let written = export_other(
                                 &frame,
                                 other,
+                                (
+                                    std::iter::once(&mut ai)
+                                        .chain(masks_ai.as_mut())
+                                        .chain(people_ai.as_mut())
+                                        .collect(),
+                                    unified::open_bytes(base.as_ref(), gpu.as_ref()),
+                                ),
                                 cache.as_ref(),
                                 lenses.as_deref(),
                                 &mut gpu,
@@ -1630,12 +1693,27 @@ pub(super) fn run(
                 // file the shelf has not seen; what the decode says of
                 // the frame is added once it has said it.
                 let coming = FileKey::of(&path);
+                // The file's ends, hashed before it is read for the
+                // same reason: a decode is kept under the hash of the
+                // bytes it was made from or of older ones, never newer.
+                let coming_ends = coming.as_ref().and_then(|k| Ends::of(&k.path));
+                // A decode kept on the shelf beside a base of this very
+                // file, as the file system and its ends still say it
+                // is: taken rather than the file decoded again.
+                let kept_decode = coming
+                    .as_ref()
+                    .zip(coming_ends.as_ref())
+                    .and_then(|(k, ends)| shelf.as_ref()?.decoded(&k.path, &k.stat, ends));
                 // A decoder that panics fails the read as one that errs,
                 // in the same words a panic anywhere fails a job in, so
                 // what follows (the fold, the failure remembered) is the
                 // same.
                 let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let read = open_told(&path, stance_known, &deliver);
+                    let read = match kept_decode {
+                        Some(kept) => Ok(kept_open(&path, kept)),
+                        None => open_told(&path, stance_known, &deliver)
+                            .map(|(input, m)| (input, Arc::new(m))),
+                    };
                     #[cfg(test)]
                     {
                         let mut q = lock.lock().expect("worker queue");
@@ -1697,7 +1775,9 @@ pub(super) fn run(
                             .as_deref()
                             .or(m.exif.create_date.as_deref())
                             .and_then(greycard_library::normalize_taken);
-                        metadata = Some(Arc::new(m));
+                        // The leaving frame's, shelved with its base.
+                        let left_metadata = metadata.replace(m);
+                        let left_ends = std::mem::replace(&mut ends, coming_ends);
                         let blend = match &opened {
                             Input::Raw(f) if seed_blend => Some(Noise::blend_for_iso(f.shot.iso)),
                             _ => None,
@@ -1792,12 +1872,20 @@ pub(super) fn run(
                         on_shelf.size_for(
                             crate::memory::pixels(&opened.walked().facts(0)),
                             super::shelf::Gpu::of(gpu.as_ref()),
-                            super::shelf::Uses::of(&edit),
+                            super::shelf::Uses::of_frame(&edit, &opened.walked().facts(0)),
                         );
-                        swap_base(
+                        let left_decode = input.clone().zip(left_metadata).zip(left_ends).map(
+                            |((input, metadata), ends)| Decoded {
+                                input,
+                                metadata,
+                                ends,
+                            },
+                        );
+                        swap_base_decoded(
                             &mut base,
                             on_shelf,
                             (opened_file.take(), coming.as_ref().map(|k| (k, &opened))),
+                            left_decode,
                             (&edit, turn, &|e: &Edit, x| stands_in(&ai, e, x)),
                             gpu.as_ref(),
                             lenses.as_deref(),
@@ -1861,6 +1949,11 @@ pub(super) fn run(
                             lenses.as_deref(),
                             gpu.is_some(),
                         );
+                        ai.lend_others(unified::lend_others([
+                            &mut masks_ai,
+                            &mut people_ai,
+                            &mut set_ai,
+                        ]));
                         let (mut outcome, _) = develop_round(
                             opened,
                             &edit,
@@ -1873,6 +1966,10 @@ pub(super) fn run(
                             &deliver,
                             &mut round,
                             &superseded,
+                        );
+                        unified::take_others(
+                            ai.take_others(),
+                            [&mut masks_ai, &mut people_ai, &mut set_ai],
                         );
                         ai.set_card_release(None);
                         // Nothing of it is delivered: the window shows
@@ -1957,10 +2054,39 @@ pub(super) fn run(
                     not_held(of.as_ref(), opened_path.as_deref());
                 } else if let Some(f) = &input {
                     turn = wanted % 4;
-                    let seen = lock.lock().expect("worker queue").seen;
-                    let mut round = Round::first_seen(seen).superseded();
                     ai.clear_shorts();
                     asked_again = false;
+                    if let Some(factor) = held_by {
+                        match develop_held(
+                            f,
+                            &edit,
+                            (turn, generation, factor),
+                            base.as_mut(),
+                            &mut held_frame,
+                            &mut ai,
+                            (cache.as_ref(), lenses.as_deref()),
+                            &mut gpu,
+                            &deliver,
+                            &Newer(lock),
+                        ) {
+                            // For the screen alone: no settle, no fill, no
+                            // masks asked again, and no save made of it.
+                            Held::Made(outcome) => {
+                                developed = None;
+                                deliver(*outcome);
+                                return;
+                            }
+                            Held::GaveWay => {
+                                developed = None;
+                                return;
+                            }
+                            Held::Cannot(why) => {
+                                tracing::debug!("a held slider's develop in full: {why}");
+                            }
+                        }
+                    }
+                    let seen = lock.lock().expect("worker queue").seen;
+                    let mut round = Round::first_seen(seen).superseded();
                     // As the open's (above).
                     let release = gpu.as_ref().map(card_release);
                     #[cfg(test)]
@@ -1978,6 +2104,11 @@ pub(super) fn run(
                         lenses.as_deref(),
                         gpu.is_some(),
                     );
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
                     let (mut outcome, _) = develop_round(
                         f,
                         &edit,
@@ -1990,6 +2121,10 @@ pub(super) fn run(
                         &deliver,
                         &mut round,
                         &superseded,
+                    );
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
                     );
                     ai.set_card_release(None);
                     // Nothing of it is delivered, and the newer request
@@ -2035,6 +2170,7 @@ pub(super) fn run(
                     deliver(outcome);
                 }
             }
+            Job::DevelopHeld { .. } => unreachable!("a develop since it was taken, above"),
             // The whole sharpen of a develop whose first round sharpened
             // only what the window showed: walked again from the point
             // kept before the sharpen, giving way to a newer develop
@@ -2075,6 +2211,11 @@ pub(super) fn run(
                             quick: None,
                             held_for_save: settle_for_save,
                         };
+                        ai.lend_others(unified::lend_others([
+                            &mut masks_ai,
+                            &mut people_ai,
+                            &mut set_ai,
+                        ]));
                         let (outcome, _) = develop_round(
                             f,
                             &due.edit,
@@ -2087,6 +2228,10 @@ pub(super) fn run(
                             &deliver,
                             &mut round,
                             &zooming,
+                        );
+                        unified::take_others(
+                            ai.take_others(),
+                            [&mut masks_ai, &mut people_ai, &mut set_ai],
                         );
                         if matches!(outcome, Outcome::Failed { .. }) && round.gave_way {
                             whole_due = Some(due);
@@ -2153,6 +2298,11 @@ pub(super) fn run(
                     };
                     #[cfg(not(test))]
                     let fails = false;
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
                     let (outcome, _) = if fails {
                         (
                             Outcome::Failed {
@@ -2176,6 +2326,10 @@ pub(super) fn run(
                             hold,
                         )
                     };
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
+                    );
                     // Given way: to a newer develop, which takes its
                     // place, or to a view that needs more iterations,
                     // which the settle's next go sharpens first.
@@ -2216,6 +2370,11 @@ pub(super) fn run(
                     not_held(of.as_ref(), opened_path.as_deref());
                 } else if let Some(f) = &input {
                     ai.clear_shorts();
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
                     let outcome = develop_aside(
                         f,
                         &edit,
@@ -2226,6 +2385,10 @@ pub(super) fn run(
                         (cache.as_ref(), lenses.as_deref()),
                         &mut gpu,
                         &deliver,
+                    );
+                    unified::take_others(
+                        ai.take_others(),
+                        [&mut masks_ai, &mut people_ai, &mut set_ai],
                     );
                     deliver(outcome);
                 }
@@ -2536,6 +2699,13 @@ pub(super) fn run(
                 // it is empty or gives way; a card the editor needs
                 // gives it back with the rest (§421, `drop_sessions`).
                 ai.keep_depth(true);
+                // The window's row for these: this frame and those
+                // behind it.
+                let behind = lock.lock().expect("worker queue").masks_for.len();
+                deliver(Outcome::MasksWaiting {
+                    frames: behind + 1,
+                    held: false,
+                });
                 let made = masks_for(&frame, ai, lenses.as_deref(), &waiting);
                 // Given way to the editor: let go too, the user's work
                 // may want the card for longer than the queue waits.
@@ -2566,7 +2736,15 @@ pub(super) fn run(
                             .push_front(frame);
                     }
                 }
-                if lock.lock().expect("worker queue").masks_for.is_empty() {
+                // Those left wait on the editor when this one gave way
+                // or a frame was opened meanwhile: the loop takes none
+                // up until it is closed.
+                let left = lock.lock().expect("worker queue").masks_for.len();
+                deliver(Outcome::MasksWaiting {
+                    frames: left,
+                    held: left > 0 && (made == MasksMade::GaveWay || edited.any_open()),
+                });
+                if left == 0 {
                     masks_ai = None;
                 }
             }
@@ -2854,7 +3032,11 @@ impl Newer<'_> {
         if let Some(job) = q.develop_on_fill_ask.take() {
             q.develop = Some(job);
         }
-        q.stopping || matches!(q.develop, Some(Job::Open { .. } | Job::Develop { .. }))
+        q.stopping
+            || matches!(
+                q.develop,
+                Some(Job::Open { .. } | Job::Develop { .. } | Job::DevelopHeld { .. })
+            )
     }
 }
 
@@ -2950,7 +3132,7 @@ impl Settling<'_> {
         let leaving = q.stopping || matches!(q.develop, Some(Job::Open { .. }));
         let newer = matches!(
             q.develop,
-            Some(Job::Develop { .. } | Job::DevelopAside { .. })
+            Some(Job::Develop { .. } | Job::DevelopHeld { .. } | Job::DevelopAside { .. })
         );
         (leaving && !self.held_for_save)
             || newer
@@ -3197,10 +3379,31 @@ fn facts_xtrans(facts: &crate::stages::Facts) -> bool {
     matches!(&facts.input, crate::stages::InputKind::Raw { pattern: Some(p), .. } if p.is_xtrans())
 }
 
+/// [`swap_base_decoded`] with no decode kept beside the leaving base.
+#[cfg(test)]
+pub(super) fn swap_base(
+    base: &mut Option<FrameKept>,
+    shelf: &mut Shelf,
+    (leaving, coming): (Option<FileKey>, Option<(&FileKey, &Input)>),
+    made_under: (&Edit, u8, StandsIn<'_>),
+    gpu: Option<&greycard_gpu::Context>,
+    lenses: Option<&greycard_lens::Database>,
+) {
+    swap_base_decoded(
+        base,
+        shelf,
+        (leaving, coming),
+        None,
+        made_under,
+        gpu,
+        lenses,
+    );
+}
+
 /// The open frame's base set aside for the frame `coming` to be
 /// opened under `edit` at `turn`: what the frame in hand kept put on
-/// the shelf as the frame `leaving`'s, its learned pair with it, and
-/// the coming frame's taken back from the shelf when it is there for
+/// the shelf as the frame `leaving`'s, and the coming frame's taken
+/// back from the shelf when it is there for
 /// the same file with a base the walk of `edit` at `turn` starts from,
 /// the engine's own path standing in for the learned denoiser where
 /// `stands_in` says it would for an edit ([`stands_in`]): for the
@@ -3214,10 +3417,15 @@ fn facts_xtrans(facts: &crate::stages::Facts) -> bool {
 /// own; the shelf is brought under its budget only after, so the base
 /// taken back is never one it lets go. A file the file system would
 /// not answer for (`None`) is not shelved or taken.
-pub(super) fn swap_base(
+///
+/// The leaving frame's decode (`left_decode`) is kept beside its base,
+/// so a return to the file takes it rather than decoding the file again
+/// ([`Shelf::decoded`]).
+pub(super) fn swap_base_decoded(
     base: &mut Option<FrameKept>,
     shelf: &mut Shelf,
     (leaving, coming): (Option<FileKey>, Option<(&FileKey, &Input)>),
+    left_decode: Option<Decoded>,
     (edit, turn, stands_in): (&Edit, u8, StandsIn<'_>),
     gpu: Option<&greycard_gpu::Context>,
     lenses: Option<&greycard_lens::Database>,
@@ -3228,7 +3436,7 @@ pub(super) fn swap_base(
         }
         if let Some(file) = leaving {
             let standing = stands_in(&b.edit, facts_xtrans(&b.facts));
-            shelf.put(file, b, standing);
+            shelf.put_decoded(file, b, standing, left_decode);
         }
     }
     if let Some((file, opened)) = coming
@@ -3241,7 +3449,8 @@ pub(super) fn swap_base(
         )
     {
         // The shelf matched the file's path, stat, and decode: the
-        // frame opened is the one the base was made from, read again.
+        // frame opened is the one the base was made from, read again
+        // or kept beside the base.
         b.kept.adopt(&opened.walked());
         let line = format!("the base of {} from the shelf", file_label(&file.path));
         tracing::info!("{line}");

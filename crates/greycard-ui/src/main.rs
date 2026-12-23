@@ -24,6 +24,8 @@ mod carry;
 mod cells;
 mod chooser;
 mod clipboard;
+#[cfg(test)]
+mod data_for_tests;
 mod edited;
 mod entry;
 mod finder;
@@ -63,6 +65,7 @@ mod stacks;
 mod sync;
 #[cfg(test)]
 pub(crate) mod testing;
+mod toast;
 #[cfg(test)]
 mod toggles;
 mod tree;
@@ -74,9 +77,9 @@ mod window_fit;
 // The modules with no window in them, in the library beside this
 // binary; named here as they were when they were the binary's own.
 pub(crate) use greycard_ui::{
-    archive, carried, collections, cull, delete, display, edit_in, export_name, export_queue,
-    files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log, move_frames,
-    naming, outline, placeholder, preset_fit, scrolling, selection, sort, strip, tags,
+    archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
+    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
+    move_frames, naming, outline, placeholder, preset_fit, scrolling, selection, sort, strip, tags,
     tool_results, wheel, zoom,
 };
 
@@ -434,9 +437,12 @@ struct Cli {
     /// writes it: point it at a scratch folder), sort (the grid's
     /// Sort menu, open; with --grid), keys (the keys sheet, as ?
     /// opens it), help (the Help menu, open), jobs (the jobs list,
-    /// open over a sample of jobs), zoom (the Fit
-    /// button's menu of zooms, open), or wb-presets (the white
-    /// balance's presets, open off Auto)
+    /// open over a sample of jobs), export-menu (the top bar's
+    /// Export menu, open), zoom (the Fit
+    /// button's menu of zooms, open), wb-presets (the white
+    /// balance's presets, open off Auto), strip-filter (the strip
+    /// bar's filter popover, open), or strip-marks (the strip bar's
+    /// marks of the selection, up as under the pointer)
     #[arg(long, value_name = "NAME", value_parser = capture::Shown::sheet, conflicts_with = "tool")]
     sheet: Option<capture::Shown>,
     /// Open the frame menu over this row of the strip (from 0), or of
@@ -714,6 +720,11 @@ enum Fetch {
     /// Every model this machine runs, at once, asked once unprompted
     /// (`panel::models::offer_once`).
     Every,
+    /// Intel's OpenVINO provider, for the learned denoiser on this
+    /// machine's NPU, offered after a develop that ran the denoiser
+    /// (`panel::assets::offer_npu_once`): declined, the denoiser stays
+    /// where it ran, and it is not offered again this session.
+    Npu(&'static greycard_ai::Runtime),
 }
 
 /// A change to one frame's sidecar, by its number in the list, made
@@ -853,6 +864,7 @@ impl State {
                 settings_file: None,
                 batch: false,
                 app: app.as_weak(),
+                toasts: Default::default(),
             },
             sheets: owners::Sheets {
                 delete_asked: None,
@@ -865,6 +877,7 @@ impl State {
                 look_rename_generation: 0,
                 look_renaming: None,
                 time_shift: Default::default(),
+                position: Default::default(),
                 deleting: None,
                 moving: None,
                 move_confirm: None,
@@ -883,6 +896,7 @@ impl State {
                 lenses_retry: slint::Timer::default(),
                 models: Default::default(),
                 film: Default::default(),
+                local_previews: Default::default(),
                 preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),
                 sync_checks: carry::Checks::new(Vec::new(), |_| false),
@@ -929,10 +943,10 @@ impl State {
                 loupe_cull: false,
                 show_developed: false,
                 developed: None,
-                notice_timer: slint::Timer::default(),
                 badge_timer: slint::Timer::default(),
                 tags: tags::History::default(),
                 hold: None,
+                left: None,
                 placeholder: None,
                 // Previews come back to the UI thread as the worker's do.
                 prefetch: {
@@ -1055,10 +1069,16 @@ impl State {
                 shown_white: None,
                 debounce: slint::Timer::default(),
                 live: None,
+                send_now: false,
+                held_reduced: Default::default(),
                 save_timer: slint::Timer::default(),
+                moving: None,
+                checked: Vec::new(),
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
                 zoom: 0.0,
+                fill: false,
+                crop_mode: false,
                 mat: false,
                 center: (0.0, 0.0),
                 seen_told: None,
@@ -1082,6 +1102,8 @@ impl State {
                 curve_drag: None,
                 hover: None,
                 hover_shown: None,
+                readouts: Vec::new(),
+                readouts_luma_only: false,
                 // Nothing until a develop says so: a turn pressed
                 // before one lands must not measure the frame by the
                 // last frame's shape, or by a square.
@@ -1108,6 +1130,8 @@ impl State {
                 choosing: None,
                 part_pending: None,
                 landscape_pending: None,
+                people_asked: false,
+                landscape_asked: false,
                 landscape_offer: None,
                 part_asks: HashMap::new(),
                 part_dismissed: Default::default(),
@@ -1172,6 +1196,7 @@ impl State {
                 white_profile: None,
                 mask_handles: Rc::new(VecModel::default()),
                 mask_line_angles: Rc::new(VecModel::default()),
+                mask_line_curves: Rc::new(VecModel::default()),
                 mask_boxes: Rc::new(VecModel::default()),
                 mask_picks: Rc::new(VecModel::default()),
                 person_boxes: Rc::new(VecModel::default()),
@@ -1235,6 +1260,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     sidebars::show(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);
+    window_fit::menu_bar::install(app, &state);
     window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);
     panel::filter_columns::install(app, &state);
@@ -1243,6 +1269,8 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::look_remove::install(app, &state);
     panel::look_rename::install(app, &state);
     panel::time_shift::install(app, &state, &worker);
+    panel::position::install(app, &state, &worker);
+    panel::geotag::install(app, &state, &worker);
     panel::look_preview::install(app, &state);
     panel::archive::install(app, &state, &worker);
     sync::install(app, &state);
@@ -1257,6 +1285,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
     panel::export_profiles::install(app, &state);
+    panel::export_menu::install(app, &state, &worker);
     panel::export_queue::install(app, &state, &worker);
     panel::queue_view::install(app, &state, &worker);
     panel::edit::install(app, &state, &worker);
@@ -1274,8 +1303,10 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::prefs::install(app, &state, &worker);
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
+    panel::strip_bar::install(app, &state, &worker);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
+    toast::install(app, &state.borrow().window.toasts);
     panel::edit_in::install(app, &state, &worker);
     panel::versions::install(app, &state, &worker);
     panel::import::install(app, &state, &worker);
@@ -1293,6 +1324,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::map::install(app, &state, &worker);
     app.on_tab_panes(panes::tab);
     tree::install(app, &state, &worker);
+    panel::local_previews::install(app, &state, &worker);
     report::install(app, &state);
     update::install(app, &state);
 

@@ -353,6 +353,12 @@ pub(crate) fn ui_scale_typed(app: &App) -> Option<u32> {
     (now != was).then_some(now)
 }
 
+/// Persist the photo info card's expanded state when toggled.
+pub(crate) fn info_toggled(st: &State, app: &App) {
+    let on = app.get_info_expanded();
+    keep(st, |s| s.info_expanded = on);
+}
+
 /// Ctrl and the wheel sizing the grid's cells, or only scrolling:
 /// kept as flipped.
 pub(crate) fn wheel_resizes_changed(st: &State, app: &App) {
@@ -507,8 +513,8 @@ pub(crate) fn thumb_cache_words(shown: CacheShown) -> String {
         CacheShown::Known { usage, cap: 0, .. } => {
             let all = usage.total();
             tr!(
-                "Off. {n} picture from before, {mb} MB."
-                    | "Off. {n} pictures from before, {mb} MB." % all.entries,
+                "Off. {n} thumbnail from before, {mb} MB."
+                    | "Off. {n} thumbnails from before, {mb} MB." % all.entries,
                 mb = one(all.bytes)
             )
         }
@@ -910,6 +916,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             tracing::info!("back to Library: {name}");
         });
     }
+    // What a mouse's side buttons do.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_side_buttons_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = settings::named(&settings::SIDE_BUTTONS, &app.get_side_buttons());
+            app.set_side_buttons(name.into());
+            keep(&state.borrow(), |s| s.side_buttons = name.into());
+            tracing::info!("side buttons: {name}");
+        });
+    }
     // The scroll bars' way and size, as the palette is.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -1193,6 +1212,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             wheel_resizes_changed(&state.borrow(), &app);
         });
     }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_info_toggled(move || {
+            if let Some(app) = app_weak.upgrade() {
+                info_toggled(&state.borrow(), &app);
+            }
+        });
+    }
     // One section of the panel open at a time: kept as flipped.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -1204,15 +1231,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             keep(&state.borrow(), |s| s.one_section = on);
         });
     }
-    // The panels' arrows only under the pointer: kept as flipped.
+    // The filmstrip's selected frame kept centered: kept as flipped.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_quiet_arrows_changed(move || {
+        app.on_strip_centered_changed(move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let on = app.get_quiet_arrows();
-            keep(&state.borrow(), |s| s.quiet_arrows = on);
+            let on = app.get_strip_centered();
+            keep(&state.borrow(), |s| s.strip_centered = on);
         });
     }
     // The aspect an uncropped frame's crop opens at: kept as chosen.
@@ -1352,7 +1379,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if let Err(e) = spawned {
                 tracing::warn!("sidecars move: {e}");
                 MOVING.store(false, std::sync::atomic::Ordering::SeqCst);
-                app.set_settings_note(tr!("The sidecars couldn't be moved; see the log.").into());
+                app.set_settings_note(tr!("The sidecars could not be moved; see the log.").into());
             }
         });
     }

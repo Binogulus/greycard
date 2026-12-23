@@ -6,7 +6,6 @@ use crate::border::Color;
 use crate::watermark::{Kind, Position};
 use greycard_edit::{Adjustment, BlackWhite, DisplayCurve, Edit, Grading, Tint};
 use lcms2::{Intent, PixelFormat, Profile, Transform};
-use std::path::PathBuf;
 
 const W: usize = 96;
 const H: usize = 8;
@@ -87,13 +86,10 @@ fn samples(r: &Rendered) -> Vec<f32> {
     }
 }
 
-/// A scratch folder of the test's own, emptied first; the ProPhoto
-/// tests' too.
-pub(super) fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("greycard-{name}-{}", std::process::id()));
-    crate::testing::remove_dir_retry(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A scratch folder of the test's own, removed when the guard drops;
+/// the ProPhoto tests' too.
+pub(super) fn scratch(name: &str) -> greycard_core::testing::Scratch {
+    greycard_core::testing::Scratch::new(name)
 }
 
 /// Edits that leave a neutral picture neutral, each through different
@@ -134,6 +130,7 @@ fn neutral_edits() -> Vec<(&'static str, Edit)> {
                 shape: greycard_edit::mask::Shape::Linear {
                     from: [0.2, 0.0],
                     to: [0.8, 0.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             });
@@ -188,6 +185,7 @@ fn toned() -> Vec<(&'static str, WorkingImage, Edit)> {
                                 shape: Shape::Linear {
                                     from: [from, 0.0],
                                     to: [to, 0.0],
+                                    curvature: 0.0,
                                 },
                                 ..Default::default()
                             }],
@@ -463,10 +461,14 @@ fn a_grey_file_is_one_channel_under_its_profile() {
                 }
             };
             assert_eq!(embedded(&path, &bytes), Some(icc.clone()), "{what}");
+            // With the switch off a grey file keeps its profile, which
+            // says how to read it; a WebP's file is sRGB, which may go
+            // without.
             settings.embed_profile = false;
             write(&r, &settings, &path, None, &origin).unwrap();
             let bytes = std::fs::read(&path).unwrap();
-            assert_eq!(embedded(&path, &bytes), None, "{what}");
+            let kept = (format != Format::WebP).then(|| icc.clone());
+            assert_eq!(embedded(&path, &bytes), kept, "{what}");
             // Three channels under a grey space, or one under a color
             // space, are no file.
             let color = rendered(

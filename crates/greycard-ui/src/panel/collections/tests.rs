@@ -22,7 +22,8 @@ fn setup(what: &str) -> Setup {
     let dir = crate::testing::scratch_dir(&format!("coll-{what}"));
     std::fs::create_dir_all(dir.join("photos").join("shoot")).unwrap();
     std::fs::create_dir_all(dir.join("photos").join("selects")).unwrap();
-    let dir = dunce::canonicalize(&dir).unwrap();
+    // Canonical already; the callers remove it.
+    let dir = dir.keep();
     let root = dir.join("photos");
     let (shoot, selects) = (root.join("shoot"), root.join("selects"));
     let files: Vec<PathBuf> = ["x.tif", "y.tif", "z.tif"]
@@ -356,7 +357,7 @@ fn the_menu_and_the_sidebar_make_fill_and_open_a_collection() {
     );
     // B again on y, all of it in: out again.
     crate::testing::press(app, "b");
-    assert_eq!(app.get_status(), "1 frame taken out of Clients/Cover picks");
+    assert_eq!(app.get_status(), "1 frame removed from Clients/Cover picks");
     assert_eq!(hints(&s, &id), ["shoot/x.tif", "shoot/z.tif"]);
     // The selects' x through the menu: already in, its hint moved.
     let copy = row_of(&state.borrow(), &s.copy);
@@ -414,7 +415,7 @@ fn a_drag_in_the_grid_reorders_the_collection() {
         ["shoot/x.tif", "shoot/y.tif", "shoot/z.tif"]
     );
     app.invoke_select(1);
-    // A cell, by its name under the picture: a point on its picture.
+    // A cell, by its name above the picture: a point on its picture.
     let at = |name: &str| {
         app.window()
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
@@ -425,7 +426,7 @@ fn a_drag_in_the_grid_reorders_the_collection() {
             .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
             .unwrap_or_else(|| panic!("no cell {name}"));
         let (p, size) = (e.absolute_position(), e.size());
-        (p.x + size.width / 2.0, p.y - 30.0)
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
     };
     let (zx, zy) = at("z.tif");
     let (xx, xy) = at("x.tif");
@@ -1116,7 +1117,7 @@ fn a_version_in_a_collection_is_its_own_tile_and_mark() {
     // B on Warm, all of it in: Warm out, the original kept.
     app.invoke_select(row);
     crate::testing::press(app, "b");
-    assert_eq!(app.get_status(), "1 frame taken out of Warm ones");
+    assert_eq!(app.get_status(), "1 frame removed from Warm ones");
     assert_eq!(marks(app), [true, true, false, false, false]);
     assert_eq!(file_of(&s, &id)["version"], 1, "no version left in it");
     crate::testing::press(app, "b");
@@ -2098,7 +2099,8 @@ fn no_list_fed_menu_passes_the_texture_limit() {
             settle(app);
         }
 
-        // The recent folders, under the folder's name.
+        // The recent folders, in the strip's source menu, the one
+        // place they are offered.
         let folders: Vec<crate::RecentFolder> = (0..n)
             .map(|i| crate::RecentFolder {
                 title: format!("Folder {i:04}").into(),
@@ -2108,11 +2110,15 @@ fn no_list_fed_menu_passes_the_texture_limit() {
             .collect();
         app.set_grid_open(false);
         app.set_open_folder_name("Here".into());
+        // The collections come first in the source menu, and a menu
+        // past the window's height scrolls, making its rows as they
+        // come in. With none, the recent folders are the rows it makes.
+        app.set_collections(ModelRc::default());
         app.set_recent_folders(ModelRc::new(VecModel::from(folders)));
         settle(app);
-        ElementHandle::find_by_element_type_name(app, "FolderName")
+        ElementHandle::find_by_element_id(app, "StripBar::strip-source")
             .next()
-            .unwrap()
+            .expect("the strip's source")
             .invoke_accessible_default_action();
         settle(app);
         fits("Recent folders", menu_entries_starting(app, "Folder "), 2);
@@ -2250,4 +2256,157 @@ fn the_grids_dropdown_lists_the_saved_filters_and_puts_one_on() {
     crate::testing::press(&app, slint::platform::Key::Return);
     settle(&app);
     assert_eq!(state.borrow().views.filter.text, "night");
+}
+
+/// The shoot's v, w, x, y, and z in collection `name`, in that order,
+/// opened in the grid or the loupe.
+fn five_open(s: &mut Setup, name: &str, grid: bool) -> String {
+    let shoot = s.files[0].parent().unwrap().to_path_buf();
+    for (n, seed) in [("v.tif", 4), ("w.tif", 5)] {
+        write_frame(&shoot.join(n), &R5, seed);
+    }
+    s.writer
+        .index_tree(&s.dir.join("photos"), &mut |_| {})
+        .unwrap();
+    let frames: Vec<Frame> = ["v", "w", "x", "y", "z"]
+        .iter()
+        .map(|n| {
+            let p = shoot.join(format!("{n}.tif"));
+            let hash = greycard_library::hash_file(&p).unwrap();
+            (hash, greycard_library::key_path(&p), None)
+        })
+        .collect();
+    let mut c = Collection::new(name);
+    c.add(&frames);
+    let id = c.id.clone();
+    {
+        let mut st = s.state.borrow_mut();
+        st.views.collections.list.push(c);
+        st.views.collections.save(&id);
+        // As after the window's rendering setup: an opened list opens
+        // its frame then and there.
+        st.launch.setup_ran = true;
+    }
+    s.app.set_grid_open(grid);
+    s.app.invoke_collection_picked(id.as_str().into());
+    land_sent(&s.state, &s.app, &s.worker);
+    id
+}
+
+/// The name of the frame on screen.
+fn on_screen(st: &State) -> String {
+    let f = crate::panel::visited::frame_of(st).unwrap();
+    f.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+fn shoot_names(st: &State) -> Vec<String> {
+    st.files
+        .iter()
+        .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A frame taken out of the collection open, by the menu or by B,
+/// gives way to the one after it, else to the one before (issue 742):
+/// one frame or several, in the grid or the loupe.
+#[test]
+fn a_frame_taken_out_of_the_collection_open_gives_way_to_the_next() {
+    for grid in [true, false] {
+        let mut s = setup(if grid {
+            "out-next-grid"
+        } else {
+            "out-next-loupe"
+        });
+        let id = five_open(&mut s, "Picks", grid);
+        let (app, state, worker) = (&s.app, &s.state, &s.worker);
+        assert_eq!(
+            shoot_names(&state.borrow()),
+            ["v.tif", "w.tif", "x.tif", "y.tif", "z.tif"]
+        );
+        // The menu's Remove on x: y next.
+        app.invoke_select(2);
+        app.invoke_frame_menu_asked(2);
+        app.invoke_collection_menu_remove(id.as_str().into());
+        land_sent(state, app, worker);
+        assert_eq!(
+            shoot_names(&state.borrow()),
+            ["v.tif", "w.tif", "y.tif", "z.tif"]
+        );
+        assert_eq!(on_screen(&state.borrow()), "y.tif", "grid {grid}");
+        // B on w and y together, y on screen: z next.
+        app.invoke_select(2);
+        state.borrow_mut().views.picked = vec![1, 2];
+        crate::testing::press(app, "b");
+        land_sent(state, app, worker);
+        assert_eq!(shoot_names(&state.borrow()), ["v.tif", "z.tif"]);
+        assert_eq!(on_screen(&state.borrow()), "z.tif", "grid {grid}");
+        // The last one out: the one before it.
+        app.invoke_select(1);
+        crate::testing::press(app, "b");
+        land_sent(state, app, worker);
+        assert_eq!(shoot_names(&state.borrow()), ["v.tif"]);
+        assert_eq!(on_screen(&state.borrow()), "v.tif", "grid {grid}");
+        teardown(s);
+    }
+}
+
+/// In an order chosen, the frame after is the one after as shown, not
+/// as the collection keeps them.
+#[test]
+fn a_frame_taken_out_gives_way_to_the_next_as_shown() {
+    let mut s = setup("out-next-sorted");
+    let id = five_open(&mut s, "Backward", true);
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let view = View::Collection { id: id.clone() };
+    let descending = greycard_library::Order::new(greycard_library::SortBy::Name, true);
+    state
+        .borrow_mut()
+        .views
+        .sort
+        .set(&view, crate::sort::Choice::By(descending));
+    app.invoke_collection_picked(id.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(
+        shoot_names(&state.borrow()),
+        ["z.tif", "y.tif", "x.tif", "w.tif", "v.tif"]
+    );
+    // B on x: w, the next as shown, where y is the next as kept.
+    app.invoke_select(2);
+    crate::testing::press(app, "b");
+    land_sent(state, app, worker);
+    assert_eq!(on_screen(&state.borrow()), "w.tif");
+    teardown(s);
+}
+
+/// A frame taken out of a collection not the one open leaves the view
+/// where it is.
+#[test]
+fn a_frame_taken_out_of_another_collection_moves_nothing() {
+    let mut s = setup("out-other");
+    let other = five_open(&mut s, "Other", true);
+    let open = {
+        let st = s.state.borrow();
+        let c = st.views.collections.collection(&other).unwrap();
+        let mut copy = Collection::new("Open");
+        copy.refs = c.refs.clone();
+        copy
+    };
+    let id = open.id.clone();
+    {
+        let mut st = s.state.borrow_mut();
+        st.views.collections.list.push(open);
+        st.views.collections.save(&id);
+    }
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    app.invoke_collection_picked(id.as_str().into());
+    land_sent(state, app, worker);
+    app.invoke_select(3);
+    app.invoke_frame_menu_asked(3);
+    app.invoke_collection_menu_remove(other.as_str().into());
+    assert_eq!(app.get_status(), "1 frame removed from Other");
+    land_sent(state, app, worker);
+    assert_eq!(state.borrow().views.view, View::Collection { id });
+    assert_eq!(shoot_names(&state.borrow()).len(), 5);
+    assert_eq!(on_screen(&state.borrow()), "y.tif");
+    teardown(s);
 }

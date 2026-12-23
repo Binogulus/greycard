@@ -820,8 +820,8 @@ pub struct DngTags {
     /// burst keeps its highlights by storing the merge darker, and says
     /// here by how much. Carried, and applied by nothing here: how
     /// bright a scene is shown is the consumer's tone mapping (see
-    /// `greycard_edit::baseline` for the rule it waits on). `None` when
-    /// the file has none, which is not the same as a zero.
+    /// `greycard_edit::baseline` for the rule a new edit opens by).
+    /// `None` when the file has none, which is not the same as a zero.
     pub baseline_exposure: Option<f32>,
     /// The opcodes of `OpcodeList1` and `OpcodeList2` the develop runs,
     /// the first's then the second's, each in its file order: bad-pixel
@@ -829,9 +829,9 @@ pub struct DngTags {
     /// area's) and the second's gain maps, on the linear mosaic before
     /// the demosaic.
     pub mosaic: Vec<crate::opcodes::MosaicOp>,
-    /// The rectilinear warps of `OpcodeList3`, in order: a lens's
-    /// distortion, run on the demosaiced picture of the active area.
-    pub warps: Vec<crate::opcodes::Warp>,
+    /// `OpcodeList3`'s gain maps and rectilinear warps, in file order,
+    /// run on the demosaiced camera RGB of the active area.
+    pub post: Vec<crate::opcodes::PostOp>,
     /// The image `OpcodeList2`'s and `OpcodeList3`'s coordinates are
     /// measured in, in sensor samples: the DNG's `ActiveArea`, or the
     /// whole frame when `None`.
@@ -873,6 +873,16 @@ pub fn offers_own_render(map: bool, ours: bool, merged: bool) -> bool {
     map && !ours && !merged
 }
 
+/// The one rule for a DNG's `BaselineExposure` as its maker's word for
+/// the camera, which the decode's frame and the header read a new edit
+/// starts from both follow: the tag, in stops, held to ten either way,
+/// and none for a file without it, one we wrote, or a merge of ours,
+/// whose tag is our headroom.
+pub fn makers_baseline(tag: Option<f32>, ours: bool, merged: bool) -> Option<f32> {
+    tag.filter(|s| s.is_finite() && !ours && !merged)
+        .map(|s| s.clamp(-10.0, 10.0))
+}
+
 /// Whether a `Software` tag is greycard's ([`OUR_SOFTWARE`] first).
 pub fn is_ours(software: &str) -> bool {
     software
@@ -882,10 +892,25 @@ pub fn is_ours(software: &str) -> bool {
 }
 
 impl DngTags {
+    /// `OpcodeList3`'s rectilinear warps, in order.
+    pub fn warps(&self) -> impl Iterator<Item = &crate::opcodes::Warp> {
+        crate::opcodes::warps_of(&self.post)
+    }
+
+    /// Whether the file carries any `GainMap` opcode (mosaic or
+    /// post-demosaic) to correct its own lens shading.
+    pub fn has_gain_maps(&self) -> bool {
+        crate::opcodes::gain_maps_of(&self.mosaic).next().is_some()
+            || self
+                .post
+                .iter()
+                .any(|op| matches!(op, crate::opcodes::PostOp::GainMap(_)))
+    }
+
     /// Whether the file's warps move each color by its own set: its own
     /// correction of the lateral chromatic aberration.
     pub fn warps_each_color(&self) -> bool {
-        self.warps.iter().any(|w| w.planes.len() > 1)
+        self.warps().any(|w| w.planes.len() > 1)
     }
 }
 
@@ -1093,6 +1118,17 @@ fn number(v: f32) -> String {
 }
 
 impl RawFrame {
+    /// The file's own `ProfileToneCurve` (IFD 0), when the file is not
+    /// one of ours (a merge, a linear DNG of a develop). Offered on the
+    /// Embedded profile behind the **Profile tone curve** switch, and
+    /// part of [`RawFrame::own_render`] when the file also carries a
+    /// `ProfileGainTableMap`.
+    pub fn own_tone_curve(&self) -> Option<std::sync::Arc<crate::tone_curve::ToneCurve>> {
+        (!self.dng.ours && self.dng.merged.is_none())
+            .then(|| self.dng.tone_curve.clone())
+            .flatten()
+    }
+
     /// Whether the file carries its own render beyond its colors: a
     /// `ProfileGainTableMap`, a phone's local tone mapping, read at the
     /// file's `BaselineExposure` and toned by [`RawFrame::own_curve`].

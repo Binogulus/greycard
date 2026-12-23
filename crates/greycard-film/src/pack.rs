@@ -8,10 +8,24 @@
 //! `src/spektrafilm/profiles/io.py` (`ProfileInfo`, `ProfileData`,
 //! `DensityCurvesModel`, `profile_from_dict`, `_validate_profile`), and
 //! the neutral filter lookup from `runtime/params_builder.py`
-//! (`apply_database_neutral_print_filters`), copyright 2026 Andrea Volpato,
+//! (`apply_database_neutral_print_filters`), and the DIR-coupler preset
+//! lookup from `experimental` at `28bf883` (`data/presets_loader.py`
+//! `read_coupler_presets`, `runtime/params_builder.py`
+//! `_apply_couplers_preset`), copyright 2026 Andrea Volpato,
 //! GPL-3.0-or-later as the project's CITATION.cff states it. The
 //! files themselves are not ours and are not in this repository: the
 //! profiles are CC BY-SA 4.0, copyright Andrea Volpato.
+//!
+//! A black and white stock (`channel_model` "bw") is one emulsion, and
+//! the data darktable's pack carries for one (darktable-spektrafilm,
+//! pack 0.3.3) may hold a family of developments: a curve, a base, a
+//! sublayer split, and a curve model row a development time. We pick
+//! one ([`Development`], the middle by default, as upstream's
+//! `select_development_time(None)` does and darktable's
+//! `sf_profile_load` in `src/common/spektra_sim.c` follows) and widen
+//! the emulsion to three identical channels, so the model downstream
+//! stays three-channel; the reading of those shapes follows that
+//! darktable file (© darktable developers, GPL-3.0-or-later).
 //!
 //! The pack is untrusted input. Every file is read whole under a size
 //! cap, every array's shape is checked before it is used, and a
@@ -20,7 +34,7 @@
 //! has them (the spectral densities, at bands a datasheet does not
 //! cover) and refuse it where a NaN would mean a broken file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -37,6 +51,7 @@ pub mod layout {
     pub const KG3: &str = "filters/heat_absorbing/schott/KG3.csv";
     pub const SPECTRA: &str = "luts/spectral_upsampling/irradiance_xy_tc.npy";
     pub const LICENSE: &str = "license/SPEKTRAFILM_LICENSE.txt";
+    pub const COUPLERS_PRESETS: &str = "presets/couplers.toml";
 }
 
 /// The caps on what we read. Upstream's own files are far under each:
@@ -47,11 +62,14 @@ pub mod limits {
     pub const NEUTRAL_BYTES: u64 = 4 << 20;
     pub const NEUTRAL_ENTRIES: usize = 100_000;
     pub const CSV_BYTES: u64 = 1 << 20;
+    pub const PRESETS_BYTES: u64 = 1 << 20;
     pub const SPECTRA_BYTES: u64 = 64 << 20;
     /// The upsampling table's side, at most.
     pub const SPECTRA_SIDE: usize = 1024;
     /// The longest density curve.
     pub const CURVE_POINTS: usize = 4096;
+    /// The most development times a black and white stock lists.
+    pub const DEVELOPMENTS: usize = 16;
     pub const ID_CHARS: usize = 128;
 }
 
@@ -94,10 +112,41 @@ pub enum Antihalation {
     No,
 }
 
+/// Three dye layers, or one black and white emulsion widened to three
+/// identical channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channels {
     Color,
     Bw,
+}
+
+/// Which development of a black and white stock's family is read.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Development {
+    /// The middle time, the lower of the two for an even count:
+    /// upstream's and darktable's default.
+    #[default]
+    Middle,
+    /// The time nearest this many minutes, the first of a tie.
+    Minutes(f64),
+}
+
+impl Development {
+    /// The index among `times` this picks; `times` is not empty.
+    fn pick(self, times: &[f64]) -> usize {
+        match self {
+            Self::Minutes(m) if m.is_finite() => {
+                let mut best = 0;
+                for (i, t) in times.iter().enumerate() {
+                    if (t - m).abs() < (times[best] - m).abs() {
+                        best = i;
+                    }
+                }
+                best
+            }
+            _ => (times.len() - 1) / 2,
+        }
+    }
 }
 
 /// A profile's provenance, as its file states it.
@@ -135,6 +184,11 @@ pub struct Profile {
     /// film and a print stock.
     pub target_print: Option<String>,
     pub channels: Channels,
+    /// A black and white stock's development times, minutes, when it
+    /// carries a family of them; empty otherwise.
+    pub development_times: Vec<f64>,
+    /// The development time read of [`Profile::development_times`].
+    pub development_time: Option<f64>,
     /// `status_M` or `status_A`.
     pub densitometer: String,
     pub log_sensitivity_density_over_min: f64,
@@ -144,13 +198,15 @@ pub struct Profile {
     pub viewing_illuminant: Illuminant,
     pub metadata: Metadata,
     /// Per band, the log10 sensitivity of each layer, red, green, blue.
+    /// NaN at bands the data does not cover, read as no sensitivity.
     pub log_sensitivity: Box<[[f64; 3]; BANDS]>,
     /// Per band, each dye's spectral density, cyan, magenta, yellow.
     /// NaN at bands the data does not cover.
     pub channel_density: Box<[[f64; 3]; BANDS]>,
     /// The base's (and fog's) spectral density. NaN where uncovered.
     pub base_density: Box<Spectrum>,
-    /// The spectral density of a mid-scale neutral. NaN where uncovered.
+    /// The spectral density of a mid-scale neutral. NaN where uncovered,
+    /// and throughout for a stock that gives none.
     pub midscale_neutral_density: Box<Spectrum>,
     /// The density curves' log10 exposures, increasing.
     pub log_exposure: Vec<f64>,
@@ -172,6 +228,13 @@ impl Profile {
     /// A profile from its JSON, named `stem` for the errors and checked
     /// against its own id.
     pub fn from_json(bytes: &[u8], stem: &str) -> Result<Self, Error> {
+        Self::from_json_at(bytes, stem, Development::Middle)
+    }
+
+    /// [`Profile::from_json`] with a black and white stock's family of
+    /// developments read at `development`; a stock without one reads as
+    /// it would anyway.
+    pub fn from_json_at(bytes: &[u8], stem: &str, development: Development) -> Result<Self, Error> {
         let file = format!("{}/{stem}.json", layout::PROFILES);
         let raw: RawProfile = serde_json::from_slice(bytes).map_err(|e| Error::Json {
             file: file.clone(),
@@ -181,7 +244,7 @@ impl Profile {
             file: file.clone(),
             why,
         };
-        convert(raw, stem).map_err(invalid)
+        convert(raw, stem, development).map_err(invalid)
     }
 
     pub fn is_film(&self) -> bool {
@@ -191,6 +254,16 @@ impl Profile {
     /// A stock prints are made on: a paper, or a cine print film.
     pub fn is_print(&self) -> bool {
         self.stage == Stage::Printing
+    }
+
+    /// A film that is the picture itself, scanned rather than printed:
+    /// a slide.
+    pub fn is_slide(&self) -> bool {
+        self.is_film() && self.polarity == Polarity::Positive
+    }
+
+    pub fn is_bw(&self) -> bool {
+        self.channels == Channels::Bw
     }
 }
 
@@ -299,6 +372,105 @@ impl SpectraTable {
     }
 }
 
+/// Per-stock DIR-coupler gamma presets from `presets/couplers.toml`
+/// (upstream `spektrafilm` `experimental` `28bf883`, CC BY-SA 4.0).
+/// Lookup follows `_apply_couplers_preset`:
+/// `defaults.<color|bw>.<positive|negative>`, then
+/// `defaults.color.negative.cine.<tungsten|daylight>` for color cine
+/// negatives, then `[<stock_id>]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CouplersPresets {
+    root: toml::Table,
+}
+
+impl CouplersPresets {
+    pub fn from_toml(bytes: &[u8]) -> Result<Self, Error> {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid {
+            file: layout::COUPLERS_PRESETS.into(),
+            why: format!("not UTF-8: {e}"),
+        })?;
+        let root: toml::Table = toml::from_str(text).map_err(|e| Error::Invalid {
+            file: layout::COUPLERS_PRESETS.into(),
+            why: format!("TOML: {e}"),
+        })?;
+        for (ch, pol) in [
+            ("color", "positive"),
+            ("color", "negative"),
+            ("bw", "positive"),
+            ("bw", "negative"),
+        ] {
+            if sub_table(&root, &["defaults", ch, pol]).is_none() {
+                return Err(Error::Invalid {
+                    file: layout::COUPLERS_PRESETS.into(),
+                    why: format!("missing [defaults.{ch}.{pol}]"),
+                });
+            }
+        }
+        Ok(Self { root })
+    }
+
+    /// The DIR-coupler parameters for `p` from this table, with
+    /// upstream `experimental`'s Langmuir saturation enabled. Only the
+    /// stocks in [`Pack::preset_stocks`] take them
+    /// ([`Pack::couplers_for`]).
+    pub fn for_profile(&self, p: &Profile) -> crate::curves::Couplers {
+        let mut out = crate::curves::Couplers::for_profile(p);
+        out.langmuir = true;
+        let ch = if p.is_bw() { "bw" } else { "color" };
+        let pol = if p.is_slide() { "positive" } else { "negative" };
+        let mut apply = |t: Option<&toml::Table>| {
+            let Some(t) = t else { return };
+            if let Some(v) = toml_arr::<3>(t, "gamma_samelayer_rgb") {
+                out.samelayer = v;
+            }
+            if let Some(v) = toml_arr::<2>(t, "gamma_interlayer_r_to_gb") {
+                out.r_to_gb = v;
+            }
+            if let Some(v) = toml_arr::<2>(t, "gamma_interlayer_g_to_rb") {
+                out.g_to_rb = v;
+            }
+            if let Some(v) = toml_arr::<2>(t, "gamma_interlayer_b_to_rg") {
+                out.b_to_rg = v;
+            }
+        };
+        let defaults = sub_table(&self.root, &["defaults", ch, pol]);
+        apply(defaults);
+        if !p.is_bw() && !p.is_slide() && p.use_ == Use::Cine {
+            let branch = match p.reference_illuminant {
+                Illuminant::Incandescent | Illuminant::TungstenKg3 => "tungsten",
+                Illuminant::BlackBody(k) if k < 4000.0 => "tungsten",
+                _ => "daylight",
+            };
+            apply(defaults.and_then(|d| sub_table(d, &["cine", branch])));
+        }
+        apply(sub_table(&self.root, &[p.id.as_str()]));
+        if p.is_bw() {
+            out = out.single_emulsion();
+        }
+        out
+    }
+}
+
+fn sub_table<'a>(root: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Table> {
+    path.iter().try_fold(root, |t, key| t.get(*key)?.as_table())
+}
+
+fn toml_arr<const N: usize>(t: &toml::Table, key: &str) -> Option<[f64; N]> {
+    let arr = t.get(key)?.as_array()?;
+    if arr.len() != N {
+        return None;
+    }
+    let mut out = [0.0; N];
+    for (dst, v) in out.iter_mut().zip(arr) {
+        let x = v.as_float().or_else(|| v.as_integer().map(|i| i as f64))?;
+        if !x.is_finite() {
+            return None;
+        }
+        *dst = x.max(0.0);
+    }
+    Some(out)
+}
+
 /// A pack read whole.
 #[derive(Debug, Clone)]
 pub struct Pack {
@@ -308,6 +480,13 @@ pub struct Pack {
     /// The Schott KG3 heat filter's transmittance on the bands.
     pub kg3: Spectrum,
     pub spectra: SpectraTable,
+    /// Per-stock DIR-coupler presets (`presets/couplers.toml`), when
+    /// shipped by the pack or an overlay entry.
+    pub couplers: Option<CouplersPresets>,
+    /// The stocks that take [`Pack::couplers`]'s gammas and Langmuir
+    /// saturation, by id: the color slides added beside the base pack's
+    /// ([`Pack::add_profiles_pinned`]).
+    pub preset_stocks: BTreeSet<String>,
     /// Each file read, by its path in the pack, with its SHA-256.
     pub hashes: BTreeMap<String, String>,
 }
@@ -331,24 +510,7 @@ impl Pack {
     }
 
     fn read(root: &Path, pin: Option<&BTreeMap<String, String>>) -> Result<Self, Error> {
-        let dir = root.join(layout::PROFILES);
-        let mut stems = Vec::new();
-        let entries = std::fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| Error::io(&dir, e))?;
-            let name = entry.file_name();
-            let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
-                continue;
-            };
-            stems.push(stem.to_string());
-            if stems.len() > limits::PROFILES {
-                return Err(Error::Invalid {
-                    file: layout::PROFILES.into(),
-                    why: format!("over {} profiles", limits::PROFILES),
-                });
-            }
-        }
-        stems.sort();
+        let stems = profile_stems(root)?;
         if stems.is_empty() {
             return Err(Error::Invalid {
                 file: layout::PROFILES.into(),
@@ -369,39 +531,15 @@ impl Pack {
         files.push((layout::NEUTRAL_FILTERS.into(), limits::NEUTRAL_BYTES));
         files.push((layout::KG3.into(), limits::CSV_BYTES));
         files.push((layout::SPECTRA.into(), limits::SPECTRA_BYTES));
+        let want_couplers = pin.is_none() && root.join(layout::COUPLERS_PRESETS).is_file();
+        if want_couplers {
+            files.push((layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES));
+        }
 
         if let Some(pin) = pin {
-            if let Some((extra, _)) = files.iter().find(|(rel, _)| !pin.contains_key(rel)) {
-                return Err(Error::Mismatch {
-                    file: extra.clone(),
-                    why: "not a file of the pack".into(),
-                });
-            }
-            if let Some(missing) = pin.keys().find(|p| !files.iter().any(|(rel, _)| rel == *p)) {
-                return Err(Error::Mismatch {
-                    file: missing.clone(),
-                    why: "missing".into(),
-                });
-            }
+            exactly_pinned(&files, pin)?;
         }
-
-        // Read and hash every file before parsing any.
-        let mut hashes = BTreeMap::new();
-        let mut bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for (rel, cap) in files {
-            let b = read_capped(&root.join(&rel), cap)?;
-            let sha = sha256_hex(&b);
-            if let Some(want) = pin.and_then(|p| p.get(&rel))
-                && *want != sha
-            {
-                return Err(Error::Mismatch {
-                    file: rel,
-                    why: format!("SHA-256 {sha}, {want} wanted"),
-                });
-            }
-            hashes.insert(rel.clone(), sha);
-            bytes.insert(rel, b);
-        }
+        let (hashes, bytes) = read_hashed(root, files, pin)?;
         let take = |rel: &str| bytes.get(rel).map(Vec::as_slice).unwrap_or_default();
 
         let mut profiles = BTreeMap::new();
@@ -416,13 +554,111 @@ impl Pack {
             why,
         })?;
         let spectra = SpectraTable::from_npy(take(layout::SPECTRA))?;
+        let couplers = if want_couplers {
+            Some(CouplersPresets::from_toml(take(layout::COUPLERS_PRESETS))?)
+        } else {
+            None
+        };
         Ok(Self {
             profiles,
             neutral_filters,
             kg3,
             spectra,
+            couplers,
+            preset_stocks: BTreeSet::new(),
             hashes,
         })
+    }
+
+    /// Profiles from another source added to the pack: every
+    /// `profiles/*.json` under `root`, which must be exactly the pinned
+    /// files, each of its hash, read and hashed before any is parsed, as
+    /// [`Pack::open_pinned`] reads. None may be a stock the pack has
+    /// already. All or nothing: on an error the pack is as it was. The
+    /// files' hashes join [`Pack::hashes`], so the pack's id moves with
+    /// them. The color slides among them take the coupler presets
+    /// ([`Pack::preset_stocks`]): their steep curves fold under the
+    /// `spektrafilm` `main` gammas, which the base pack's stocks and the
+    /// black and white ones are rendered with.
+    pub fn add_profiles_pinned(
+        &mut self,
+        root: &Path,
+        pin: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        let prefix = format!("{}/", layout::PROFILES);
+        if let Some(other) = pin
+            .keys()
+            .find(|p| !p.starts_with(&prefix) || !p.ends_with(".json"))
+        {
+            return Err(Error::Mismatch {
+                file: other.clone(),
+                why: "not a profile".into(),
+            });
+        }
+        let stems = profile_stems(root)?;
+        if self.profiles.len() + stems.len() > limits::PROFILES {
+            return Err(Error::Invalid {
+                file: layout::PROFILES.into(),
+                why: format!("over {} profiles", limits::PROFILES),
+            });
+        }
+        let files: Vec<(String, u64)> = stems
+            .iter()
+            .map(|stem| (format!("{prefix}{stem}.json"), limits::PROFILE_BYTES))
+            .collect();
+        exactly_pinned(&files, pin)?;
+        let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
+        let mut added = BTreeMap::new();
+        for stem in &stems {
+            let rel = format!("{prefix}{stem}.json");
+            let p = Profile::from_json(&bytes[&rel], stem)?;
+            if self.profiles.contains_key(&p.id) || self.hashes.contains_key(&rel) {
+                return Err(Error::Mismatch {
+                    file: rel,
+                    why: "a stock the pack has already".into(),
+                });
+            }
+            added.insert(p.id.clone(), p);
+        }
+        self.preset_stocks.extend(
+            added
+                .values()
+                .filter(|p| p.is_film() && p.is_slide() && !p.is_bw())
+                .map(|p| p.id.clone()),
+        );
+        self.profiles.extend(added);
+        self.hashes.extend(hashes);
+        Ok(())
+    }
+
+    /// Required `presets/couplers.toml` read into the pack against a
+    /// pin of that single file: hashed before parsing, all or nothing.
+    /// Its hash joins [`Pack::hashes`], so the pack's id moves with it.
+    pub fn add_couplers_pinned(
+        &mut self,
+        root: &Path,
+        pin: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        let files = vec![(layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES)];
+        exactly_pinned(&files, pin)?;
+        let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
+        let couplers = CouplersPresets::from_toml(&bytes[layout::COUPLERS_PRESETS])?;
+        self.couplers = Some(couplers);
+        self.hashes.extend(hashes);
+        Ok(())
+    }
+
+    /// The DIR-coupler parameters for `p`: the hardcoded `spektrafilm`
+    /// `main` gammas with no Langmuir saturation, or for a stock in
+    /// [`Pack::preset_stocks`] the pack's `presets/couplers.toml`, when
+    /// present, with it. The presets retune every stock, and we find
+    /// skin on the color negatives worse under them, so only the stocks
+    /// that need them take them.
+    pub fn couplers_for(&self, p: &Profile) -> crate::curves::Couplers {
+        match &self.couplers {
+            Some(presets) if self.preset_stocks.contains(&p.id) => presets.for_profile(p),
+            _ => crate::curves::Couplers::for_profile(p),
+        }
     }
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
@@ -450,6 +686,75 @@ impl Pack {
     pub fn id(&self) -> String {
         pack_id(&self.hashes)
     }
+}
+
+/// The stems of the `profiles/*.json` under `root`, sorted, no more
+/// than [`limits::PROFILES`].
+fn profile_stems(root: &Path) -> Result<Vec<String>, Error> {
+    let dir = root.join(layout::PROFILES);
+    let mut stems = Vec::new();
+    let entries = std::fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(&dir, e))?;
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
+        stems.push(stem.to_string());
+        if stems.len() > limits::PROFILES {
+            return Err(Error::Invalid {
+                file: layout::PROFILES.into(),
+                why: format!("over {} profiles", limits::PROFILES),
+            });
+        }
+    }
+    stems.sort();
+    Ok(stems)
+}
+
+/// `files` are exactly the pinned ones: none more, none fewer.
+fn exactly_pinned(files: &[(String, u64)], pin: &BTreeMap<String, String>) -> Result<(), Error> {
+    if let Some((extra, _)) = files.iter().find(|(rel, _)| !pin.contains_key(rel)) {
+        return Err(Error::Mismatch {
+            file: extra.clone(),
+            why: "not a file of the pack".into(),
+        });
+    }
+    if let Some(missing) = pin.keys().find(|p| !files.iter().any(|(rel, _)| rel == *p)) {
+        return Err(Error::Mismatch {
+            file: missing.clone(),
+            why: "missing".into(),
+        });
+    }
+    Ok(())
+}
+
+/// Every file read under its cap and hashed, each compared with its pin
+/// (if any) as soon as it is read, before any is parsed: the hashes,
+/// and the bytes, by path.
+#[allow(clippy::type_complexity)]
+fn read_hashed(
+    root: &Path,
+    files: Vec<(String, u64)>,
+    pin: Option<&BTreeMap<String, String>>,
+) -> Result<(BTreeMap<String, String>, BTreeMap<String, Vec<u8>>), Error> {
+    let mut hashes = BTreeMap::new();
+    let mut bytes = BTreeMap::new();
+    for (rel, cap) in files {
+        let b = read_capped(&root.join(&rel), cap)?;
+        let sha = sha256_hex(&b);
+        if let Some(want) = pin.and_then(|p| p.get(&rel))
+            && *want != sha
+        {
+            return Err(Error::Mismatch {
+                file: rel,
+                why: format!("SHA-256 {sha}, {want} wanted"),
+            });
+        }
+        hashes.insert(rel.clone(), sha);
+        bytes.insert(rel, b);
+    }
+    Ok((hashes, bytes))
 }
 
 /// [`Pack::id`] for a list of files and their hashes.
@@ -601,22 +906,37 @@ fn d_d50() -> String {
 /// A number, or `null` for upstream's NaN.
 type Num = Option<f64>;
 
+/// The window, the surface, and the mid-scale neutral are `null` in a
+/// black and white profile; a field `null` reads as one left out.
 #[derive(Deserialize)]
 struct RawData {
     wavelengths: Vec<Num>,
     log_sensitivity: Vec<Vec<Num>>,
     #[serde(default)]
-    hanatos2025_adaptation_window_params: Vec<Num>,
+    hanatos2025_adaptation_window_params: Option<Vec<Num>>,
     #[serde(default)]
-    hanatos2025_adaptation_surface_params: Vec<Vec<Num>>,
+    hanatos2025_adaptation_surface_params: Option<Vec<Vec<Num>>>,
     channel_density: Vec<Vec<Num>>,
-    base_density: Vec<Num>,
-    midscale_neutral_density: Vec<Num>,
+    base_density: RawBands,
+    midscale_neutral_density: Option<Vec<Num>>,
     log_exposure: Vec<Num>,
     density_curves: Vec<Vec<Num>>,
     #[serde(default)]
     density_curves_layers: Vec<Vec<Vec<Num>>>,
     density_curves_model: RawModel,
+    #[serde(default)]
+    default_development_time: Num,
+    /// A black and white stock's development times, minutes.
+    #[serde(default)]
+    development_time: Option<Vec<Num>>,
+}
+
+/// A spectrum, or per band a row: one number a development time.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawBands {
+    Flat(Vec<Num>),
+    Rows(Vec<Vec<Num>>),
 }
 
 #[derive(Deserialize)]
@@ -632,7 +952,47 @@ fn d_cdfs() -> String {
     "cdfs".into()
 }
 
-fn convert(raw: RawProfile, stem: &str) -> Result<Profile, String> {
+/// How a row of per-channel numbers is read: three dyes' own, or one
+/// emulsion's, widened to three. For the emulsion, a row holds one
+/// number (or three, written widened already), or, for a stock with a
+/// family of developments, one a development time, of which `at` is
+/// read.
+#[derive(Debug, Clone, Copy)]
+enum Width {
+    Color,
+    Mono { family: usize, at: usize },
+}
+
+impl Width {
+    fn read(self, what: &str, row: &[Num], nan_ok: bool) -> Result<[f64; 3], String> {
+        let one = |v: Num| match v {
+            Some(x) => Ok([x; 3]),
+            None if nan_ok => Ok([f64::NAN; 3]),
+            None => Err(format!("{what} has a NaN")),
+        };
+        match self {
+            Self::Color => triple(what, row, nan_ok),
+            Self::Mono { family, at } if family > 1 => {
+                if row.len() != family {
+                    return Err(format!(
+                        "{what}: a row of {}, one a development time ({family}) wanted",
+                        row.len()
+                    ));
+                }
+                one(row[at])
+            }
+            // Written as three, the first is the emulsion's, as
+            // upstream's `match_channels` takes it: three different
+            // numbers never make three channels of one emulsion.
+            Self::Mono { .. } => match row.len() {
+                1 | 3 => one(row[0]),
+                k => Err(format!("{what}: a row of {k}, 1 or 3 wanted")),
+            },
+        }
+    }
+}
+
+fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Profile, String> {
     let info = raw.info;
     let id = info.stock.ok_or("no info.stock")?;
     check_id(&id)?;
@@ -693,10 +1053,86 @@ fn convert(raw: RawProfile, stem: &str) -> Result<Profile, String> {
             spectra::STEP_NM
         ));
     }
-    let log_sensitivity = bands_by_3("log_sensitivity", &d.log_sensitivity, false)?;
-    let channel_density = bands_by_3("channel_density", &d.channel_density, true)?;
-    let base_density = bands("base_density", &d.base_density)?;
-    let midscale_neutral_density = bands("midscale_neutral_density", &d.midscale_neutral_density)?;
+    // A black and white stock's family of developments, and the one
+    // read.
+    let development_times = finite_vec(
+        "development_time",
+        d.development_time.as_deref().unwrap_or_default(),
+    )?;
+    if development_times.len() > limits::DEVELOPMENTS {
+        return Err(format!(
+            "{} development times, at most {}",
+            development_times.len(),
+            limits::DEVELOPMENTS
+        ));
+    }
+    let family = development_times.len();
+    if family > 1 && channels != Channels::Bw {
+        return Err("a family of developments on a color stock".into());
+    }
+    let at = if family > 1 {
+        match (development, d.default_development_time) {
+            (Development::Middle, Some(t)) if t.is_finite() => {
+                Development::Minutes(t).pick(&development_times)
+            }
+            _ => development.pick(&development_times),
+        }
+    } else {
+        0
+    };
+    let development_time = (family > 1).then(|| development_times[at]);
+    let width = match channels {
+        Channels::Color => Width::Color,
+        Channels::Bw => Width::Mono { family, at },
+    };
+
+    // A band the data does not cover is NaN, read downstream as no
+    // sensitivity; but every layer must see some light.
+    // One emulsion's spectra, written as one column or three, are
+    // widened to three.
+    let spectra_width = match channels {
+        Channels::Color => Width::Color,
+        Channels::Bw => Width::Mono { family: 1, at: 0 },
+    };
+    let log_sensitivity = bands_with("log_sensitivity", &d.log_sensitivity, spectra_width, true)?;
+    if (0..3).any(|c| log_sensitivity.iter().all(|r| !r[c].is_finite())) {
+        return Err("log_sensitivity: a layer with no number".into());
+    }
+    let mut channel_density =
+        bands_with("channel_density", &d.channel_density, spectra_width, true)?;
+    // A single-column B&W `channel_density` holds the whole emulsion's
+    // spectral density (e.g. `[1.0]` per band). Downstream sums all
+    // three channels (`d0*cd0 + d1*cd1 + d2*cd2`), so widening 1 -> 3
+    // splits it equally (`v / 3.0`), matching darktable's pre-widened
+    // `[1/3, 1/3, 1/3]` three-column B&W profiles.
+    if channels == Channels::Bw {
+        for (dst, raw_row) in channel_density.iter_mut().zip(&d.channel_density) {
+            if raw_row.len() == 1 {
+                *dst = dst.map(|v| v / 3.0);
+            }
+        }
+    }
+    let base_density = match &d.base_density {
+        RawBands::Flat(v) if family <= 1 => bands("base_density", v)?,
+        RawBands::Flat(_) => {
+            return Err("base_density: one spectrum for a family of developments".into());
+        }
+        RawBands::Rows(rows) if channels == Channels::Bw => {
+            if rows.len() != BANDS {
+                return Err(format!("base_density: {} rows, {BANDS} wanted", rows.len()));
+            }
+            let mut out = Box::new([0.0; BANDS]);
+            for (o, row) in out.iter_mut().zip(rows) {
+                *o = width.read("base_density", row, true)?[0];
+            }
+            out
+        }
+        RawBands::Rows(_) => return Err("base_density: rows on a color stock".into()),
+    };
+    let midscale_neutral_density = match &d.midscale_neutral_density {
+        Some(v) => bands("midscale_neutral_density", v)?,
+        None => Box::new([f64::NAN; BANDS]),
+    };
 
     let log_exposure = finite_vec("log_exposure", &d.log_exposure)?;
     let n = log_exposure.len();
@@ -718,7 +1154,7 @@ fn convert(raw: RawProfile, stem: &str) -> Result<Profile, String> {
     let density_curves = d
         .density_curves
         .iter()
-        .map(|row| triple("density_curves", row, true))
+        .map(|row| width.read("density_curves", row, true))
         .collect::<Result<Vec<_>, _>>()?;
     let density_curves_layers = if d.density_curves_layers.is_empty() {
         None
@@ -733,55 +1169,91 @@ fn convert(raw: RawProfile, stem: &str) -> Result<Profile, String> {
             .density_curves_layers
             .iter()
             .map(|layers| {
-                if layers.len() != 3 {
+                // Each sublayer is its own grain layer downstream.
+                // Color profiles must carry exactly three; black and
+                // white profiles written with four components (as
+                // Negs's ported B&W stocks are) fold the extra
+                // sublayers into the third slot, approximating their
+                // grain into three layers.
+                let ok = match channels {
+                    Channels::Color => layers.len() == 3,
+                    Channels::Bw => layers.len() >= 3,
+                };
+                if !ok {
                     return Err("density_curves_layers: three sublayers a row wanted".to_string());
                 }
-                Ok([
-                    triple("density_curves_layers", &layers[0], true)?,
-                    triple("density_curves_layers", &layers[1], true)?,
-                    triple("density_curves_layers", &layers[2], true)?,
-                ])
+                let l0 = width.read("density_curves_layers", &layers[0], true)?;
+                let l1 = width.read("density_curves_layers", &layers[1], true)?;
+                let mut l2 = width.read("density_curves_layers", &layers[2], true)?;
+                for extra in &layers[3..] {
+                    let e = width.read("density_curves_layers", extra, true)?;
+                    for c in 0..3 {
+                        l2[c] += e[c];
+                    }
+                }
+                Ok([l0, l1, l2])
             })
             .collect::<Result<Vec<_>, _>>()?;
         Some(rows)
     };
 
+    // Upstream's main writes "cdfs"; darktable's pack, the same sum of
+    // normal distribution functions, "norm_cdfs".
     let m = d.density_curves_model;
-    if m.model_type != "cdfs" {
+    if !matches!(m.model_type.as_str(), "cdfs" | "norm_cdfs") {
         return Err(format!(
-            "density_curves_model.model_type {:?}, \"cdfs\" wanted",
+            "density_curves_model.model_type {:?}, \"cdfs\" or \"norm_cdfs\" wanted",
             m.model_type
         ));
     }
-    let centers = matrix("density_curves_model.centers", &m.centers)?;
-    let amplitudes = matrix("density_curves_model.amplitudes", &m.amplitudes)?;
-    let sigmas = matrix("density_curves_model.sigmas", &m.sigmas)?;
+    let mut centers = matrix("density_curves_model.centers", &m.centers)?;
+    let mut amplitudes = matrix("density_curves_model.amplitudes", &m.amplitudes)?;
+    let mut sigmas = matrix("density_curves_model.sigmas", &m.sigmas)?;
     let shape = |a: &Vec<Vec<f64>>| (a.len(), a.first().map_or(0, Vec::len));
     let (c, l) = shape(&centers);
-    if !(1..=3).contains(&c)
-        || !(1..=8).contains(&l)
-        || shape(&amplitudes) != (c, l)
-        || shape(&sigmas) != (c, l)
+    let rows_ok = match channels {
+        Channels::Color => (1..=3).contains(&c),
+        Channels::Bw => (1..=limits::DEVELOPMENTS).contains(&c),
+    };
+    if !rows_ok || !(1..=8).contains(&l) || shape(&amplitudes) != (c, l) || shape(&sigmas) != (c, l)
     {
-        return Err("density_curves_model: centers, amplitudes, and sigmas must share a shape of 1 to 3 channels by 1 to 8 layers".into());
+        return Err("density_curves_model: centers, amplitudes, and sigmas must share a shape of 1 to 3 channels (a black and white stock's: 1 to 16 developments) by 1 to 8 layers".into());
+    }
+    // A black and white stock's rows are its developments, not its
+    // channels (darktable's `dev_major`): the one read, or the middle
+    // where the times are not given, widened to three channels.
+    if channels == Channels::Bw {
+        let row = if family > 1 {
+            if c != family {
+                return Err(format!(
+                    "density_curves_model: {c} rows for {family} development times"
+                ));
+            }
+            at
+        } else {
+            (c - 1) / 2
+        };
+        for a in [&mut centers, &mut amplitudes, &mut sigmas] {
+            *a = vec![a[row].clone(); 3];
+        }
     }
 
     let window = finite_vec(
         "hanatos2025_adaptation_window_params",
-        &d.hanatos2025_adaptation_window_params,
+        d.hanatos2025_adaptation_window_params
+            .as_deref()
+            .unwrap_or_default(),
     )?;
     let window = match window.len() {
         0 => None,
         4 => Some([window[0], window[1], window[2], window[3]]),
         k => return Err(format!("{k} window parameters, 0 or 4 wanted")),
     };
-    let surface = if d.hanatos2025_adaptation_surface_params.is_empty() {
+    let surface_raw = d.hanatos2025_adaptation_surface_params.unwrap_or_default();
+    let surface = if surface_raw.is_empty() {
         Vec::new()
     } else {
-        let s = matrix(
-            "hanatos2025_adaptation_surface_params",
-            &d.hanatos2025_adaptation_surface_params,
-        )?;
+        let s = matrix("hanatos2025_adaptation_surface_params", &surface_raw)?;
         if s.len() > 8 || s[0].len() > 64 {
             return Err("hanatos2025_adaptation_surface_params is too large".into());
         }
@@ -799,6 +1271,8 @@ fn convert(raw: RawProfile, stem: &str) -> Result<Profile, String> {
         antihalation,
         target_print,
         channels,
+        development_times,
+        development_time,
         densitometer: info.densitometer,
         log_sensitivity_density_over_min: info.log_sensitivity_density_over_min,
         reference_illuminant,
@@ -873,13 +1347,18 @@ fn triple(what: &str, row: &[Num], nan_ok: bool) -> Result<[f64; 3], String> {
     Ok(out)
 }
 
-fn bands_by_3(what: &str, v: &[Vec<Num>], nan_ok: bool) -> Result<Box<[[f64; 3]; BANDS]>, String> {
+fn bands_with(
+    what: &str,
+    v: &[Vec<Num>],
+    width: Width,
+    nan_ok: bool,
+) -> Result<Box<[[f64; 3]; BANDS]>, String> {
     if v.len() != BANDS {
         return Err(format!("{what}: {} rows, {BANDS} wanted", v.len()));
     }
     let mut out = Box::new([[0.0; 3]; BANDS]);
     for (o, row) in out.iter_mut().zip(v) {
-        *o = triple(what, row, nan_ok)?;
+        *o = width.read(what, row, nan_ok)?;
     }
     Ok(out)
 }
@@ -976,7 +1455,11 @@ pub(crate) mod tests {
                 .map(drop)
                 .unwrap()
         });
-        broken(&|v| v["data"]["log_sensitivity"][5] = json!([1.0, null, 2.0]));
+        broken(&|v| {
+            for r in v["data"]["log_sensitivity"].as_array_mut().unwrap() {
+                r[1] = Value::Null;
+            }
+        });
         broken(&|v| v["data"]["log_sensitivity"][5] = json!([1.0, 2.0]));
         broken(&|v| v["data"]["log_exposure"][4] = json!(-10.0));
         broken(&|v| v["data"]["log_exposure"][4] = Value::Null);
@@ -989,10 +1472,205 @@ pub(crate) mod tests {
         broken(&|v| v["data"]["density_curves_layers"][0] = json!([[1, 2, 3]]));
         broken(&|v| v["data"]["density_curves_model"]["sigmas"] = json!([[0.3]]));
         broken(&|v| v["data"]["density_curves_model"]["model_type"] = json!("splines"));
+        broken(&|v| v["data"]["density_curves_model"]["model_type"] = json!("sept_norm_cdfs"));
+        broken(&|v| v["data"]["development_time"] = json!([4.0, 6.0]));
         broken(&|v| v["data"]["hanatos2025_adaptation_window_params"] = json!([1.0, 2.0]));
         broken(&|v| v["data"] = json!("nothing"));
         let e = Profile::from_json(b"{\"info\": ", "f").unwrap_err();
         assert!(matches!(e, Error::Json { .. }));
+    }
+
+    #[test]
+    fn a_band_without_sensitivity_and_darktables_model_name_read() {
+        let mut v = synthetic_profile("f", true);
+        v["data"]["log_sensitivity"][0] = json!([null, null, null]);
+        v["data"]["density_curves_model"]["model_type"] = json!("norm_cdfs");
+        let p = parse(&v, "f").unwrap();
+        assert!(p.log_sensitivity[0].iter().all(|x| x.is_nan()));
+        assert_eq!(p.log_sensitivity[1], [-0.01, -1.0, -2.0]);
+    }
+
+    use crate::testing::{BwKind, synthetic_bw_profile};
+
+    #[test]
+    fn a_black_and_white_family_reads_its_middle_development_widened() {
+        let v = synthetic_bw_profile("bw", BwKind::Negative, true);
+        let p = parse(&v, "bw").unwrap();
+        assert!(p.is_bw() && p.is_film() && !p.is_slide());
+        assert_eq!(p.development_times, [4.0, 6.0, 9.0]);
+        assert_eq!(p.development_time, Some(6.0));
+        // The middle column, on each channel alike.
+        let raw = &v["data"]["density_curves"][40];
+        let want = raw[1].as_f64().unwrap();
+        assert_eq!(p.density_curves[40], [want; 3]);
+        let layers = p.density_curves_layers.as_ref().unwrap();
+        let want = v["data"]["density_curves_layers"][40][2][1]
+            .as_f64()
+            .unwrap();
+        assert_eq!(layers[40][2], [want; 3]);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        assert!(near(p.base_density[30], 0.21));
+        assert!(p.midscale_neutral_density.iter().all(|x| x.is_nan()));
+        assert_eq!(p.window, None);
+        assert!(p.surface.is_empty());
+        // The model's middle row, three times.
+        assert_eq!(p.curves_model.amplitudes.len(), 3);
+        assert!(p.curves_model.amplitudes.iter().all(|r| near(r[0], 2.4)));
+        // A band past the emulsion's reach has no sensitivity.
+        assert!(p.log_sensitivity[0].iter().all(|x| x.is_nan()));
+        assert_eq!(p.log_sensitivity[30][0], p.log_sensitivity[30][2]);
+
+        // Another time read: the nearest, the first of a tie.
+        let bytes = v.to_string();
+        let at = |d| Profile::from_json_at(bytes.as_bytes(), "bw", d).unwrap();
+        let p = at(Development::Minutes(8.5));
+        assert_eq!(p.development_time, Some(9.0));
+        assert!(p.curves_model.amplitudes.iter().all(|r| near(r[0], 2.8)));
+        assert!(near(p.base_density[30], 0.22));
+        assert_eq!(at(Development::Minutes(5.0)).development_time, Some(4.0));
+        assert_eq!(
+            at(Development::Minutes(f64::NAN)).development_time,
+            Some(6.0)
+        );
+    }
+
+    #[test]
+    fn a_black_and_white_stock_with_one_development_reads_widened() {
+        // Written widened already (Tri-X Reversal's shape) or as one
+        // column: both read as three alike.
+        for kind in [BwKind::Slide, BwKind::Print] {
+            let v = synthetic_bw_profile("one", kind, false);
+            let p = parse(&v, "one").unwrap();
+            assert_eq!(p.development_time, None);
+            let d = p.density_curves[20];
+            assert!(d[0] == d[1] && d[1] == d[2], "{d:?}");
+            assert_eq!(p.curves_model.centers.len(), 3);
+            assert!((p.base_density[10] - 0.2).abs() < 1e-12);
+        }
+        let p = parse(&synthetic_bw_profile("one", BwKind::Slide, false), "one").unwrap();
+        assert!(p.is_slide());
+    }
+
+    /// Rows of three written apart read as the first, three alike.
+    #[test]
+    fn a_black_and_white_row_of_three_apart_reads_as_its_first() {
+        let mut v = synthetic_bw_profile("one", BwKind::Slide, false);
+        v["data"]["density_curves"][20] = json!([1.0, 1.3, 1.6]);
+        v["data"]["log_sensitivity"][10] = json!([0.5, -1.0, null]);
+        v["data"]["channel_density"][10] = json!([0.3, 0.4, 0.5]);
+        let p = parse(&v, "one").unwrap();
+        assert_eq!(p.density_curves[20], [1.0; 3]);
+        assert_eq!(p.log_sensitivity[10], [0.5; 3]);
+        assert_eq!(p.channel_density[10], [0.3; 3]);
+        // And a profile so written renders grey.
+        let mut pack = crate::testing::synthetic_pack_for_frames();
+        pack.profiles.insert(p.id.clone(), p);
+        let params = crate::Params {
+            scan_film: true,
+            ..crate::Params::new()
+        };
+        let m = crate::Model::new(&pack, "one", "one", &params).unwrap();
+        for v in [0.05, 0.18, 0.6] {
+            let px = m.render([v, 0.7 * v, 1.2 * v], crate::Path::Exact);
+            let spread = px.iter().cloned().fold(f64::MIN, f64::max)
+                - px.iter().cloned().fold(f64::MAX, f64::min);
+            assert!(spread < 2e-3, "{v}: {px:?}");
+        }
+    }
+
+    /// The middle development of an even count is the lower of the two
+    /// middles, as upstream's `(n - 1) // 2`; minutes pick the nearest,
+    /// the first of a tie.
+    #[test]
+    fn the_middle_of_an_even_family_is_the_lower() {
+        assert_eq!(Development::Middle.pick(&[4.0, 6.0, 9.0, 12.0]), 1);
+        assert_eq!(Development::Middle.pick(&[4.0, 6.0]), 0);
+        assert_eq!(Development::Middle.pick(&[4.0, 6.0, 9.0]), 1);
+        assert_eq!(Development::Middle.pick(&[4.0]), 0);
+        assert_eq!(Development::Minutes(8.0).pick(&[4.0, 6.0, 9.0, 12.0]), 2);
+        assert_eq!(Development::Minutes(5.0).pick(&[4.0, 6.0]), 0);
+        assert_eq!(
+            Development::Minutes(f64::NAN).pick(&[4.0, 6.0, 9.0, 12.0]),
+            1
+        );
+    }
+
+    #[test]
+    fn a_broken_black_and_white_profile_is_an_error() {
+        let good = synthetic_bw_profile("bw", BwKind::Negative, true);
+        let broken = |edit: &dyn Fn(&mut Value)| {
+            let mut v = good.clone();
+            edit(&mut v);
+            let e = parse(&v, "bw").unwrap_err();
+            assert!(e.to_string().contains("profiles/bw.json"), "{e}");
+        };
+        // A row short of the family, a model row short of it, a family
+        // on a color stock, one spectrum for the family.
+        broken(&|v| v["data"]["density_curves"][3] = json!([1.0, 2.0]));
+        broken(&|v| v["data"]["density_curves_layers"][3][0] = json!([1.0]));
+        broken(&|v| {
+            v["data"]["density_curves_model"]["centers"]
+                .as_array_mut()
+                .unwrap()
+                .pop()
+                .map(drop)
+                .unwrap()
+        });
+        broken(&|v| v["info"]["channel_model"] = json!("color"));
+        broken(&|v| v["data"]["base_density"] = json!(vec![0.2; BANDS]));
+        broken(&|v| v["data"]["development_time"] = json!(vec![1.0; 17]));
+        broken(&|v| v["data"]["development_time"] = json!([4.0, null, 9.0]));
+    }
+
+    /// A black and white profile with single-column spectra (one number a
+    /// band, not three widened) and four sublayer curves (as Negs writes
+    /// its ported B&W stocks) widens `log_sensitivity` as-is, reads a
+    /// single-column `1.0` `channel_density` row identically to the
+    /// three-column `[1/3, 1/3, 1/3]` layout, honours
+    /// `default_development_time`, and folds the extra sublayer into the
+    /// third slot.
+    #[test]
+    fn a_black_and_white_profile_with_one_column_spectra_and_four_sublayers_reads() {
+        let base = synthetic_bw_profile("bw4", BwKind::Negative, true);
+        let three_col = parse(&base, "bw4").unwrap();
+        let mut v = base;
+        for row in v["data"]["log_sensitivity"].as_array_mut().unwrap() {
+            let first = row[0].clone();
+            *row = json!([first]);
+        }
+        // Single-column total density (the sum of the three thirds, as Negs writes it).
+        for row in v["data"]["channel_density"].as_array_mut().unwrap() {
+            *row = json!([1.0]);
+        }
+        // `default_development_time` picks 4.0 min instead of middle (6.0).
+        v["data"]["default_development_time"] = json!(4.0);
+        let mut want_fold = Vec::new();
+        for row in v["data"]["density_curves_layers"].as_array_mut().unwrap() {
+            let layers = row.as_array_mut().unwrap();
+            let third = layers[2].clone();
+            let extra = json!([0.05, 0.1, 0.15]);
+            want_fold.push(third[0].as_f64().unwrap() + 0.05);
+            layers.push(extra);
+        }
+        let p = parse(&v, "bw4").unwrap();
+        assert!(p.is_bw());
+        assert_eq!(p.development_time, Some(4.0));
+        assert!(p.log_sensitivity[0].iter().all(|x| x.is_nan()));
+        assert_eq!(p.log_sensitivity[30], three_col.log_sensitivity[30]);
+        assert_eq!(p.channel_density, three_col.channel_density);
+        let layers = p.density_curves_layers.as_ref().unwrap();
+        assert!((layers[40][2][0] - want_fold[40]).abs() < 1e-12);
+        assert_eq!(layers[40][2], [layers[40][2][0]; 3]);
+
+        // A color profile with four sublayers is still refused.
+        let mut color = synthetic_profile("color4", true);
+        for row in color["data"]["density_curves_layers"]
+            .as_array_mut()
+            .unwrap()
+        {
+            row.as_array_mut().unwrap().push(json!([0.1, 0.1, 0.1]));
+        }
+        assert!(parse(&color, "color4").is_err());
     }
 
     #[test]
@@ -1006,6 +1684,102 @@ pub(crate) mod tests {
         assert!(NeutralFilters::from_json(br#"{"p": {"l": {"f": [1, 2]}}}"#).is_err());
         assert!(NeutralFilters::from_json(br#"{"p": {"l": {"f": [1, 2, null]}}}"#).is_err());
         assert!(NeutralFilters::from_json(br#"[1, 2, 3]"#).is_err());
+    }
+
+    #[test]
+    fn couplers_presets_resolve_defaults_cine_and_stock_tiers() {
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.7, 0.7, 0.5]
+gamma_interlayer_r_to_gb = [0.6, 0.1]
+gamma_interlayer_g_to_rb = [0.5, 0.4]
+gamma_interlayer_b_to_rg = [0.1, 0.5]
+
+[defaults.color.negative.cine.daylight]
+gamma_samelayer_rgb = [0.85, 0.85, 0.65]
+
+[defaults.color.negative.cine.tungsten]
+gamma_samelayer_rgb = [0.9, 0.8, 0.6]
+
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.4, 0.4, 0.3]
+gamma_interlayer_r_to_gb = [0.3, 0.0]
+gamma_interlayer_g_to_rb = [0.2, 0.2]
+gamma_interlayer_b_to_rg = [0.0, 0.3]
+
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.5, 0.5, 0.5]
+
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.25, 0.25, 0.25]
+
+[test_film]
+gamma_samelayer_rgb = [0.95, 0.9, 0.75]
+gamma_interlayer_r_to_gb = [0.8, 0.2]
+
+[neg_clamp]
+gamma_samelayer_rgb = [-0.2, 0.3, -0.5]
+gamma_interlayer_r_to_gb = [-0.1, 0.2]
+"#;
+        let presets = CouplersPresets::from_toml(toml).unwrap();
+
+        // 1. Stock override wins over defaults (inheriting unset keys from defaults).
+        let stock = parse(&synthetic_profile("test_film", true), "test_film").unwrap();
+        let c = presets.for_profile(&stock);
+        assert!(c.langmuir);
+        assert_eq!(c.samelayer, [0.95, 0.9, 0.75]);
+        assert_eq!(c.r_to_gb, [0.8, 0.2]);
+        assert_eq!(c.g_to_rb, [0.5, 0.4]);
+
+        // 2. Color negative fallback to [defaults.color.negative].
+        let other = parse(&synthetic_profile("other_neg", true), "other_neg").unwrap();
+        let c = presets.for_profile(&other);
+        assert_eq!(c.samelayer, [0.7, 0.7, 0.5]);
+
+        // 3. Color cine negative picks daylight vs tungsten branch.
+        let mut cine_v = synthetic_profile("cine_500t", true);
+        cine_v["info"]["use"] = json!("cine");
+        cine_v["info"]["reference_illuminant"] = json!("BB3200");
+        let cine_t = parse(&cine_v, "cine_500t").unwrap();
+        assert_eq!(presets.for_profile(&cine_t).samelayer, [0.9, 0.8, 0.6]);
+
+        let mut cine_d_v = synthetic_profile("cine_250d", true);
+        cine_d_v["info"]["use"] = json!("cine");
+        cine_d_v["info"]["reference_illuminant"] = json!("D55");
+        let cine_d = parse(&cine_d_v, "cine_250d").unwrap();
+        assert_eq!(presets.for_profile(&cine_d).samelayer, [0.85, 0.85, 0.65]);
+
+        // 4. Positive (slide) picks [defaults.color.positive].
+        let mut slide_v = synthetic_profile("some_slide", true);
+        slide_v["info"]["type"] = json!("positive");
+        slide_v["info"]["target_print"] = json!(null);
+        let slide = parse(&slide_v, "some_slide").unwrap();
+        let c = presets.for_profile(&slide);
+        assert_eq!(c.samelayer, [0.4, 0.4, 0.3]);
+        assert_eq!(c.r_to_gb, [0.3, 0.0]);
+
+        // 5. B&W picks [defaults.bw.*] and zeroes interlayer terms.
+        let bw = parse(
+            &synthetic_bw_profile("bw_neg", BwKind::Negative, true),
+            "bw_neg",
+        )
+        .unwrap();
+        let c = presets.for_profile(&bw);
+        assert_eq!(c.samelayer, [0.5, 0.5, 0.5]);
+        assert_eq!(c.r_to_gb, [0.0, 0.0]);
+        assert_eq!(c.g_to_rb, [0.0, 0.0]);
+        assert_eq!(c.b_to_rg, [0.0, 0.0]);
+
+        // 6. Negative gammas clamp to 0 on read.
+        let neg_clamp = parse(&synthetic_profile("neg_clamp", true), "neg_clamp").unwrap();
+        let c = presets.for_profile(&neg_clamp);
+        assert_eq!(c.samelayer, [0.0, 0.3, 0.0]);
+        assert_eq!(c.r_to_gb, [0.0, 0.2]);
+
+        // 7. Missing required defaults or malformed TOML are refused.
+        assert!(CouplersPresets::from_toml(b"[defaults.color.negative]\n").is_err());
+        assert!(CouplersPresets::from_toml(b"[defaults.color.negative\n").is_err());
     }
 
     #[test]

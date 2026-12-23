@@ -12,7 +12,8 @@ use greycard_edit::{Edit, WhiteBalance};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::panel::assets::{
-    another_lens_frame, offer_lenses_once, offer_model, show_lens_opened, show_looks, show_profiles,
+    another_lens_frame, offer_lenses_once, offer_model, show_lens_opened, show_looks_again,
+    show_profiles,
 };
 use crate::panel::browser::{
     chosen_frames, count_thumb, end_thumb_turn, file_name, release_thumbnails, show_no_thumb,
@@ -108,8 +109,8 @@ pub(crate) fn making_line(making: crate::thumbpool::Making) -> String {
     use crate::thumbpool::Making;
     match making {
         Making::Over | Making::Left(0) => String::new(),
-        Making::Left(n) => tr!("making {n} picture..." | "making {n} pictures..." % n),
-        Making::Uncounted => tr!("making pictures..."),
+        Making::Left(n) => tr!("making {n} thumbnail..." | "making {n} thumbnails..." % n),
+        Making::Uncounted => tr!("making thumbnails..."),
     }
 }
 
@@ -218,6 +219,15 @@ pub(crate) fn read_sheet(app: &App) -> Sheet {
     }
 }
 
+/// Whether Embed profile stands down: the file the sheet writes is not
+/// sRGB, so its profile goes in whatever the switch says. Read from
+/// the sheet's own settings, as the export reads them, so a space this
+/// build does not know (taken as sRGB) leaves the switch free.
+pub(crate) fn show_embed(app: &App) {
+    let settings = read_sheet(app).settings();
+    app.set_export_embed_forced(settings.file_space() != greycard_render::export::Space::Srgb);
+}
+
 /// Put a sheet's choices on the panel.
 pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     app.set_export_format(s.format.as_str().into());
@@ -243,6 +253,7 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     app.set_export_border(s.border);
     app.set_export_border_width(s.border_width);
     app.set_export_border_color(s.border_color.as_str().into());
+    show_embed(app);
 }
 
 /// The picker's word for no preset. A preset cannot take it as a
@@ -711,13 +722,13 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if let (Some(f), Some(i)) = (frame.as_ref(), st.current)
                 && let Some(line) = st.line(i)
                 && !line.recorded()
-                && line.current().lift != greycard_edit::baseline::lift(f.shot.exposure_lift)
+                && line.current().lift != greycard_edit::baseline::FrameStart::of_frame(f).lift
             {
                 tracing::warn!(
                     "{}: its line starts at a lift of {:?}, the frame decoded says {:?}",
                     st.path_at(i).map(|p| file_name(p)).unwrap_or_default(),
                     line.current().lift,
-                    f.shot.exposure_lift
+                    greycard_edit::baseline::FrameStart::of_frame(f).lift
                 );
             }
             if let Some(b) = blend
@@ -731,7 +742,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 {
                     e.noise.learned_strength = b;
                 }
-                st.develop.edit.noise.learned_strength = b;
+                crate::panel::edit::landed_under_panel(&mut st, |e| {
+                    e.noise.learned_strength = b;
+                });
                 app.set_denoise_learned_strength(b);
                 // The develop asked since was sent before the blend was
                 // known: the edit is developed again with it, unless the
@@ -766,11 +779,26 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .as_ref()
                     .is_some_and(|f| greycard_engine::stages::Facts::raw(f, 0).measures_ca()),
             );
+            // A file that corrects its own shading: Vignetting is Auto
+            // there with no profile, and Off leaves it as shot.
+            app.set_lens_file_shading(frame.as_ref().is_some_and(|f| {
+                greycard_engine::stages::Facts::raw(f, 0)
+                    .file_corrects()
+                    .vignetting
+            }));
             // The highlight fill's switch stands down on a frame the
             // fill does not take, its setting kept; why is the log's.
             let takes = highlight_fill_takes(frame.as_deref());
             st.develop.fill_takes = Some(takes);
             app.set_highlight_fill_takes(takes);
+            // The hot pixel choice stands down where the develop has no
+            // repair to set (a linear file, a merge, another mosaic),
+            // its setting kept.
+            app.set_hot_pixels_takes(
+                frame.as_ref().is_some_and(|f| {
+                    greycard_engine::stages::Facts::raw(f, 0).repairs_hot_pixels()
+                }),
+            );
             st.develop.frame = frame.zip(profile);
             crate::panel::color::learn_monochrome(&mut st, app);
             // The camera the file names, and what the profile
@@ -801,7 +829,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             crate::panel::assets::profiles_shown(&mut st, app);
             // After the directory is read, not before: `show_edit`
             // ran earlier in this arm, when there was nothing to list.
-            show_looks(&st, &st.develop.edit.look_lut, app);
+            show_looks_again(&st, app);
             app.set_shot_camera(shot.camera.as_str().into());
             app.set_shot_exposure(shot.exposure.as_str().into());
             // The camera's time from the decode, for a frame the index
@@ -952,6 +980,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 return;
             }
             st.develop.settle_for = settles.then_some(generation);
+            // In full, whatever was asked: nothing is owed after it.
+            if !matches!(image, crate::worker::Developed::Reduced { .. }) {
+                st.develop.held_reduced.owed = None;
+            }
             if st.culling.cull.is_some() {
                 // Culling takes the develop and not its planes: a mask's
                 // Detail asks again when the panel is back.
@@ -1010,6 +1042,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // What the edit went without: the only words a develop's
             // landing has of its own for the status line.
             let mut without: Vec<String> = Vec::new();
+            // The learned denoiser answered the develop: ran, read back
+            // from the disk cache, or kept from the develop before.
+            let denoised = matches!(
+                learned,
+                LearnedReport::Ran { .. } | LearnedReport::Cached { .. } | LearnedReport::Kept
+            );
             // The learned denoiser or a fill failed where the AI
             // features are off until the CPU-only runtime is fetched
             // (their models are not even asked for there): the runtime
@@ -1257,16 +1295,28 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     && fills.depth == crate::worker::DepthReport::Pending
                     && !left
                     && !original)
-                    .then(|| tr!("Making the depth map…"));
+                    .then(|| tr!("Making the depth map..."));
                 // A frame whose masks wait on a shape nothing has
                 // measured yet is read-only, and says so first (§724).
-                let read_only = st
-                    .current
-                    .filter(|&c| st.line(c).is_some_and(|l| l.current_waits()))
-                    .map(|c| crate::panel::browser::read_only_words(&st, c));
+                // So does a frame standing in under a sidecar that
+                // could not be read: its warning stands over the
+                // picture it developed under the default edit.
+                let read_only = st.current.and_then(|c| {
+                    st.from_row
+                        .get(st.file_of(c))
+                        .and_then(|r| r.unread.clone())
+                        .or_else(|| {
+                            st.line(c)
+                                .is_some_and(|l| l.current_waits())
+                                .then(|| crate::panel::browser::read_only_words(&st, c))
+                        })
+                });
                 // Said once when a refused turn left the same words.
                 let said = said.filter(|s| Some(s.text()) != read_only.as_deref());
-                let fades = matches!(said, Some(crate::panel::plate::Said::Done(_)));
+                let done = match &said {
+                    Some(crate::panel::plate::Said::Done(word)) => Some(word.clone()),
+                    _ => None,
+                };
                 // The line with the action's words and without: a
                 // finished action's go down on their own (`plate`),
                 // and the line without them stands.
@@ -1288,7 +1338,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 };
                 let status = line(said.as_ref().map(|s| s.text()));
                 let under = line(None);
-                crate::panel::plate::landed(&mut st, app, status, under, fades, settles);
+                crate::panel::plate::landed(&mut st, app, status, under, done);
             } else {
                 show_hint(app, &mut st, &picking_hint(picking.as_str()));
                 crate::panel::plate::unstand(&mut st);
@@ -1329,6 +1379,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // settle, whose working set a model's run would take.
             if !original && !settles {
                 crate::panel::mask::failed_ask_again(&mut st);
+            }
+            // The learned denoiser answered where this machine's NPU
+            // would run it but Intel's provider for it is not here:
+            // offered, its license first, once the develop is at rest
+            // and no other offer has the screen; one another sheet held
+            // off comes at the next such develop. Never fetched unasked.
+            if denoised && !original && !settles {
+                crate::panel::assets::offer_npu_once(&mut st, app);
             }
             st.develop.pending = Some(Landed {
                 image,
@@ -1423,7 +1481,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 return;
             }
             if generation == st.develop.generation {
-                app.set_status(tr!("failed: {message}", message = message).into());
+                // A frame standing in under an unreadable sidecar
+                // keeps its warning beside the failure.
+                let unread = st.current.and_then(|c| {
+                    st.from_row
+                        .get(st.file_of(c))
+                        .and_then(|r| r.unread.clone())
+                });
+                app.set_status(
+                    match unread {
+                        Some(why) => tr!("failed: {message}; {why}", message = message, why = why),
+                        None => tr!("failed: {message}", message = message),
+                    }
+                    .into(),
+                );
                 crate::panel::plate::unstand(&mut st);
                 app.set_busy(false);
                 // No Original comes over a develop that failed.
@@ -1787,7 +1858,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.sheets.fetch_failed.retain(|id| *id != model.id);
             crate::panel::mask::show_missing(&st, app);
             let short = model.name.split(',').next().unwrap_or(model.name);
-            app.set_status(tr!("{name} is ready", name = short).into());
+            crate::panel::plate::say_done(&mut st, app, tr!("{name} is ready", name = short));
             if model.id == greycard_ai::SAM3.id {
                 crate::panel::parts::model_answered(&mut st, app, true);
             }
@@ -1830,14 +1901,21 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.sheets.fetching = false;
             st.sheets.fetch_failed.retain(|id| *id != runtime.id);
             let short = runtime.name.split(',').next().unwrap_or(runtime.name);
-            app.set_status(
-                tr!(
-                    "{name} is ready: the AI features run on the CPU, slower",
-                    name = short
-                )
-                .into(),
-            );
-            runtime_arrived(&mut st, app);
+            if greycard_ai::registry::runtime(runtime.id).is_some() {
+                app.set_status(
+                    tr!(
+                        "{name} is ready: the AI features run on the CPU, slower",
+                        name = short
+                    )
+                    .into(),
+                );
+                runtime_arrived(&mut st, app);
+            } else {
+                // Intel's provider for the NPU: the learned denoiser is
+                // loaded on it at its next develop, and nothing waited.
+                // Said as a model's arrival is, a finished action's word.
+                crate::panel::plate::say_done(&mut st, app, tr!("{name} is ready", name = short));
+            }
             // What runs here is asked again; a fetch of every model goes on.
             crate::panel::models::runtime_landed(&mut st, app, runtime.id, None);
             app.window().request_redraw();
@@ -1859,8 +1937,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::panel::landscape::resume(&mut st, app);
             }
             // A fetch of every model says it on the line and goes on,
-            // or, the runtime it waited on failing, lets its models go.
-            if greycard_ai::registry::runtime(id).is_some() {
+            // or, the runtime it waited on failing, lets its models go;
+            // Intel's provider for the NPU failing lets none go.
+            if greycard_ai::registry::runtime(id).is_some()
+                || st.sheets.models.runtime_coming.is_some_and(|r| r.id == id)
+            {
                 crate::panel::models::runtime_landed(&mut st, app, id, Some(&message));
             } else {
                 crate::panel::models::landed(&mut st, app, id, Some(&message));
@@ -1901,6 +1982,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::edited::kept(&mut st, &worker, &frame);
             }
         }
+        Outcome::MasksWaiting { frames, held } => {
+            crate::jobs::masks_waiting(&mut state.borrow_mut(), app, frames, held);
+        }
         Outcome::Making(making) => {
             let mut st = state.borrow_mut();
             show_making(app, &mut st, making);
@@ -1931,7 +2015,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::LensesFetched => {
             let mut st = state.borrow_mut();
             st.sheets.fetching = false;
-            app.set_status(tr!("the lens profiles are ready").into());
+            crate::panel::plate::say_done(&mut st, app, tr!("the lens profiles are ready"));
             // A fetch of every model held behind it goes on.
             crate::panel::models::pump(&mut st, app);
             // The develop keys in the index were made with the old
@@ -1947,7 +2031,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.set_busy(true);
                 let edit = st.develop.edit.clone();
                 crate::panel::browser::walked_to(&mut st, i);
-                let job = crate::panel::browser::open_job(&mut st, i, edit);
+                let job = crate::panel::browser::open_job(&mut st, app, i, edit);
                 WORKER.with(|w| {
                     if let Some(w) = &*w.borrow() {
                         w.send(job);
@@ -2243,10 +2327,13 @@ fn develop_for(st: &mut State, app: &App, arrived: impl Fn(&greycard_ai::Model) 
         app.set_status(tr!("developing...").into());
         app.set_busy(true);
         let turn = current_turn(st);
+        // As the panel has it for a develop: a model arriving while
+        // a dropper is out must not put the converted picture, or
+        // the defringe-on one, up under it.
         WORKER.with(|w| {
             if let Some(w) = &*w.borrow() {
                 w.send(Job::Develop {
-                    edit: st.develop.edit.clone(),
+                    edit: crate::panel::edit::edit_to_develop(app, &st.develop.edit),
                     generation: st.develop.generation,
                     turn,
                     of: crate::panel::edit::develop_of(st),
@@ -2422,7 +2509,7 @@ fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
         .and_then(|f| st.from_row.get(f))
         .map(|r| r.knows().stars)
     {
-        Some(CameraStars::Given(inside)) => inside,
+        Some(CameraStars::Given(inside)) => *inside,
         _ => Default::default(),
     };
     let offline = crate::rows::offline_root_of(st, source);
@@ -2438,7 +2525,7 @@ fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
         _ => {
             let knows = greycard_library::held::Knows {
                 lift: Lift::Left,
-                stars: CameraStars::Given(inside),
+                stars: CameraStars::Given(Box::new(inside)),
             };
             greycard_library::held::from_disk_knowing(source, None, fresh, |_, _| None, knows)
                 .sidecar
@@ -2861,6 +2948,9 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             return;
         }
     }
+    if let Some(name) = &set.preset {
+        remember_recent_preset(st, name);
+    }
     start_set(st, app, set, on_exists);
 }
 
@@ -2887,6 +2977,9 @@ fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
             return;
         }
     };
+    if let Some(name) = &p.preset {
+        remember_recent_preset(st, name);
+    }
     start_set_beside(st, app, p, on_exists, beside);
 }
 
@@ -2999,7 +3092,7 @@ thread_local! {
 /// Ask the desktop for the folder exports go to, opening on `start`;
 /// `then` has the answer on the window's thread. A test answers at
 /// once with [`CHOSEN`].
-fn ask_folder(
+pub(crate) fn ask_folder(
     app: &App,
     start: PathBuf,
     then: impl FnOnce(&App, anyhow::Result<Option<PathBuf>>) + Send + 'static,
@@ -3236,6 +3329,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Some(crate::jobs::Kind::Film) => {
                     crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
                 }
+                Some(crate::jobs::Kind::Previews) => {
+                    crate::panel::local_previews::stop(&mut state.borrow_mut(), &app);
+                }
                 _ => {}
             }
         });
@@ -3314,6 +3410,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_export_sheet_changed(move || {
             if let Some(app) = app_weak.upgrade() {
+                show_embed(&app);
                 show_edited(&app, &state.borrow().work.export_presets);
             }
         });
@@ -3478,6 +3575,71 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
 /// sidecars came in (the user moved on while they were read) is
 /// exported under its own sidecar's edit, never the panel's.
 fn export_frames(state: &Rc<Shared>, app: &App, pressed: &crate::versions::Key, frames: &[usize]) {
+    export_frames_with(state, app, pressed, frames, With::Dialog);
+}
+
+/// Export settings and optional preset name for a menu-triggered export.
+pub(crate) struct MenuSheet {
+    pub(crate) sheet: Sheet,
+    pub(crate) preset: Option<String>,
+}
+
+/// Settings source for an export run.
+pub(crate) enum With {
+    /// Read live fields, active preset, and folder from the Export dialog.
+    Dialog,
+    /// Use an explicit `MenuSheet` from the top bar's Export menu without
+    /// reading or modifying the Export dialog's fields. `folder` is the chosen
+    /// destination, or `None` when the sheet specifies a subfolder.
+    Menu {
+        menu: Box<MenuSheet>,
+        folder: Option<PathBuf>,
+    },
+}
+
+/// Validate `sheet` before exporting: checks watermark text, ICC profile file,
+/// and subfolder path. Returns `None` if valid.
+pub(crate) fn sheet_problem(sheet: &Sheet) -> Option<String> {
+    let settings = sheet.settings();
+    if let Some(Err(e)) = settings.watermark.as_ref().map(|m| m.check()) {
+        return Some(format!("{e:#}"));
+    }
+    if let Err(e) = settings.space.check() {
+        tracing::warn!("{e:#}");
+        return Some(format!("{e:#}"));
+    }
+    sheet.subfolder().err()
+}
+
+/// Abort an invalid export and report `why` on the status bar. The
+/// dialog's own export opens the dialog so the user can fix it; a menu
+/// export leaves the dialog shut and its fields as they were, so its
+/// unsaved settings, and what Ctrl+E sends next, are never the menu's.
+pub(crate) fn refuse(app: &App, menu: bool, why: &str) {
+    app.set_status(tr!("not exported: {why}", why = why).into());
+    if !menu {
+        app.set_export_open(true);
+    }
+}
+
+/// Record `name` at the front of `export_recent_presets` in the settings file.
+fn remember_recent_preset(st: &State, name: &str) {
+    let Some(path) = &st.window.settings_file else {
+        return;
+    };
+    settings::Settings::change_at(path, |s| {
+        crate::export_menu::used(&mut s.export_recent_presets, name);
+    });
+}
+
+/// Run [`export_frames`] using explicit settings (`With::Dialog` or `With::Menu`).
+pub(crate) fn export_frames_with(
+    state: &Rc<Shared>,
+    app: &App,
+    pressed: &crate::versions::Key,
+    frames: &[usize],
+    with: With,
+) {
     {
         let st = state.borrow();
         // One set at a time, and one folder asked about for it: a
@@ -3489,7 +3651,7 @@ fn export_frames(state: &Rc<Shared>, app: &App, pressed: &crate::versions::Key, 
     let Some((raw, _, frames, _)) = pressed_frames(state, app, pressed, frames) else {
         return;
     };
-    export_gathered(state, app, raw, frames);
+    export_gathered(state, app, raw, frames, with);
 }
 
 /// The frames of a set, each as `set_frames` gives it: the file, the
@@ -3590,42 +3752,38 @@ pub(crate) fn pressed_frames_as(
 /// The export of what [`pressed_frames`] took, as a set whatever its
 /// size, with no dialog: with a subfolder on the sheet, into it beside
 /// each frame; else into the folder the sheet's Folder row shows for
-/// `raw`, each frame under its own name there.
-fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrames) {
-    let preset = preset_in_use(app);
-    let sheet = read_sheet(app);
-    let settings = sheet.settings();
-    // A mark asked for with nothing to draw: say so and keep
-    // the sheet up, rather than write the picture unmarked.
-    if let Some(Err(e)) = settings.watermark.as_ref().map(|m| m.check()) {
-        app.set_status(tr!("not exported: {why}", why = format!("{e:#}")).into());
-        app.set_export_open(true);
-        return;
-    }
-    // A profile file the sheet names that is gone or no longer serves:
-    // the same, rather than write the picture in another space.
-    if let Err(e) = settings.space.check() {
-        tracing::warn!("{e:#}");
-        app.set_status(tr!("not exported: {why}", why = format!("{e:#}")).into());
-        app.set_export_open(true);
-        return;
-    }
-    let on_exists = sheet.on_exists();
-    let sub = match sheet.subfolder() {
-        Err(e) => {
-            app.set_status(tr!("not exported: {why}", why = e).into());
-            app.set_export_open(true);
-            return;
-        }
-        Ok(sub) => sub,
+/// `raw`, or the one the menu's chooser gave, each frame under its
+/// own name there.
+fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrames, with: With) {
+    let (menu, chosen) = match with {
+        With::Dialog => (None, None),
+        With::Menu { menu, folder } => (Some(menu), folder),
     };
-    // Choices that hold: Ctrl+E may send them again with no sheet.
-    remember_exported(&state.borrow());
+    let read;
+    let (sheet, preset) = match &menu {
+        Some(menu) => (&menu.sheet, menu.preset.clone()),
+        None => {
+            read = read_sheet(app);
+            (&read, preset_in_use(app))
+        }
+    };
+    if let Some(why) = sheet_problem(sheet) {
+        refuse(app, menu.is_some(), &why);
+        return;
+    }
+    let settings = sheet.settings();
+    let on_exists = sheet.on_exists();
+    let sub = sheet.subfolder().ok().flatten();
+    let name = sheet.name.clone();
+    // Only dialog exports enable Ctrl+E ("Export with the last settings").
+    if menu.is_none() {
+        remember_exported(&state.borrow());
+    }
     // The editor names every file, so the sheet's policy holds for
     // each, the frame on screen as much as a set.
     if let Some(sub) = sub {
         let mut st = state.borrow_mut();
-        let stems = set_stems(&st, &frames, &sheet.name);
+        let stems = set_stems(&st, &frames, &name);
         let set = Pending {
             frames,
             folder: None,
@@ -3642,7 +3800,11 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
     // is said, and the chooser asked instead, so the files never go
     // anywhere the row did not name. The look holds nothing up: a
     // later Export or a Choose overtakes it, and its answer is dropped.
-    let folder = sheet_folder(&state.borrow(), &raw);
+    // A folder the menu's chooser gave is the last folder once it is
+    // known to take files, never before, so a refused one leaves Ctrl+E
+    // and the next chooser where they were.
+    let picked = chosen.is_some();
+    let folder = chosen.unwrap_or_else(|| sheet_folder(&state.borrow(), &raw));
     // The frames' edits held while the export waits, so a switch
     // flipped back keeps the state its record will need
     // (`Line::record_rested`): by a token the waiting closures own, so
@@ -3672,7 +3834,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             return;
         };
         let mut st = state.borrow_mut();
-        let stems = set_stems(&st, &frames, &sheet.name);
+        let stems = set_stems(&st, &frames, &name);
         let set = Pending {
             frames,
             folder: Some(folder),
@@ -3703,9 +3865,18 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             }
         }
         let Some(why) = problem else {
+            if picked {
+                remember_export_last_folder(&mut state.borrow_mut(), app, &folder);
+            }
             return go(app, folder);
         };
         tracing::warn!("export folder: {why}");
+        // The user just picked this folder in the menu's chooser: say so
+        // rather than ask again at once.
+        if menu.is_some() {
+            refuse(app, true, &why);
+            return;
+        }
         app.set_status(tr!("{why}: choose another folder", why = why).into());
         state.borrow_mut().work.export_choosing = true;
         ask_folder(app, folder, move |app, chosen| {

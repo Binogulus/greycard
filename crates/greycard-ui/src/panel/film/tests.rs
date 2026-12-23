@@ -23,9 +23,11 @@ fn a_film_shown_reads_back_as_itself() {
         exposure: 0.45,
         halation: false,
         grain: true,
+        filter: greycard_edit::LensFilter::Orange,
     };
     show_edit(&state.borrow(), &edit, &app, None);
     assert!(app.get_film_enabled() && !app.get_film_halation());
+    assert_eq!(app.get_film_filter(), "orange");
     assert_eq!(app.get_film_negative(), "agfa_vista_200");
     assert_eq!(read_edit(&app, &edit, None).film, edit.film);
     // A drag of the Exposure back to the step its value shows.
@@ -178,6 +180,137 @@ fn a_match_back_in_the_saves_own_pass_lands_in_its_step() {
     assert_eq!(st.sidecars[0].current().film.base, Some(matched));
 }
 
+/// A window over a pack of its own for test `name`, so no other test in
+/// the process has matched its pairs before it (the matches are kept by
+/// the pack's id), and the film switched on in it: the pair the
+/// switch-on picked, its match out. The pack, the window, its state and
+/// worker, and the number of states before the switch.
+type Unmatched = (
+    Arc<Pack>,
+    App,
+    std::rc::Rc<crate::Shared>,
+    std::rc::Rc<crate::worker::Worker>,
+    usize,
+);
+
+fn switched_on_unmatched(name: &str) -> Unmatched {
+    let mut own = (*film::made_pack()).clone();
+    own.hashes.insert(name.into(), "0".into());
+    let pack = Arc::new(own);
+    let app = window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    let before = state.borrow().sidecars[0].states();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert!(
+        state.borrow().develop.edit.film.base.is_none(),
+        "the match was known already: no race"
+    );
+    (pack, app, state, worker, before)
+}
+
+/// How many of the frame's states, the current one with them, have the
+/// film on and no base: none should, once the match is back.
+fn baseless(state: &std::rc::Rc<crate::Shared>) -> usize {
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    line.history
+        .iter()
+        .map(|s| s.edit())
+        .chain([line.current()])
+        .filter(|e| e.film.enabled && e.film.base.is_none())
+        .count()
+}
+
+/// A stock picked and the Exposure moved while the stock's grey match
+/// is still out: the film's step, which the Exposure's move would
+/// record, waits as the save's rest does, so the two are one step with
+/// the base, and no step is without it.
+#[test]
+fn a_setting_moved_while_the_match_is_out_waits_for_it() {
+    let (pack, app, state, _worker, before) =
+        switched_on_unmatched("a_setting_moved_while_the_match_is_out");
+    // No timer run since the switch, so the match's answer is not in.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        before,
+        "the film's step was recorded with its match out"
+    );
+    let recorded = || state.borrow().sidecars[0].states() > before;
+    assert!(until(&app, recorded), "the step never landed");
+    let (negative, paper) = {
+        let f = &state.borrow().develop.edit.film;
+        (f.negative.clone(), f.paper.clone())
+    };
+    let matched = film::base_known(&pack, &negative, &paper)
+        .expect("matched")
+        .unwrap();
+    {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        assert_eq!(line.states(), before + 1, "one step");
+        assert_eq!(line.current().film.base, Some(matched));
+        assert_eq!(line.current().light.exposure, 0.5);
+    }
+    assert_eq!(baseless(&state), 0);
+}
+
+/// A stock picked, its grey match back before the save's rest is up,
+/// and then the Exposure moved: the film's step, recorded as the
+/// Exposure moves, has the base, and the Exposure's step moves the
+/// Exposure alone.
+#[test]
+fn a_match_back_before_another_setting_moves_is_in_the_films_step() {
+    let (pack, app, state, _worker, before) =
+        switched_on_unmatched("a_match_back_before_another_setting_moves");
+    let (negative, paper) = {
+        let f = &state.borrow().develop.edit.film;
+        (f.negative.clone(), f.paper.clone())
+    };
+    // The match's answer sent, and taken by a look well within the rest.
+    let key = (pack.id(), negative.clone(), paper.clone());
+    let sent = || SENT.lock().unwrap().contains(&key);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !sent() {
+        assert!(std::time::Instant::now() < deadline, "the match never came");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+    slint::platform::update_timers_and_animations();
+    let matched = film::base_known(&pack, &negative, &paper)
+        .expect("matched")
+        .unwrap();
+    assert_eq!(state.borrow().develop.edit.film.base, Some(matched));
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        before,
+        "within the rest"
+    );
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::SAVE_MS + 100,
+    ));
+    slint::platform::update_timers_and_animations();
+    {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        assert_eq!(line.states(), before + 2, "two steps");
+        let film_step = line.history.last().expect("the film's step").edit();
+        assert_eq!(film_step.film.base, Some(matched), "the film's step");
+        assert_ne!(film_step.light.exposure, 0.5);
+        assert_eq!(line.current().film.base, Some(matched));
+        assert_eq!(line.current().light.exposure, 0.5);
+    }
+    assert_eq!(baseless(&state), 0);
+}
+
 /// A pair whose match failed does not print: the panel says so
 /// (`film-known` off, so the Look and the display curve are not shown
 /// superseded), and the match is not asked for again.
@@ -189,8 +322,7 @@ fn a_failed_match_is_not_acting() {
     app.invoke_select(0);
     offer(&app, pack.clone());
     let mut edit = state.borrow().develop.edit.clone();
-    // The slide is no negative the menus offer, so the paper is what
-    // fails here: a film named as the paper.
+    // The paper is what fails here: a film named as the paper.
     edit.film = Film {
         enabled: true,
         negative: "test_film".into(),
@@ -213,12 +345,12 @@ fn a_failed_match_is_not_acting() {
     assert!(app.get_film_known());
 }
 
-/// The Film tab, its strip button, and its section are there only with
-/// the film data and a raw: the button absent (not disabled) without
-/// them, the section's controls in order once there, found by their
-/// element ids; and the tab left for Edit when a picture is opened.
+/// The Film tab and its strip button are there on every frame, for
+/// the NEGATIVE section; the FILM section only with the film data and
+/// a raw, its controls in order once there, found by their element
+/// ids. A picture keeps the tab, without the FILM section.
 #[test]
-fn the_tab_shows_only_with_the_film_data_and_a_raw() {
+fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
     use i_slint_backend_testing::ElementHandle;
     let app = window(1);
     app.window()
@@ -232,19 +364,20 @@ fn the_tab_shows_only_with_the_film_data_and_a_raw() {
         crate::testing::settle(app);
         crate::testing::keyed(app, "StripIcon::root", "film").is_some()
     };
+    let built = |app: &App, section: &str| {
+        crate::testing::settle(app);
+        crate::testing::count_id(app, &format!("{section}::root")) > 0
+    };
     let find = |id: &str| {
         crate::testing::settle(&app);
         ElementHandle::find_by_element_id(&app, &format!("FilmSection::{id}")).next()
     };
-    assert!(!button(&app), "no data, no button");
+    assert!(button(&app), "the tab's button without the data");
     app.set_panel_tab("Film".into());
-    assert!(
-        find("film-exposure-slider").is_none(),
-        "no data, no section"
-    );
+    assert!(built(&app, "NegativeSection"), "no data, the negative");
+    assert!(!built(&app, "FilmSection"), "no data, no film section");
     app.set_panel_tab("Develop".into());
     app.set_film_available(true);
-    assert!(button(&app));
     crate::testing::keyed(&app, "StripIcon::root", "film")
         .unwrap()
         .invoke_accessible_default_action();
@@ -254,6 +387,7 @@ fn the_tab_shows_only_with_the_film_data_and_a_raw() {
     for id in [
         "film-negative-menu",
         "film-paper-menu",
+        "film-filter-menu",
         "film-exposure-slider",
         "film-halation-toggle",
         "film-grain-toggle",
@@ -263,14 +397,360 @@ fn the_tab_shows_only_with_the_film_data_and_a_raw() {
         assert!(y > last, "{id} under the one before");
         last = y;
     }
-    // A picture: no button, and the tab goes back to Edit.
+    // A picture: the tab stays, with the negative and without the film.
     app.set_raw_input(false);
-    assert!(!button(&app));
-    assert_eq!(app.get_panel_tab(), "Develop");
+    assert!(button(&app));
+    assert_eq!(app.get_panel_tab(), "Film");
+    assert!(built(&app, "NegativeSection"));
+    assert!(!built(&app, "FilmSection"));
     app.set_raw_input(true);
+    app.set_panel_tab("Develop".into());
     // Shift+F opens it, and again hides the panel.
     crate::testing::press_shift(&app, "F");
     assert_eq!(app.get_panel_tab(), "Film");
     crate::testing::press_shift(&app, "F");
     assert!(app.get_right_hidden());
+}
+
+/// NEGATIVE is the Film tab's, above FILM, and the Develop tab's no
+/// longer: its header and its dropper's button on Film, under the
+/// film data's offer or its controls alike, and none of it on Develop.
+#[test]
+fn the_negative_heads_the_film_tab_and_not_the_develop_tab() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_film_available(true);
+    app.set_collapsed_negative(false);
+    app.set_collapsed_film(false);
+    let built = |app: &App, id: &str| {
+        crate::testing::settle(app);
+        crate::testing::count_id(app, id) > 0
+    };
+    app.set_panel_tab("Develop".into());
+    assert!(built(&app, "LightSection::root"), "Develop is drawn");
+    assert!(!built(&app, "NegativeSection::root"), "not on Develop");
+    app.set_panel_tab("Film".into());
+    assert!(built(&app, "NegativeSection::root"), "on Film");
+    let negative = crate::testing::header(&app, "NegativeSection");
+    let film = crate::testing::header(&app, "FilmSection");
+    assert!(negative.0.y < film.0.y, "NEGATIVE above FILM");
+    // The dropper's button is here: taken up, it stays in hand on this
+    // tab, and goes down on Develop, where its button is not.
+    app.set_negative_enabled(true);
+    crate::testing::click_id(&app, "NegativeSection::sample-button");
+    assert_eq!(app.get_picking(), "Negative");
+    app.invoke_tab_changed("Film".into());
+    assert_eq!(app.get_picking(), "Negative", "in hand on Film");
+    app.set_panel_tab("Develop".into());
+    app.invoke_tab_changed("Develop".into());
+    assert_eq!(app.get_picking(), "", "down off Film");
+}
+
+/// The film data not on this machine nor offered: the Film tab is
+/// there all the same, its NEGATIVE whole, and switching it on
+/// converts as it does with the data.
+#[test]
+fn the_negative_shows_without_the_film_data() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_film_available(false);
+    app.set_film_offered(false);
+    app.set_collapsed_negative(false);
+    crate::testing::settle(&app);
+    assert!(crate::testing::keyed(&app, "StripIcon::root", "film").is_some());
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    assert_eq!(crate::testing::count_id(&app, "FilmSection::root"), 0);
+    assert_eq!(crate::testing::count_id(&app, "NegativeSection::root"), 1);
+    assert!(
+        crate::testing::count_id(&app, "NegativeSection::film-type-choice") > 0,
+        "its controls drawn"
+    );
+}
+
+/// A slide is offered among the films, and its paper stands down: the
+/// menu off, the film known to print with a paper the data lacks. A
+/// negative's paper is its own again.
+#[test]
+fn a_slides_paper_stands_down() {
+    let pack = film::made_pack();
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let offered: Vec<String> = slint::Model::iter(&app.get_film_negatives())
+        .map(|o| o.key.to_string())
+        .collect();
+    assert!(offered.iter().any(|k| k == "test_slide"), "{offered:?}");
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_slide".into(),
+        paper: "no_such_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    assert!(app.get_film_scanned());
+    assert!(app.get_film_known());
+    edit.film.negative = "test_film".into();
+    show_edit(&state.borrow(), &edit, &app, None);
+    assert!(!app.get_film_scanned());
+    assert!(!app.get_film_known(), "a negative needs its paper");
+}
+
+/// Picking another film stock or paper updates the button's shown name
+/// and slide state at once, including when the pair's grey match is
+/// already known and no background match runs.
+#[test]
+fn picking_a_stock_updates_its_shown_name_and_scanned_state() {
+    let mut own = (*film::made_pack()).clone();
+    own.hashes
+        .insert("picking_a_stock_updates_its_shown_name".into(), "0".into());
+    own.profiles.get_mut("test_slide").unwrap().name = "Test Slide".into();
+    let default_neg = film::default_negative(&own).unwrap();
+    let default_paper = film::default_paper(&own, &default_neg).unwrap();
+    let mut other_paper = own.profiles[&default_paper].clone();
+    other_paper.id = "test_paper_2".into();
+    other_paper.name = "Test Paper 2".into();
+    own.profiles.insert(other_paper.id.clone(), other_paper);
+    let pack = std::sync::Arc::new(own);
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    assert_eq!(
+        app.get_film_negative_name().as_str(),
+        film::name_of(&pack, &default_neg)
+    );
+    assert_eq!(
+        app.get_film_paper_name().as_str(),
+        film::name_of(&pack, &default_paper)
+    );
+    assert!(!app.get_film_scanned());
+
+    // Turn film on and pick a slide stock: the button label and
+    // scanned state update immediately on `develop_changed`.
+    app.set_film_enabled(true);
+    app.set_film_negative("test_slide".into());
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_negative_name().as_str(), "Test Slide");
+    assert!(app.get_film_scanned());
+
+    // Pre-warm the grey match for the default negative so switching
+    // back hits the cached-base path where `landed` never runs.
+    let p = pack.clone();
+    let neg = default_neg.clone();
+    let pap = default_paper.clone();
+    let _ = std::thread::spawn(move || film::base_for(&p, &neg, &pap))
+        .join()
+        .unwrap();
+    assert!(film::base_known(&pack, &default_neg, &default_paper).is_some());
+
+    app.set_film_negative(default_neg.as_str().into());
+    app.invoke_develop_changed();
+    assert_eq!(
+        app.get_film_negative_name().as_str(),
+        film::name_of(&pack, &default_neg)
+    );
+    assert!(!app.get_film_scanned());
+
+    // Switching paper updates the paper button's label immediately too.
+    app.set_film_paper("test_paper_2".into());
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_paper_name().as_str(), "Test Paper 2");
+}
+
+/// The Filter menu offers none and the five colors, shows the one
+/// chosen by its name, and a pick reaches the edit; every filter the
+/// edit knows is offered by the name it writes.
+#[test]
+fn the_filter_menu_picks_the_edits_filter() {
+    use i_slint_backend_testing::ElementHandle;
+    let pack = film::made_pack();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, pack.clone());
+    app.set_panel_tab("Film".into());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    crate::testing::settle(&app);
+    assert!(
+        ElementHandle::find_by_element_id(&app, "FilmSection::film-filter-menu")
+            .next()
+            .is_some(),
+        "the Filter menu is drawn"
+    );
+    assert_eq!(app.get_film_filter(), "none");
+    for &f in greycard_edit::LensFilter::ALL {
+        app.set_film_filter(f.name().into());
+        assert_eq!(read_edit(&app, &edit, None).film.filter, f);
+    }
+    let mut red = edit.clone();
+    red.film.filter = greycard_edit::LensFilter::Red;
+    show_edit(&state.borrow(), &red, &app, None);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_film_filter(), "red");
+    assert_eq!(read_edit(&app, &red, None).film, red.film);
+}
+
+/// The film stock menu lists its stocks under a heading for each kind
+/// (color negatives, then slides), a menu of one kind (the made pack's
+/// one paper) under none; the keys pass over a heading, which is said
+/// as words and is no choice, and a pick under one reaches the edit.
+#[test]
+fn the_stock_menus_group_their_stocks_under_headings() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::Key;
+    let pack = film::made_pack();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, pack.clone());
+    app.set_panel_tab("Film".into());
+    let lines = |m: ModelRc<MenuOption>| -> Vec<(bool, String)> {
+        slint::Model::iter(&m)
+            .map(|o| (o.head, if o.head { o.label } else { o.key }.to_string()))
+            .collect()
+    };
+    let negatives = lines(app.get_film_negatives());
+    assert_eq!(
+        negatives,
+        [
+            (true, crate::tr!("COLOR NEGATIVE")),
+            (false, "test_film".into()),
+            (true, crate::tr!("SLIDE")),
+            (false, "test_slide".into()),
+        ]
+    );
+    assert_eq!(lines(app.get_film_papers()), [(false, "test_paper".into())]);
+
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    crate::testing::settle(&app);
+    ElementHandle::find_by_element_id(&app, "FilmSection::film-negative-menu")
+        .next()
+        .expect("the film stock menu")
+        .invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    let by_y = |type_name: &str| {
+        let mut found: Vec<ElementHandle> =
+            ElementHandle::find_by_element_type_name(&app, type_name).collect();
+        found.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
+        found
+    };
+    let heads = by_y("PopHead");
+    let rows = by_y("PopItem");
+    let words: Vec<String> = heads
+        .iter()
+        .map(|h| h.accessible_label().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(words, [crate::tr!("COLOR NEGATIVE"), crate::tr!("SLIDE")]);
+    assert!(
+        heads
+            .iter()
+            .all(|h| h.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Text)),
+        "a heading is said as words, not as a choice"
+    );
+    let ids: Vec<String> = rows
+        .iter()
+        .map(|r| r.accessible_id().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(ids, ["test_film", "test_slide"]);
+    let y = |e: &ElementHandle| e.absolute_position().y;
+    assert!(y(&heads[0]) < y(&rows[0]) && y(&rows[0]) < y(&heads[1]) && y(&heads[1]) < y(&rows[1]));
+    assert_eq!(
+        rows[0].accessible_checked(),
+        Some(true),
+        "the stock in force"
+    );
+
+    // Down reaches the first stock past its heading, Down again the
+    // slide past the second, and Return picks it.
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::settle(&app);
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert!(by_y("PopItem").is_empty(), "the pick shut the menu");
+    assert_eq!(app.get_film_negative(), "test_slide");
+    assert_eq!(read_edit(&app, &edit, None).film.negative, "test_slide");
+}
+
+/// The Film tab with NEGATIVE open, without the film data and with it,
+/// and the Develop tab without NEGATIVE, drawn by Slint's software
+/// renderer for the owner's eye. Run with
+/// `GREYCARD_NEGATIVE_CAPTURES=DIR` and `--ignored`.
+#[test]
+#[ignore]
+fn capture_the_negative_in_the_film_tab() {
+    let Some(dir) = std::env::var_os("GREYCARD_NEGATIVE_CAPTURES") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::testing::drawing_backend();
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let shot = |app: &App, name: &str| {
+        app.window()
+            .set_size(slint::LogicalSize::new(1600.0, 1800.0));
+        for _ in 0..8 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(200));
+            crate::testing::settle(app);
+        }
+        let s = app.window().take_snapshot().expect("a drawing backend");
+        image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+            .unwrap()
+            .save(dir.join(format!("{name}.png")))
+            .unwrap();
+    };
+    app.set_raw_input(true);
+    app.set_film_available(false);
+    app.set_film_offered(false);
+    app.set_collapsed_negative(false);
+    app.set_collapsed_film(false);
+    app.set_negative_enabled(true);
+    app.set_panel_tab("Film".into());
+    shot(&app, "1-film-tab-without-the-data");
+    app.set_film_available(true);
+    shot(&app, "2-film-tab-with-the-data");
+    app.set_panel_tab("Develop".into());
+    shot(&app, "3-develop-tab");
 }

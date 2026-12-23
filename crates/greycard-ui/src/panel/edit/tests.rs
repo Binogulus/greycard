@@ -26,6 +26,7 @@ fn the_profiled_strength_slider_runs_over_the_edit_s_range() {
     };
     assert_eq!(field("minimum"), greycard_edit::Noise::STRENGTH_MIN);
     assert_eq!(field("maximum"), greycard_edit::Noise::STRENGTH_MAX);
+    assert_eq!(field("default"), greycard_edit::Noise::default().strength);
 
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
@@ -671,7 +672,7 @@ fn light_opened_after_a_mask_is_made_folds_mask() {
 /// One section open at a time, and MASK and LIGHT left open while
 /// no section of the mask's was made (as a restored session leaves
 /// them): a mask chosen in the list, by the edit (undo, redo), or
-/// made by M shows MASK alone, since a mask is what was asked for.
+/// made with a shape in hand shows MASK alone, since a mask is what was asked for.
 #[test]
 fn a_mask_chosen_or_made_shows_mask_alone_over_folds_set_unmade() {
     let both_open = |app: &App| {
@@ -713,23 +714,27 @@ fn a_mask_chosen_or_made_shows_mask_alone_over_folds_set_unmade() {
         "chosen by the edit"
     );
 
-    // Made by M, from Develop.
+    // Made with a shape in hand, as Shift+M makes one, from Develop.
     let (app, _state, _worker) = one_open_window(true, crate::testing::folder(1));
     app.invoke_select(0);
     settled(&app);
     both_open(&app);
-    crate::testing::press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     settled(&app);
     assert_eq!(
         (app.get_panel_tab().as_str(), app.get_target()),
         ("Masks", 1)
     );
-    assert_eq!(open_folds(&app), ["adjustments", "mask"], "made by M");
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "mask"],
+        "made with a shape in hand"
+    );
 }
 
 /// One section open at a time, a mask chosen, and a section of its
 /// other than LIGHT opened by its header (MASK folds): a second mask
-/// made by New mask or by M shows MASK alone, then and after either
+/// made by New mask or with a shape in hand shows MASK alone, then and after either
 /// mask is chosen again (issue 211).
 #[test]
 fn a_mask_made_over_a_chosen_masks_open_section_shows_mask_alone() {
@@ -741,7 +746,10 @@ fn a_mask_made_over_a_chosen_masks_open_section_shows_mask_alone() {
     ];
     for by_m in [false, true] {
         for (section, fold) in sections {
-            let how = format!("{fold}, made by {}", if by_m { "M" } else { "New mask" });
+            let how = format!(
+                "{fold}, made by {}",
+                if by_m { "a shape in hand" } else { "New mask" }
+            );
             let (app, _state, _worker) = one_open_window(true, crate::testing::folder(1));
             app.invoke_select(0);
             settled(&app);
@@ -751,7 +759,7 @@ fn a_mask_made_over_a_chosen_masks_open_section_shows_mask_alone() {
             click_header(&app, section);
             assert_eq!(open_folds(&app), ["adjustments", fold], "{how}: opened");
             if by_m {
-                crate::testing::press(&app, "m");
+                crate::testing::linear_in_hand(&app);
                 settled(&app);
             } else {
                 click_new_mask(&app);
@@ -808,6 +816,64 @@ fn sections_made_open_with_the_rule_off_stay_open() {
         open_folds(&app),
         ["adjustments", "mask", "light", "sharpen"]
     );
+}
+
+/// One section open at a time turned on with three of Develop's
+/// sections open: the last opened stays open and the others fold at
+/// once (issue 669); an opening after folds the rest, and turning the
+/// rule off folds nothing.
+#[test]
+fn turning_one_at_a_time_on_folds_all_but_the_last_opened() {
+    let (app, _state, _worker) = one_open_window(false, Vec::new());
+    // DETAIL opened last, between the others in the panel.
+    app.set_collapsed_light(false);
+    settled(&app);
+    app.set_collapsed_sharpen(false);
+    settled(&app);
+    app.set_collapsed_detail(false);
+    settled(&app);
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "light", "detail", "sharpen"]
+    );
+    app.set_one_section(true);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "detail"]);
+    click_header(&app, "LightSection");
+    assert_eq!(open_folds(&app), ["adjustments", "light"]);
+    app.set_one_section(false);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "light"]);
+    app.set_collapsed_sharpen(false);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "light", "sharpen"]);
+}
+
+/// The same, the rule turned on and a section opened while the grid
+/// covers the panel: as the grid closes, one section is left open.
+/// Here the panel's sections are unmade under the grid and made again
+/// in the panel's order, so the last in it, SHARPEN, is the one.
+#[test]
+fn one_at_a_time_turned_on_under_the_grid_folds_as_it_closes() {
+    let (app, _state, _worker) = one_open_window(false, Vec::new());
+    app.set_collapsed_light(false);
+    settled(&app);
+    app.set_collapsed_sharpen(false);
+    settled(&app);
+    app.set_grid_open(true);
+    settled(&app);
+    app.set_one_section(true);
+    settled(&app);
+    app.set_collapsed_detail(false);
+    settled(&app);
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "light", "detail", "sharpen"],
+        "the grid over the panel folds nothing"
+    );
+    app.set_grid_open(false);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "sharpen"]);
 }
 
 /// The sharpen's Threshold slider runs 0 to 200 percent in steps of
@@ -915,6 +981,154 @@ fn the_wheel_lets_go_of_a_section_being_brought_into_view() {
     assert_eq!(app.get_panel_scroll(), 0.0, "and it stays there");
 }
 
+/// Each mosaic's six methods take three rows of two, alike on Bayer and
+/// X-Trans, each shown by the name presets and the command line use;
+/// a resting menu's one stays on one line.
+#[test]
+fn the_demosaics_take_three_rows_of_two() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    let app = window(1);
+    show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
+    assert_eq!(app.get_demosaics_per_row(), 2);
+    let shown: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        shown,
+        [
+            "markesteijn-3-bilinear",
+            "markesteijn-3",
+            "markesteijn-1",
+            "mimizan-bilinear",
+            "mimizan",
+            "bilinear"
+        ]
+    );
+    assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
+    show_demosaic(OpenMosaic::Known(Mosaic::Bayer), Demosaic::default(), &app);
+    let shown: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        shown,
+        ["amaze-vng4", "rcd-vng4", "amaze", "rcd", "vng4", "bilinear"]
+    );
+    assert_eq!(app.get_demosaics_per_row(), 2);
+    assert_eq!(app.get_demosaic(), "amaze-vng4");
+    show_demosaic(OpenMosaic::Unknown, Demosaic::Markesteijn3Bilinear, &app);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+    show_demosaic(
+        OpenMosaic::Known(Mosaic::OtherRgb),
+        Demosaic::default(),
+        &app,
+    );
+    assert_eq!(app.get_demosaics().row_count(), 1);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+}
+
+/// The Bayer and X-Trans menus, their names drawn in the panel's font,
+/// lie in three rows of two, in the menu's order, and fit the panel at
+/// its narrowest and widest with room to spare: no option runs past the
+/// panel's view, and each row's names at their own width take at most
+/// 90% of the row, so a font a tenth wider still fits.
+#[test]
+fn the_demosaics_fit_the_panel_with_room() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    use i_slint_backend_testing::ElementHandle;
+    crate::testing::drawing_backend();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let _st = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_collapsed_demosaic(false);
+    app.set_raw_input(true);
+    // The options drawn for `names`, in the menu's order.
+    let drawn = |names: &[String]| -> Vec<ElementHandle> {
+        let mut found: Vec<_> = ElementHandle::find_by_element_id(&app, "Segmented::seg")
+            .filter(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| names.contains(&l.to_string()))
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            let at = |e: &ElementHandle| (e.absolute_position().y, e.absolute_position().x);
+            at(a).partial_cmp(&at(b)).unwrap()
+        });
+        found
+    };
+    for mosaic in [Mosaic::Bayer, Mosaic::XTrans] {
+        for width in [280.0, 334.0] {
+            app.set_right_size(width);
+            show_demosaic(OpenMosaic::Known(mosaic), Demosaic::default(), &app);
+            crate::testing::settle(&app);
+            let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+            let per = match app.get_demosaics_per_row() {
+                0 => names.len(),
+                n => n as usize,
+            };
+            let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
+                .next()
+                .expect("the panel's view");
+            let right = view.absolute_position().x + view.size().width;
+            let options = drawn(&names);
+            assert_eq!(
+                options.len(),
+                names.len(),
+                "{mosaic:?}: every method drawn at {width}"
+            );
+            // Three rows, each the menu's next two, top to bottom.
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            let mut last_y = f32::NAN;
+            for e in &options {
+                let y = e.absolute_position().y;
+                if (y - last_y).abs() > 0.5 || last_y.is_nan() {
+                    rows.push(Vec::new());
+                    last_y = y;
+                }
+                let label = e.accessible_label().unwrap_or_default().to_string();
+                rows.last_mut().unwrap().push(label);
+            }
+            let want: Vec<Vec<String>> = names.chunks(2).map(|r| r.to_vec()).collect();
+            assert_eq!(rows, want, "{mosaic:?} at {width}: three rows of two");
+            for e in &options {
+                let end = e.absolute_position().x + e.size().width;
+                assert!(
+                    end <= right + 0.5,
+                    "{:?} ends at {end}, past the panel's {right}, at {width}",
+                    e.accessible_label()
+                );
+            }
+            // Each row as laid out spans the menu's width; its options
+            // at their own width are what a row of them alone, past a
+            // name too long for any row, gives each: the least.
+            let spans: Vec<f32> = options
+                .chunks(per)
+                .map(|row| {
+                    let (first, last) = (&row[0], &row[row.len() - 1]);
+                    last.absolute_position().x + last.size().width - first.absolute_position().x
+                })
+                .collect();
+            for (row, span) in names.chunks(per).zip(spans) {
+                let mut alone: Vec<slint::SharedString> =
+                    row.iter().map(|n| n.as_str().into()).collect();
+                alone.push("w".repeat(120).into());
+                app.set_demosaics(slint::ModelRc::new(slint::VecModel::from(alone)));
+                app.set_demosaics_per_row(0);
+                crate::testing::settle(&app);
+                let least: f32 = drawn(row).iter().map(|e| e.size().width + 2.0).sum::<f32>() - 2.0;
+                assert!(
+                    least <= 0.9 * span,
+                    "{mosaic:?} at {width}: {row:?} want {least} of the row's {span}, \
+                     over 90%"
+                );
+            }
+        }
+    }
+}
+
 /// The DEMOSAIC menu lists the open raw's mosaic's methods and
 /// selects what its develop runs; read back untouched it keeps the
 /// stored choice; a pick through the window's callback is stored,
@@ -928,14 +1142,24 @@ fn the_demosaic_menu_follows_the_open_raw_s_mosaic() {
     let names =
         |app: &App| -> Vec<String> { app.get_demosaics().iter().map(|s| s.to_string()).collect() };
     show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::Amaze, &app);
-    assert_eq!(names(&app), ["markesteijn-3", "markesteijn-1", "bilinear"]);
-    assert_eq!(app.get_demosaic(), "markesteijn-3");
+    assert_eq!(
+        names(&app),
+        [
+            "markesteijn-3-bilinear",
+            "markesteijn-3",
+            "markesteijn-1",
+            "mimizan-bilinear",
+            "mimizan",
+            "bilinear"
+        ]
+    );
+    assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
     assert_eq!(app.get_demosaic_hint(), "");
     // Opening, or another slider: the stored choice stays.
     assert_eq!(read_demosaic(&app), Demosaic::Amaze);
     // A click on the method already shown stores it.
-    app.invoke_demosaic_picked("markesteijn-3".into());
-    assert_eq!(read_demosaic(&app), Demosaic::Markesteijn3);
+    app.invoke_demosaic_picked("markesteijn-3-bilinear".into());
+    assert_eq!(read_demosaic(&app), Demosaic::Markesteijn3Bilinear);
     // One, then three: three.
     app.invoke_demosaic_picked("markesteijn-1".into());
     app.invoke_demosaic_picked("markesteijn-3".into());
@@ -964,6 +1188,31 @@ fn the_demosaic_menu_follows_the_open_raw_s_mosaic() {
     assert_eq!(read_demosaic(&app), Demosaic::Markesteijn1);
     app.invoke_demosaic_picked("rcd".into());
     assert_eq!(read_demosaic(&app), Demosaic::Rcd);
+}
+
+/// The Demosaic section's hot pixel choice shows what the edit holds
+/// and reads back as it shows, each of off, normal and aggressive.
+#[test]
+fn the_hot_pixel_choice_goes_through_the_panel() {
+    use greycard_edit::HotPixels;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let base = state.borrow().develop.edit.clone();
+    assert_eq!(base.hot_pixels, HotPixels::Normal);
+    for choice in HotPixels::ALL.iter().copied() {
+        let mut edit = base.clone();
+        edit.hot_pixels = choice;
+        show_edit(&state.borrow(), &edit, &app, Some(0));
+        assert_eq!(app.get_hot_pixels(), choice.name());
+        assert_eq!(read_edit(&app, &base, Some(0)).hot_pixels, choice);
+    }
+    // A name this build does not know reads as the default.
+    app.set_hot_pixels("fierce".into());
+    assert_eq!(
+        read_edit(&app, &base, Some(0)).hot_pixels,
+        HotPixels::Normal
+    );
 }
 
 /// The defringe's dropper needs the fringes on screen to aim at,
@@ -1233,13 +1482,11 @@ fn the_folders_section_keeps_a_fold_for_each_view() {
     assert!(app.get_collapsed_folders(), "folded in the Library");
     assert!(moving > height(), "a click's fold moves");
 
+    // Develop draws no FOLDERS, and still keeps a fold of its own.
     press(&app, "G");
-    frame();
-    let landed = height();
     rest();
     assert!(!app.get_grid_open());
     assert!(!app.get_collapsed_folders(), "open in the Loupe");
-    assert_eq!(landed, height(), "a view's fold lands at once");
     assert_eq!(
         read_folds(&app)
             .iter()
@@ -1249,9 +1496,12 @@ fn the_folders_section_keeps_a_fold_for_each_view() {
     );
 
     press(&app, "G");
-    settle(&app);
+    frame();
+    let landed = height();
+    rest();
     assert!(app.get_grid_open());
     assert!(app.get_collapsed_folders(), "folded again in the Library");
+    assert_eq!(landed, height(), "a view's fold lands at once");
 }
 
 /// Both folds go to the settings and come back, whichever view is
@@ -1278,7 +1528,7 @@ fn the_folders_folds_round_trip_through_the_settings() {
             if loupe {
                 saved.push("folders-loupe".to_string());
             }
-            show_folds(&app, &saved);
+            show_folds(&app, &saved, &[]);
             assert_eq!(folders(&app), saved, "grid {grid}");
             assert_eq!(
                 app.get_collapsed_folders(),
@@ -1296,42 +1546,56 @@ fn the_folders_folds_round_trip_through_the_settings() {
             settle(&app);
         }
     }
-    show_folds(&app, &["folders".to_string()]);
+    show_folds(&app, &["folders".to_string()], &[]);
     assert_eq!(folders(&app), ["folders-library", "folders-loupe"]);
-    show_folds(&app, &[]);
+    show_folds(&app, &[], &[]);
     assert!(folders(&app).is_empty());
-    show_folds(&app, &["geometry".into()]);
+    show_folds(&app, &["geometry".into()], &[]);
     assert!(
         app.get_collapsed_crop() && app.get_collapsed_rotate() && app.get_collapsed_perspective(),
         "GEOMETRY's fold folds its three"
     );
     // EFFECTS, before it was BLOOM, HALATION, and DIFFUSION: its fold
     // folds the three, and they open with it open.
-    show_folds(&app, &["effects".into()]);
+    show_folds(&app, &["effects".into()], &[]);
     assert!(
         app.get_collapsed_bloom() && app.get_collapsed_halation() && app.get_collapsed_diffusion(),
         "EFFECTS's fold folds its three"
     );
-    show_folds(&app, &[]);
+    show_folds(&app, &[], &[]);
     assert!(
         !app.get_collapsed_bloom()
             && !app.get_collapsed_halation()
             && !app.get_collapsed_diffusion()
     );
     // One of them saved by name is its own fold, the old name aside.
-    show_folds(&app, &["effects".into(), "halation".into()]);
+    show_folds(&app, &["effects".into(), "halation".into()], &[]);
     assert!(!app.get_collapsed_bloom() && app.get_collapsed_halation());
 
     // Read between a switch and its handler, as the start's
     // baseline is: each view's fold is still its own.
     app.set_grid_open(false);
     settle(&app);
-    show_folds(&app, &["folders-library".to_string()]);
+    show_folds(&app, &["folders-library".to_string()], &[]);
     app.set_grid_open(true);
     assert_eq!(folders(&app), ["folders-library"]);
     settle(&app);
     assert!(app.get_collapsed_folders());
     assert_eq!(folders(&app), ["folders-library"]);
+
+    // NEGATIVE starts folded, and opening it sticks: remembered
+    // unfolded, it stands open; folded again, it is back in the
+    // folds and out of the unfolded.
+    show_folds(&app, &[], &[]);
+    assert!(app.get_collapsed_negative(), "negative starts folded");
+    assert!(read_unfolded(&app).is_empty());
+    app.set_collapsed_negative(false);
+    assert_eq!(read_unfolded(&app), ["negative"]);
+    show_folds(&app, &[], &read_unfolded(&app));
+    assert!(!app.get_collapsed_negative(), "the opening sticks");
+    app.set_collapsed_negative(true);
+    assert!(read_unfolded(&app).is_empty());
+    assert!(read_folds(&app).iter().any(|f| f == "negative"));
 }
 
 /// The panel at its sections' foot keeps to their reach when they
@@ -1633,7 +1897,7 @@ fn the_lightbox_in_and_out_keeps_the_panels_scroll() {
             let app = window(3);
             app.window().set_size(slint::LogicalSize::new(w, h));
             let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
-            app.set_library_right_away(false);
+            crate::panes::set_library_right_away(&app, false);
             app.set_grid_open(true);
             for (_, _, set) in FOLDS {
                 set(&app, false);
@@ -2026,6 +2290,14 @@ impl Held {
             app,
             state: state.clone(),
             at,
+        }
+    }
+
+    /// The develop of the press landed, where it was off the handle and
+    /// moved it there.
+    fn press_answered(&self) {
+        if in_flight(&self.state.borrow()) {
+            answer(&self.app, self.generation(), false);
         }
     }
 
@@ -2469,4 +2741,529 @@ fn a_hold_let_go_ends_before_the_next_press() {
     hold.set_held(true);
     wait(1);
     assert!(hold.get_held(), "the new one stands");
+}
+
+/// The Negative section reads and writes its edit: the film type,
+/// the sampled base and its source, the exposure, the balance, the
+/// points and the auto toggle, and the swatch shows the effective
+/// base. Turning it on opens at zero exposure for every film type.
+#[test]
+fn negative_reads_and_shows_its_edit_and_opens_at_zero() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.negative.enabled = true;
+    edit.negative.film_type = greycard_edit::NegativeKind::BlackWhiteNegative;
+    edit.negative.base = [0.7, 0.4, 0.25];
+    edit.negative.base_source = greycard_edit::BaseSource::Sampled;
+    edit.negative.exposure = 0.5;
+    edit.negative.balance = [0.1, -0.2, 0.05];
+    edit.negative.black = [0.05; 3];
+    edit.negative.white = [1.9; 3];
+    edit.negative.auto_black_white = false;
+    show_edit(&state.borrow(), &edit, &app, None);
+    assert!(app.get_negative_enabled());
+    assert_eq!(app.get_negative_film_type(), "black-white-negative");
+    assert_eq!(app.get_negative_base_r(), 0.7);
+    assert_eq!(app.get_negative_base_g(), 0.4);
+    assert_eq!(app.get_negative_base_b(), 0.25);
+    assert_eq!(app.get_negative_base_source(), "sampled");
+    assert_eq!(
+        app.get_negative_base_color(),
+        negative_base_swatch(edit.negative.effective_base())
+    );
+    assert_eq!(app.get_negative_exposure(), 0.5);
+    assert_eq!(app.get_negative_balance_r(), 0.1);
+    assert_eq!(app.get_negative_balance_g(), -0.2);
+    assert_eq!(app.get_negative_balance_b(), 0.05);
+    assert_eq!(app.get_negative_black(), 0.05);
+    assert_eq!(app.get_negative_white(), 1.9);
+    assert!(!app.get_negative_auto_black_white());
+    assert_eq!(read_edit(&app, &edit, None).negative, edit.negative);
+
+    // The swatch's ends: black stays black, white stays white.
+    assert_eq!(
+        negative_base_swatch([0.0; 3]),
+        slint::Color::from_rgb_u8(0, 0, 0)
+    );
+    assert_eq!(
+        negative_base_swatch([1.0; 3]),
+        slint::Color::from_rgb_u8(255, 255, 255)
+    );
+
+    // First turn-on opens at zero exposure, for every film type.
+    for film_type in ["color-negative", "black-white-negative", "slide"] {
+        let base = Edit::default();
+        app.set_negative_enabled(true);
+        app.set_negative_film_type(film_type.into());
+        app.set_negative_exposure(0.0);
+        let read = read_edit(&app, &base, None);
+        assert!(read.negative.enabled);
+        assert_eq!(read.negative.exposure, 0.0, "{film_type}");
+    }
+}
+
+/// The negative's Points, one slider with Black and White its ends: a
+/// screen reader meets each end as a slider of its own; an end moved
+/// at or past the other, by a drag or a key, pushes it along and
+/// keeps White 0.05 over Black; and the edit reads the points as the
+/// two sliders wrote them.
+#[test]
+fn the_negatives_points_keep_their_gap() {
+    use crate::testing::{press, press_shift, range_end, range_end_at, settle};
+    use i_slint_backend_testing::{AccessibleRole, mock_elapsed_time};
+    use slint::platform::Key;
+    const POINTS: &str = "NegativeSection::points-slider";
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    // NEGATIVE is the Film tab's.
+    app.set_panel_tab("Film".into());
+    app.set_collapsed_negative(false);
+    app.set_negative_enabled(true);
+    app.set_negative_film_type("color-negative".into());
+    app.set_negative_auto_black_white(false);
+    settle(&app);
+    let ends = || (app.get_negative_black(), app.get_negative_white());
+    let close =
+        |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 1e-4 && (b - d).abs() < 1e-4;
+    let read = || {
+        let n = read_edit(&app, &Edit::default(), None).negative;
+        (n.black[0], n.white[0])
+    };
+    let set = |black: f32, white: f32| {
+        app.set_negative_black(black);
+        app.set_negative_white(white);
+        // A press now is never the second of a double-click.
+        mock_elapsed_time(std::time::Duration::from_secs(2));
+    };
+
+    set(0.5, 2.0);
+    for (end, label, value) in [("low", "Black", "0.5"), ("high", "White", "2")] {
+        let e = range_end(&app, POINTS, end);
+        assert_eq!(e.accessible_role(), Some(AccessibleRole::Slider), "{end}");
+        assert_eq!(e.accessible_label().as_deref(), Some(label));
+        assert_eq!(e.accessible_value().as_deref(), Some(value));
+        assert_eq!(e.accessible_value_minimum(), Some(0.0));
+        assert_eq!(e.accessible_value_maximum(), Some(4.0));
+        assert_eq!(e.accessible_value_step(), Some(0.05));
+        assert_eq!(e.accessible_enabled(), Some(true));
+    }
+    assert_eq!(read(), (0.5, 2.0));
+
+    // Black dragged past White: White stays a gap over it.
+    let (wx, _) = range_end_at(&app, POINTS, "high");
+    let (x, y) = range_end_at(&app, POINTS, "low");
+    crate::testing::drag(&app, &[(x, y), (x + 10.0, y), (wx + 30.0, y)]);
+    let (black, white) = ends();
+    assert!(black > 2.0, "{black}");
+    assert!(close((black, white), (black, black + 0.05)), "{:?}", ends());
+    assert!(close(read(), ends()), "{:?}", read());
+    // White dragged past Black: Black stays a gap under it.
+    set(1.5, 3.0);
+    let (bx, _) = range_end_at(&app, POINTS, "low");
+    let (x, y) = range_end_at(&app, POINTS, "high");
+    crate::testing::drag(&app, &[(x, y), (x - 10.0, y), (bx - 30.0, y)]);
+    let (black, white) = ends();
+    assert!(white < 1.5, "{white}");
+    assert!(close((black, white), (white - 0.05, white)), "{:?}", ends());
+    assert!(close(read(), ends()), "{:?}", read());
+
+    // The keys, Black's by a press on its handle, which moves nothing.
+    set(0.5, 2.0);
+    let (x, y) = range_end_at(&app, POINTS, "low");
+    crate::testing::click(&app, x, y);
+    assert_eq!(ends(), (0.5, 2.0));
+    set(1.0, 1.05);
+    press(&app, Key::UpArrow);
+    assert!(close(ends(), (1.05, 1.1)), "{:?}", ends());
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (1.0, 1.1)), "{:?}", ends());
+    press_shift(&app, Key::UpArrow);
+    assert!(close(ends(), (1.25, 1.3)), "{:?}", ends());
+    // White's, by period: a step down at the gap pushes Black down.
+    press(&app, ".");
+    press(&app, Key::DownArrow);
+    assert!(close(ends(), (1.2, 1.25)), "{:?}", ends());
+    press(&app, Key::UpArrow);
+    assert!(close(ends(), (1.2, 1.3)), "{:?}", ends());
+    assert!(close(read(), ends()), "{:?}", read());
+}
+
+/// What the window told the worker it shows of frame 0: at `zoom`, with
+/// the view at fit or not.
+fn showing(state: &Rc<Shared>, zoom: f32, fit: bool) {
+    let mut st = state.borrow_mut();
+    st.develop.zoom = if fit { 0.0 } else { zoom };
+    st.develop.seen_told = Some(crate::worker::Seen {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        zoom,
+    });
+}
+
+/// The reduced develop of `generation` landed: a 60 by 40 picture's, by
+/// two. False where there is no GPU to have a texture of.
+fn answer_reduced(app: &App, generation: u64) -> bool {
+    // Never let go of: a texture still waiting in a test's state goes
+    // with its thread, and its device has to outlive it.
+    static GPU: std::sync::OnceLock<Option<greycard_gpu::Context>> = std::sync::OnceLock::new();
+    let texture = (GPU
+        .get_or_init(|| greycard_gpu::Context::own().ok())
+        .as_ref())
+    .and_then(|g| g.viewport_texture(30, 20).ok());
+    let Some(texture) = texture else {
+        assert!(std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()));
+        eprintln!("SKIPPED: a held slider's picture has no GPU to be on");
+        return false;
+    };
+    crate::panel::deliver::deliver(
+        app,
+        crate::worker::Outcome::Developed {
+            generation,
+            turn: 0,
+            kind: crate::finish::Source::SCENE,
+            image: crate::worker::Developed::Reduced {
+                texture,
+                full: (60, 40),
+            },
+            guide: std::sync::Arc::new(crate::finish::Guide::NONE),
+            planes: None,
+            white: crate::worker::WhiteBase::IDENTITY,
+            seconds: 0.1,
+            sharpen: None,
+            sources: Vec::new(),
+            learned: crate::worker::LearnedReport::Off,
+            fills: crate::worker::FillReport::default(),
+            settles: true,
+        },
+    );
+    true
+}
+
+/// The factor of the develop the window sent last and is still owed the
+/// one in full of, if it was a reduced one.
+fn reduced_by(state: &Rc<Shared>) -> Option<u32> {
+    let st = state.borrow();
+    let held = &st.develop.held_reduced;
+    held.by.filter(|_| full_owed(&st))
+}
+
+/// Which held sliders are developed reduced: the picture's own Texture,
+/// Clarity, Structure, and Dehaze, on a view at fit that shows it at half
+/// its size or under. Every other slider, and those four zoomed in or on
+/// a view too large for it, as they were.
+#[test]
+fn only_the_detail_sliders_at_fit_are_developed_reduced() {
+    for (id, zoom, fit, by) in [
+        (CLARITY, 0.378, true, Some(2)),
+        ("DetailSection::texture-slider", 0.378, true, Some(2)),
+        ("DetailSection::dehaze-slider", 0.196, true, Some(5)),
+        ("DetailSection::structure-slider", 0.378, true, Some(2)),
+        ("DetailSection::structure-slider", 1.0, false, None),
+        ("SharpenSection::iterations-slider", 0.378, true, None),
+        (CLARITY, 0.6, true, None),
+        (CLARITY, 0.378, false, None),
+        (CLARITY, 1.0, false, None),
+    ] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, id);
+        drag.press_answered();
+        showing(&state, zoom, fit);
+        let before = drag.generation();
+        drag.to(40.0);
+        assert_eq!(drag.generation(), before + 1, "{id}: developed");
+        assert_eq!(reduced_by(&state), by, "{id} at {zoom}, fit {fit}");
+    }
+
+    // A mask that reads the picture is drawn over the whole one, and a
+    // view of no one frame (a compare's) says nothing it shows.
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    drag.to(10.0);
+    assert_eq!(reduced_by(&state), None, "nothing told of the view");
+}
+
+/// The release of a drag drawn reduced sends the develop in full: with
+/// a move waiting, with none, with its last develop still in flight, and
+/// after one that failed. And one landing after it was sent changes
+/// nothing: the picture waited for is the one in full.
+#[test]
+fn a_release_after_a_reduced_develop_sends_the_one_in_full() {
+    enum Case {
+        MoveWaits,
+        Landed,
+        InFlight,
+        Failed,
+    }
+    for case in [Case::MoveWaits, Case::Landed, Case::InFlight, Case::Failed] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, CLARITY);
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let held = drag.generation();
+        assert_eq!(reduced_by(&state), Some(2));
+        let mut by = 10.0;
+        match case {
+            Case::MoveWaits => {
+                drag.to(20.0);
+                by = 20.0;
+            }
+            Case::Landed => {
+                if !answer_reduced(&drag.app, held) {
+                    return;
+                }
+                assert_eq!(drag.generation(), held, "held still: nothing more");
+                assert!(crate::panel::viewport::settling(&state.borrow()));
+                let st = state.borrow();
+                assert_eq!(st.develop.shown_size, (60, 40), "the whole one's");
+            }
+            Case::InFlight => {}
+            Case::Failed => crate::panel::deliver::deliver(
+                &drag.app,
+                crate::worker::Outcome::Failed {
+                    generation: held,
+                    message: "a test's".into(),
+                },
+            ),
+        }
+        drag.release(by);
+        let full = drag.generation();
+        assert_eq!(full, held + 1, "at the release");
+        assert!(!full_owed(&state.borrow()), "in full");
+        drag.developing_the_panel();
+        // The reduced one, late.
+        answer_reduced(&drag.app, held);
+        assert_eq!(drag.generation(), full);
+        assert!(
+            !crate::panel::viewport::settling(&state.borrow()),
+            "the late one is not the one on its way"
+        );
+        answer(&drag.app, full, false);
+        wait(DEBOUNCE_MS + 50);
+        assert_eq!(drag.generation(), full, "and nothing after it");
+        let st = state.borrow();
+        assert!(!crate::panel::viewport::settling(&st), "at rest");
+        assert_eq!(
+            st.develop.pending.as_ref().map(|l| l.generation),
+            Some(full)
+        );
+    }
+}
+
+/// A drag that sent no reduced develop is let go of as it was: with
+/// nothing newer than its last develop, landed or in flight, the release
+/// sends nothing. So is one whose reduced develop the worker made in
+/// full, as the picture landed says.
+#[test]
+fn a_release_with_nothing_owed_sends_nothing() {
+    for (id, zoom, fit) in [
+        (CLARITY, 1.0, false),
+        (CLARITY, 0.6, true),
+        ("SharpenSection::iterations-slider", 0.378, true),
+        (CLARITY, 0.378, true),
+    ] {
+        for lands in [true, false] {
+            let (app, state, _worker, _) = held_setup(1);
+            let drag = Held::press(app, &state, id);
+            drag.press_answered();
+            showing(&state, zoom, fit);
+            drag.to(40.0);
+            let sent = drag.generation();
+            let reduced = reduced_by(&state).is_some();
+            if reduced && !lands {
+                continue;
+            }
+            if lands {
+                answer(&drag.app, sent, true);
+                assert!(!full_owed(&state.borrow()), "{id}: it was in full");
+            }
+            drag.release(40.0);
+            wait(DEBOUNCE_MS + 50);
+            assert_eq!(drag.generation(), sent, "{id} at {zoom}, lands {lands}");
+        }
+    }
+}
+
+/// Moves along a drag drawn reduced keep the rule of one in flight and
+/// the newest next, each reduced; the frame of each counts as the first
+/// to show its move, and the watch on a slow develop hears of none.
+#[test]
+fn a_drag_s_reduced_develops_go_one_at_a_time() {
+    use crate::panel::drag::shows_by_test as shows;
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let drag = Held::press(app, &state, CLARITY);
+    let before = states();
+    showing(&state, 0.378, true);
+    shows(u64::MAX);
+    drag.to(10.0);
+    let first = drag.generation();
+    drag.to(20.0);
+    drag.to(30.0);
+    assert_eq!(drag.generation(), first, "one in flight");
+    if !answer_reduced(&drag.app, first) {
+        return;
+    }
+    assert!(shows(first), "the first move's frame");
+    assert_eq!(drag.generation(), first + 1, "the newest next");
+    assert_eq!(reduced_by(&state), Some(2));
+    drag.developing_the_panel();
+    assert!(answer_reduced(&drag.app, first + 1));
+    assert!(!drag.app.get_busy(), "no develop waited for");
+    assert!(shows(first + 1), "the waiting move's");
+    rest();
+    assert_eq!(states(), before, "nothing kept while held");
+    drag.release(30.0);
+    assert_eq!(drag.generation(), first + 2);
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step");
+}
+
+/// A slider gone mid-drag with its tab has no release: the develop in
+/// full is sent as the tab changes, whether the reduced one landed or
+/// not. And a view zoomed in while the slider is held has it at once.
+#[test]
+fn a_reduced_picture_is_never_left_up() {
+    for lands in [true, false] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, CLARITY);
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let held = drag.generation();
+        if lands && !answer_reduced(&drag.app, held) {
+            return;
+        }
+        drag.app.set_panel_tab("Crop".into());
+        drag.app.invoke_tab_changed("Crop".into());
+        assert_eq!(drag.generation(), held + 1, "lands {lands}");
+        assert!(!full_owed(&state.borrow()));
+        drag.developing_the_panel();
+    }
+
+    // The hold gone some way nothing tells the window of: its answer.
+    let (app, state, worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    showing(&state, 0.378, true);
+    drag.to(10.0);
+    let held = drag.generation();
+    hold_dropped(&drag.app);
+    assert!(answer_reduced(&drag.app, held));
+    assert_eq!(drag.generation(), held + 1);
+    assert!(!full_owed(&state.borrow()));
+
+    let drag = Held::press(drag.app, &state, CLARITY);
+    drag.to(40.0);
+    let held = drag.generation();
+    assert!(answer_reduced(&drag.app, held) && full_owed(&state.borrow()));
+    full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+    assert_eq!(drag.generation(), held, "held at fit: as it is");
+    showing(&state, 1.0, false);
+    full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+    assert_eq!(drag.generation(), held + 1, "zoomed in: in full");
+    assert!(!full_owed(&state.borrow()));
+    full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+    assert_eq!(drag.generation(), held + 1, "once");
+}
+
+/// The reduced picture on the window's own renderer: up at half the
+/// size, drawn over the frame of the whole one, so the view's geometry
+/// is what it was; and the one in full after it whole again.
+#[test]
+fn a_reduced_picture_is_drawn_over_the_whole_one_s_frame() {
+    let Ok(gpu) = greycard_gpu::Context::own() else {
+        assert!(std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()));
+        eprintln!("SKIPPED: a held slider's picture has no GPU to be drawn on");
+        return;
+    };
+    let (app, state, _worker, _) = held_setup(1);
+    // The device goes with the test, even a failing one, not with the
+    // thread's last timer.
+    struct Unload(Rc<Shared>);
+    impl Drop for Unload {
+        fn drop(&mut self) {
+            if let Ok(mut st) = self.0.try_borrow_mut() {
+                st.develop.renderer = None;
+                st.develop.pending = None;
+            }
+        }
+    }
+    let _unload = Unload(state.clone());
+    let mut st = state.borrow_mut();
+    st.develop.renderer = Some(crate::render::Renderer::new(gpu.device(), gpu.queue()));
+    let mut land = |image: crate::worker::Developed| {
+        st.develop.pending = Some(crate::panel::deliver::Landed {
+            image,
+            kind: crate::finish::Source::SCENE,
+            guide: std::sync::Arc::new(crate::finish::Guide::NONE),
+            planes: None,
+            white: crate::worker::WhiteBase::IDENTITY,
+            generation: st.develop.generation,
+            full: None,
+        });
+        crate::panel::startup::land_pending(&mut st, &app);
+        let renderer = st.develop.renderer.as_ref().unwrap();
+        (
+            st.develop.source_size,
+            renderer.developed_size(),
+            renderer.reduced_by(),
+        )
+    };
+    let full = (61, 41);
+    let texture = |w, h| gpu.viewport_texture(w, h).unwrap();
+    let whole = land(crate::worker::Developed::Texture(texture(61, 41)));
+    assert_eq!(whole, (full, Some(full), 1));
+    let reduced = land(crate::worker::Developed::Reduced {
+        texture: texture(31, 21),
+        full,
+    });
+    assert_eq!(reduced, (full, Some(full), 2));
+    let whole = land(crate::worker::Developed::Texture(texture(61, 41)));
+    assert_eq!(whole, (full, Some(full), 1));
+}
+
+/// The window's check by itself: an edit with nothing moved but the
+/// picture's own Detail sliders is developed reduced, one or several;
+/// one with anything else moved, beside them or alone, is not.
+#[test]
+fn a_held_move_of_anything_else_is_developed_in_full() {
+    let (_app, state, _worker, _) = held_setup(1);
+    showing(&state, 0.378, true);
+    let was = {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments.push(Default::default());
+        st.develop.edit.clone()
+    };
+    let by = |moved: fn(&mut Edit)| {
+        let mut st = state.borrow_mut();
+        st.develop.edit = was.clone();
+        moved(&mut st.develop.edit);
+        assert_ne!(was, st.develop.edit, "moved");
+        held_by(&mut st, &was)
+    };
+    assert_eq!(by(|e| e.detail.texture = 0.2), Some(2));
+    assert_eq!(by(|e| e.detail.clarity = 0.2), Some(2));
+    assert_eq!(by(|e| e.detail.structure = 0.2), Some(2));
+    assert_eq!(by(|e| e.detail.dehaze = 0.2), Some(2));
+    assert_eq!(by(|e| e.sharpen.radius += 0.1), None, "Sharpen");
+    assert_eq!(by(|e| e.sharpen.iterations += 1), None, "Sharpen");
+    assert_eq!(by(|e| e.noise.strength += 0.1), None, "Noise");
+    assert_eq!(
+        by(|e| e.adjustments[0].look.detail.structure = 0.2),
+        None,
+        "a mask's"
+    );
+    assert_eq!(by(|e| e.adjustments[0].look.detail.clarity = 0.2), None);
+    assert_eq!(
+        by(|e| {
+            e.detail.structure = 0.2;
+            e.sharpen.radius += 0.1;
+        }),
+        None,
+        "with another beside it"
+    );
 }

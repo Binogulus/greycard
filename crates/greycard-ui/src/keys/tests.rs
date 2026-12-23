@@ -261,8 +261,12 @@ fn a_press_is_named_as_the_table_names_it() {
         chord_on(&home, true, false, false, false, false, LOUPE),
         "Ctrl+Home"
     );
-    // And what is gone on purpose.
-    assert_eq!(chord_on("l", false, true, false, false, false, LOUPE), "");
+    // And what is gone on purpose: a capital L is no lightbox key, but
+    // the canvas's round.
+    assert_eq!(
+        chord_on("l", false, true, false, false, false, LOUPE),
+        "Shift+L"
+    );
     assert_eq!(chord_on("z", true, false, true, false, false, LOUPE), "");
     let back = SharedString::from(Key::Backspace);
     assert_eq!(
@@ -295,8 +299,10 @@ fn f11_is_bound_everywhere_but_a_mac() {
     };
     assert!(full(false));
     assert!(!full(true));
-    // F11's line and Ctrl+Q's (`ctrl_q_is_bound_everywhere_but_a_mac`).
-    assert_eq!(rows("", true).len() + 2, rows("", false).len());
+    // F11's line and Ctrl+Q's (`ctrl_q_is_bound_everywhere_but_a_mac`),
+    // and Ctrl+M's where it is bound (`LINUX_ONLY`).
+    let linux = usize::from(here("Ctrl+M", false));
+    assert_eq!(rows("", true).len() + 2 + linux, rows("", false).len());
 }
 
 /// Ctrl+Q quits (issue 300) but on a Mac, where Slint reads Cmd+Q as
@@ -339,7 +345,9 @@ fn the_sheet_says_the_platforms_modifier() {
     let delete = "Delete the selected frames, after a confirmation";
     assert_eq!(find(false, delete).as_deref(), Some("Delete"));
     assert_eq!(find(true, delete).as_deref(), Some("Delete, ⌫"));
-    let pointer = "Add a frame to the selection, or take it out";
+    let shape = "On the Masks tab, remove the selected shape, or a mask with no shapes";
+    assert_eq!(find(false, shape).as_deref(), Some("Delete"));
+    let pointer = "Add a frame to the selection, or remove it";
     assert_eq!(find(true, pointer).as_deref(), Some("Cmd+click"));
 }
 
@@ -353,7 +361,7 @@ fn a_search_keeps_the_lines_that_hold_it_under_their_headings() {
     assert_eq!(
         words,
         [
-            (true, "Views".to_string()),
+            (true, "Modules and views".to_string()),
             (false, "S".to_string()),
             (true, "Rating and sorting".to_string()),
             (false, "Ctrl+G".to_string()),
@@ -480,6 +488,85 @@ fn f_mats_the_fitted_picture_and_again_takes_it_off() {
     assert_eq!(fit(&state.borrow()), bare);
 }
 
+/// The canvas's keys one by one: the round, white and black and back
+/// to the shade before, one to the other, and mid grey when there is
+/// none to go back to.
+#[test]
+fn the_canvas_keys_go_round_and_back() {
+    use crate::panel::viewport::canvas_keyed;
+    let (black, mid, white) = (0, 2, 4);
+    let round: Vec<i32> = (0..6)
+        .scan(black, |c, _| {
+            *c = canvas_keyed(*c, None, 0).0;
+            Some(*c)
+        })
+        .collect();
+    assert_eq!(round, [1, 2, 3, 4, 0, 1]);
+    assert_eq!(canvas_keyed(white, Some(mid), 0), (black, None), "lets go");
+    assert_eq!(canvas_keyed(3, None, 1), (white, Some(3)));
+    assert_eq!(canvas_keyed(white, Some(3), 1), (3, None));
+    assert_eq!(canvas_keyed(3, None, 2), (black, Some(3)));
+    assert_eq!(canvas_keyed(black, Some(3), 2), (3, None));
+    // White, then black: black's key again goes back to the grey.
+    assert_eq!(canvas_keyed(white, Some(3), 2), (black, Some(3)));
+    // White by hand, then the white key: mid grey.
+    assert_eq!(canvas_keyed(white, None, 1), (mid, None));
+    assert_eq!(canvas_keyed(black, None, 2), (mid, None));
+}
+
+/// Shift+L, Ctrl+B and Ctrl+Shift+B set the canvas in the Loupe and
+/// the lightbox, as MONITOR's swatches do and kept as theirs; a
+/// swatch lets go of the shade to go back to; the grid's ground is
+/// its own.
+#[test]
+fn the_canvas_keys_set_the_shade_the_swatches_set() {
+    let (app, _state, _worker) = develop_window();
+    app.set_canvas_choice(2);
+    shifted(&app, "L");
+    assert_eq!(app.get_canvas_choice(), 3);
+    with_ctrl(&app, "b", false);
+    assert_eq!(app.get_canvas_choice(), 4, "white");
+    assert_eq!(
+        crate::panel::startup::remember(&app).canvas_color,
+        "White",
+        "kept for the next run"
+    );
+    with_ctrl(&app, "b", false);
+    assert_eq!(app.get_canvas_choice(), 3, "back to the light grey");
+    with_ctrl(&app, "B", true);
+    assert_eq!(app.get_canvas_choice(), 0, "black");
+    // A swatch chosen meanwhile: black's key then has none to go back
+    // to.
+    app.set_canvas_choice(0);
+    app.invoke_canvas_changed();
+    with_ctrl(&app, "B", true);
+    assert_eq!(app.get_canvas_choice(), 2, "mid grey");
+    press(&app, "g");
+    shifted(&app, "L");
+    assert_eq!(app.get_canvas_choice(), 2, "not in the grid");
+    press(&app, "l");
+    assert!(app.get_lightbox());
+    shifted(&app, "L");
+    assert_eq!(app.get_canvas_choice(), 3, "the lightbox's surround");
+}
+
+/// The white key moved to another chord goes by it, and Ctrl+B is
+/// then nobody's.
+#[test]
+fn the_white_canvas_rebound_goes_by_its_new_key() {
+    let mut map = Keymap::default();
+    assert!(map.set("canvas-white", "Ctrl+Alt+W"));
+    assert_eq!(map.resolve("Ctrl+Alt+W", false, LOUPE), "Ctrl+B");
+    assert_eq!(map.resolve("Ctrl+B", false, LOUPE), "");
+    assert!(map.conflicts(false).is_empty());
+    assert!(map.conflicts(true).is_empty());
+    let (app, _state, _worker) = develop_window();
+    KEYMAP.with(|m| *m.borrow_mut() = map);
+    app.set_canvas_choice(2);
+    with_ctrl(&app, "b", false);
+    assert_eq!(app.get_canvas_choice(), 2);
+}
+
 /// W is the white balance's pipette, from any tab; again, put
 /// down. From the crop, it leaves the crop for the Develop tab.
 #[test]
@@ -497,23 +584,28 @@ fn w_arms_the_white_balance_pipette() {
     assert_eq!(app.get_picking(), "White");
 }
 
-/// M starts a mask with a Linear in hand, Shift+M one with a
-/// Radial, and the next drag places it; M or Shift+M before the
-/// drag changes the shape in hand rather than leave an empty mask
-/// behind, and the same key again puts it down.
+/// M opens the Masks panel and makes no mask. Shift+M starts a mask
+/// with a Radial in hand, and the next drag places it. Shift+M or a
+/// Linear before the drag changes the shape in hand rather than leave
+/// an empty mask behind, and the same shape again puts it down.
 #[test]
-fn m_and_shift_m_start_a_mask_placed_by_the_next_drag() {
+fn m_opens_the_masks_panel_and_shift_m_starts_a_radial() {
+    use crate::testing::linear_in_hand;
     let (app, state, _worker) = develop_window();
     let masks = |state: &std::rc::Rc<crate::Shared>| state.borrow().develop.edit.adjustments.len();
     press(&app, "m");
     assert_eq!(app.get_panel_tab(), "Masks");
-    assert_eq!(app.get_placing(), "Linear");
+    assert_eq!(app.get_placing(), "");
+    assert_eq!(masks(&state), 0);
+
+    shifted(&app, "M");
+    assert_eq!(app.get_placing(), "Radial");
     assert!(app.get_placing_into());
     assert_eq!(masks(&state), 1);
     app.invoke_place_pressed(300.0, 200.0, false);
     app.invoke_place_dragged(600.0, 500.0);
     app.invoke_place_released();
-    assert_eq!(app.get_component_kind(), "Linear");
+    assert_eq!(app.get_component_kind(), "Radial");
     assert_eq!(
         state.borrow().develop.edit.adjustments[0]
             .mask
@@ -525,23 +617,18 @@ fn m_and_shift_m_start_a_mask_placed_by_the_next_drag() {
     shifted(&app, "M");
     assert_eq!(app.get_placing(), "Radial");
     assert_eq!(masks(&state), 2);
-    press(&app, "m");
+    linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear", "the shape in hand changed");
     assert_eq!(masks(&state), 2, "in the same mask");
     shifted(&app, "M");
     assert_eq!(app.get_placing(), "Radial");
-    app.invoke_place_pressed(300.0, 200.0, false);
-    app.invoke_place_dragged(600.0, 500.0);
-    app.invoke_place_released();
-    assert_eq!(app.get_component_kind(), "Radial");
     assert_eq!(masks(&state), 2);
-
     // Again before a drag: down, as the button again.
-    press(&app, "m");
-    assert_eq!(app.get_placing(), "Linear");
-    assert_eq!(masks(&state), 3);
-    press(&app, "m");
+    shifted(&app, "M");
     assert_eq!(app.get_placing(), "");
+    // M with a mask chosen still makes none.
+    press(&app, "m");
+    assert_eq!(masks(&state), 2);
 }
 
 /// With the brush in hand, Shift and a bracket take its feather a
@@ -565,7 +652,7 @@ fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
     ctrl("[");
     assert_eq!(app.get_brush_feather(), 0.5);
     assert_eq!(app.get_brush_flow(), 1.0);
-    press(&app, "m");
+    shifted(&app, "M");
     app.invoke_add_shape("Brush".into(), "Add".into());
     assert_eq!(app.get_placing(), "Brush");
     shifted(&app, "}");
@@ -619,7 +706,7 @@ fn the_brackets_size_the_brush_in_hand_and_else_turn_the_frame() {
     }
     press(&app, "]");
     assert_eq!(turns.get(), 1, "nothing in hand: a turn");
-    press(&app, "m");
+    shifted(&app, "M");
     app.invoke_add_shape("Brush".into(), "Add".into());
     assert_eq!(app.get_placing(), "Brush");
     let size = app.get_brush_size();
@@ -933,8 +1020,8 @@ fn r_in_the_middle_of_a_crop_drag_keeps_the_drag() {
     assert_eq!(changes.get(), entered);
 }
 
-/// The pipette in hand, then M or R: the pipette is put down, so
-/// the next drag is the shape's or the crop's alone.
+/// The pipette in hand, then M, Shift+M, or R: the pipette is put down,
+/// so the next drag is the shape's or the crop's alone.
 #[test]
 fn a_tool_key_puts_the_pipette_down() {
     let (app, state, _worker) = develop_window();
@@ -942,12 +1029,19 @@ fn a_tool_key_puts_the_pipette_down() {
     assert_eq!(app.get_picking(), "White");
     press(&app, "m");
     assert_eq!(app.get_picking(), "");
-    assert_eq!(app.get_placing(), "Linear");
+    assert_eq!(app.get_panel_tab(), "Masks");
+    assert_eq!(app.get_placing(), "");
+
+    press(&app, "w");
+    assert_eq!(app.get_picking(), "White");
+    shifted(&app, "M");
+    assert_eq!(app.get_picking(), "");
+    assert_eq!(app.get_placing(), "Radial");
     // Placed by the drag, and only placed.
     app.invoke_place_pressed(300.0, 200.0, false);
     app.invoke_place_dragged(600.0, 500.0);
     app.invoke_place_released();
-    assert_eq!(app.get_component_kind(), "Linear");
+    assert_eq!(app.get_component_kind(), "Radial");
     assert_eq!(app.get_picking(), "");
 
     press(&app, "w");
@@ -956,9 +1050,9 @@ fn a_tool_key_puts_the_pipette_down() {
     assert_eq!(app.get_picking(), "", "put down for the crop");
     assert!(app.get_crop_mode());
     press(&app, "r");
-    press(&app, "m");
+    shifted(&app, "M");
     assert_eq!(app.get_picking(), "");
-    assert_eq!(app.get_placing(), "Linear");
+    assert_eq!(app.get_placing(), "Radial");
     assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
 }
 
@@ -1162,7 +1256,7 @@ fn a_rebinding_moves_the_action_and_frees_its_old_chord() {
         Some("Q")
     );
     assert_eq!(
-        keys("In the grid, open or close a stack; make the frame its top").as_deref(),
+        keys("In the grid, fold or unfold a stack; make the frame its top").as_deref(),
         Some("Q, Shift+S"),
         "S's other line goes with it"
     );
@@ -2069,7 +2163,7 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     press(&app, "r");
 
     // A mask's name.
-    press(&app, "m");
+    shifted(&app, "M");
     press(&app, Key::Escape);
     assert_eq!(app.get_placing(), "");
     click_on(&app, "AdjustmentsSection::name-field");
@@ -2134,6 +2228,10 @@ fn escape_after_a_click_on_level_or_a_guide_puts_it_down() {
     assert_eq!(app.get_guide_mode(), "", "the guide put down");
     click_on(&app, "PerspectiveSection::horizontals-button");
     assert_eq!(app.get_guide_mode(), "Horizontal");
+    press(&app, Key::Escape);
+    assert_eq!(app.get_guide_mode(), "");
+    click_on(&app, "PerspectiveSection::four-lines-button");
+    assert_eq!(app.get_guide_mode(), "Four");
     press(&app, Key::Escape);
     assert_eq!(app.get_guide_mode(), "");
     click_on(&app, "CropSection::draw-button");
@@ -2303,22 +2401,24 @@ fn alt(app: &App, key: impl Into<SharedString>) {
 fn visits_of(app: &App) -> Rc<RefCell<Vec<bool>>> {
     let visits = Rc::new(RefCell::new(Vec::new()));
     let asked = visits.clone();
-    app.on_visit_folder(move |back| asked.borrow_mut().push(back));
+    app.on_visit(move |back| asked.borrow_mut().push(back));
     visits
 }
 
-/// Alt+← and Alt+→ are the mouse's side buttons: in the grid and
-/// the lightbox, once for a held key, and nobody's in the Loupe,
-/// under a sheet, or in the filter's words. The plain arrows still
-/// step the frames.
+/// Alt+Left and Alt+Right go back and forward in every module (Develop,
+/// the grid, and the lightbox), once for a held key, and do nothing
+/// under a sheet or in the filter text field. Plain arrow keys still
+/// step frames.
 #[test]
-fn alt_and_the_arrows_go_back_and_forward_in_the_grid() {
+fn alt_and_the_arrows_go_back_and_forward_in_every_module() {
     let (app, _state, _worker) = develop_window();
     let visits = visits_of(&app);
     let left = SharedString::from(Key::LeftArrow);
     let right = SharedString::from(Key::RightArrow);
+    assert_eq!(app.get_workspace(), "develop");
     alt(&app, left.clone());
-    assert!(visits.borrow().is_empty(), "not in the Loupe");
+    assert_eq!(*visits.borrow(), [true], "in Develop");
+    visits.borrow_mut().clear();
 
     press(&app, "g");
     assert!(app.get_grid_open());
@@ -2404,6 +2504,53 @@ fn the_way_back_rebound_goes_by_its_new_key() {
     assert!(visits.borrow().is_empty());
     press(&app, "q");
     assert_eq!(*visits.borrow(), [true]);
+}
+
+/// Alt+Left/Right turn off Original preview in Develop and do not navigate
+/// while a section or frame drag is active.
+#[test]
+fn alt_arrows_turn_off_original_and_skip_during_drags() {
+    let (app, _state, _worker) = develop_window();
+    let visits = visits_of(&app);
+    let original_off = Rc::new(std::cell::Cell::new(0usize));
+    let off = original_off.clone();
+    app.on_original_off(move || off.set(off.get() + 1));
+    app.set_original_on(true);
+    alt(&app, Key::LeftArrow);
+    assert_eq!(original_off.get(), 1, "Original turned off");
+    assert_eq!(*visits.borrow(), [true]);
+    visits.borrow_mut().clear();
+
+    app.global::<crate::SectionDrag>().set_active(true);
+    alt(&app, Key::LeftArrow);
+    assert!(visits.borrow().is_empty(), "skipped during section drag");
+    app.global::<crate::SectionDrag>().set_active(false);
+
+    app.global::<crate::FrameDrag>().set_active(true);
+    alt(&app, Key::RightArrow);
+    assert!(visits.borrow().is_empty(), "skipped during frame drag");
+    app.global::<crate::FrameDrag>().set_active(false);
+}
+
+/// Rebinding `visit-back` updates the top bar hover key and works outside
+/// the grid. Reset to defaults restores both the binding and the mouse
+/// side buttons setting.
+#[test]
+fn rebinding_visit_keys_updates_top_bar_and_reset_restores_side_buttons() {
+    let (app, state, _worker) = develop_window();
+    install_sheet(&app, &state);
+    let visits = visits_of(&app);
+    assert!(app.invoke_key_rebound("visit-back".into(), "q".into(), false, false, false, false));
+    assert_eq!(app.get_visit_back_key(), "Q");
+    // Works in Develop, outside the grid.
+    assert_eq!(app.get_workspace(), "develop");
+    press(&app, "q");
+    assert_eq!(*visits.borrow(), [true]);
+
+    app.set_side_buttons("Frame".into());
+    app.invoke_keys_reset();
+    assert_eq!(app.get_side_buttons(), "Back and forward");
+    assert_ne!(app.get_visit_back_key(), "Q");
 }
 
 #[test]
@@ -2717,6 +2864,7 @@ fn every_sheet_holds_the_focus() {
         "look remove": set_look_remove_open, get_look_remove_open;
         "look rename": set_look_rename_open, get_look_rename_open;
         "time shift": set_time_shift_open, get_time_shift_open;
+        "geotag": set_geotag_open, get_geotag_open;
         "overwrite": set_overwrite_open, get_overwrite_open;
         "backup": set_archive_open, get_archive_open;
         "archive rejects": set_archive_rejects_open, get_archive_rejects_open;
@@ -2906,4 +3054,156 @@ fn shift_i_folds_the_head_in_develop_and_not_in_cull() {
     app.set_culling(false);
     crate::testing::press_shift(&app, "I");
     assert!(app.get_head_folded(), "in Develop");
+}
+
+/// A file that bound the Masks panel's key under its earlier id,
+/// `linear-mask`: the binding lands on `masks-panel`, the key does the
+/// action, and the file is written back under the new id.
+#[test]
+fn a_saved_linear_mask_binding_lands_on_the_masks_panel() {
+    let saved: BTreeMap<String, String> = [("linear-mask".to_string(), "K".to_string())].into();
+    let map = Keymap::from_saved(&saved);
+    let panel = actions()
+        .iter()
+        .find(|a| a.id == "masks-panel")
+        .expect("the Masks panel's action");
+    assert_eq!(map.chord_of(panel), "K");
+    assert_eq!(map.resolve("K", false, LOUPE), "M");
+    assert_eq!(
+        map.saved(),
+        BTreeMap::from([("masks-panel".to_string(), "K".to_string())])
+    );
+}
+
+/// The menu bar's shortcuts: a chord with Ctrl as Slint's
+/// Control, Shift and the key kept, a rebinding followed. A single
+/// key, an unknown chord and a chord with no key give none, and nothing at all
+/// while the window's keys are not its own.
+#[test]
+fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "Z"]));
+    assert_eq!(
+        menu_keys("Ctrl+Shift+E", true),
+        keys(&["Control", "Shift", "E"])
+    );
+    assert_eq!(menu_keys("Ctrl+,", true), keys(&["Control", ","]));
+    // Redo's chord is no action's default, and shows as it is.
+    assert_eq!(
+        menu_keys("Ctrl+Shift+Z", true),
+        keys(&["Control", "Shift", "Z"])
+    );
+    // Back and Forward map arrow chord names to Slint's key names.
+    assert_eq!(menu_keys("Alt+Left", true), keys(&["Alt", "LeftArrow"]));
+    assert_eq!(menu_keys("Alt+Right", true), keys(&["Alt", "RightArrow"]));
+    assert_eq!(menu_chord_keys("Alt+Up"), Some(keys(&["Alt", "UpArrow"])));
+    assert_eq!(
+        menu_chord_keys("Alt+Down"),
+        Some(keys(&["Alt", "DownArrow"]))
+    );
+    assert_eq!(
+        menu_chord_keys("Ctrl+Esc"),
+        Some(keys(&["Control", "Escape"]))
+    );
+    for single in ["P", "1", "Delete", "\\"] {
+        assert_eq!(menu_keys(single, true), slint::Keys::default(), "{single}");
+    }
+    for bare in ["Tab", "F5", "F6", "F7", "F8", "F9"] {
+        assert_eq!(menu_keys_on(bare, true, false), keys(&[bare]), "{bare}");
+        assert_eq!(
+            menu_keys_on(bare, false, false),
+            slint::Keys::default(),
+            "{bare}"
+        );
+        // The Mac's menu would run it on each repeat of a held key.
+        assert_eq!(
+            menu_keys_on(bare, true, true),
+            slint::Keys::default(),
+            "{bare}"
+        );
+    }
+    assert_eq!(
+        menu_keys_on("Ctrl+Shift+Z", true, true),
+        keys(&["Control", "Shift", "Z"])
+    );
+    assert_eq!(menu_keys("Ctrl+Z", false), slint::Keys::default());
+    // F11 is bound everywhere but a Mac, and the menu shows it so.
+    assert_eq!(menu_keys_on("F11", true, false), keys(&["F11"]));
+    assert_eq!(menu_keys_on("F11", true, true), slint::Keys::default());
+
+    KEYMAP.with(|m| m.borrow_mut().set("top-bar", "Ctrl+T"));
+    assert_eq!(menu_keys("F5", true), keys(&["Control", "T"]));
+    KEYMAP.with(|m| m.borrow_mut().set("top-bar", "T"));
+    assert_eq!(menu_keys("F5", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().reset());
+
+    KEYMAP.with(|m| m.borrow_mut().set("undo", "Ctrl+U"));
+    assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "U"]));
+    // Moved to a single key: the window's alone, and the menu's none.
+    KEYMAP.with(|m| m.borrow_mut().set("undo", "U"));
+    assert_eq!(menu_keys("Ctrl+Z", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().clear("undo"));
+    assert_eq!(menu_keys("Ctrl+Z", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    // Another action moved onto a menu item's chord: the keys give it
+    // that action, so the menu, which hears the chord first, gives it
+    // up rather than run its own item.
+    KEYMAP.with(|m| m.borrow_mut().set("crop", "Ctrl+E"));
+    assert_eq!(menu_keys("Ctrl+E", true), slint::Keys::default());
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    assert_eq!(menu_keys("Ctrl+E", true), keys(&["Control", "E"]));
+
+    assert_eq!(menu_chord_keys("Ctrl++"), Some(keys(&["Control", "+"])));
+    assert_eq!(menu_chord_keys("Shift+A"), None);
+    assert_eq!(menu_chord_keys("Ctrl+"), None);
+}
+
+/// Held, Tab and F5 to F9 toggle once, as the window hears the key
+/// and its repeats ahead of the menu bar, which takes them first
+/// where it shows them.
+#[test]
+fn a_held_pane_or_bar_key_toggles_once() {
+    use slint::platform::Key as K;
+    let (app, _state, _worker) = develop_window();
+    let hold = |key: slint::SharedString| {
+        menu_repeat::key_pressed(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
+        for _ in 0..3 {
+            menu_repeat::key_pressed(true);
+            repeated(&app, &key);
+        }
+        menu_repeat::key_released(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key });
+    };
+    let panes = |app: &App| {
+        (
+            app.get_left_hidden(),
+            app.get_right_hidden(),
+            app.get_strip_hidden(),
+            app.get_top_hidden(),
+            app.get_modules_hidden(),
+            app.get_tools_hidden(),
+        )
+    };
+    let before = panes(&app);
+    hold(K::F7.into());
+    assert_eq!(app.get_left_hidden(), !before.0, "F7");
+    hold(K::F5.into());
+    assert_eq!(app.get_top_hidden(), !before.3, "F5");
+    hold(K::F9.into());
+    assert_ne!(app.get_modules_hidden(), before.4, "F9");
+    hold(K::F7.into());
+    hold(K::F5.into());
+    hold(K::F9.into());
+    assert_eq!(panes(&app), before, "each toggled once and back");
+    hold(K::Tab.into());
+    assert!(
+        app.get_left_hidden() && app.get_top_hidden(),
+        "Tab hid them"
+    );
+    hold(K::Tab.into());
+    assert_eq!(panes(&app), before, "Tab put them back");
 }

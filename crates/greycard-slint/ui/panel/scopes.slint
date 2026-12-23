@@ -5,11 +5,112 @@ import { Theme } from "../theme.slint";
 import { NameTip, PanelButton, Segmented, ClipMark } from "../controls.slint";
 import { ScopeMark } from "../structs.slint";
 
+// Crisp vector graticule, skin-tone line, and Rec.709 75% targets and
+// rim labels drawn over the vectorscope trace bitmap at native display
+// resolution (following §804's wheel overlay pattern).
+component VectorOverlay inherits Rectangle {
+    in property <bool> zoomed;
+    property <float> w: self.width / 1px;
+    // Outer chroma ring radius as a fraction of the picture's side:
+    // `RADIUS / (WHEEL + 12)` = `104 / 220`.
+    property <float> r-outer: 104.0 / 220.0;
+
+    // Concentric chroma rings at 25% and 50% chroma.
+    Rectangle {
+        width: 2 * root.r-outer * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff28;
+    }
+    Rectangle {
+        width: root.r-outer * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff18;
+    }
+
+    // Crosshair axes (Cb horizontal, Cr vertical).
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: #ffffff1a;
+        stroke-width: 1px;
+        MoveTo { x: (0.5 - root.r-outer) * root.w; y: 0.5 * root.w; }
+        LineTo { x: (0.5 + root.r-outer) * root.w; y: 0.5 * root.w; }
+        MoveTo { x: 0.5 * root.w; y: (0.5 - root.r-outer) * root.w; }
+        LineTo { x: 0.5 * root.w; y: (0.5 + root.r-outer) * root.w; }
+    }
+
+    // Skin-tone line (I axis, 123 degrees from +Cb).
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: #c8825a99;
+        stroke-width: 1.25px;
+        MoveTo { x: 0.5 * root.w; y: 0.5 * root.w; }
+        LineTo { x: 0.242534 * root.w; y: 0.103537 * root.w; }
+    }
+
+    // Rec.709 75% saturation primary/secondary target boxes (shown at 1x).
+    for t in [
+        { x: 0.4188, y: 0.1455, c: #ff5a5a },
+        { x: 0.7733, y: 0.1779, c: #e060e0 },
+        { x: 0.8545, y: 0.5325, c: #6a9cff },
+        { x: 0.5812, y: 0.8545, c: #4ad8d8 },
+        { x: 0.2267, y: 0.8221, c: #5ae05a },
+        { x: 0.1455, y: 0.4675, c: #e8d84a },
+    ]: Rectangle {
+        visible: !root.zoomed;
+        width: 5px;
+        height: 5px;
+        x: t.x * parent.width - self.width / 2;
+        y: t.y * parent.height - self.height / 2;
+        border-width: 1px;
+        border-color: t.c.with-alpha(0.75);
+        background: transparent;
+    }
+
+    // Rec.709 primary/secondary axis labels around the rim.
+    for lbl in [
+        { text: "R",  x: 0.401, y: 0.066, c: #ff6b6b },
+        { text: "Mg", x: 0.788, y: 0.161, c: #e678e6 },
+        { text: "B",  x: 0.943, y: 0.540, c: #78a8ff },
+        { text: "Cy", x: 0.599, y: 0.934, c: #5ae0e0 },
+        { text: "G",  x: 0.212, y: 0.839, c: #6ae06a },
+        { text: "Yl", x: 0.057, y: 0.460, c: #ede05a },
+    ]: Text {
+        text: lbl.text;
+        color: lbl.c.with-alpha(0.85);
+        font-size: 9px;
+        font-weight: Theme.weight-semibold;
+        x: lbl.x * parent.width - self.preferred-width / 2;
+        y: lbl.y * parent.height - self.preferred-height / 2;
+        accessible-role: none;
+    }
+}
+
 export component PanelHead inherits VerticalLayout {
     in-out property <bool> culling;
     in property <string> file-name;
     /// The camera's JPEG beside the raw, in words; empty for none.
     in property <string> file-companion;
+    /// Whether the file's name and the shot's lines show: not under a
+    /// panel that heads with the photo's card, as Library's Loupe does.
+    in property <bool> card: true;
     in property <string> shot-camera;
     in property <string> shot-exposure;
     in property <string> shot-size;
@@ -37,6 +138,9 @@ export component PanelHead inherits VerticalLayout {
     in-out property <bool> scope-selection;
     in property <bool> scope-mask-active;
     callback scope-selection-changed();
+    // Vectorscope radial zoom (false = 1x full chroma, true = 2x inner chroma).
+    in-out property <bool> vector-zoom: false;
+    callback vector-zoom-changed();
     in property <bool> clip-shadows-lit;
     in property <color> clip-shadows-mark;
     in property <bool> clip-highlights-lit;
@@ -65,11 +169,14 @@ export component PanelHead inherits VerticalLayout {
     property <bool> scopes-shown: !root.folded && (!root.culling || root.jpeg-scopes);
     // While the vectorscope shows, the shot's lines fold away to make
     // room for its circle; the file's name and the undo buttons stay.
-    property <bool> shot-folded: root.folded || (root.scopes-shown && root.scope == "Vector");
+    // A panel with the photo's card of its own shows none of them.
+    property <bool> shot-folded: root.folded || !root.card || (root.scopes-shown && root.scope == "Vector");
 
     padding-left: Theme.space-1;
     padding-right: Theme.space-1;
     padding-top: Theme.space-3;
+    // The margin to the first section, which meets the head's foot.
+    padding-bottom: Theme.space-1;
     spacing: Theme.space-2;
     // The file and what it was shot at, as one
     // caption: the name, then the body and its
@@ -113,7 +220,10 @@ export component PanelHead inherits VerticalLayout {
                     clicked => { root.folded = !root.folded; }
                 }
             }
-            file-text := Text {
+            // The card says the name where the panel has one: the
+            // undo buttons keep their place at the right.
+            if !root.card: Rectangle { horizontal-stretch: 1; }
+            if root.card: file-text := Text {
                 text: root.file-name;
                 color: Theme.text;
                 font-size: Theme.font-lg;
@@ -243,6 +353,13 @@ export component PanelHead inherits VerticalLayout {
                     image-fit: fill;
                     image-rendering: smooth;
                 }
+                if root.scope == "Vector": VectorOverlay {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    zoomed: root.vector-zoom && !root.culling;
+                }
                 // The color under the pointer in numbers, drawn before
                 // its marks so they lie over it: a mark at the top of
                 // the trace is never hidden.
@@ -294,6 +411,40 @@ export component PanelHead inherits VerticalLayout {
                         border-radius: self.width / 2;
                         border-width: 1px;
                         border-color: #000000c0;
+                    }
+                }
+            }
+            if root.scope == "Vector" && !root.culling: Rectangle {
+                x: 4px;
+                y: parent.height - self.height - 4px;
+                width: zoom-lbl.preferred-width + 8px;
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: root.vector-zoom ? Theme.accent : Theme.border;
+                background: root.vector-zoom ? Theme.raised
+                    : (zoom-ta.has-hover ? Theme.hover : Theme.base.with-alpha(0.85));
+                zoom-lbl := Text {
+                    text: root.vector-zoom ? "2×" : "1×";
+                    color: root.vector-zoom ? Theme.text : Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: root.vector-zoom ? Theme.weight-semibold : Theme.weight-regular;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                zoom-ta := TouchArea {
+                    accessible-role: button;
+                    accessible-label: @tr("Vectorscope 2× zoom");
+                    accessible-checkable: true;
+                    accessible-checked: root.vector-zoom;
+                    accessible-action-default => {
+                        root.vector-zoom = !root.vector-zoom;
+                        root.vector-zoom-changed();
+                    }
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.vector-zoom = !root.vector-zoom;
+                        root.vector-zoom-changed();
                     }
                 }
             }

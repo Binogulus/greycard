@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::tr;
 use greycard_edit::geometry::{
-    self, Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+    self, Aspect, Crop, FULL_STRENGTH, FourRefused, Geometry, Guide, GuideStroke, GuideTool,
+    Guides, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -26,6 +27,7 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_horizontal(geometry.horizontal);
     app.set_geo_stretch(geometry.stretch);
     app.set_geo_shear(geometry.shear);
+    app.set_geo_strength(geometry.strength);
     set_crop(app, geometry.crop);
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
@@ -33,25 +35,28 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
 }
 
-/// The guide's kept stroke on the view: held in source pixels and
-/// mapped through the view in force, so a zoom or a pan between the two
-/// strokes moves the line with the picture. Each frame calls this, and
-/// so does the stroke that keeps or drops the line: a model changed
+/// The guide's kept strokes on the view, two points each: held in
+/// source pixels and mapped through the view in force, so a zoom or a
+/// pan between two strokes moves the lines with the picture. Each frame
+/// calls this, and so does the stroke that keeps or drops a line: a model changed
 /// only from the frame's own callback shows a frame late, and nothing
 /// asks for that frame on every platform.
 pub(crate) fn show_guide_kept(st: &State, app: &App) {
-    let kept: Vec<crate::Pt> = match st.develop.guiding.first {
-        Some(ends) if !app.get_guide_mode().is_empty() && source_known(st) => {
+    let strokes = &st.develop.guiding.kept;
+    let kept: Vec<crate::Pt> =
+        if strokes.is_empty() || app.get_guide_mode().is_empty() || !source_known(st) {
+            Vec::new()
+        } else {
             let sw = st.develop.source_size.0 as f32;
-            ends.iter()
+            strokes
+                .iter()
+                .flatten()
                 .map(|&(x, y)| {
                     let (vx, vy) = source_to_view(st, app, x / sw, y / sw);
                     crate::Pt { x: vx, y: vy }
                 })
                 .collect()
-        }
-        _ => Vec::new(),
-    };
+        };
     crate::panel::startup::sync_rows(&st.develop.guide_kept, kept);
 }
 
@@ -618,15 +623,26 @@ fn texture_to_source((x, y): (f32, f32), texture: (u32, u32), lag: u8) -> (f32, 
 /// working space (Rec. 2020), to a perceptual scale so a horizon in
 /// shadow counts for what it looks like.
 fn straighten_find(read: &StraightenRead) -> Option<greycard_core::horizon::Line> {
-    let gray: Vec<f32> = read.picture[..read.w * read.h]
+    greycard_core::horizon::horizon(&read_gray(read), read.w, read.h)
+}
+
+/// The vanishing points of what Auto perspective read, on the same
+/// gray as Auto level's line.
+fn perspective_find(read: &StraightenRead) -> greycard_core::vanishing::Vanishing {
+    greycard_core::vanishing::vanishing(&read_gray(read), read.w, read.h)
+}
+
+/// What a search reads: the luminance in the working space (Rec.
+/// 2020), to a perceptual scale.
+fn read_gray(read: &StraightenRead) -> Vec<f32> {
+    read.picture[..read.w * read.h]
         .iter()
         .map(|p| {
             (0.2627 * p[0] + 0.6780 * p[1] + 0.0593 * p[2])
                 .max(0.0)
                 .cbrt()
         })
-        .collect();
-    greycard_core::horizon::horizon(&gray, read.w, read.h)
+        .collect()
 }
 
 /// What Straighten read off the GPU, and what it needs to take a line
@@ -679,29 +695,59 @@ impl Drop for Straightening {
 
 /// The search for a line on what Straighten read: [`straighten_find`],
 /// or a test's.
+#[cfg(test)]
 type StraightenSearch = fn(&StraightenRead) -> Option<greycard_core::horizon::Line>;
 
 /// Straighten's press: the develop read off the GPU here, its line
 /// found on a thread of its own (a few tens of milliseconds), and the
 /// level set back here, through the level's own path.
 fn straighten(state: &Rc<Shared>, app: &App) {
+    search(state, app, "straighten", straighten_find, straighten_apply);
+}
+
+/// Auto perspective's press, as Straighten's: the lines' vanishing
+/// points found on a thread of their own, the sliders set back here.
+fn auto_perspective(state: &Rc<Shared>, app: &App) {
+    search(
+        state,
+        app,
+        "auto perspective",
+        perspective_find,
+        perspective_apply,
+    );
+}
+
+/// A press of Auto level or Auto perspective: the develop read off the
+/// GPU here, `find` run on it on a thread of its own, and `apply` given
+/// what it found back here. The two share one flag, so one search runs
+/// at a time.
+fn search<T: Send + 'static>(
+    state: &Rc<Shared>,
+    app: &App,
+    name: &'static str,
+    find: fn(&StraightenRead) -> T,
+    apply: fn(&Rc<Shared>, &App, StraightenRead, T),
+) {
     let Some(busy) = Straightening::take() else {
-        tracing::info!("straighten: already looking");
+        tracing::info!("{name}: already looking");
         return;
     };
     let Some(read) = straighten_read(&state.borrow()) else {
         return;
     };
     #[cfg(test)]
-    straighten_job(busy, read, straighten_find)(state, app);
+    {
+        let _ = name;
+        search_job(busy, read, find, apply)(state, app);
+    }
     #[cfg(not(test))]
     {
         let app_weak = app.as_weak();
         // A spawn that fails drops the job, and the flag with it.
         let spawned = std::thread::Builder::new()
-            .name("straighten".into())
+            .name(name.replace(' ', "-"))
             .spawn(move || {
-                let land = straighten_job(busy, read, straighten_find);
+                let land = search_job(busy, read, find, apply);
                 let delivered = slint::invoke_from_event_loop(move || {
                     let (Some(app), Some(state)) = (
                         app_weak.upgrade(),
@@ -713,27 +759,39 @@ fn straighten(state: &Rc<Shared>, app: &App) {
                 });
                 // The closure refused is dropped, and the flag with it.
                 if let Err(e) = delivered {
-                    tracing::warn!("straighten: {e}");
+                    tracing::warn!("{name}: {e}");
                 }
             });
         if let Err(e) = spawned {
-            tracing::warn!("straighten: {e}");
+            tracing::warn!("{name}: {e}");
         }
     }
 }
 
-/// The search, on the thread it runs on, and what lands its line on
-/// the window's thread. The flag goes with the landing and lets go
-/// once the line is set, so no second press starts a search between
-/// the two; a search that panics drops it on the way out.
+/// Straighten's search, on the thread it runs on, and what lands its
+/// line on the window's thread.
+#[cfg(test)]
 fn straighten_job(
     busy: Straightening,
     read: StraightenRead,
     find: StraightenSearch,
 ) -> impl FnOnce(&Rc<Shared>, &App) + Send {
-    let line = find(&read);
+    search_job(busy, read, find, straighten_apply)
+}
+
+/// A search, on the thread it runs on, and what lands what it found on
+/// the window's thread. The flag goes with the landing and lets go
+/// once that is set, so no second press starts a search between the
+/// two; a search that panics drops it on the way out.
+fn search_job<T: Send + 'static>(
+    busy: Straightening,
+    read: StraightenRead,
+    find: fn(&StraightenRead) -> T,
+    apply: fn(&Rc<Shared>, &App, StraightenRead, T),
+) -> impl FnOnce(&Rc<Shared>, &App) + Send {
+    let found = find(&read);
     move |state, app| {
-        straighten_apply(state, app, read, line);
+        apply(state, app, read, found);
         drop(busy);
     }
 }
@@ -798,28 +856,14 @@ fn straighten_apply(
     };
     let on_screen = {
         let st = state.borrow();
-        if st.develop.shown_turn != shown || crate::panel::viewport::own_develop(&st) != Some(lag) {
+        let Some(to_source) = grid_to_source(&st, texture, lag, shown) else {
             tracing::info!("straighten: the picture changed while its line was found");
             return;
-        }
-        let drawn = placeholder::turned_size(texture, lag);
+        };
         let (sw, sh) = (
             st.develop.source_size.0 as f32,
             st.develop.source_size.1 as f32,
         );
-        // A grid point's texel, then the source the edit is measured on.
-        let (step, _) = straighten_step(texture);
-        let to_source = |(x, y): (f32, f32)| {
-            let texel = (
-                (step / 2) as f32 + x * step as f32 + 0.5,
-                (step / 2) as f32 + y * step as f32 + 0.5,
-            );
-            let (u, v) = texture_to_source(texel, texture, lag);
-            (
-                u * sw / drawn.0.max(1) as f32,
-                v * sh / drawn.1.max(1) as f32,
-            )
-        };
         // Two points along the line either side of where it lies, taken
         // to the screen; y runs down.
         let (s, c) = line.angle.to_radians().sin_cos();
@@ -842,6 +886,130 @@ fn straighten_apply(
         on_screen
     };
     level_by(state, app, on_screen);
+}
+
+/// A point of the grid a search read, in the source pixels the edit
+/// is measured on: the grid point's texel, then the source. `None`
+/// when the develop shown is no longer the one read.
+fn grid_to_source(
+    st: &State,
+    texture: (u32, u32),
+    lag: u8,
+    shown: Option<(usize, u8)>,
+) -> Option<impl Fn((f32, f32)) -> (f32, f32) + use<>> {
+    if st.develop.shown_turn != shown || crate::panel::viewport::own_develop(st) != Some(lag) {
+        return None;
+    }
+    let drawn = placeholder::turned_size(texture, lag);
+    let (sw, sh) = (
+        st.develop.source_size.0 as f32,
+        st.develop.source_size.1 as f32,
+    );
+    let (step, _) = straighten_step(texture);
+    Some(move |(x, y): (f32, f32)| {
+        let texel = (
+            (step / 2) as f32 + x * step as f32 + 0.5,
+            (step / 2) as f32 + y * step as f32 + 0.5,
+        );
+        let (u, v) = texture_to_source(texel, texture, lag);
+        (
+            u * sw / drawn.0.max(1) as f32,
+            v * sh / drawn.1.max(1) as f32,
+        )
+    })
+}
+
+/// The vanishing points Auto perspective found, set as the turn, both
+/// tilts, and the shear ([`Geometry::auto_perspective`]), the crop
+/// re-fit; nothing, and the status line says so, when no family of
+/// lines met at a point. The points were found on the develop before
+/// the edit's geometry, so a second press changes nothing.
+fn perspective_apply(
+    state: &Rc<Shared>,
+    app: &App,
+    read: StraightenRead,
+    found: greycard_core::vanishing::Vanishing,
+) {
+    tracing::debug!(
+        "auto perspective: done in {:.1} ms",
+        read.started.elapsed().as_secs_f64() * 1000.0
+    );
+    let (sw, sh, settled, camera, along_x, along_y) = {
+        let st = state.borrow();
+        let Some(to_source) = grid_to_source(&st, read.texture, read.lag, read.shown) else {
+            tracing::info!("auto perspective: the picture changed while its lines were found");
+            return;
+        };
+        // The grid to the source is a turn, a scale, and a shift: taken
+        // to homogeneous points as the matrix it is, read off three
+        // points far enough apart that the f32 map rounds nothing that
+        // matters.
+        const FAR: f32 = 1000.0;
+        let at = |p| {
+            let (x, y) = to_source(p);
+            (f64::from(x), f64::from(y))
+        };
+        let o = at((0.0, 0.0));
+        let (ex, ey) = (at((FAR, 0.0)), at((0.0, FAR)));
+        let far = f64::from(FAR);
+        let ex = ((ex.0 - o.0) / far, (ex.1 - o.1) / far);
+        let ey = ((ey.0 - o.0) / far, (ey.1 - o.1) / far);
+        let lift = |p: greycard_core::vanishing::Point| {
+            let [x, y, z] = p.at;
+            [
+                ex.0 * x + ey.0 * y + o.0 * z,
+                ex.1 * x + ey.1 * y + o.1 * z,
+                z,
+            ]
+        };
+        // A quarter turn of the grid swaps which family runs along x.
+        let (gx, gy) = (found.along_x.map(lift), found.along_y.map(lift));
+        let (along_x, along_y) = if ex.0.abs() >= ex.1.abs() {
+            (gx, gy)
+        } else {
+            (gy, gx)
+        };
+        (
+            st.develop.source_size.0 as f32,
+            st.develop.source_size.1 as f32,
+            !st.develop.edit.needs_frame(),
+            crate::panel::viewport::camera_crop(&st),
+            along_x,
+            along_y,
+        )
+    };
+    let now = read_geometry(app);
+    let Some(got) = now.auto_perspective(along_x, along_y, sw, sh) else {
+        tracing::info!("auto perspective: no family of lines meets at a point ({found:?})");
+        app.set_status(
+            // Perspective section: Auto found nothing to set the perspective by
+            tr!("perspective not set: no long straight lines found; trace them with Four lines")
+                .into(),
+        );
+        return;
+    };
+    tracing::info!(
+        "auto perspective: {got:?} from {} level and {} upright lines",
+        found.along_x.map_or(0, |p| p.lines),
+        found.along_y.map_or(0, |p| p.lines),
+    );
+    let same = [
+        (now.angle, got.angle),
+        (now.vertical, got.vertical),
+        (now.horizontal, got.horizontal),
+        (now.shear, got.shear),
+    ]
+    .iter()
+    .all(|(a, b)| (a - b).abs() < 0.01);
+    if same {
+        return;
+    }
+    app.set_geo_angle(got.angle);
+    app.set_geo_vertical(got.vertical);
+    app.set_geo_horizontal(got.horizontal);
+    app.set_geo_shear(got.shear);
+    refit_crop(app, sw, sh, settled, camera);
+    app.invoke_view_changed();
 }
 
 /// What `geometry` shows of the developed picture where it reaches a
@@ -881,6 +1049,20 @@ pub(crate) fn fills_see_otherwise(st: &State, now: &Geometry) -> bool {
         && fill_outline(st, now, &edit.retouch) != fill_outline(st, &edit.geometry, &edit.retouch)
 }
 
+/// Whether a geometry change moves the Negative conversion's auto
+/// points, which measure inside the crop: the geometry is the
+/// finish's alone otherwise, but a converting Negative with Auto
+/// on develops again when it moves, or the points stand at the
+/// old crop's.
+pub(crate) fn negative_auto_sees_otherwise(st: &State, now: &Geometry) -> bool {
+    let edit = &st.develop.edit;
+    let neg = edit.negative.effective();
+    *now != edit.geometry
+        && !neg.is_off()
+        && neg.auto_black_white
+        && !matches!(neg.film_type.known(), greycard_edit::NegativeKind::Slide)
+}
+
 /// The geometry as the panel shows it.
 pub(crate) fn read_geometry(app: &App) -> Geometry {
     Geometry {
@@ -891,6 +1073,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         horizontal: app.get_geo_horizontal().clamp(-MAX_TILT, MAX_TILT),
         stretch: app.get_geo_stretch().clamp(-MAX_STRETCH, MAX_STRETCH),
         shear: app.get_geo_shear().clamp(-MAX_SHEAR, MAX_SHEAR),
+        strength: app.get_geo_strength().clamp(0.0, FULL_STRENGTH),
         crop: app.get_geo_has_crop().then(|| Crop {
             x: app.get_geo_crop_x(),
             y: app.get_geo_crop_y(),
@@ -911,6 +1094,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
 /// or draw in flight, and clear a deferred starting aspect. Returns
 /// whether a drag or draw was in flight.
 fn reset_crop_mode_state(st: &mut State, app: &App) -> bool {
+    st.develop.crop_mode = app.get_crop_mode();
     st.develop.zoom = 0.0;
     st.develop.image_size = (0, 0); // re-centered on the next frame
     let turning = turn_dropped(st, app);
@@ -1342,6 +1526,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_geo_horizontal(0.0);
             app.set_geo_stretch(0.0);
             app.set_geo_shear(0.0);
+            app.set_geo_strength(FULL_STRENGTH);
             app.set_geo_turns(0);
             app.set_geo_flip(false);
             set_crop(&app, None);
@@ -1373,6 +1558,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     crate::panel::viewport::camera_crop(&st),
                 )
             };
+            // A guide's kept lines were drawn for the way up it was.
+            state.borrow_mut().develop.guiding.clear();
             show_geometry(&read_geometry(&app).turned(quarters), &app);
             refit_crop(&app, sw, sh, settled, camera);
             app.invoke_view_changed();
@@ -1425,9 +1612,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             straighten(&state, &app);
         });
     }
+    // Auto perspective: the picture's upright and level lines, set
+    // true as if four of them had been traced.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_perspective_auto(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            auto_perspective(&state, &app);
+        });
+    }
     // The perspective guide. Each stroke goes to source pixels as it
     // is released, against the view it was drawn on; Rust holds the
-    // first one, so which of the two a stroke is is settled in one
+    // ones before the last, so which a stroke is is settled in one
     // place. The ends are read through the geometry in force, so the
     // answer does not depend on what the picture has been turned by.
     {
@@ -1436,10 +1634,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let Some(axis) = Guide::from_name(app.get_guide_mode().as_str()) else {
+            let Some(tool) = GuideTool::from_name(app.get_guide_mode().as_str()) else {
                 return;
             };
-            let (sw, sh, settled, camera, pair) = {
+            let (sw, sh, settled, camera, guides) = {
                 let mut st = state.borrow_mut();
                 let (sw, sh) = (
                     st.develop.source_size.0 as f32,
@@ -1457,31 +1655,81 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 };
                 let ends = [at(&st, x0, y0), at(&st, x1, y1)];
                 let camera = crate::panel::viewport::camera_crop(&st);
-                let pair = st.develop.guiding.stroke(axis, ends);
+                let guides = st.develop.guiding.stroke(tool, ends);
                 // The line kept, or let go, from this release on.
                 show_guide_kept(&st, &app);
-                (sw, sh, settled, camera, pair)
+                (sw, sh, settled, camera, guides)
             };
-            let Some((a, b)) = pair else {
-                // The first of the two: it is drawn from now on.
+            let now = read_geometry(&app);
+            // Lines that say nothing (the same line twice, a pair
+            // crossing at the center, or four that no turn and shear
+            // in range make true) keep the tool in hand, rather than
+            // setting a wrong angle silently. Of four, an upright pair
+            // that was good is kept.
+            let refuse = |why: String, upright: Option<[GuideStroke; 2]>| {
+                let mut st = state.borrow_mut();
+                match upright {
+                    Some(pair) => st.develop.guiding.keep_upright(pair),
+                    None => st.develop.guiding.clear(),
+                }
+                show_guide_kept(&st, &app);
+                app.set_status(why.into());
+                app.window().request_redraw();
+            };
+            let Some(guides) = guides else {
+                // Four lines' upright pair is read as it is drawn,
+                // before two more are asked for.
+                let pair = match state.borrow().develop.guiding.kept[..] {
+                    [a, b] => Some([a, b]),
+                    _ => None,
+                };
+                if pair.is_some_and(|pair| !now.guides_read(pair, sw, sh)) {
+                    refuse(tr!("the guide needs two different lines"), None);
+                    return;
+                }
+                // More to come: this one is drawn from now on.
                 app.window().request_redraw();
                 return;
             };
-            let Some(got) = read_geometry(&app).guided_by(a, b, axis, sw, sh) else {
-                // Two lines that say nothing: the same line twice, or a
-                // pair crossing at the center. Keep the tool in hand
-                // rather than setting a wrong angle silently.
-                app.set_status(tr!("the guide needs two different lines").into());
-                app.window().request_redraw();
-                return;
-            };
+            match guides {
+                Guides::Pair(axis, [a, b]) => {
+                    let Some(got) = now.guided_by(a, b, axis, sw, sh) else {
+                        refuse(tr!("the guide needs two different lines"), None);
+                        return;
+                    };
+                    app.set_geo_angle(got.angle);
+                    match axis {
+                        Guide::Vertical => app.set_geo_vertical(got.tilt),
+                        Guide::Horizontal => app.set_geo_horizontal(got.tilt),
+                    }
+                }
+                Guides::Four { upright, level } => {
+                    let got = match now.guided_by_four(upright, level, sw, sh) {
+                        Ok(got) => got,
+                        Err(FourRefused::PastLimits) => {
+                            refuse(
+                                // The Four lines guide, past what Angle or Shear can do.
+                                tr!(
+                                    "these lines need more rotation or shear than there is; draw the two upright ones first"
+                                ),
+                                None,
+                            );
+                            return;
+                        }
+                        Err(why) => {
+                            let kept = (why == FourRefused::Level).then_some(upright);
+                            refuse(tr!("the guide needs two different lines"), kept);
+                            return;
+                        }
+                    };
+                    app.set_geo_angle(got.angle);
+                    app.set_geo_vertical(got.vertical);
+                    app.set_geo_horizontal(got.horizontal);
+                    app.set_geo_shear(got.shear);
+                }
+            }
             app.set_guide_mode("".into());
             state.borrow_mut().develop.guiding.clear();
-            app.set_geo_angle(got.angle);
-            match axis {
-                Guide::Vertical => app.set_geo_vertical(got.tilt),
-                Guide::Horizontal => app.set_geo_horizontal(got.tilt),
-            }
             refit_crop(&app, sw, sh, settled, camera);
             app.invoke_view_changed();
         });
