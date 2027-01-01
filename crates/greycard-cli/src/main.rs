@@ -19,6 +19,7 @@ mod log;
 mod merge;
 mod models;
 mod presets;
+mod publish;
 mod rawtherapee;
 mod register;
 mod stack;
@@ -224,6 +225,16 @@ enum Command {
     /// a learned model), or --all --version-name left some of a
     /// folder's frames out, each named; 1 when a frame was not written
     Export(export::ExportArgs),
+    /// Local-filesystem publish targets: keep exported folders in sync
+    /// with source folders of frames edited in greycard
+    Publish {
+        /// A publish directory other than the user's (`publish/` under
+        /// the data directory, beside `collections/`)
+        #[arg(long, value_name = "DIR", global = true)]
+        dir: Option<PathBuf>,
+        #[command(subcommand)]
+        action: publish::PublishAction,
+    },
 }
 
 /// The command, and then the process's end: by `runtime::leave`, so a
@@ -268,9 +279,10 @@ fn run() -> Result<u8> {
         }
     }));
     let ran = match cli.command {
-        // The two with an exit code of their own.
+        // The commands with an exit code of their own.
         Command::Export(args) => return export::export(args),
         Command::Merge { kind } => return merge::run(kind),
+        Command::Publish { dir, action } => return publish::run(dir, action),
         Command::Library { db, action } => library::library(db, action),
         Command::Info { file } => {
             if greycard_core::picture::is_picture_path(&file) {

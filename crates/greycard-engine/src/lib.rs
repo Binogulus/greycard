@@ -44,6 +44,7 @@ pub mod merge;
 pub mod naming;
 pub mod preset_fit;
 pub mod previews;
+pub mod publish;
 pub mod queue;
 pub mod reduced;
 pub mod settings;
