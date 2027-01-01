@@ -345,7 +345,7 @@ fn the_sheet_says_the_platforms_modifier() {
     let delete = "Delete the selected frames, after a confirmation";
     assert_eq!(find(false, delete).as_deref(), Some("Delete"));
     assert_eq!(find(true, delete).as_deref(), Some("Delete, ⌫"));
-    let shape = "On the Masks tab, remove the selected shape, or a mask with no shapes";
+    let shape = "On the Masks tab, remove the selected shape or mask";
     assert_eq!(find(false, shape).as_deref(), Some("Delete"));
     let pointer = "Add a frame to the selection, or remove it";
     assert_eq!(find(true, pointer).as_deref(), Some("Cmd+click"));
@@ -634,7 +634,7 @@ fn m_opens_the_masks_panel_and_shift_m_starts_a_radial() {
 /// With the brush in hand, Shift and a bracket take its feather a
 /// twentieth down or up and Ctrl and one its flow, held to the
 /// sliders' range; with no brush they do neither. O is the chosen
-/// mask's Show mask, as a click on it.
+/// mask's Show overlay, as a click on it.
 #[test]
 fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
     let (app, _state, _worker) = develop_window();
@@ -666,7 +666,7 @@ fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
         ctrl("]");
     }
     assert_eq!(app.get_brush_flow(), 1.0, "held at the top");
-    // Show mask, on and off.
+    // Show overlay, on and off.
     let shown = app.get_show_mask();
     press(&app, "o");
     assert_eq!(app.get_show_mask(), !shown);
@@ -2292,7 +2292,8 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     shifted(&app, "M");
     press(&app, Key::Escape);
     assert_eq!(app.get_placing(), "");
-    click_on(&app, "AdjustmentsSection::name-field");
+    crate::testing::mask_menu_pick(&app, "Rename");
+    click_on(&app, "AdjustmentsList::name-field");
     over_the_picture(&app);
     type_text(&app, "5");
     assert!(app.get_adjustment_name().ends_with('5'));
@@ -3295,6 +3296,83 @@ fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
     assert_eq!(menu_chord_keys("Ctrl++"), Some(keys(&["Control", "+"])));
     assert_eq!(menu_chord_keys("Shift+A"), None);
     assert_eq!(menu_chord_keys("Ctrl+"), None);
+}
+
+/// Every action moved to its chord and the rest at their defaults,
+/// for the menu's shortcuts.
+fn bind_only(moved: &[(&str, &str)]) {
+    KEYMAP.with(|m| {
+        let mut m = m.borrow_mut();
+        m.reset();
+        for (id, chord) in moved {
+            assert!(m.set(id, chord), "{id} {chord}");
+        }
+    });
+}
+
+/// The menu hears a chord before the window does, so an item gives up
+/// a shortcut the window reads as another's: where a moved action's
+/// Shift form lands on it, where an action higher in the table was
+/// moved onto it too, and where an action was put on a fixed key that
+/// is the item's.
+#[test]
+fn the_menu_gives_up_a_chord_the_window_reads_as_anothers() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    let none = slint::Keys::default();
+    // The step on Ctrl+I: Ctrl+Shift+I is its Shift form, not Import's.
+    bind_only(&[("previous-frame", "Ctrl+I")]);
+    assert_eq!(menu_keys("Ctrl+Shift+I", true), none);
+    // Two moved onto one chord: the proof is higher than Undo.
+    bind_only(&[("proof", "Ctrl+K"), ("undo", "Ctrl+K")]);
+    assert_eq!(menu_keys("Ctrl+Z", true), none);
+    // And the one the window reads keeps it.
+    bind_only(&[("undo", "Ctrl+K"), ("redo", "Ctrl+K")]);
+    assert_eq!(menu_keys("Ctrl+Z", true), keys(&["Control", "K"]));
+    assert_eq!(menu_keys("Ctrl+Shift+Z", true), none);
+    // An action on a fixed key: the filter's Ctrl+F.
+    bind_only(&[("crop", "Ctrl+F")]);
+    assert_eq!(menu_keys("Ctrl+F", true), none);
+    bind_only(&[]);
+}
+
+/// The same for a flag's items: Pick on Ctrl+I leaves Import's
+/// Ctrl+Shift+I to Shift and Pick, and Info and Pick both on Ctrl+K
+/// leave it to Info.
+#[test]
+fn a_flags_menu_shortcut_follows_the_window_too() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    let none = slint::Keys::default();
+    bind_only(&[("pick", "Ctrl+I")]);
+    assert_eq!(menu_keys("Ctrl+Shift+I", true), none);
+    assert_eq!(menu_keys("P", true), keys(&["Control", "I"]));
+    bind_only(&[("info", "Ctrl+K"), ("pick", "Ctrl+K")]);
+    assert_eq!(menu_keys("P", true), none);
+    bind_only(&[]);
+}
+
+/// On the keys as shipped every menu item, an action's or a fixed
+/// key's, has the shortcut its chord can be shown as.
+#[test]
+fn the_default_keys_cost_the_menu_no_shortcut() {
+    bind_only(&[]);
+    let chords: Vec<&str> = greycard_slint::APP_SLINT
+        .split("root.menu-key(\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert!(chords.len() > 20, "{chords:?}");
+    for mac in [false, true] {
+        for &c in &chords {
+            let shows = menu_chord_keys(c)
+                .filter(|_| !(mac && (NOT_MAC.contains(&c) || is_menu_bare_key(c))))
+                .unwrap_or_default();
+            assert_eq!(
+                menu_keys_but(c, true, mac, |_| false),
+                shows,
+                "{c}, mac {mac}"
+            );
+        }
+    }
 }
 
 /// On a Russian layout, which has no Latin letter and no apostrophe,

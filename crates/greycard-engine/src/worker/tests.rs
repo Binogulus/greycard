@@ -3228,7 +3228,7 @@ fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
 
 /// The viewport's half-float texture read back as a working image,
 /// its alpha dropped.
-pub(super) fn read_viewport(
+pub(crate) fn read_viewport(
     ctx: &greycard_gpu::Context,
     texture: &greycard_gpu::wgpu::Texture,
 ) -> WorkingImage {
@@ -7076,6 +7076,220 @@ fn a_develop_shows_its_picture_and_then_makes_its_fills_one_a_round() {
     let mut again = Round::first();
     let (fills, _) = develop(&mut again, &mut base);
     assert!(fills.pending.is_empty() && fills.made.is_empty());
+}
+
+/// [`three_fills`] under two masks: Texture at its lowest over the whole
+/// frame, and a refined luminance window that takes in the fills alone.
+fn three_fills_under_masks() -> (Input, Edit, Ai) {
+    use greycard_edit::mask::Component;
+    let (input, mut edit, ai) = three_fills();
+    let mask = |low: f32, refine: f32| greycard_edit::mask::Mask {
+        components: vec![Component {
+            shape: Shape::Luminance {
+                low,
+                high: 1.0,
+                low_feather: 0.05,
+                high_feather: 0.0,
+            },
+            ..Component::default()
+        }],
+        refine,
+        ..Default::default()
+    };
+    let mut texture = greycard_edit::Adjustment {
+        id: 1,
+        mask: mask(0.0, 0.0),
+        ..Default::default()
+    };
+    texture.look.detail.texture = -1.0;
+    let mut refined = greycard_edit::Adjustment {
+        id: 2,
+        mask: mask(0.85, 0.01),
+        ..Default::default()
+    };
+    refined.look.light.exposure = -1.0;
+    edit.adjustments = vec![texture, refined];
+    (input, edit, ai)
+}
+
+/// The window's `round` of `edit`: the masks' bands and the refined
+/// masks' picture it hands on, and how many fills it left to make.
+fn masks_of_round(
+    (input, edit, ai): (&Input, &Edit, &mut Ai),
+    base: &mut Option<FrameKept>,
+    gpu: &mut Option<greycard_gpu::Context>,
+    round: &mut Round,
+) -> (
+    Arc<greycard_render::detail::DetailPlanes>,
+    Option<Arc<greycard_render::refine::MaskPicture>>,
+    usize,
+) {
+    let deliver: Deliver = Arc::new(|_| {});
+    let (outcome, _) = develop_round(
+        input,
+        edit,
+        0,
+        1,
+        base,
+        ai,
+        (None, None),
+        gpu,
+        &deliver,
+        round,
+        &crate::walk::NoHold,
+    );
+    let Outcome::Developed {
+        planes,
+        guide,
+        fills,
+        ..
+    } = outcome
+    else {
+        panic!("developed");
+    };
+    (
+        planes.expect("the bands"),
+        guide.picture.clone(),
+        fills.pending.len(),
+    )
+}
+
+/// What the open frame's export writes from what `base` keeps is what
+/// an export from nothing kept writes.
+fn exports_as_from_nothing(
+    (input, edit, ai): (&Input, &Edit, &mut Ai),
+    base: &Option<FrameKept>,
+    gpu: &mut Option<greycard_gpu::Context>,
+) {
+    let settings = greycard_render::export::Settings {
+        format: greycard_render::export::Format::Tiff,
+        ..Default::default()
+    };
+    let deliver: Deliver = Arc::new(|_| {});
+    let (open, left_out) = super::export::render_open(
+        edit,
+        0,
+        input,
+        base.as_ref(),
+        &mut WorkerModels::new(ai, None, &deliver, 0),
+        None,
+        gpu,
+        &settings,
+    )
+    .unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let (fresh, _) = super::export::walk_export(
+        input.clone(),
+        edit,
+        0,
+        &mut WorkerModels::new(ai, None, &deliver, 0),
+        None,
+        gpu,
+        &settings,
+    )
+    .unwrap();
+    same_pixels(&open, &fresh);
+}
+
+/// Each round that makes a fill makes the masks' bands again from the
+/// picture with the fill in it: a develop from nothing kept has the same.
+#[test]
+fn a_fill_made_after_the_picture_reaches_the_masks_bands() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let (mut base, mut round) = (None, Round::first());
+    loop {
+        let (planes, _, left) =
+            masks_of_round((&input, &edit, &mut ai), &mut base, &mut None, &mut round);
+        let (fresh, ..) = masks_of_round(
+            (&input, &edit, &mut ai),
+            &mut None,
+            &mut None,
+            &mut Round::first(),
+        );
+        assert!(planes.data == fresh.data, "{left} left: the bands differ");
+        if left == 0 {
+            assert!(planes.data.iter().any(|v| v.to_f32() != 0.0));
+            break;
+        }
+        round = Round::next(round.ahead);
+    }
+}
+
+/// As the bands, the picture the refined masks are made against.
+#[test]
+fn a_fill_made_after_the_picture_reaches_the_refined_masks_picture() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let (mut base, mut round) = (None, Round::first());
+    loop {
+        let (_, picture, left) =
+            masks_of_round((&input, &edit, &mut ai), &mut base, &mut None, &mut round);
+        let patched = base.as_ref().unwrap().patched_picture();
+        assert!(
+            *picture.expect("made") == greycard_render::refine::mask_picture(&patched),
+            "{left} left: the pictures differ"
+        );
+        if left == 0 {
+            break;
+        }
+        round = Round::next(round.ahead);
+    }
+}
+
+/// The open frame exported once its fills are made.
+#[test]
+fn an_export_after_the_fills_has_them_in_its_masks() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let (mut base, mut round) = (None, Round::first());
+    while masks_of_round((&input, &edit, &mut ai), &mut base, &mut None, &mut round).2 > 0 {
+        round = Round::next(round.ahead);
+    }
+    exports_as_from_nothing((&input, &edit, &mut ai), &base, &mut None);
+}
+
+/// The open frame exported while its fills are still to make: the
+/// export makes them.
+#[test]
+fn an_export_before_the_fills_has_them_in_its_masks() {
+    let (input, edit, mut ai) = three_fills_under_masks();
+    let mut base = None;
+    masks_of_round(
+        (&input, &edit, &mut ai),
+        &mut base,
+        &mut None,
+        &mut Round::first(),
+    );
+    exports_as_from_nothing((&input, &edit, &mut ai), &base, &mut None);
+}
+
+/// The open frame exported while its fills are still to make, with a
+/// device, where the window keeps its picture before the sharpen too:
+/// made without the fills, it is not the export's start.
+#[test]
+fn an_export_before_the_fills_on_a_device_makes_them() {
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the export before the fills");
+        return;
+    };
+    let (input, mut edit, mut ai) = three_fills();
+    // A stage on the device before the sharpen, so the keep is there.
+    edit.detail.clarity = 0.3;
+    let (mut base, mut gpu) = (None, Some(ctx));
+    let deliver: Deliver = Arc::new(|_| {});
+    develop_round(
+        &input,
+        &edit,
+        0,
+        1,
+        &mut base,
+        &mut ai,
+        (None, None),
+        &mut gpu,
+        &deliver,
+        &mut Round::first(),
+        &crate::walk::NoHold,
+    );
+    assert!(base.as_ref().unwrap().kept.on_device(Keep::PreSharpen));
+    exports_as_from_nothing((&input, &edit, &mut ai), &base, &mut gpu);
 }
 
 /// A crop that changes what a Fill's window sees has the fill made

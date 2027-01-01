@@ -23,7 +23,7 @@ use crate::toast::{Kind, Slot};
 use crate::worker::{Job, Worker};
 use crate::{
     App, FilterState, GridPlace, STATE, Shared, State, StripPlace, StripSpan, Thumb, WORKER, cells,
-    chooser, cull, files, filter, grid, selection, settings, strip, tr,
+    chooser, cull, files, filter, grid, selection, strip, tr,
 };
 
 mod open;
@@ -1266,6 +1266,20 @@ pub(crate) fn stance(st: &mut State, c: usize) -> Option<greycard_core::decode::
     }
 }
 
+/// The size the raw at `path` develops at before its turn, as the session
+/// knows it without a read: its open's word, or its stance's. `None` for a
+/// picture.
+pub(crate) fn known_raw_size(st: &State, path: &Path) -> Option<(u32, u32)> {
+    if greycard_core::picture::is_picture_path(path) {
+        return None;
+    }
+    let opened = st.develop.opened_sizes.iter().rev();
+    opened
+        .filter(|(p, _)| p == path)
+        .find_map(|(_, s)| *s)
+        .or_else(|| st.develop.stances.get(path)?.size)
+}
+
 /// What is known of a file's mosaic, which decides its demosaics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OpenMosaic {
@@ -1324,15 +1338,16 @@ pub(crate) fn known_mosaic_of(st: &State, path: &Path) -> OpenMosaic {
 }
 
 /// The panel is cell `c`'s from here (or no file's): the one place the
-/// panel's mosaic is set, called wherever the panel's file changes
-/// (an open, a pick, an offline frame, leaving culling) before its
-/// edit is shown. Nothing is read: what the session knows, else
-/// unknown until the worker says ([`learn_mosaic`]).
+/// panel's mosaic and its film's frame are set, called wherever the
+/// panel's file changes (an open, a pick, an offline frame, leaving
+/// culling) before its edit is shown. Nothing is read: what the session
+/// knows, else unknown until the worker says ([`learn_mosaic`]).
 pub(crate) fn panel_frame(st: &mut State, c: Option<usize>) {
     st.develop.panel_mosaic = c.and_then(|c| {
         let known = known_mosaic(st, c);
         st.path_at(c).cloned().map(|p| (p, known))
     });
+    crate::panel::film::panel_frame(st, c);
 }
 
 /// Remember what the worker found of `path`'s mosaic and, when it is
@@ -1809,19 +1824,23 @@ pub(crate) fn tile_size(app: &App) {
 /// `grid`: where each frame sits, how far the sheet scrolls, and the
 /// scroll that shows a frame.
 ///
-/// The headings come with each call, as the window has them, so a
-/// binding that asks follows them when they change.
+/// The headings and the room a cell's lines take come with each call,
+/// as the window has them, so a binding that asks follows them when
+/// they change.
 pub(crate) fn grid_layout(app: &App) {
     fn heads(m: &ModelRc<i32>) -> Vec<i32> {
         m.iter().collect()
     }
+    let look = app.global::<crate::GridLook>();
+    look.set_name_line(grid::NAME_LINE);
+    look.set_rating_line(grid::RATING_LINE);
     let weak = app.as_weak();
-    app.on_grid_place(move |i, cell, cols, h, shape| {
+    app.on_grid_place(move |i, cell, cols, h, label, shape| {
         let Some(app) = weak.upgrade() else {
             return GridPlace::default();
         };
         let count = app.get_thumbs().row_count() as i32;
-        let layout = cells::layout(&app, cell, cols, count, &heads(&h), shape);
+        let layout = cells::layout(&app, cell, cols, count, &heads(&h), label, shape);
         let Some(p) = layout.place(i) else {
             return GridPlace {
                 pic: cell,
@@ -1839,22 +1858,22 @@ pub(crate) fn grid_layout(app: &App) {
         }
     });
     let weak = app.as_weak();
-    app.on_grid_row_at(move |y, cell, cols, count, h, shape| {
+    app.on_grid_row_at(move |y, cell, cols, count, h, label, shape| {
         weak.upgrade().map_or(-1, |app| {
-            cells::layout(&app, cell, cols, count, &heads(&h), shape).start_at(y)
+            cells::layout(&app, cell, cols, count, &heads(&h), label, shape).start_at(y)
         })
     });
     let weak = app.as_weak();
-    app.on_grid_max_scroll(move |height, cell, cols, count, top, h, shape| {
+    app.on_grid_max_scroll(move |height, cell, cols, count, top, h, label, shape| {
         weak.upgrade().map_or(0.0, |app| {
-            cells::layout(&app, cell, cols, count, &heads(&h), shape).max_scroll(height, top)
+            cells::layout(&app, cell, cols, count, &heads(&h), label, shape).max_scroll(height, top)
         })
     });
     let weak = app.as_weak();
     app.on_grid_reveal_to(
-        move |offset, height, cell, cols, count, selected, top, h, shape| {
+        move |offset, height, cell, cols, count, selected, top, h, label, shape| {
             weak.upgrade().map_or(0.0, |app| {
-                cells::layout(&app, cell, cols, count, &heads(&h), shape)
+                cells::layout(&app, cell, cols, count, &heads(&h), label, shape)
                     .reveal(offset, height, selected, top)
             })
         },
@@ -2008,36 +2027,11 @@ fn note_shape(app: &App, row: usize, aspect: f32) {
 
 /// The shapes noted since the last layout laid out: the strip's cells
 /// move, and its scroll with them so what is on screen stays
-/// ([`strip::held`]). The grid's rows move, and
-/// the sheet's scroll moves with them so what was on screen stays. A
-/// sheet scrolled to its end stays at its end, as near it as shows the
-/// selected frame whole when that was whole on screen; short of the
-/// end, the selected frame on screen is the row held in place and is
-/// shown whole again if its row grew; else the first row on screen is
-/// held. A selected frame the wheel has cut at an edge is left cut:
-/// bringing it back whole would undo the scroll, a notch at a time, as
-/// long as pictures kept coming.
+/// ([`strip::held`]). The grid's rows move, and the sheet is held as
+/// [`GridHold::hold`] has it.
 pub(crate) fn reshape(app: &App) {
-    let seen = STATE.with(|s| {
-        let state = s.borrow().clone()?;
-        let st = state.try_borrow().ok()?;
-        Some((st.views.grid_shown, grid_breaks(&st, app)))
-    });
-    let (shown, heads) = seen.unwrap_or((None, Vec::new()));
-    let cell = app.get_tile_cell();
-    let cols = grid::columns(app.get_grid_w(), cell);
-    let count = app.get_thumbs().row_count() as i32;
-    let height = app.get_grid_h();
-    let top = grid::tiles_top(app.get_grid_tiles().row_count() as i32, cell, cols);
-    let selected = app.get_selected();
-    let on_screen = shown.is_some_and(|(f, l)| (f..=l).contains(&selected));
-    let anchor = if on_screen {
-        Some(selected)
-    } else {
-        shown.map(|(first, _)| first)
-    };
-    let laid = |shape: i32| cells::layout(app, cell, cols, count, &heads, shape);
-    let before = laid(grid_shape(app));
+    let grid = GridHold::read(app);
+    let before = grid.laid(app, app.get_grid_label());
     let strip_before = cells::strip_layout(app);
     if !cells::take_aspects(app) {
         return;
@@ -2046,31 +2040,119 @@ pub(crate) fn reshape(app: &App) {
     if !app.get_grid_open() || app.get_lightbox() {
         return;
     }
-    let after = laid(grid_shape(app));
-    let scroll = app.get_grid_scroll();
-    let at_end = scroll > 0.0 && scroll >= before.max_scroll(height, top) - 0.5;
-    // Whole on screen before the rows moved: the reveal, which brings
-    // it back whole, is for that frame alone.
-    let whole = on_screen && before.reveal(scroll, height, selected, top) == scroll;
-    let to = if at_end && whole {
-        after.reveal(after.max_scroll(height, top), height, selected, top)
-    } else if at_end {
-        after.max_scroll(height, top)
-    } else {
-        let y = |l: &grid::Layout| anchor.and_then(|a| l.place(a)).map(|p| p.y);
-        let moved = match (y(&before), y(&after)) {
-            (Some(was), Some(now)) if scroll > 0.0 => scroll + now - was,
-            _ => scroll,
-        };
-        if whole {
-            after.reveal(moved, height, selected, top)
-        } else {
-            moved
+    grid.hold(app, &before, &grid.laid(app, app.get_grid_label()));
+}
+
+/// Hold the grid's scroll after a line is shown or hidden, moving from the
+/// previous label height `was` to the current one. Does nothing outside the
+/// grid or in the lightbox.
+pub(crate) fn relabel(app: &App, was: f32) {
+    if !app.get_grid_open() || app.get_lightbox() {
+        return;
+    }
+    let grid = GridHold::read(app);
+    grid.hold(
+        app,
+        &grid.laid(app, was),
+        &grid.laid(app, app.get_grid_label()),
+    );
+}
+
+/// The grid as it stands before its rows move, for holding the sheet
+/// through the move.
+struct GridHold {
+    heads: Vec<i32>,
+    cell: f32,
+    cols: i32,
+    count: i32,
+    height: f32,
+    top: f32,
+    selected: i32,
+    /// Whether the selected frame's row was on screen.
+    on_screen: bool,
+    /// The frame whose row is held in place: the selected frame when
+    /// it is on screen, else the first frame on screen.
+    anchor: Option<i32>,
+}
+
+impl GridHold {
+    fn read(app: &App) -> Self {
+        let seen = STATE.with(|s| {
+            let state = s.borrow().clone()?;
+            let st = state.try_borrow().ok()?;
+            Some((st.views.grid_shown, grid_breaks(&st, app)))
+        });
+        let (shown, heads) = seen.unwrap_or((None, Vec::new()));
+        let cell = app.get_tile_cell();
+        let cols = grid::columns(app.get_grid_w(), cell);
+        let selected = app.get_selected();
+        let on_screen = shown.is_some_and(|(f, l)| (f..=l).contains(&selected));
+        GridHold {
+            heads,
+            cell,
+            cols,
+            count: app.get_thumbs().row_count() as i32,
+            height: app.get_grid_h(),
+            top: grid::tiles_top(app.get_grid_tiles().row_count() as i32, cell, cols),
+            selected,
+            on_screen,
+            anchor: if on_screen {
+                Some(selected)
+            } else {
+                shown.map(|(first, _)| first)
+            },
         }
-    };
-    // The window's scroll, held to the new range, and what the grid
-    // shows said again: shorter rows bring more of them on screen.
-    app.invoke_scroll_by(to - scroll);
+    }
+
+    /// The rows laid out with `label` around each cell's picture.
+    fn laid(&self, app: &App, label: f32) -> Rc<grid::Layout> {
+        cells::layout(
+            app,
+            self.cell,
+            self.cols,
+            self.count,
+            &self.heads,
+            label,
+            grid_shape(app),
+        )
+    }
+
+    /// The rows moved from `before` to `after`: the sheet's scroll moves
+    /// with them so what was on screen stays. A sheet scrolled to its
+    /// end stays at its end, as near it as shows the selected frame
+    /// whole when that was whole on screen; short of the end, the
+    /// selected frame on screen is the row held in place and is shown
+    /// whole again if its row grew; else the first row on screen is
+    /// held. A selected frame the wheel has cut at an edge is left cut:
+    /// bringing it back whole would undo the scroll, a notch at a time,
+    /// as long as pictures kept coming.
+    fn hold(&self, app: &App, before: &grid::Layout, after: &grid::Layout) {
+        let (height, top, selected) = (self.height, self.top, self.selected);
+        let scroll = app.get_grid_scroll();
+        let at_end = scroll > 0.0 && scroll >= before.max_scroll(height, top) - 0.5;
+        // Whole on screen before the rows moved: the reveal, which brings
+        // it back whole, is for that frame alone.
+        let whole = self.on_screen && before.reveal(scroll, height, selected, top) == scroll;
+        let to = if at_end && whole {
+            after.reveal(after.max_scroll(height, top), height, selected, top)
+        } else if at_end {
+            after.max_scroll(height, top)
+        } else {
+            let y = |l: &grid::Layout| self.anchor.and_then(|a| l.place(a)).map(|p| p.y);
+            let moved = match (y(before), y(after)) {
+                (Some(was), Some(now)) if scroll > 0.0 => scroll + now - was,
+                _ => scroll,
+            };
+            if whole {
+                after.reveal(moved, height, selected, top)
+            } else {
+                moved
+            }
+        };
+        // The window's scroll, held to the new range, and what the grid
+        // shows said again: shorter rows bring more of them on screen.
+        app.invoke_scroll_by(to - scroll);
+    }
 }
 
 /// Whether the strip and the grid each show browser row `row` whole, at
@@ -2087,7 +2169,8 @@ fn views_show(st: &State, app: &App, row: i32) -> (bool, bool) {
         let cols = grid::columns(app.get_grid_w(), cell);
         let count = app.get_thumbs().row_count() as i32;
         let heads = grid_breaks(st, app);
-        let laid = cells::layout(app, cell, cols, count, &heads, grid_shape(app));
+        let label = app.get_grid_label();
+        let laid = cells::layout(app, cell, cols, count, &heads, label, grid_shape(app));
         // The lightbox has no folder tiles over its own.
         let top = if app.get_lightbox() {
             0.0
@@ -2488,8 +2571,7 @@ pub(crate) fn open_folder_on(
     // over it once the index is open.
     state.borrow_mut().views.library.wanted = None;
     state.borrow_mut().views.visited.opened_by_hand();
-    let last = settings::Settings::load().shared.last_file;
-    let last = (!last.is_empty()).then(|| PathBuf::from(last));
+    let last = crate::panel::startup::last_file(&state.borrow());
     let select = match left {
         Some(left) => crate::roots::Select::Left(left, last),
         None => crate::roots::Select::Last(last),
@@ -2931,6 +3013,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 export_presets: _,
                 edit_in: _,
                 saves: _,
+                // A look at the selection, made again when it changes.
+                brackets: _,
                 // By the frame's path, followed below.
                 unsaved,
             },
@@ -2939,6 +3023,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // By cell, or their own types.
                 cull: _,
                 cull_move_on: _,
+                rating_key_clears: _,
                 loupe_cull: _,
                 show_developed: _,
                 developed: _,
@@ -2960,6 +3045,11 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // then open.
                 drawn: _,
                 owed: _,
+                // By path: a file landed is the last one kept, wherever
+                // the list has it now.
+                landed: _,
+                landed_kept: _,
+                landed_every: _,
                 // By path and version, as the develop's `laid` is.
                 laid: _,
                 // By the picture's copy, whose number is the process's.
@@ -3097,6 +3187,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 live: _,
                 send_now: _,
                 held_reduced: _,
+                film_waits: _,
+                film_mask_landed: _,
                 held_in_full: _,
                 save_timer: _,
                 moving: _,
@@ -3971,7 +4063,7 @@ pub(crate) fn meta_on_frames(
     };
     let may_select = !move_on || at_end;
     let what = match change {
-        meta::Change::Rating(_) => crate::rows::Request::RatingKey,
+        meta::Change::Rating(_) | meta::Change::RatingToggle(_) => crate::rows::Request::RatingKey,
         meta::Change::Flag(_) => crate::rows::Request::FlagKey,
         meta::Change::Label(_) => crate::rows::Request::LabelKey,
         meta::Change::AddKeywords(_) | meta::Change::RemoveKeyword(_) => {
@@ -4108,7 +4200,7 @@ fn meta_on(
 /// kind of key takes the last one's word down.
 pub(crate) fn mark_slot(change: &meta::Change) -> Slot {
     match change {
-        meta::Change::Rating(_) => Slot::Rating,
+        meta::Change::Rating(_) | meta::Change::RatingToggle(_) => Slot::Rating,
         meta::Change::Flag(_) => Slot::Flag,
         meta::Change::Label(_) => Slot::Label,
         _ => Slot::Mark,
@@ -4163,6 +4255,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(change) = meta::Change::from_key(key.trim_start_matches("Shift+")) else {
                 return false;
             };
+            // The keys alone: Rating in the frame menu and the menu bar,
+            // and the strip bar's stars, name the value they set.
+            let clears = state.borrow().culling.rating_key_clears;
+            let change = change.rating_key_clears(clears);
             meta_on_selection(&state, &app, &worker, change)
         });
     }
@@ -4363,7 +4459,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             worker.want_thumbnails(f, l);
             near_shown(&mut st, &worker, first as usize, last as usize);
-            crate::edited::note_editing(&mut st, &app, &worker, false);
+        });
+    }
+    // The grid opened or closed: the editor's frame is left, or back.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_grid_moved(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
+            }
         });
     }
     // The grid's layout, asked of the pure arithmetic in `grid` so
@@ -4492,7 +4596,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             let count = st.views.shown.len() as i32;
             let heads = grid_breaks(&st, &app);
-            let layout = cells::layout(&app, cell, columns, count, &heads, grid_shape(&app));
+            let label = app.get_grid_label();
+            let layout = cells::layout(&app, cell, columns, count, &heads, label, grid_shape(&app));
             // The grid's cells follow, and the pictures with them.
             let (at, wanted) = layout.window(scroll, height, top);
             if cells::show(&app, cells::View::Grid, at, wanted) {
@@ -4533,8 +4638,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // After the pushes, which clear the queue's order.
             worker.want_thumbnails(st.views.shown[first], st.views.shown[last]);
             near_shown(&mut st, &worker, first, last);
-            // In the grid, no frame is being edited.
-            crate::edited::note_editing(&mut st, &app, &worker, true);
             // The lightbox's tiles follow the cells.
             if st.culling.lightbox.is_some() {
                 crate::lightbox::refresh(&mut st, &app);

@@ -3914,16 +3914,18 @@ fn counts_in_hand(
 
 /// The facets the index counts, as the rest of the filter leaves the
 /// folder, read off the window's thread by [`want_narrowed`]: Date, as
-/// a tree, the two ranged ones, and the camera, the lens, and the
-/// style, whose chips [`facet_rows`] makes from what is held. The
-/// keyword and the kind are counted in hand ([`filter::in_hand`]).
-pub(crate) const NARROWED: [Facet; 6] = [
+/// a tree, the two ranged ones, and the camera, the lens, the style,
+/// and the GPS data, whose chips [`facet_rows`] makes from what is
+/// held. The keyword and the kind are counted in hand
+/// ([`filter::in_hand`]).
+pub(crate) const NARROWED: [Facet; 7] = [
     Facet::Date,
     Facet::Iso,
     Facet::Focal,
     Facet::Camera,
     Facet::Lens,
     Facet::Style,
+    Facet::Gps,
 ];
 
 /// How soon after a read lands another may go out when only the index
@@ -4538,7 +4540,10 @@ fn chip_rows(st: &State, counts: Vec<(Facet, Vec<FacetCount>)>) -> Vec<FacetRow>
             } else {
                 chips_of(facet, &counts, on, out, &|v| v.to_string())
             };
-            let inert = facet == Facet::Kind && chips.len() == 1 && !chips[0].on && !chips[0].out;
+            let inert = matches!(facet, Facet::Kind | Facet::Gps)
+                && chips.len() == 1
+                && !chips[0].on
+                && !chips[0].out;
             (!chips.is_empty()).then(|| FacetRow {
                 name: crate::i18n::text(filter::facet_caption(facet)).into(),
                 code: filter::facet_slot(facet) as i32,

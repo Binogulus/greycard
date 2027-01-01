@@ -648,13 +648,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             .filter(|m| m.profile.is_some())
             .map(|m| m.model.as_str().into())
             .collect();
-        let picked = known
-            .iter()
-            .find(|m| m.as_str() == remembered.display_monitor)
-            .or(known.first())
-            .cloned()
-            .unwrap_or_default();
-        app.set_display_monitor(picked);
+        // A pin is kept as it is while its monitor is away.
+        let pinned = remembered.monitor_pinned.as_str();
+        app.set_monitor_follows(pinned.is_empty());
+        let shown = if pinned.is_empty() {
+            display::shown_monitor(&monitors, None, "").map(|m| m.model.as_str())
+        } else {
+            Some(pinned)
+        };
+        app.set_display_monitor(shown.unwrap_or_default().into());
         app.set_monitors(ModelRc::new(VecModel::from(known)));
         monitors
     };
@@ -665,6 +667,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_strip_centered(remembered.strip_centered);
     app.set_filter_bar(remembered.filter_bar);
     crate::panel::strip_look::show(&app, remembered.strip_look);
+    crate::panel::grid_look::show(&app, remembered.grid_look);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
     app.set_keep_zoom(remembered.keep_zoom);
@@ -688,7 +691,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // file and the arithmetic in `grid` read the same numbers.
     app.set_grid_gap(grid::GAP);
     app.set_grid_pad(grid::PAD);
-    app.set_grid_label(grid::LABEL);
+    app.set_grid_label_full(grid::LABEL);
     app.set_meta_stars(meta::STARS as i32);
     app.set_grid_cell(grid::clamp_cell(
         cli.grid_cell.unwrap_or(remembered.grid_cell),
@@ -774,6 +777,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         let write_sidecars = !cli.no_sidecars;
         let xmp_sidecars = cli.xmp_sidecars || remembered.shared.xmp_sidecars;
         let cull_move_on = remembered.cull_move_on;
+        let rating_key_clears = remembered.rating_key_clears;
         let (loupe_cull, show_developed) = (remembered.loupe_cull, remembered.cull_developed);
         let jpegs_apart = remembered.shared.jpegs_apart;
         let sort = remembered.sort.clone();
@@ -902,6 +906,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         );
         crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, remembered.edit_in.clone());
         st.culling.cull_move_on = cull_move_on;
+        st.culling.rating_key_clears = rating_key_clears;
         crate::panel::cull::take_remembered_mode(&mut st, loupe_cull, show_developed);
         // `--cull-developed`, over whatever the last run left.
         if cli.cull_developed {
@@ -973,6 +978,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     );
     app.set_xmp_sidecars(state.borrow().window.xmp_sidecars);
     app.set_cull_move_on(state.borrow().culling.cull_move_on);
+    app.set_rating_key_clears(state.borrow().culling.rating_key_clears);
     crate::window_fit::menu_bar::show_kept(&app, remembered.menu_bar_shown);
     // The browser's list under the filter asked for, the files it
     // hides left out of the strip and the grid; and the chips, which
@@ -1476,6 +1482,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         if let Some(w) = &*w.borrow() {
                             crate::panel::viewport::tell_seen(st, &app, zoom, w);
                             crate::panel::edit::full_when_due(st, &app, w);
+                            crate::panel::edit::film_light_when_due(st, &app, w, &panel);
                         }
                     });
                     crate::panel::mask::tool_down(st, &app);
@@ -2551,9 +2558,9 @@ pub(crate) fn save_at_quit(
 }
 
 /// The monitor's profile as the panel has it, and where it is from,
-/// for the panel's note: the color manager's for the monitor named
-/// (the primary when none is, or the name is stale), a standard, or
-/// a file.
+/// for the panel's note: the color manager's for the window's monitor
+/// or the one pinned ([`display::shown_monitor`]), a standard, or a
+/// file.
 pub(crate) fn monitor_settings(
     app: &App,
     monitors: &[display::Monitor],
@@ -2562,15 +2569,15 @@ pub(crate) fn monitor_settings(
     let choice = app.get_display_profile();
     match choice.as_str() {
         SYSTEM => {
-            let wanted = app.get_display_monitor();
-            let mut known = monitors.iter().filter(|m| m.profile.is_some());
-            let picked = known
-                .clone()
-                .find(|m| m.model == wanted.as_str())
-                .or_else(|| known.next());
-            match picked {
-                Some(m) => (
-                    MonitorProfile::File(m.profile.clone().expect("filtered")),
+            let pinned = pinned_monitor(app);
+            let picked = display::shown_monitor(
+                monitors,
+                Some(pinned.as_str()).filter(|p| !p.is_empty()),
+                app.get_window_monitor().as_str(),
+            );
+            match picked.and_then(|m| Some((m, m.profile.clone()?))) {
+                Some((m, profile)) => (
+                    MonitorProfile::File(profile),
                     tr!("{}'s profile from {}", m.model, display::SYSTEM_SOURCE),
                 ),
                 None => (
@@ -2598,6 +2605,50 @@ pub(crate) fn monitor_settings(
             Some(standard) => (standard, name.to_string()),
             None => (MonitorProfile::Srgb, "sRGB".to_string()),
         },
+    }
+}
+
+/// The monitor "System" is held to, by model; empty while it follows
+/// the window.
+fn pinned_monitor(app: &App) -> String {
+    if app.get_monitor_follows() {
+        String::new()
+    } else {
+        app.get_display_monitor().to_string()
+    }
+}
+
+/// After the MONITOR section's choice or the window's monitor changed:
+/// the monitors read anew when the window is on one not listed (plugged
+/// in since the start), and, following the window, the row showing the
+/// monitor in use and the note naming it.
+pub(crate) fn follow_monitor(app: &App, monitors: &mut Vec<display::Monitor>) {
+    let window = app.get_window_monitor();
+    let listed = |m: &[display::Monitor]| m.iter().any(|m| m.id.as_deref() == Some(&*window));
+    if !window.is_empty() && !listed(monitors) {
+        match display::system_monitors() {
+            Ok(read) => {
+                let known: Vec<slint::SharedString> = read
+                    .iter()
+                    .filter(|m| m.profile.is_some())
+                    .map(|m| m.model.as_str().into())
+                    .collect();
+                app.set_monitors(ModelRc::new(VecModel::from(known)));
+                *monitors = read;
+            }
+            Err(e) => tracing::warn!("{}: {e:#}", display::SYSTEM_SOURCE),
+        }
+    }
+    if !app.get_monitor_follows() {
+        return;
+    }
+    let model = display::shown_monitor(monitors, None, &window)
+        .map(|m| m.model.clone())
+        .unwrap_or_default();
+    if app.get_display_monitor() != model.as_str() {
+        app.set_display_monitor(model.into());
+        let (monitor, from) = monitor_settings(app, monitors);
+        app.set_display_note(monitor_note(&monitor, &from).into());
     }
 }
 
@@ -2901,6 +2952,7 @@ fn merged(
         export_recent_presets,
         edit_in,
         cull_move_on,
+        rating_key_clears,
         loupe_cull,
         cull_developed,
         menu_bar_shown,
@@ -2958,7 +3010,7 @@ fn merged(
         proof_intent: _,
         gamut_warning: _,
         display_profile: _,
-        display_monitor: _,
+        monitor_pinned: _,
         canvas_color: _,
         mat: _,
         zoom_fill: _,
@@ -2975,6 +3027,7 @@ fn merged(
         strip_photo: _,
         mask_rows: _,
         strip_look,
+        grid_look,
         filter: _,
         sync_shift: _,
     } = kept;
@@ -2990,6 +3043,7 @@ fn merged(
     settings.keep_zoom = keep_zoom;
     settings.grid_wheel = grid_wheel;
     settings.strip_look = strip_look;
+    settings.grid_look = grid_look;
     settings.info_expanded = info_expanded;
     settings.metadata_fields = metadata_fields;
     settings.folder_tree_subfolders = folder_tree_subfolders;
@@ -3010,6 +3064,7 @@ fn merged(
     settings.export_recent_presets = export_recent_presets;
     settings.edit_in = edit_in;
     settings.cull_move_on = cull_move_on;
+    settings.rating_key_clears = rating_key_clears;
     settings.loupe_cull = loupe_cull;
     settings.cull_developed = cull_developed;
     settings.menu_bar_shown = menu_bar_shown;
@@ -3400,7 +3455,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         proof_intent: app.get_proof_intent().into(),
         gamut_warning: app.get_gamut_warning(),
         display_profile: display_key(app),
-        display_monitor: app.get_display_monitor().to_string(),
+        monitor_pinned: pinned_monitor(app),
         canvas_color: render::canvas_name(app.get_canvas_choice()).to_string(),
         // The state's, put in by `take_state_choices`.
         mat: false,
@@ -3455,10 +3510,12 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         mask_rows: crate::panel::sizes::mask_rows(app),
         // Written as a choice is made. The caller keeps the file's.
         strip_look: Default::default(),
+        grid_look: Default::default(),
         // Kept apart, both: culling's switch as it is flipped, and the
         // lens and model offers' answers as they are given. The caller
         // fills them in from disk.
         cull_move_on: false,
+        rating_key_clears: false,
         // Written as the Loupe's mode and Cull's switch change.
         loupe_cull: false,
         cull_developed: false,
@@ -3628,6 +3685,31 @@ pub(crate) fn remember_last_file(st: &mut State) {
     // Noted before its picture goes up, should putting it up be what
     // ends the process (`open_note`); not for a develop of it again.
     crate::open_note::opening(&path);
+    // The first at once; one within a second of it at the choices' tick,
+    // so arrowing through frames already developed waits for the disk
+    // once a second at most, not at every frame.
+    st.culling.landed = Some(path);
+    let every = st.culling.landed_every;
+    if (st.culling.landed_kept).is_none_or(|at| at.elapsed() >= every) {
+        keep_landed(st);
+    }
+}
+
+/// The file last open: the last develop's, though its write still waits
+/// for the tick (`remember_last_file`), else the settings'.
+pub(crate) fn last_file(st: &State) -> Option<PathBuf> {
+    st.culling.landed.clone().or_else(|| {
+        let last = settings::Settings::load().shared.last_file;
+        (!last.is_empty()).then(|| PathBuf::from(last))
+    })
+}
+
+/// The file of the last develop to land, written if it is still owed.
+fn keep_landed(st: &mut State) {
+    let Some(path) = st.culling.landed.take() else {
+        return;
+    };
+    st.culling.landed_kept = Some(std::time::Instant::now());
     let path = path.to_string_lossy().into_owned();
     settings::Settings::change(|s| s.shared.last_file = path);
 }
@@ -3848,7 +3930,11 @@ pub(crate) fn loupe_drew(st: &mut State) {
 /// develop of the frame is running, and the last file waits for it to
 /// land (`remember_last_file`), noted as it does. Until then the owe
 /// waits.
+///
+/// A develop's file held back by `remember_last_file` goes first: it
+/// landed before the frame owed was chosen, or no frame is owed.
 pub(crate) fn keep_last_file(st: &mut State, app: &App) {
+    keep_landed(st);
     let Some(owed) = st.culling.owed.clone() else {
         return;
     };

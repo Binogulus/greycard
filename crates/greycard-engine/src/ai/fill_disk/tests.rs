@@ -78,7 +78,7 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
             &region,
             size,
             window,
-            Some("dng-decode-3")
+            Some("dng-decode-4")
         )
     );
     assert_eq!(
@@ -102,6 +102,15 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
                 size,
                 window,
                 Some("dng-decode-2")
+            ),
+            fill_slot_under(
+                root,
+                dng,
+                &patch,
+                &region,
+                size,
+                window,
+                Some("dng-decode-3")
             )
         ]
     );
@@ -110,7 +119,8 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
         [
             None,
             Some("linearization-1".to_string()),
-            Some("dng-decode-2".to_string())
+            Some("dng-decode-2".to_string()),
+            Some("dng-decode-3".to_string())
         ]
     );
     // An ARW's, made on a base the Sony decode moves, likewise; before
@@ -146,14 +156,28 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
         &region,
         size,
         window,
-        Some("picture-decode-1"),
+        Some("picture-decode-2"),
     );
     assert_eq!(fill_slot(root, tif, &patch, &region, size, window), slot);
     assert_eq!(
         earlier_fill_slots(root, tif, &patch, &region, size, window),
-        [old_slot(root, tif, &patch, &region, size, window)]
+        [
+            old_slot(root, tif, &patch, &region, size, window),
+            fill_slot_under(
+                root,
+                tif,
+                &patch,
+                &region,
+                size,
+                window,
+                Some("picture-decode-1")
+            )
+        ]
     );
-    assert_eq!(earlier_picture_decodes(), [None]);
+    assert_eq!(
+        earlier_picture_decodes(),
+        [None, Some("picture-decode-1".to_string())]
+    );
     // A RAF's slot is the one it had.
     let raf = Path::new("/f/DSCF0001.RAF");
     assert_eq!(

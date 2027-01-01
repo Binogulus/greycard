@@ -194,7 +194,7 @@ thread_local! {
 
 /// Run `f` with every whole-file read the decoder makes on this thread
 /// read a quarter megabyte at a time, `beat` called after each: a raw's
-/// fallback when its pieces will not do, a TIFF's probe and stance, a
+/// fallback when its pieces will not do, a TIFF's the same, a
 /// picture's EXIF grown past its head. A job over a slow share is told
 /// by it from one that stopped answering. Set for `f` alone, and put
 /// back as it was after, a panic too. Only this thread's reads beat: a
@@ -245,7 +245,7 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         return match read_beat() {
             Some(beat) => read_beating(&mut paced, hint, &*beat),
             None => {
-                let mut buf = Vec::with_capacity(hint);
+                let mut buf = crate::fs::with_room(hint)?;
                 std::io::Read::read_to_end(&mut paced, &mut buf)?;
                 Ok(buf)
             }
@@ -259,6 +259,26 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         }
         None => std::fs::read(path),
     }
+}
+
+/// The TIFF at `path` in a buffer of its length, zeros but for its
+/// directories and their values ([`sparse::fetch_tiff`]): what its EXIF
+/// and its size are read from, some KB of a file that may be a GB of
+/// pixels and layers. None for a file that is no classic TIFF, or whose
+/// walk left out something a reader may want: it is read whole. The
+/// buffer is not pooled: a decode may follow, and would hold it too.
+pub(crate) fn tiff_pieces(path: &Path) -> std::io::Result<Option<buffers::Filled>> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut sparse = sparse::Sparse::unpooled(file, len)?;
+    let known =
+        matches!(sparse.piece(0, 4), Ok(b"II*\0" | b"MM\0*")) && sparse::fetch_tiff(&mut sparse)?;
+    // The walk goes on past a directory that will not read: a share gone
+    // is not a TIFF that says nothing.
+    if let Some(e) = sparse.take_failed() {
+        return Err(e);
+    }
+    Ok(known.then(|| sparse.into_parts().0))
 }
 
 /// A test's slow disk: the whole reads of files under a folder, by
@@ -325,7 +345,7 @@ impl std::io::Read for Paced {
 }
 
 /// All of `r`, a quarter megabyte a read, `beat` after each; `hint` is
-/// how many bytes to make room for.
+/// how many bytes to make room for, an error where there is none.
 pub fn read_beating(
     r: &mut dyn std::io::Read,
     hint: usize,
@@ -333,7 +353,7 @@ pub fn read_beating(
 ) -> std::io::Result<Vec<u8>> {
     // Room for the last read's quarter megabyte too, so the last
     // resize does not move it all.
-    let mut buf = Vec::with_capacity(hint + BEAT_READ);
+    let mut buf = crate::fs::with_room(hint.saturating_add(BEAT_READ))?;
     read_onto(r, &mut buf, beat)?;
     Ok(buf)
 }
@@ -342,6 +362,7 @@ pub fn read_beating(
 fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> std::io::Result<()> {
     loop {
         let at = buf.len();
+        buf.try_reserve(BEAT_READ)?;
         buf.resize(at + BEAT_READ, 0);
         match r.read(&mut buf[at..]) {
             Ok(0) => {
@@ -412,9 +433,7 @@ pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRatin
             None => Ok(found),
         };
     }
-    let Some(mut sparse) = sparse::Sparse::new(file, len) else {
-        return Ok(CameraRating::default());
-    };
+    let mut sparse = sparse::Sparse::new(file, len)?;
     sparse.fetch(0, sparse::HEAD)?;
     Ok(rating::read(&mut sparse))
 }
@@ -605,11 +624,13 @@ pub fn may_be_dng(path: &Path) -> bool {
 /// file's lens profile vignetting stands down, 2026-12-17; and with the
 /// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
 /// unreleased between the two, so one version.
-pub const DNG_DECODE: &str = "dng-decode-3";
+/// 4: a file's own hue map and look table applied with its own render,
+/// before the masks' tap, 2026-12-31.
+pub const DNG_DECODE: &str = "dng-decode-4";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:
 /// the names of the fills kept under them, for their removal.
-pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2"];
+pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2", "dng-decode-3"];
 
 /// Whether the file at `path` is a Sony ARW, by its name alone: what
 /// the keys of the pictures kept of a frame take [`SONY_DECODE`] in by,
@@ -1174,6 +1195,18 @@ pub fn orientation_path(path: impl AsRef<Path>) -> Result<Orientation> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Room for a hint that cannot be had is an error, before a read.
+    #[test]
+    fn a_hint_there_is_no_room_for_is_an_error() {
+        for hint in [usize::MAX, usize::MAX / 2] {
+            let read = super::read_beating(&mut &b"abc"[..], hint, &|| panic!("no read"));
+            let kind = read.err().map(|e| e.kind());
+            assert_eq!(kind, Some(std::io::ErrorKind::OutOfMemory));
+        }
+        let read = super::read_beating(&mut &b"abc"[..], 0, &|| {}).unwrap();
+        assert_eq!(read, b"abc");
+    }
 
     /// A JPEG beside a raw is read as every picture is: one too short a
     /// file for the size its frame claims is refused before its pixels

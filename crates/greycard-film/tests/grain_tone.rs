@@ -44,15 +44,16 @@
 //!   path list (`:` between them, `;` on Windows), each a folder of
 //!   profile JSON or one holding a `profiles/` folder. A stock the pack
 //!   has already is not read again. The black and white stocks come
-//!   from here. darktable-spektrafilm's Double-X and its 2302 print
-//!   film ([`greycard_film::SPEKTRAFILM_BW`]) come with the same
-//!   download, beside the pack as `darktable-spektrafilm-b15cfe1`; or
-//!   they are `packs/0.3.3/profiles` at commit b15cfe1 of
+//!   from here, both with the same download, beside the pack.
+//!   darktable-spektrafilm's Double-X and its 2302 print film
+//!   ([`greycard_film::SPEKTRAFILM_BW`]) are
+//!   `darktable-spektrafilm-b15cfe1`; or they are `packs/0.3.3/profiles`
+//!   at commit b15cfe1 of
 //!   <https://github.com/darktable-org/darktable-spektrafilm>. Negs'
-//!   black and white stocks and its Multigrade paper (`data/profiles`
-//!   at commit d3d6a6e of <https://github.com/noahhaasis/negs>) want a
-//!   reader that takes one-channel rows, which pull request 786 brings;
-//!   until it lands, they are skipped, and said so.
+//!   black and white stocks, its Multigrade paper, and its slides
+//!   ([`greycard_film::NEGS`]) are `negs-bw-slides-980849c`; or they
+//!   are `data/profiles` at commit 980849c of
+//!   <https://github.com/noahhaasis/negs>.
 //!
 //! The cache folder is `$XDG_CACHE_HOME` when that is set, else the
 //! platform's: `~/.cache` on Linux, `~/Library/Caches` on macOS,
@@ -62,7 +63,7 @@
 //!
 //!     C=~/.cache/greycard/film
 //!     GREYCARD_FILM_DATA=$C/spektrafilm-3bb2c2d \
-//!     GREYCARD_FILM_EXTRA=$C/darktable-spektrafilm-b15cfe1 \
+//!     GREYCARD_FILM_EXTRA=$C/darktable-spektrafilm-b15cfe1:$C/negs-bw-slides-980849c \
 //!     cargo test --release -p greycard-film --test grain_tone -- --ignored --nocapture
 
 use std::path::PathBuf;

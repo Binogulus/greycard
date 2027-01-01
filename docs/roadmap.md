@@ -100,12 +100,15 @@ What we mean to build, in no order within a theme.
 - [ ] A switch on the Camera section for a DCP's look table, so an
       old edit can take it without choosing another profile and back;
       new words (§639)
-- [ ] A DNG's own embedded hue map and look table on the embedded
-      route, which reads the matrices, the tone curve, and the GainMap
-      in OpcodeList3 (§639, §962); a Pixel 9's own render stays 9 to
-      13 ΔE00 from its preview without it (§808). An Oppo's linear
-      DNG, likely a gain table with no tone curve as a Galaxy's is
-      (§839), wants checking on a file (issue 222)
+- [ ] An Oppo's linear DNG, likely a gain table with no tone curve as
+      a Galaxy's is (§839), wants checking on a file (issue 222); a
+      DNG's own hue map and look table now go on with its own render
+      (§1163), and three Pixel 9 frames did not come closer to their
+      previews with the look table on: 9 to 13 ΔE00 before (§808),
+      0.2 to 0.6 more after, greens righter, skies and yellows richer
+      than the preview; about half of the distance is misregistration,
+      not color; whether the phone makes its preview with that table
+      is not known (measured 2026-12-31)
 - [ ] A toned monochrome look (sepia, a split tone) passing a
       saturated color's part outside sRGB with its color, as a grey
       look did: told by its output varying little at one luminance;
@@ -154,13 +157,6 @@ What we mean to build, in no order within a theme.
       a 2x2-binned mosaic and bringing it back removed over 90% in a
       trial; the other way is weights trained on correlated noise.
       The profiled denoise copes better meanwhile (issue 278)
-- [ ] The profiled denoise on a picture (a JPEG, a TIFF): it works on
-      RGB where the learned tier wants a mosaic, so a picture could
-      have it, luma and chroma both; the section says "raw only"
-      today (§602, 2026-11-07; wanted 2026-11-14; issue 446). A
-      picture carries
-      no noise model, so one is measured from its own flat areas,
-      after the camera's tone curve and its own smoothing
 - [ ] Learned highlight reconstruction (§719): a small model trained
       on unclipped frames clipped by the benchmark (§677), 0.063 there
       against opposed's 0.093 with no channel left. Built, and hidden
@@ -216,11 +212,8 @@ What we mean to build, in no order within a theme.
       since the distortion code assumes a rectilinear lens. First
       their vignetting and chromatic aberration from the profile, the
       projection left alone; then an optional straighten (issue 364)
-- [ ] A JPEG's lens found from its own tags and shown with its
-      corrections off, so an old camera's uncorrected JPEG is two
-      clicks from corrected, not a search; first Panasonic's and
-      Olympus's, whose maker note we already read for a raw, then older
-      Canons'; a GX85 pair is in hand (issue 343)
+- [ ] A JPEG's lens found from its own tags for older Canons, as it
+      now is for Panasonic, Olympus, and OM System (issue 343)
 
 ### Masks, fill, and models
 
@@ -334,14 +327,14 @@ What we mean to build, in no order within a theme.
 
 - [ ] With Film on, the six tone sliders act on the scene, before the film
       (issue 1004, agreed there; iblazhko builds it, asked on the issue
-      2026-12-28, and we take the film print's speed): Contrast, Shadows, Midtones, Highlights,
+      2026-12-28; the film print's speed is in, §1134): Contrast, Shadows, Midtones, Highlights,
       Whites, and Blacks do the same job with Film on or off, global and
       in a mask, and §1013's print readings go. The Film section gains a
       slider for going past paper white, and perhaps one for going below
       the film's black, since the paper's limits are the film's property;
       Curves stay on the print. The cost is that every one of the six then
       waits on the film's print, so it comes with whatever makes that
-      print quicker. After PR 1011, which is its first part.
+      print quicker. PR 1011, its first part, is in (§1170).
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -606,10 +599,6 @@ What we mean to build, in no order within a theme.
       elsewhere, and the queued frames marked in the strip and the
       grid; the Folder row, the list, removal, Export the queue, and
       Clear landed (§409, §416, §430)
-- [ ] Check that Immich reads greycard's XMPs from an external library:
-      which fields land (keywords above all) and whether it writes back
-      into the sidecar; an Immich in a container over a copied shoot
-      (§195)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is; also for a panorama tool or a keywording
@@ -638,8 +627,6 @@ What we mean to build, in no order within a theme.
       timing. One tester's: on a Zen 3's graphics a LaMa fill takes
       5.0 s on WebGPU after 5.6 s to open the model, against 1.0 to
       1.5 s and 0.4 s on its eight cores (pixls 61420, 2026-12-07)
-- [ ] On Windows the models' memory guard reads Vulkan's budget while
-      the models run on D3D12 (§431); read DXGI's (issue 195)
 - [ ] After a fill about 2.5 GB more stays on the card and 0.5 GB in
       RAM at 102 MP, likely the retouched picture as a second
       full-size copy with its upload; hold one where possible
@@ -713,6 +700,17 @@ What we mean to build, in no order within a theme.
 
 ### Platforms, packaging, and code health
 
+- [ ] Inline tests of over 1,000 lines move to files of their own, the
+      ten largest first (index.rs is 19,139 lines, 13,425 of them one
+      test module); a pure move, after the branches in review land
+- [ ] index.rs split into about ten files under index/, index_paths
+      (560 lines, 13 parameters) kept whole in that step; after its
+      tests move
+- [ ] deliver() in panel/deliver.rs (1,679 lines) as one function an
+      outcome, Developed and Opened first
+- [ ] The worker's run (worker/engine.rs, 3,355 lines, up 610 in nine
+      days) given a struct for the open frame, then its job arms moved
+      out; alone, in small steps
 - [ ] On Metal the window parts from the CPU by up to 33 levels at one
       to five pixels of the parity sweep's small frames, each with
       Black & White, a look table, and masks; skipping Light, the
@@ -1314,7 +1312,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 - [ ] A post-export command in an export preset, run with the exported
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
-      pool's naming-and-destination item. Waits on the XMP check (§195)
+      pool's naming-and-destination item. The XMP check (§195) is done
+      (discussion 292); the command is being built there, in steps
 - [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
       kept while the file is listed rather than an hour; a DNG any app
       writes within the hour is taken, Lightroom's Enhance among them;
@@ -1323,7 +1322,10 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       the Mac launch on the machine first: nobody has run PR 322 there
       (issue 208)
 - [ ] A paragraph in `where-greycard-fits.md` on greycard as the raw
-      developer for an Immich library. Waits on the XMP check (§195)
+      developer for an Immich library, from the XMP check's results in
+      discussion 292: Immich finds the sidecars itself, nests keywords
+      split at `/`, and leaves greycard's fields alone when it writes
+      back; a tag added in Immich stays in Immich (§973)
 
 ### Speed and memory
 

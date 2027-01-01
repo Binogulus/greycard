@@ -78,7 +78,7 @@ mod window_fit;
 // binary; named here as they were when they were the binary's own.
 pub(crate) use greycard_ui::{
     archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
-    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
+    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log, look,
     move_frames, naming, outline, placeholder, preset_fit, regroup, scrolling, selection, sort,
     strip, tags, tool_results, wheel, zoom,
 };
@@ -485,7 +485,7 @@ struct Cli {
     #[arg(long)]
     scope: Option<String>,
     /// Weigh the scopes by the chosen adjustment's mask from the
-    /// start (the panel's Selection toggle), for a screenshot with
+    /// start (the panel's Mask toggle), for a screenshot with
     /// --show-mask
     #[arg(long)]
     scope_selection: bool,
@@ -942,6 +942,7 @@ impl State {
                 edit_in: Default::default(),
                 merge_relist: false,
                 merge_edits: HashMap::new(),
+                brackets: Default::default(),
                 sync: sync::Sync::default(),
                 saves: Default::default(),
                 unsaved: Default::default(),
@@ -950,6 +951,7 @@ impl State {
             culling: owners::Culling {
                 cull: None,
                 cull_move_on: false,
+                rating_key_clears: false,
                 loupe_cull: false,
                 show_developed: false,
                 developed: None,
@@ -975,6 +977,14 @@ impl State {
                 compare_tiles: Rc::new(VecModel::default()),
                 drawn: None,
                 owed: None,
+                landed: None,
+                landed_kept: None,
+                // A test's landings are kept at once; one asks for more.
+                landed_every: if cfg!(test) {
+                    std::time::Duration::ZERO
+                } else {
+                    panel::startup::CHOICES_EVERY
+                },
                 laid: None,
                 // The scopes come back as the previews do.
                 scope: {
@@ -1084,6 +1094,8 @@ impl State {
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                film_waits: Vec::new(),
+                film_mask_landed: false,
                 held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
@@ -1329,6 +1341,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
     panel::strip_look::install(app, &state);
+    panel::grid_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

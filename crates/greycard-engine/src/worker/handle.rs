@@ -172,6 +172,7 @@ impl Worker {
             background,
             previews,
             edited,
+            film_light: Mutex::new(None),
         }
     }
 
@@ -443,7 +444,18 @@ impl Worker {
             .is_some_and(|t| !t.is_finished())
     }
 
+    /// Whether the open frame's last develop sent, its open's or its
+    /// own, prints a film with this `light`.
+    pub fn film_light_sent(&self, light: Option<&greycard_edit::FilmLight>) -> bool {
+        self.film_light.lock().expect("the film's light").as_ref() == light
+    }
+
     pub fn send(&self, job: Job) {
+        if let Job::Open { edit, .. } | Job::Develop { edit, .. } | Job::DevelopHeld { edit, .. } =
+            &job
+        {
+            *self.film_light.lock().expect("the film's light") = edit.film_light();
+        }
         if let Job::Fetch { model, warm } = job {
             let (deliver, reducer) = (self.deliver.clone(), self.background.clone());
             std::thread::Builder::new()
@@ -1196,8 +1208,8 @@ impl Worker {
 
     /// The open frame's masks read from and made with the models in
     /// `store`, and the mask cache beside it, before the first open.
-    #[cfg(test)]
-    pub(crate) fn models_by_test(&self, store: greycard_ai::Store) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn models_by_test(&self, store: greycard_ai::Store) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").models_by_test = Some(store);
         cv.notify_one();
@@ -1250,9 +1262,18 @@ impl Worker {
         cv.notify_one();
     }
 
-    /// The open frame's fills made with no model, every value `v`.
+    /// The removals made by the remove `make` gives, the open frame's and
+    /// an export's.
     #[cfg(test)]
-    pub(super) fn fill_by_test(&self, v: f32) {
+    pub(super) fn remove_by_test(&self, make: super::engine::RemoveByTest) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").remove_by_test = Some(make);
+        cv.notify_one();
+    }
+
+    /// The open frame's fills made with no model, every value `v`.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn fill_by_test(&self, v: f32) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").fill_by_test = Some(v);
         cv.notify_one();

@@ -619,7 +619,8 @@ pub enum Stage {
     /// Mosaic to the network's camera RGB and the plain demosaic's
     /// beside it.
     Learned(&'static greycard_ai::Model),
-    /// The profiled denoise, on camera RGB.
+    /// The profiled denoise, on camera RGB; or first of all on a
+    /// picture input, by the noise measured on it.
     Denoise(DenoiseOptions),
     /// The learned highlight fill (notes §719 §1a), on camera RGB before
     /// the file's warp, by the name of the version this build has
@@ -699,9 +700,12 @@ pub enum Stage {
     /// The capture sharpen, and the delta beside it for the masks'
     /// Sharpen when one asks.
     Sharpen(SharpenOptions, Delta),
+    /// The light of the masks and the vignette a film takes, on the
+    /// scene right before it ([`FilmLightStage`]).
+    FilmLight(FilmLightStage),
     /// The film simulation (`crate::film`), last in the develop, after
     /// the sharpen: the scene printed, which the finish takes as a
-    /// picture rendered already. On the CPU for now.
+    /// picture rendered already.
     Film(crate::film::FilmStage),
     /// Working to what the purpose ends at.
     Finish(Finish),
@@ -795,7 +799,7 @@ impl Stage {
     /// Whether the stage has a device version a plan can place on the
     /// GPU: the CA, the profiled denoise, the lens when it moves a
     /// pixel, the defringe, the lens blur, the local contrast, the
-    /// dehaze, the effects, and the sharpen.
+    /// dehaze, the effects, the film, and the sharpen.
     pub fn device(&self) -> bool {
         match self {
             Stage::Ca(_)
@@ -877,6 +881,8 @@ impl Stage {
             // The grain is keyed by the pixel's place, and the bands are
             // laid from the top.
             Stage::Film(_) => false,
+            // The masks and the vignette stand on the picture as shown.
+            Stage::FilmLight(_) => false,
             // A depth map is its turn's own.
             #[cfg(any(test, feature = "testing"))]
             Stage::DepthProbe(_) => false,
@@ -936,6 +942,7 @@ impl Stage {
             Stage::Effects(_) => "effects",
             Stage::LensBlur(_) => "lens blur",
             Stage::Sharpen(..) => "sharpen",
+            Stage::FilmLight(_) => "light under the film",
             Stage::Film(_) => "film",
             Stage::Finish(_) => "finish",
             #[cfg(any(test, feature = "testing"))]
@@ -988,6 +995,25 @@ pub enum Fit {
     LongEdge,
     /// Exactly this long edge: the edit's pictures.
     Exact(u32),
+}
+
+/// The light a film takes besides the scene's own exposure: a mask's
+/// Exposure, white balance, and Detail, and a vignette in the scene. The finish
+/// puts them on before a display curve and leaves them out over a
+/// film's print (`greycard_render::film_light`). On the CPU alone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilmLightStage {
+    pub light: greycard_edit::FilmLight,
+    /// The stops the film shows the scene at
+    /// ([`crate::film::FilmStage::scene_stops`]), which a Refine edge is
+    /// made at.
+    pub scene_stops: f32,
+    /// The camera's frame, which the vignette's is cut by where the edit
+    /// has no crop.
+    pub camera: Option<Crop>,
+    /// As [`crate::film::FilmStage::reduced_by`]: a held slider's
+    /// picture, on which a mask lies where it does on the whole one.
+    pub reduced_by: u32,
 }
 
 /// How the learned masks' rasters are had at the tap.
@@ -1585,6 +1611,13 @@ pub fn stages(
             }
         }
         InputKind::Picture { white, .. } => {
+            // On the picture as it was decoded, before the turn, so a
+            // turn keeps it; and before the white balance, so the noise
+            // it measures is the file's own.
+            if reduced && settings.denoise.is_some() {
+                s.skip("the denoise", Skip::Reduced);
+            }
+            s.op_if(settings.denoise.filter(|_| !reduced).map(Stage::Denoise));
             s.op_if(quarters(facts.turn).map(Stage::Orient));
             s.op_if((bin > 1).then_some(Stage::Reduce(bin)));
             // As shot is the offset of zero, which is no stage; a kelvin
@@ -1811,7 +1844,17 @@ pub fn stages(
     // the Exposure, which it spends, walks again from the kept picture.
     // Off, or without the data or a stock, the list is the one without
     // it.
+    // The masks' light and the vignette's before it: what stands for
+    // light goes on before the tonemapper, and here that is the film.
     if let Some(stage) = film {
+        s.op_if(edit.film_light().map(|light| {
+            Stage::FilmLight(FilmLightStage {
+                light,
+                scene_stops: stage.scene_stops,
+                camera: facts.camera(),
+                reduced_by: stage.reduced_by,
+            })
+        }));
         s.op(Stage::Film(stage));
     }
     s.op(Stage::Finish(match purpose {
@@ -3462,6 +3505,42 @@ mod tests {
                 .iter()
                 .any(film)
         );
+        // The masks' light right before it, between the kept picture and
+        // the film: only where one has some, so every other film's list
+        // is as it was.
+        let mut lit = on.clone();
+        lit.adjustments.push(greycard_edit::Adjustment {
+            id: 1,
+            mask: greycard_edit::Mask {
+                components: vec![Default::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(
+            stages(&lit, &export(), &raw(0), None),
+            stages(&on, &export(), &raw(0), None)
+        );
+        lit.adjustments[0].look.light.exposure = -1.0;
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            let steps = stages(&lit, &p, &raw(0), None).steps;
+            let at = steps.iter().position(film).expect("the film is a step");
+            assert!(matches!(steps[at - 1], Step::Op(Stage::FilmLight(_))));
+            assert!(matches!(steps[at - 2], Step::Keep(Keep::Developed)));
+        }
+        let same = |e: &Edit| same_develop(&lit, e, &raw(0), None);
+        let mut moved = lit.clone();
+        moved.adjustments[0].look.light.tone.shadows = 1.0;
+        assert!(same(&moved), "the finish's");
+        moved.adjustments[0].look.light.exposure = -0.5;
+        assert!(!same(&moved), "the film's");
+        moved.film.enabled = false;
+        let mut unlit = moved.clone();
+        unlit.adjustments[0].look.light.exposure = 0.0;
+        assert!(
+            same_develop(&moved, &unlit, &raw(0), None),
+            "the finish's with no film"
+        );
         let stops = |e: &Edit| {
             stages(e, &Purpose::Viewport, &raw(0), None)
                 .ops()
@@ -3899,16 +3978,24 @@ mod tests {
     fn a_picture_s_list_turns_and_reduces_it() {
         let edit = everything();
         let viewport = stages(&edit, &Purpose::Viewport, &picture(1), None);
-        assert_eq!(names(&viewport)[..3], ["orient", "defringe", "keep Base"]);
+        assert_eq!(
+            names(&viewport)[..4],
+            ["denoise", "orient", "defringe", "keep Base"]
+        );
         let unturned = stages(&edit, &Purpose::Viewport, &picture(0), None);
-        assert_eq!(names(&unturned)[..2], ["defringe", "keep Base"]);
+        assert_eq!(names(&unturned)[..3], ["denoise", "defringe", "keep Base"]);
         let reduced = stages(&edit, &Purpose::Reduced, &picture(1), None);
         assert_eq!(
             names(&reduced)[..4],
             ["orient", "reduce 2", "defringe", "keep Base"]
         );
-        // A picture is not denoised, so nothing of that is skipped.
-        assert_eq!(reduced.skipped, [("the capture sharpen", Skip::Reduced)]);
+        assert_eq!(
+            reduced.skipped,
+            [
+                ("the denoise", Skip::Reduced),
+                ("the capture sharpen", Skip::Reduced)
+            ]
+        );
     }
 
     /// A picture's white balance is its first step after the turn and
@@ -4753,6 +4840,28 @@ mod tests {
         };
         assert!(denoises(&linear(false)));
         assert!(!denoises(&linear(true)));
+    }
+
+    /// A picture takes the profiled denoise before its turn and its
+    /// white balance, never in a reduced develop, and never the learned
+    /// denoiser.
+    #[test]
+    fn a_picture_is_denoised_first() {
+        let mut edit = everything();
+        edit.noise.enabled = true;
+        for turn in 0..4 {
+            let s = stages(&edit, &Purpose::Viewport, &picture(turn), None);
+            assert!(matches!(s.steps[0], Step::Op(Stage::Denoise(_))), "{turn}");
+        }
+        let s = stages(&edit, &Purpose::Reduced, &picture(1), None);
+        assert!(!s.ops().any(|o| matches!(o, Stage::Denoise(_))));
+        assert!(s.skipped.contains(&("the denoise", Skip::Reduced)));
+        edit.noise.learned = greycard_edit::Learned::Best;
+        let s = stages(&edit, &Purpose::Viewport, &picture(0), None);
+        assert!(
+            !s.ops()
+                .any(|o| matches!(o, Stage::Denoise(_) | Stage::Learned(_)))
+        );
     }
 
     /// Another RGB mosaic, the 4x2 RGBGBGRG of a converted Super CCD

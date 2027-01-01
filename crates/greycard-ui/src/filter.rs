@@ -306,6 +306,8 @@ pub fn facet_caption(facet: Facet) -> &'static str {
         Facet::Date => marked::tr!("Date"),
         // Filter bar: a facet's chip
         Facet::Keyword => marked::tr!("Keyword"),
+        // Filter bar: a facet's chip, whether the frame has a position
+        Facet::Gps => marked::tr!("GPS data"),
     }
 }
 
@@ -351,6 +353,10 @@ pub fn facet_chip_text(facet: Facet, label: &str) -> String {
         // The format's name, as the export's Format row has it.
         Facet::Kind if label == greycard_library::filter::JXL => "JPEG XL".into(),
         Facet::Kind => label.to_uppercase(),
+        // Filter bar: the GPS data chip for frames with a position
+        Facet::Gps if label == "yes" => tr!("Has GPS data"),
+        // Filter bar: the GPS data chip for frames without one
+        Facet::Gps => tr!("No GPS data"),
         // A slash within a word without its `\`.
         Facet::Keyword => greycard_edit::meta::shown(label),
         Facet::Camera => greycard_core::names::camera(label),
@@ -990,8 +996,27 @@ impl Filter {
                     "keyword {}",
                     join(values.iter().map(|v| facet_chip_text(Facet::Keyword, v)))
                 ),
+                // With two values, excluding one is described as the
+                // other: "no GPS data", not "not has GPS data".
+                Facet::Gps => {
+                    let invert = not && values.len() == 1;
+                    join(values.iter().map(|v| {
+                        // Separate catalog entries for sentences,
+                        // because other languages may capitalize nouns.
+                        if (v == "yes") != invert {
+                            tr!("has GPS data")
+                        } else {
+                            tr!("no GPS data")
+                        }
+                    }))
+                }
             };
-            parts.push(if not { tr!("not {}", asked) } else { asked });
+            let inverted = not && facet == Facet::Gps && values.len() == 1;
+            parts.push(if not && !inverted {
+                tr!("not {}", asked)
+            } else {
+                asked
+            });
         }
         if parts.is_empty() {
             tr!("all frames")
@@ -1055,6 +1080,9 @@ pub fn from_cli(text: &str) -> (String, Vec<Wanted>) {
                 }),
                 None => rest.push(token),
             },
+            // The filter language uses `has:gps`, so `gps:` stays plain
+            // text here as it does in the text field.
+            (Some(Facet::Gps), _) => rest.push(token),
             (Some(facet), Some(v)) if !v.is_empty() && !v.starts_with('=') => {
                 wanted.push(Wanted {
                     facet,

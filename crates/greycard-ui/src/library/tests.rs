@@ -6267,6 +6267,49 @@ fn no_exif_column_shown_says_nothing_of_missing_exif() {
     end_threaded(state, &dir);
 }
 
+/// An indexed folder whose files carry no EXIF still produces a
+/// single-chip GPS data row ("No GPS data"), marked inert. Landing
+/// that read off the window's thread leaves the missing-EXIF note in
+/// place rather than hiding it behind the inert row.
+#[test]
+fn an_inert_gps_row_does_not_hide_the_missing_exif_note() {
+    let dir = scratch("narrowed-inert-gps");
+    let files = vec![dir.join("a.jpg"), dir.join("b.jpg")];
+    for p in &files {
+        std::fs::write(p, greycard_core::testing::exports::plain_jpeg()).unwrap();
+    }
+    let db = dir.join("index").join("library.sqlite");
+    {
+        let mut lib = Library::open(&db).unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+    }
+    let app = crate::testing::window(0);
+    metadata_on_screen(&app);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars = vec![Sidecar::default(); 2].into();
+        st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
+        st.views.index_path = Some(db);
+        st.views.filter_columns = vec![Facet::Gps];
+        refresh_ids(&mut st);
+    }
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    show_filter_now(&state, &app);
+    assert_eq!(narrowed_sent(), 1);
+    assert_eq!(land_narrowed_sent(&state, &app), 1);
+    let gps = narrowed_rows(&state.borrow())
+        .into_iter()
+        .find(|r| r.code == slot(Facet::Gps))
+        .expect("a GPS data row");
+    assert!(gps.inert, "every frame has no position");
+    assert_eq!(
+        app.global::<FilterState>().get_facet_note(),
+        "No camera, lens, or date in these files' EXIF"
+    );
+    end_threaded(state, &dir);
+}
+
 /// A filter changed while a read is out sends nothing more then, and
 /// exactly one read when the first lands.
 #[test]

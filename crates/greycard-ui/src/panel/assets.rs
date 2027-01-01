@@ -472,6 +472,28 @@ pub(crate) fn offer_edge(st: &mut State, app: &App, model: &'static greycard_ai:
     );
 }
 
+/// A preset's name as the window shows it: the shipped presets in the
+/// user's language, every other preset as stored. The name in the file
+/// stays English, so the command line, the logs and a preset's place
+/// in the store do not change with the language.
+pub(crate) fn preset_shown(name: &str) -> String {
+    match name {
+        "Muted Slide" => tr!(
+            // Preset name: a slide film look with muted color
+            "Muted Slide"
+        ),
+        "Red-Filter Mono" => tr!(
+            // Preset name: black and white through a red filter
+            "Red-Filter Mono"
+        ),
+        "Warm Negative" => tr!(
+            // Preset name: a warm color negative
+            "Warm Negative"
+        ),
+        _ => name.to_string(),
+    }
+}
+
 /// The presets' names on the panel. A removal waiting on its Remove
 /// is dropped: the row it named may be another preset's now.
 pub(crate) fn show_presets(st: &State, app: &App) {
@@ -480,7 +502,7 @@ pub(crate) fn show_presets(st: &State, app: &App) {
         st.develop
             .presets
             .iter()
-            .map(|e| slint::SharedString::from(e.preset.name.as_str()))
+            .map(|e| slint::SharedString::from(preset_shown(&e.preset.name)))
             .collect::<Vec<_>>(),
     )));
     crate::panel::preset_list::show(st, app);
@@ -524,11 +546,15 @@ pub(crate) fn presets_missing_words(store: bool, missing: &[String]) -> String {
     }
     match missing {
         [] => tr!("Every default preset is in the list."),
-        [one] => tr!("{name} is not in the list.", name = one),
+        [one] => tr!("{name} is not in the list.", name = preset_shown(one)),
         [rest @ .., last] => tr!(
             "{names} and {last} are not in the list.",
-            names = rest.join(", "),
-            last = last
+            names = rest
+                .iter()
+                .map(|n| preset_shown(n))
+                .collect::<Vec<_>>()
+                .join(", "),
+            last = preset_shown(last)
         ),
     }
 }
@@ -632,7 +658,7 @@ pub(crate) fn refusal_words(file: &str, e: &greycard_edit_io::preset::ImportErro
         ImportError::Taken(name) => tr!(
             "{file} was not imported: there is a preset called \"{name}\" already.",
             file = file,
-            name = name
+            name = preset_shown(name)
         ),
         ImportError::Unsaved(_, e) => tr!(
             "{file} could not be written into the list: {why}.",
@@ -646,7 +672,7 @@ pub(crate) fn refusal_words(file: &str, e: &greycard_edit_io::preset::ImportErro
 pub(crate) fn import_report(brought: &[Brought]) -> Report {
     // On the status line: one line, the settings left out named in it.
     let line = |name: &str, carried: &str, passed: &[String]| {
-        let mut line = format!("{name} ({carried})");
+        let mut line = format!("{} ({carried})", preset_shown(name));
         if !passed.is_empty() {
             line.push_str(&tr!("; not supported: {names}", names = passed.join(", ")));
         }
@@ -671,7 +697,7 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
     // setting.
     let mut lines = Vec::new();
     let mut part = Vec::new();
-    let mut names = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     for b in brought {
         match b {
             Brought::In {
@@ -679,7 +705,8 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
                 carried,
                 passed,
             } => {
-                let preset = format!("{name} ({carried})");
+                let shown = preset_shown(name);
+                let preset = format!("{shown} ({carried})");
                 if passed.is_empty() {
                     lines.push(preset);
                 } else {
@@ -687,7 +714,7 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
                         passed.iter().map(|p| format!("\u{2022} {p}")).collect();
                     part.push((preset, left.join("\n")));
                 }
-                names.push(name.as_str());
+                names.push(shown);
             }
             Brought::Refused(why) => refusals.push(why.clone()),
         }
@@ -2966,7 +2993,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.sheets.preset_checks = preset_checks(&edit);
             show_preset_checks(&mut st, &app);
             app.set_preset_name("".into());
+            app.set_preset_taken("".into());
             app.set_preset_open(true);
+        });
+    }
+    // The name as it is typed: one a preset has makes Save Replace.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_preset_name_edited(move |typed| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let taken = crate::panel::preset_list::taken(&state.borrow(), &typed, None);
+            app.set_preset_taken(taken.unwrap_or_default().into());
         });
     }
     // The sheet's checks: a row, all of them, and how the masks land.
@@ -3049,13 +3088,33 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_status(tr!("choose what the preset carries").into());
                 return;
             }
+            // Never over a preset the sheet has not named: one another
+            // window saved since is asked about first.
+            let there = st
+                .develop
+                .preset_store
+                .as_ref()
+                .and_then(|s| s.holding(&preset.name));
+            if app.get_preset_taken().is_empty()
+                && let Some(there) = &there
+            {
+                let said = crate::panel::preset_list::there_is(&there.preset.name);
+                app.set_preset_taken(said.into());
+                return;
+            }
             app.set_preset_open(false);
             match st.develop.preset_store.as_ref().map(|s| s.save(&preset)) {
                 Some(Ok(path)) => {
+                    // Saved over in another case, it has the new
+                    // spelling, which the import finds it by.
+                    if let Some(there) = there.filter(|t| t.preset.name != preset.name) {
+                        let old = &there.preset.name;
+                        crate::panel::import::preset_renamed(&st, &app, old, &preset.name);
+                    }
                     app.set_status(
                         tr!(
                             "saved {name} ({carried}) to {path}",
-                            name = preset.name,
+                            name = preset_shown(&preset.name),
                             carried = crate::panel::sync::carried_words(
                                 preset.sections.len(),
                                 preset.parts.len()
@@ -3067,7 +3126,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 Some(Err(e)) => {
                     tracing::warn!("preset {}: not saved: {e}", preset.name);
-                    app.set_status(tr!("saving {name}: {why}", name = preset.name, why = e).into());
+                    app.set_status(
+                        tr!(
+                            "saving {name}: {why}",
+                            name = preset_shown(&preset.name),
+                            why = e
+                        )
+                        .into(),
+                    );
                 }
                 None => {
                     tracing::warn!(
@@ -3112,17 +3178,25 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     });
                     // The way back is said until replaced.
                     if restorable {
-                        let said = tr!("{name} removed; Settings can restore it", name = name);
+                        let said = tr!(
+                            "{name} removed; Settings can restore it",
+                            name = preset_shown(name)
+                        );
                         app.set_status(said.into());
                     } else {
-                        let said = tr!("{name} removed", name = name);
+                        let said = tr!("{name} removed", name = preset_shown(name));
                         crate::panel::plate::say_done(&mut st, &app, said);
                     }
                 }
                 Some(Err(e)) => {
                     tracing::warn!("preset {}: not removed: {e}", entry.preset.name);
                     app.set_status(
-                        tr!("removing {name}: {why}", name = entry.preset.name, why = e).into(),
+                        tr!(
+                            "removing {name}: {why}",
+                            name = preset_shown(&entry.preset.name),
+                            why = e
+                        )
+                        .into(),
                     );
                 }
                 None => {}
@@ -3151,7 +3225,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 Some(Ok(names)) => {
                     tracing::info!("presets restored: {}", names.join(", "));
-                    let said = tr!("restored {names}", names = names.join(", "));
+                    let said = tr!(
+                        "restored {names}",
+                        names = names
+                            .iter()
+                            .map(|n| preset_shown(n))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                     crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 Some(Err(e)) => {
