@@ -744,19 +744,41 @@ pub fn plan(
     // Compute stems using the sheet's naming template.
     let shots = export_name::wants_shot(&sheet.name);
     let titles = export_name::wants_title(&sheet.name);
-    let shifted: Vec<_> = candidates
+    let roots = export_name::wants_folder(&sheet.name).then(|| {
+        index
+            .as_deref()
+            .and_then(|p| {
+                greycard_library::Roots::load(&greycard_library::Roots::path_beside(p)).ok()
+            })
+            .unwrap_or_default()
+    });
+    let mut folders: std::collections::HashMap<&Path, String> = std::collections::HashMap::new();
+    let named: Vec<_> = candidates
         .iter()
-        .map(|c| {
-            let shot = shots.then(|| export_name::read_shot(&c.frame.source));
-            let title = if titles {
+        .map(|c| export_name::Frame {
+            source: c.frame.source.clone(),
+            shot: shots.then(|| export_name::read_shot(&c.frame.source)),
+            shift: c.frame.time_shift,
+            title: if titles {
                 c.sidecar.meta.title.clone()
             } else {
                 String::new()
-            };
-            (c.frame.source.clone(), shot, c.frame.time_shift, title)
+            },
+            folder: roots.as_ref().map_or_else(String::new, |roots| {
+                let dir = c
+                    .frame
+                    .source
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                folders
+                    .entry(dir)
+                    .or_insert_with(|| export_name::folder_of(roots, dir))
+                    .clone()
+            }),
         })
         .collect();
-    let (stems, problem) = export_name::stems(&sheet.name, &shifted);
+    let (stems, problem) = export_name::stems(&sheet.name, &named);
     if let Some(problem) = problem {
         tracing::warn!("{problem}");
     }
