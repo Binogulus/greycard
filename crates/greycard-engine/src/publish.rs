@@ -211,9 +211,6 @@ pub fn validate_paths(source: &Path, destination: &Path) -> Result<()> {
 }
 
 fn normalize_for_compare(path: &Path) -> PathBuf {
-    if let Ok(c) = std::fs::canonicalize(path) {
-        return c;
-    }
     let abs = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -221,17 +218,46 @@ fn normalize_for_compare(path: &Path) -> PathBuf {
             .map(|cwd| cwd.join(path))
             .unwrap_or_else(|_| path.to_path_buf())
     };
-    let mut out = PathBuf::new();
+    let mut clean = PathBuf::new();
     for comp in abs.components() {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                out.pop();
+                clean.pop();
             }
-            other => out.push(other.as_os_str()),
+            other => clean.push(other.as_os_str()),
         }
     }
-    out
+    // Canonicalize the longest existing ancestor with `dunce::canonicalize`
+    // so Windows `\\?\` verbatim prefixes and macOS `/var` symlinks never
+    // disagree between an existing `source` and a not-yet-created `destination`.
+    let mut tail = Vec::new();
+    let mut cur = clean.as_path();
+    let resolved = loop {
+        if let Ok(canon) = dunce::canonicalize(cur) {
+            let mut out = canon;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            break out;
+        }
+        let Some(name) = cur.file_name() else {
+            break clean;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break clean;
+        };
+        cur = parent;
+    };
+    #[cfg(windows)]
+    {
+        PathBuf::from(resolved.to_string_lossy().to_ascii_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        resolved
+    }
 }
 
 /// What [`Store::add`] did with a target of the same name.
