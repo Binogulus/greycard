@@ -18,7 +18,7 @@
 //! one picture more than a single one does, 12 bytes a pixel, however
 //! many they are.
 
-use greycard_core::develop::lens::{Distortion, LensCorrection, LensStats};
+use greycard_core::develop::lens::{Distortion, LensCorrection, LensStats, Table};
 use greycard_core::image::WorkingImage;
 use rayon::prelude::*;
 
@@ -47,9 +47,18 @@ struct Params {
     red: [f32; 4],
     blue: [f32; 4],
     vig: [f32; 4],
+    dist_table: [[f32; 4]; 3],
+    vig_table: [[f32; 4]; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 128);
+const _: () = assert!(std::mem::size_of::<Params>() == 224);
+
+/// A table four to a vector, as a uniform's array holds it.
+fn packed(table: &Table) -> [[f32; 4]; 3] {
+    let mut out = [[0.0; 4]; 3];
+    out.as_flattened_mut()[..table.len()].copy_from_slice(table);
+    out
+}
 
 impl Params {
     fn new(correction: &LensCorrection, width: u32, height: u32, scale: f32) -> Self {
@@ -82,6 +91,11 @@ impl Params {
                 p.dist2[0] = k[4];
                 p.dist2[1] = focal_scale;
             }
+            Some(Distortion::Table { at, reach }) => {
+                p.distortion = 5;
+                p.dist[0] = reach;
+                p.dist_table = packed(&at);
+            }
         }
         if let Some(ca) = correction.chromatic_aberration {
             p.ca = 1;
@@ -91,6 +105,10 @@ impl Params {
         if let Some(v) = correction.vignetting {
             p.vignetting = 1;
             p.vig[..3].copy_from_slice(&v.k);
+            if let Some(table) = &v.table {
+                p.vignetting = 2;
+                p.vig_table = packed(table);
+            }
         }
         p
     }
@@ -496,20 +514,41 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, y0), 8);
-        assert_eq!(offset_of!(Params, distortion), 12);
-        assert_eq!(offset_of!(Params, dims), 16);
-        assert_eq!(offset_of!(Params, scale), 24);
-        assert_eq!(offset_of!(Params, radius_scale), 28);
-        assert_eq!(offset_of!(Params, vignetting_scale), 32);
-        assert_eq!(offset_of!(Params, ca), 36);
-        assert_eq!(offset_of!(Params, vignetting), 40);
-        assert_eq!(offset_of!(Params, moves), 44);
-        assert_eq!(offset_of!(Params, dist), 48);
-        assert_eq!(offset_of!(Params, dist2), 64);
-        assert_eq!(offset_of!(Params, red), 80);
-        assert_eq!(offset_of!(Params, blue), 96);
-        assert_eq!(offset_of!(Params, vig), 112);
+        let module =
+            naga::front::wgsl::parse_str(include_str!("lens.wgsl")).expect("lens.wgsl parses");
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("lens.wgsl has Params");
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Params is not a struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<Params>());
+        for (field, offset) in [
+            ("size", offset_of!(Params, size)),
+            ("y0", offset_of!(Params, y0)),
+            ("distortion", offset_of!(Params, distortion)),
+            ("dims", offset_of!(Params, dims)),
+            ("scale", offset_of!(Params, scale)),
+            ("radius_scale", offset_of!(Params, radius_scale)),
+            ("vignetting_scale", offset_of!(Params, vignetting_scale)),
+            ("ca", offset_of!(Params, ca)),
+            ("vignetting", offset_of!(Params, vignetting)),
+            ("moves", offset_of!(Params, moves)),
+            ("dist", offset_of!(Params, dist)),
+            ("dist2", offset_of!(Params, dist2)),
+            ("red", offset_of!(Params, red)),
+            ("blue", offset_of!(Params, blue)),
+            ("vig", offset_of!(Params, vig)),
+            ("dist_table", offset_of!(Params, dist_table)),
+            ("vig_table", offset_of!(Params, vig_table)),
+        ] {
+            let member = members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(field))
+                .unwrap_or_else(|| panic!("Params.{field}"));
+            assert_eq!(member.offset as usize, offset, "Params.{field}");
+        }
     }
 }

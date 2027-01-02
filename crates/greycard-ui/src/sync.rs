@@ -27,7 +27,7 @@ use greycard_edit::sync::{Compared, Side, compare, join};
 use greycard_edit::{Placement, Sidecar};
 use greycard_edit_io::xmp;
 use greycard_library::sync_note::{Copy, note_waiting, pair};
-use greycard_library::{ArchiveWrite, Library};
+use greycard_library::{ArchiveWrite, Library, WRITING, WRITING_GRACE};
 use slint::ComponentHandle;
 
 use crate::archive::{self, Beat, Heard};
@@ -39,6 +39,9 @@ use crate::{App, Shared, State, tr};
 /// How long a write to an archive may say nothing before it is given
 /// up (§233): a share that answered its look and then went quiet.
 pub(crate) const WRITE_WAIT: Duration = Duration::from_secs(10);
+
+// A write set aside is counted as waiting the moment it is heard of.
+const _: () = assert!(WRITING_GRACE < WRITE_WAIT.as_secs() as i64);
 
 /// What the window keeps of the writes behind its saves.
 #[derive(Default)]
@@ -927,7 +930,7 @@ fn write_copy(write: &Write, target: &Copy, index: &Path, beat: &Beat, again: bo
     // Pending before the attempt.
     if !again
         && let Some(lib) = lib.as_mut()
-        && let Err(e) = lib.add_pending(&write.hash, archive, copy, &write.frame, "writing")
+        && let Err(e) = lib.add_pending(&write.hash, archive, copy, &write.frame, WRITING)
     {
         tracing::warn!("sync: {}: pending not noted: {e}", file_name(&write.frame));
     }
@@ -1234,6 +1237,10 @@ fn record(lib: Option<&mut Library>, write: &Write, target: &Copy, dest: &Path, 
 /// leaves writes waiting (a copy to join, one that would not read)
 /// makes them due again too, so the next answering look tries them.
 pub(crate) fn heard_from(st: &mut State, app: &App, archive: &Path, answered: bool) {
+    // The cloud's count too, which needs no sidecars written.
+    if answered && st.views.library.roots.is_archive(archive) {
+        crate::panel::archive::answered_again(st, app, archive);
+    }
     if !st.window.write_sidecars || !st.views.library.roots.is_archive(archive) {
         return;
     }
@@ -1746,11 +1753,7 @@ pub(crate) fn refresh_note(st: &State, app: &App) {
         .into_iter()
         .chain(counts.iter().map(|count| {
             let name = crate::roots::root_name(&st.views.library.roots, &count.archive);
-            let n = count.total;
-            let mut clause = tr!(
-                "{n} edit waiting for {name}" | "{n} edits waiting for {name}" % n,
-                name = name
-            );
+            let mut clause = waiting_words(count.total, &name);
             if count.unknown > 0 {
                 // Waiting on the user, not the archive: the log names
                 // the frames when the note is clicked.
@@ -1763,6 +1766,17 @@ pub(crate) fn refresh_note(st: &State, app: &App) {
         .collect::<Vec<_>>()
         .join("; ");
     app.set_sync_note(note.into());
+    // The cloud's mark and words count the same rows, the open
+    // folder's alone.
+    crate::panel::archive::show_header(st, app);
+}
+
+/// How many edits wait for the archive called `name`.
+pub(crate) fn waiting_words(n: usize, name: &str) -> String {
+    tr!(
+        "{n} edit waiting for {name}" | "{n} edits waiting for {name}" % n,
+        name = name
+    )
 }
 
 /// The frame on screen, when its root is offline and the archive's

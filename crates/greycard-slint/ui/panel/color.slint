@@ -100,6 +100,8 @@ export component WhiteBalanceSection inherits Section {
     title: @tr("WHITE BALANCE");
     collapsed <=> root.collapsed-wb;
     superseded: root.monochrome;
+    // WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
+    superseded-why: @tr("Has no effect: this camera records no color");
     // As shot's row carries Auto and the dropper between its label
     // and its switch, which keeps the right edge every switch in the
     // panel stands at; the label and the switch take only their own
@@ -380,6 +382,8 @@ export component MixerSection inherits Section {
     // is on. What the switch and the sliders
     // say is kept, and comes back as it was.
     superseded: root.mixer-superseded;
+    // COLOR MIXER's hover while dimmed
+    superseded-why: @tr("Has no effect while BLACK & WHITE is on");
     switched => { root.view-changed(); }
     Swatches {
         name: @tr("Color");

@@ -23,58 +23,120 @@ pub fn scratch_dir(what: &str) -> Scratch {
 /// the engine opens and names by its body, which no sample raw in the
 /// repository may stand in for.
 pub fn linear_dng(path: &std::path::Path, width: usize, height: usize, make: &str, model: &str) {
-    use greycard_core::raw::{
-        Calibration, CfaPattern, LevelPattern, Levels, Orientation, Samples, SensorLayout,
-    };
-    let m = greycard_core::color::WORKING_SPACE
-        .from_xyz_matrix()
-        .expect("the working space has a matrix");
-    let frame = greycard_core::RawFrame {
-        make: make.into(),
-        model: model.into(),
-        other_names: Vec::new(),
-        width,
-        height,
-        channels: 1,
-        layout: SensorLayout::Cfa(CfaPattern::rggb()),
-        samples: Samples::U16(Vec::new()),
-        levels: Levels {
-            black: LevelPattern::uniform(0.0, 1),
-            white: LevelPattern::uniform(65535.0, 1),
-            black_deltas: None,
-            saturation: None,
-        },
-        as_shot_coefficients: Some([2.0, 1.0, 1.6]),
-        calibrations: vec![Calibration {
-            illuminant: 21,
-            color_matrix: m.rows.iter().flatten().map(|v| *v as f32).collect(),
-            forward_matrix: None,
-        }],
-        crop: None,
-        orientation: Orientation::Normal,
-        shot: Default::default(),
-        dng: Default::default(),
-    };
-    let mut data = Vec::with_capacity(width * height * 3);
-    for y in 0..height {
-        for x in 0..width {
-            let (fx, fy) = (x as f32, y as f32);
-            let v =
-                0.5 + 0.2 * (fx * 0.13).sin() * (fy * 0.09).cos() + 0.1 * ((fx + fy) * 0.031).sin();
-            let ramp = 0.02 + 0.6 * fx / width as f32;
-            data.extend_from_slice(&[ramp * v * 0.5, ramp * v, ramp * v * 0.6]);
+    let scene = |x: usize, y: usize| textured(x, y, width);
+    LinearDng::of(make, model, &scene).write(path, width, height);
+}
+
+/// [`linear_dng`]'s scene, `width` across: its green.
+pub fn textured(x: usize, y: usize, width: usize) -> f32 {
+    let (fx, fy) = (x as f32, y as f32);
+    let v = 0.5 + 0.2 * (fx * 0.13).sin() * (fy * 0.09).cos() + 0.1 * ((fx + fy) * 0.031).sin();
+    (0.02 + 0.6 * fx / width as f32) * v
+}
+
+/// A linear DNG as [`linear_dng`]'s, with what a test asks of it.
+pub struct LinearDng<'a> {
+    pub make: &'a str,
+    pub model: &'a str,
+    /// The green at each pixel, the red and the blue in proportion.
+    pub green: &'a dyn Fn(usize, usize) -> f32,
+    pub iso: Option<u16>,
+    /// The lens, at 50 mm and f/2.
+    pub lens: Option<&'a str>,
+    /// Written as an HDR merge of ours with this headroom.
+    pub merged: Option<f32>,
+}
+
+impl<'a> LinearDng<'a> {
+    pub fn of(make: &'a str, model: &'a str, green: &'a dyn Fn(usize, usize) -> f32) -> Self {
+        Self {
+            make,
+            model,
+            green,
+            iso: None,
+            lens: None,
+            merged: None,
         }
     }
-    let image = greycard_core::CameraImage::from_data(width, height, data).unwrap();
-    let mut file = std::fs::File::create(path).unwrap();
-    greycard_core::dng::write_linear_dng(
-        &mut file,
-        &frame,
-        &image,
-        [2.0, 1.0, 1.6],
-        &Default::default(),
-    )
-    .unwrap();
+
+    pub fn write(&self, path: &std::path::Path, width: usize, height: usize) {
+        use greycard_core::dng::{LinearDngOptions, Merged, write_linear_dng, write_merged_dng};
+        use greycard_core::raw::{
+            Calibration, CfaPattern, LevelPattern, Levels, Orientation, Samples, SensorLayout,
+        };
+        let m = greycard_core::color::WORKING_SPACE
+            .from_xyz_matrix()
+            .expect("the working space has a matrix");
+        let frame = greycard_core::RawFrame {
+            make: self.make.into(),
+            model: self.model.into(),
+            other_names: Vec::new(),
+            width,
+            height,
+            channels: 1,
+            layout: SensorLayout::Cfa(CfaPattern::rggb()),
+            samples: Samples::U16(Vec::new()),
+            levels: Levels {
+                black: LevelPattern::uniform(0.0, 1),
+                white: LevelPattern::uniform(65535.0, 1),
+                black_deltas: None,
+                saturation: None,
+            },
+            as_shot_coefficients: Some([2.0, 1.0, 1.6]),
+            calibrations: vec![Calibration {
+                illuminant: 21,
+                color_matrix: m.rows.iter().flatten().map(|v| *v as f32).collect(),
+                forward_matrix: None,
+            }],
+            crop: None,
+            orientation: Orientation::Normal,
+            shot: Default::default(),
+            dng: Default::default(),
+        };
+        let mut data = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let g = (self.green)(x, y);
+                data.extend_from_slice(&[g * 0.5, g, g * 0.6]);
+            }
+        }
+        let image = greycard_core::CameraImage::from_data(width, height, data).unwrap();
+        let mut metadata = greycard_core::decode::rawler_backend::RawMetadata {
+            make: self.make.into(),
+            model: self.model.into(),
+            ..Default::default()
+        };
+        metadata.exif.iso_speed_ratings = self.iso;
+        if let Some(lens) = self.lens {
+            metadata.exif.lens_model = Some(lens.into());
+            let focal = metadata.exif.focal_length.insert(Default::default());
+            (focal.n, focal.d) = (50, 1);
+            let aperture = metadata.exif.fnumber.insert(Default::default());
+            (aperture.n, aperture.d) = (2, 1);
+        }
+        let options = LinearDngOptions {
+            metadata: (self.iso.is_some() || self.lens.is_some()).then_some(&metadata),
+            headroom: self.merged,
+            ..Default::default()
+        };
+        let mut file = std::fs::File::create(path).unwrap();
+        let gains = [2.0, 1.0, 1.6];
+        let Some(headroom) = self.merged else {
+            write_linear_dng(&mut file, &frame, &image, gains, &options).unwrap();
+            return;
+        };
+        let tag = greycard_core::merge::Tag {
+            kind: "hdr".into(),
+            frames: vec!["a.dng".into(), "b.dng".into()],
+            headroom_stops: headroom.log2(),
+            ..Default::default()
+        };
+        let merged = Merged {
+            noise_profile: [3e-6, 2e-9],
+            tag: &tag,
+        };
+        write_merged_dng(&mut file, &frame, image, gains, &options, &merged).unwrap();
+    }
 }
 
 /// A monochrome sensor's DNG of our own writing, `width` by `height`,

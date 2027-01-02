@@ -760,7 +760,11 @@ nas:/share /mnt/share\\040two nfs rw 0 0
         let here = std::env::current_dir().unwrap();
         let table = format!(
             "/dev/sda2 / ext4 rw 0 0\nnas:/x {} nfs rw 0 0\n",
-            here.display()
+            here.to_string_lossy()
+                .replace('\\', r"\134")
+                .replace(' ', r"\040")
+                .replace('\t', r"\011")
+                .replace('\n', r"\012")
         );
         for folder in [".", "", "sub/dir", "sub/../dir/."] {
             let folder = whole(Path::new(folder)).expect("resolved");

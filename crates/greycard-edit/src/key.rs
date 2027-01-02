@@ -117,14 +117,16 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// CA fitted as a lens, the finish's guide at an edge, a mask's Refine
 /// edge under a Light section off, a Heal along the slope around it, the
 /// lens's and the straighten's resample held to the pixels round it,
-/// and noise in clumps read at the clumps' strength, by
-/// the engine's recipes (0x8027 and 0x8028; 0x801b to 0x8026 as each
+/// noise in clumps read at the clumps' strength, and the black and
+/// white's wide mean over every pixel, by
+/// the engine's recipes (0x8029 and 0x802a; 0x801b to 0x8028 as each
 /// came), as at 7: the CA, the lens, and the denoise are before the masks'
 /// tap, and the finish is past it; and a picture file's grey profile, by
 /// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
 /// and a Panasonic's as-shot blue taken from red, by the engine's
 /// recipes as they stood; and a DNG's own hue map and look table, by
-/// `dng-decode-4`, none of them released.
+/// `dng-decode-4`; and a converted negative's tone range read on the
+/// picture alone, by `negative-range-1`, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
@@ -270,6 +272,19 @@ pub const NEGATIVE_MEASURE: &str = "negative-measure-2";
 /// its neighbors in its channel replaced with their median before the
 /// log, 2026-12-20.
 pub const NEGATIVE_CONVERT: &str = "negative-convert-1";
+
+/// Where a converted negative's tone range is read, by version: taken
+/// into the key of an edit whose section converts and which sets a
+/// slider placed by that range, Highlights, Midtones, or Whites
+/// ([`Edit::places_tones_on_a_negative`]), so the pictures kept of such
+/// an edit are made again and those of every other edit are kept. Not
+/// [`NEGATIVE_CONVERT`]: the conversion is the bit it was, and that one
+/// is in the learned masks' rasters too, which this, past their tap,
+/// never moves. 1: read inside the crop, or with none inside the
+/// picture area found in a holder, where it was the whole frame's,
+/// 2027-01-01. A key does not read pixels, so a negative with neither
+/// is made again too, to the bit it was.
+pub const NEGATIVE_RANGE: &str = "negative-range-1";
 
 /// The highlight fill's versions this build has, by the names an edit
 /// writes: `greycard_ai::highlight::VERSIONS`' names, which this crate
@@ -647,6 +662,11 @@ impl Edit {
             hasher.update(&(NEGATIVE_MEASURE.len() as u64).to_le_bytes());
             hasher.update(NEGATIVE_MEASURE.as_bytes());
         }
+        if self.places_tones_on_a_negative() {
+            hasher.update(b"negative range\0");
+            hasher.update(&(NEGATIVE_RANGE.len() as u64).to_le_bytes());
+            hasher.update(NEGATIVE_RANGE.as_bytes());
+        }
         if self.film.acts() {
             hasher.update(b"film\0");
             hasher.update(&(FILM.len() as u64).to_le_bytes());
@@ -1020,6 +1040,140 @@ mod tests {
         assert!(!kept(&edit), "black and white, auto");
         edit.negative.enabled = false;
         assert!(kept(&edit), "the section off");
+    }
+
+    /// [`NEGATIVE_RANGE`] is in the key of a converting edit that sets
+    /// Highlights, Midtones, or Whites, the picture's or a mask's, with
+    /// auto points or manual, and of no other: the other sliders, a
+    /// slide, and the section off leave it out.
+    #[test]
+    fn the_negative_range_is_keyed_only_where_a_slider_reads_it() {
+        use crate::{Negative, NegativeKind, Tone};
+        // The versions a converting edit's key carries besides the
+        // conversion's, each said by the test and not read from the
+        // edit, so a version the real key leaves out is caught.
+        #[derive(Clone, Copy)]
+        struct Versions {
+            midtones: bool,
+            measure: bool,
+            range: bool,
+        }
+        // The key made by hand, in the order the real one adds them:
+        // the edit as the key writes it (a mask's name cleared, its
+        // white balance as it acts), Midtones' shape, the conversion,
+        // auto points' measure, and the range.
+        let by_hand = |edit: &Edit, v: Versions| {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(b"greycard develop key\0");
+            hasher.update(&DEVELOP_RECIPE.to_le_bytes());
+            let mut stripped = edit.clone();
+            stripped.version = 0;
+            stripped.frame_pending = false;
+            for a in &mut stripped.adjustments {
+                a.name.clear();
+                a.look.white_balance = a.look.white_balance.acting();
+            }
+            let json = stripped.json_but_process().into_bytes();
+            let mut take = |tag: &[u8], v: &[u8]| {
+                hasher.update(tag);
+                hasher.update(&(v.len() as u64).to_le_bytes());
+                hasher.update(v);
+            };
+            take(b"", &json);
+            if v.midtones {
+                take(b"midtones shape\0", MIDTONES_SHAPE.as_bytes());
+            }
+            take(b"negative convert\0", NEGATIVE_CONVERT.as_bytes());
+            if v.measure {
+                take(b"negative measure\0", NEGATIVE_MEASURE.as_bytes());
+            }
+            if v.range {
+                take(b"negative range\0", NEGATIVE_RANGE.as_bytes());
+            }
+            let hash = hasher.finalize();
+            u64::from_le_bytes(hash.as_bytes()[..8].try_into().unwrap())
+        };
+        let mut edit = Edit {
+            negative: Negative::on(NegativeKind::ColorNegative),
+            ..Edit::default()
+        };
+        edit.negative.auto_black_white = false;
+        edit.lens.enabled = false;
+        edit.light.tone.shadows = 0.5;
+        edit.light.tone.blacks = 0.5;
+        edit.light.tone.contrast = 1.2;
+        edit.light.exposure = 0.5;
+        assert!(!edit.places_tones_on_a_negative());
+        let none = Versions {
+            midtones: false,
+            measure: false,
+            range: false,
+        };
+        assert_eq!(key(&edit, None), by_hand(&edit, none), "none of them");
+        let mut auto = edit.clone();
+        auto.negative.auto_black_white = true;
+        let measured = Versions {
+            measure: true,
+            ..none
+        };
+        assert_eq!(
+            key(&auto, None),
+            by_hand(&auto, measured),
+            "none of them, auto points"
+        );
+        type Set = fn(&mut Tone);
+        let set: [(&str, Set, bool); 3] = [
+            ("Highlights", |t| t.highlights = -0.5, false),
+            ("Midtones up", |t| t.midtones = 0.5, true),
+            ("Whites up", |t| t.whites = 0.5, false),
+        ];
+        for (name, set, midtones) in set {
+            let placed = Versions {
+                midtones,
+                range: true,
+                ..none
+            };
+            let mut on = edit.clone();
+            set(&mut on.light.tone);
+            assert!(on.places_tones_on_a_negative(), "{name}");
+            assert_eq!(key(&on, None), by_hand(&on, placed), "{name}");
+            on.negative.auto_black_white = true;
+            assert!(on.places_tones_on_a_negative(), "{name}, auto points");
+            let placed_measured = Versions {
+                measure: true,
+                ..placed
+            };
+            assert_eq!(
+                key(&on, None),
+                by_hand(&on, placed_measured),
+                "{name}, auto points"
+            );
+            on.negative.enabled = false;
+            assert!(!on.places_tones_on_a_negative(), "{name}, the section off");
+            on.negative = Negative::on(NegativeKind::Slide);
+            assert!(!on.places_tones_on_a_negative(), "{name}, a slide");
+            let mut masked = edit.clone();
+            masked.adjustments.push(crate::Adjustment::default());
+            assert!(!masked.places_tones_on_a_negative());
+            assert_eq!(
+                key(&masked, None),
+                by_hand(&masked, none),
+                "{name}, a mask that sets none of them"
+            );
+            set(&mut masked.adjustments[0].look.light.tone);
+            assert!(masked.places_tones_on_a_negative(), "{name}, a mask's");
+            assert_eq!(
+                key(&masked, None),
+                by_hand(&masked, placed),
+                "{name}, a mask's"
+            );
+            masked.negative.auto_black_white = true;
+            assert_eq!(
+                key(&masked, None),
+                by_hand(&masked, placed_measured),
+                "{name}, a mask's, auto points"
+            );
+        }
     }
 
     /// An output sharpen that acts carries [`OUTPUT_SHARPEN`]; one at no

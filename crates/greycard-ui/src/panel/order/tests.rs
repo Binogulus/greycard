@@ -455,6 +455,31 @@ fn esc_cancels_a_drag() {
     assert_eq!(app.get_wheel_hand(), -1, "Esc the window's again");
 }
 
+/// The pointer's grab lost with a header in hand (the window left) puts
+/// it back: nothing moves or folds, the next click folds as ever, and
+/// Esc is the window's again.
+#[test]
+fn a_lost_grab_cancels_a_drag() {
+    let _scratch = Scratch::new("grab");
+    let app = develop(1400.0);
+    let look = header(&app, "LookSection");
+    let light = header(&app, "LightSection");
+    pointer(&app, "move", look);
+    pointer(&app, "down", look);
+    pointer(&app, "move", (look.0, look.1 + 12.0));
+    pointer(&app, "move", (look.0, light.1 + 10.0));
+    app.window().dispatch_event(WindowEvent::PointerExited);
+    settle(&app);
+    assert_eq!(order_of(&app, "develop"), names_of(first_of("develop")));
+    assert!(app.get_collapsed_look(), "no fold after a cancel");
+    assert!(saved().is_empty());
+    app.set_wheel_hand(2);
+    press(&app, slint::platform::Key::Escape);
+    assert_eq!(app.get_wheel_hand(), -1, "Esc the window's again");
+    click(&app, look.0, look.1);
+    assert!(!app.get_collapsed_look(), "a click folds as ever");
+}
+
 /// Off the pane sideways a drop is nowhere; past the pane's foot the
 /// pane scrolls on to its end and the section goes last, and past its
 /// top back up again.

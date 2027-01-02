@@ -366,6 +366,9 @@ fn with_the_archive_away_the_write_waits_and_the_catch_up_converges() {
     );
     assert_eq!(pending_for(&db, &nas).len(), 1);
     assert_eq!(app.get_sync_note(), "1 edit waiting for Archive");
+    // The cloud says it too, from the save alone: marked, no count.
+    assert_eq!(app.get_archive_header(), "1 edit waiting for Archive");
+    assert!(app.get_archive_header_behind());
     {
         let mut st = state.borrow_mut();
         st.current = Some(1);
@@ -401,6 +404,8 @@ fn with_the_archive_away_the_write_waits_and_the_catch_up_converges() {
     );
     assert!(pending_for(&db, &nas).is_empty());
     assert_eq!(app.get_sync_note(), "");
+    assert_eq!(app.get_archive_header(), "Back up...");
+    assert!(!app.get_archive_header_behind());
     {
         let mut st = state.borrow_mut();
         heard_from(&mut st, &app, &nas, true);

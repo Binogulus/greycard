@@ -609,7 +609,11 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     }
     // A dropper whose mask or Color shape the state has not goes down,
     // and the film it had off comes back.
-    let dropped = crate::panel::mask::dropper_unshaped(st, app);
+    let mut dropped = crate::panel::mask::dropper_unshaped(st, app);
+    // So does one that would keep what changed off the picture.
+    if crate::panel::viewport::dropper_hides(&app.get_picking(), &st.develop.edit, &edit) {
+        dropped |= crate::panel::viewport::dropper_down(st, app);
+    }
     // The panel's edit is the state's whether or not the engine has
     // to develop again: `read_edit` takes from it all the panel does
     // not show (the masks, the global look while a mask is chosen),

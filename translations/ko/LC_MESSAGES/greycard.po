@@ -778,6 +778,32 @@ msgstr ""
 "내보내기 대기 중이라 내보낼 모습으로 표시합니다. 편집은 해당 폴더에서 하십시"
 "오."
 
+#. LOOK's hover while dimmed; FILM is the section that is on
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "an export is running; rename the look when it is done"
+msgid "FILM sets the look while it is on"
+msgstr "내보내기가 실행 중입니다. 완료된 후 룩 이름을 바꾸십시오"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM sets the display curve while it is on"
+msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Profile tone curve takes its place while it is on"
+msgstr ""
+
+#. GRAIN's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM's own grain is used instead. Set it to 0% there to use this one."
+msgstr ""
+
+#. HALATION's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"FILM's own halation is used instead. Set it to 0% there to use this one."
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/app.slint
 msgid "DEVELOP"
@@ -1176,6 +1202,11 @@ msgstr "중립"
 msgid "WHITE BALANCE"
 msgstr "화이트 밸런스"
 
+#. WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect: this camera records no color"
+msgstr ""
+
 #. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
@@ -1243,6 +1274,11 @@ msgstr "채도"
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "COLOR MIXER"
 msgstr "색상 혼합"
+
+#. COLOR MIXER's hover while dimmed
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect while BLACK & WHITE is on"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Color"
@@ -2129,6 +2165,11 @@ msgstr "캔버스"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "LIGHT"
 msgstr "조명"
+
+#. Hover text: Auto in the LIGHT header, with several frames selected
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Sets each selected raw from its own picture"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Exposure"
@@ -5867,6 +5908,12 @@ msgstr "로컬 미리 보기 만드는 중"
 msgid "Finding masks"
 msgstr "마스크 찾는 중"
 
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+#| msgid "Settings"
+msgid "Setting light"
+msgstr "설정"
+
 # draft
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
@@ -6133,27 +6180,67 @@ msgstr "소프트 교정 (격자에서는 스택: 아래 참조)"
 msgid "Rating and sorting"
 msgstr "등급 및 정리"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1~5, 0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "별 없음"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "등급 지정 또는 지우기"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "별 없음"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "별 없음"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "별 없음"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "별 없음"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "채택, 제외, 플래그 해제"
 
-#. Keys sheet: the key column for the label keys
+# draft
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6~9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "빨강, 노랑, 초록 또는 파랑 레이블 (다시 누르면 지움)"
 
 # draft
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "빨강, 노랑, 초록 또는 파랑 레이블 (다시 누르면 지움)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "빨강, 노랑, 초록 또는 파랑 레이블 (다시 누르면 지움)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "빨강, 노랑, 초록 또는 파랑 레이블 (다시 누르면 지움)"
 
 #: crates/greycard-ui/src/keys.rs
@@ -6559,6 +6646,15 @@ msgid ""
 msgstr ""
 "{label}에서 제외한 사진 삭제 중: {total}장 중 {done}장; 이 사진을 마치고 중지"
 "합니다"
+
+#. Library's toolbar, the cloud button's hover: the
+#. open folder was never backed up, and no archive
+#. answers to count its frames
+#: crates/greycard-ui/src/panel/archive.rs
+#, fuzzy
+#| msgid ", {} backed up"
+msgid "Not backed up yet"
+msgstr ", {}장 백업"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "Back up..."
@@ -7550,6 +7646,13 @@ msgid "{name} is not in the list."
 msgstr "{name}은(는) 목록에 없습니다."
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "기본 프리셋이 모두 목록에 있습니다."
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} 및 {last}은(는) 목록에 없습니다."
 
@@ -7558,6 +7661,10 @@ msgstr "{names} 및 {last}은(는) 목록에 없습니다."
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "프리셋을 보관할 구성 폴더가 없습니다"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "기본 프리셋이 모두 목록에 있습니다"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7643,6 +7750,13 @@ msgstr "{lens}(더 작은 센서에서 측정)"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{lens} (body unknown)"
 msgstr "{lens}(바디 미상)"
+
+#. Lens section, after the lens name: corrected by the data the camera wrote in the raw
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Camera"
+msgid "camera"
+msgstr "카메라"
 
 #. Lens section, after the lens name: profile from an Adobe .lcp file
 #: crates/greycard-ui/src/panel/assets.rs
@@ -7766,8 +7880,11 @@ msgid "removing {name}: {why}"
 msgstr "{name} 제거 실패: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "기본 프리셋이 모두 목록에 있습니다"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "기본 프리셋 복원 실패: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"
@@ -7799,6 +7916,113 @@ msgstr "프리셋"
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "import canceled"
 msgstr "가져오기를 취소했습니다"
+
+# draft
+#. Status line: Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{done} of {n} frame"
+#| msgid_plural "{done} of {n} frames"
+msgid "Auto set on {n} frame"
+msgid_plural "Auto set on {n} frames"
+msgstr[0] "사진 {n}장 중 {done}장"
+
+#. Status line: ends "Auto set on 74 frames", as the next five do
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "; {n} not found"
+#| msgid_plural "; {n} not found"
+msgid ", {n} not raw"
+msgid_plural ", {n} not raw"
+msgstr[0] "; {n}장은 찾지 못했습니다"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "read-only"
+msgid ", {n} read-only"
+msgid_plural ", {n} read-only"
+msgstr[0] "읽기 전용"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{} is offline"
+msgid ", {n} skipped (offline)"
+msgid_plural ", {n} skipped (offline)"
+msgstr[0] "{}은(는) 오프라인입니다"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "; {n} changed since"
+#| msgid_plural "; {n} changed since"
+msgid ", {n} changed since"
+msgid_plural ", {n} changed since"
+msgstr[0] "; {n}장은 그 후 변경되었습니다"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{n} failed"
+#| msgid_plural "{n} failed"
+msgid ", {n} skipped"
+msgid_plural ", {n} skipped"
+msgstr[0] "{n}개 실패"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{n} failed"
+#| msgid_plural "{n} failed"
+msgid ", {n} failed"
+msgid_plural ", {n} failed"
+msgstr[0] "{n}개 실패"
+
+#. Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgctxt "watermark place"
+#| msgid "Bottom right"
+msgid "Auto light"
+msgstr "오른쪽 아래"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "its head could not be read"
+msgid "its shape could not be read"
+msgstr "앞부분을 읽을 수 없었습니다"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "its head could not be read"
+msgid "its sidecar could not be read"
+msgstr "앞부분을 읽을 수 없었습니다"
+
+# draft
+#. Status line and jobs list: the frames Auto still had waiting
+#. are in no list now, another folder being open
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "stopped: the folder can no longer be read"
+msgid "Auto stopped: its frames are no longer listed"
+msgstr "중지됨: 폴더를 더 이상 읽을 수 없습니다"
+
+# draft
+#. Jobs list: Auto on several frames, by frames done
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{done} of {total} files"
+msgid "{done} of {total}"
+msgstr "파일 {total}개 중 {done}개"
+
+# draft
+#. Status line and jobs list: Auto on several frames, by its Stop
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "stopped"
+msgid "Auto stopped"
+msgstr "중지됨"
 
 #: crates/greycard-ui/src/panel/beside.rs
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -12713,6 +12937,15 @@ msgid "{n} sync"
 msgid_plural "{n} syncs"
 msgstr[0] "동기화 {n}회"
 
+#. Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgid "{n} preset"
+#| msgid_plural "{n} presets"
+msgid "{n} press of Auto"
+msgid_plural "{n} presses of Auto"
+msgstr[0] "프리셋 {n}개"
+
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} undo"
 msgid_plural "{n} undos"
@@ -12806,6 +13039,14 @@ msgstr[0] "붙여넣기가 적용되지 않았습니다"
 msgid "the sync was not applied to it"
 msgid_plural "the sync was not applied to them"
 msgstr[0] "동기화가 적용되지 않았습니다"
+
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgid "the undo was not applied to it"
+#| msgid_plural "the undo was not applied to them"
+msgid "Auto was not applied to it"
+msgid_plural "Auto was not applied to them"
+msgstr[0] "실행 취소가 적용되지 않았습니다"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "the undo was not applied to it"
@@ -12989,16 +13230,16 @@ msgctxt "sort order"
 msgid "Focus"
 msgstr "초점"
 
-#: crates/greycard-ui/src/sync.rs
-msgid "{n} edit waiting for {name}"
-msgid_plural "{n} edits waiting for {name}"
-msgstr[0] "{name}을(를) 기다리는 편집 {n}건"
-
 # draft
 #: crates/greycard-ui/src/sync.rs
 msgid "; {n} cannot tell which copy is its own"
 msgid_plural "; {n} cannot tell which copy are their own"
 msgstr[0] "; {n}건은 어느 사본이 자신의 것인지 알 수 없습니다"
+
+#: crates/greycard-ui/src/sync.rs
+msgid "{n} edit waiting for {name}"
+msgid_plural "{n} edits waiting for {name}"
+msgstr[0] "{name}을(를) 기다리는 편집 {n}건"
 
 #: crates/greycard-ui/src/sync.rs
 msgid "its root"
@@ -13261,6 +13502,15 @@ msgstr "확인 중..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "브라우저에서 릴리스 페이지를 열었습니다: {url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1~5, 0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "등급 지정 또는 지우기"
+
+#~ msgid "6 to 9"
+#~ msgstr "6~9"
 
 #~ msgid "Selection"
 #~ msgstr "선택 영역"

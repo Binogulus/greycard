@@ -1151,6 +1151,13 @@ pub struct ArchiveWrite {
     pub written: i64,
 }
 
+/// A pending write's reason while its first try is under way.
+pub const WRITING: &str = "writing";
+
+/// How long a write under way is not yet one that waits, in seconds
+/// ([`Library::pending_counts_under_canonical`]): most land sooner.
+pub const WRITING_GRACE: i64 = 5;
+
 /// What waits for one archive ([`Library::pending_counts`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PendingCount {
@@ -1191,6 +1198,15 @@ fn pending(r: &rusqlite::Row<'_>) -> rusqlite::Result<Pending> {
         since: r.get(4)?,
         tries: r.get(5)?,
         reason: r.get(6)?,
+    })
+}
+
+/// A [`PendingCount`] from a row of its three columns.
+fn pending_count(r: &rusqlite::Row<'_>) -> rusqlite::Result<PendingCount> {
+    Ok(PendingCount {
+        archive: path_from_bytes(&r.get::<_, Vec<u8>>(0)?),
+        total: r.get::<_, i64>(1)? as usize,
+        unknown: r.get::<_, i64>(2)? as usize,
     })
 }
 
@@ -1674,6 +1690,8 @@ impl Exif {
             // The index does not keep it: what the picker lists is the
             // same either way, and the develop reads it from the decode.
             merged: false,
+            // Nor these, for the same reason.
+            lens_tables: None,
         }
     }
 }
@@ -3242,13 +3260,33 @@ impl Library {
             "SELECT archive, COUNT(*), SUM(copy = X'') FROM pending
              GROUP BY archive ORDER BY archive",
         )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(PendingCount {
-                archive: path_from_bytes(&r.get::<_, Vec<u8>>(0)?),
-                total: r.get::<_, i64>(1)? as usize,
-                unknown: r.get::<_, i64>(2)? as usize,
-            })
-        })?;
+        let rows = stmt.query_map([], pending_count)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// [`Library::pending_counts`] of the frames under `folder` alone,
+    /// every folder down. `folder` is canonical, as the index spells
+    /// it: nothing is asked of the disk. A write under way a moment
+    /// ([`WRITING_GRACE`]) is left out, so a batch of edits going to an
+    /// archive that answers does not read as edits waiting for it. One
+    /// that waited before this try keeps its first time, and counts.
+    pub fn pending_counts_under_canonical(&self, folder: &Path) -> Result<Vec<PendingCount>> {
+        let prefix = index::under_prefix(&path_bytes(folder));
+        let mut past = prefix.clone();
+        if let Some(last) = past.last_mut() {
+            *last = last.saturating_add(1);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT archive, COUNT(*), SUM(copy = X'') FROM pending
+             WHERE frame >= ? AND frame < ?
+                 AND NOT (reason = ? AND since BETWEEN ? AND ?)
+             GROUP BY archive ORDER BY archive",
+        )?;
+        let now = now_secs();
+        let rows = stmt.query_map(
+            params![prefix, past, WRITING, now - WRITING_GRACE, now],
+            pending_count,
+        )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 

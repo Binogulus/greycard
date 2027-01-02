@@ -755,6 +755,24 @@ impl Local {
         self
     }
 
+    /// Its mask held back ([`greycard_edit::Mask::hold_back`]) for each
+    /// live shape a model makes that is not here: no raster, or for a
+    /// Depth shape no map. `coming` says which of them a model is at
+    /// work on: such a one reads as nothing for its seconds, as it
+    /// always has. None is in an export, which is written as it is.
+    /// After the depth map is given and before the mask is refined.
+    pub fn hold_back(&mut self, coming: impl Fn(usize, &greycard_edit::mask::Shape) -> bool) {
+        let (rasters, depth) = (&self.rasters, self.depth.is_some());
+        self.mask.hold_back(|i, shape| {
+            let here = if shape.is_depth() {
+                depth
+            } else {
+                !shape.is_prompted() || rasters.get(i).is_some_and(Option::is_some)
+            };
+            !here && !coming(i, shape)
+        });
+    }
+
     /// Its mask refined against `picture`, the picture `aspect` (height
     /// over width) tall, at the global `exposure` and shown `stops`
     /// over the picture as developed (the baseline and the exposure),
@@ -1024,6 +1042,23 @@ impl Guide {
             FRAME_TYPICAL
         } else {
             self.range
+        }
+    }
+
+    /// The range of the texels whose centers `within` admits, given in
+    /// fractions of a `w` by `h` picture; the whole plane's when it
+    /// admits none. For a converted negative, whose frame is not all
+    /// picture.
+    pub fn range_within(&self, w: usize, h: usize, within: impl Fn(f32, f32) -> bool) -> [f32; 2] {
+        let center = |i: usize, n: usize| (i as f32 + 0.5) * self.scale as f32 / n as f32;
+        let held: Vec<f32> = (0..self.data.len())
+            .filter(|i| within(center(i % self.width, w), center(i / self.width, h)))
+            .map(|i| self.data[i])
+            .collect();
+        if held.is_empty() {
+            self.range
+        } else {
+            plane_range(&held)
         }
     }
 
@@ -2189,20 +2224,51 @@ fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
     image
         .data
         .par_chunks(3)
-        .map(|px| {
-            if px.iter().all(|v| v.abs() <= TAP_LIMIT) {
-                oklab([px[0], px[1], px[2]])
-            } else {
-                [f32::NAN; 3]
-            }
-        })
+        .map(|px| kept_lab([px[0], px[1], px[2]]))
         .collect()
+}
+
+/// A color's Oklab L, a, and b, or NaN where the means leave it out.
+#[inline]
+fn kept_lab(px: [f32; 3]) -> [f32; 3] {
+    if px.iter().all(|v| v.abs() <= TAP_LIMIT) {
+        oklab(px)
+    } else {
+        [f32::NAN; 3]
+    }
+}
+
+/// The Oklab L, a, and b of the mean of two pixels by two, for a first
+/// pixel from one before the picture's first to its last, the pixels
+/// past an edge the edge's: a row and a column more than the picture.
+/// NaN where one of the four is no number, or their mean is past
+/// [`TAP_LIMIT`]. The shader's `wide_pair`.
+fn pair_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
+    let (w, h) = (image.width, image.height);
+    let mut out = vec![[0.0f32; 3]; (w + 1) * (h + 1)];
+    out.par_chunks_mut(w + 1).enumerate().for_each(|(y, line)| {
+        let rows = [y.saturating_sub(1), y.min(h - 1)];
+        for (x, o) in line.iter_mut().enumerate() {
+            let cols = [x.saturating_sub(1), x.min(w - 1)];
+            let mut sum = [0.0f32; 3];
+            for (sy, sx) in rows.iter().flat_map(|y| cols.map(|x| (*y, x))) {
+                let px = image.pixel(sx, sy);
+                for c in 0..3 {
+                    // A quarter at a time, so no sum passes the largest
+                    // number a float holds.
+                    sum[c] += 0.25 * px[c];
+                }
+            }
+            *o = kept_lab(sum);
+        }
+    });
+    out
 }
 
 /// The black and white's mean of Oklab L, a, and b about every pixel:
 /// a cross-bilateral mean over a grid of taps
-/// ([`greycard_edit::bw::wide_step`] pixels apart, `WIDE_TAPS` a side),
-/// each pixel's own L, a, and b, weighed by how near its a and b are to
+/// ([`greycard_edit::bw::wide_offsets`]), each the L, a, and b of the
+/// mean of two pixels by two, weighed by how near its a and b are to
 /// `local`, the pixel's 5x5 mean ([`local_ab_at`]), over the pixel's own
 /// lightness ([`greycard_edit::bw::WIDE_SIGMA`]); the pixel's own
 /// lightness and that mean count as one tap more. A tap across a color
@@ -2214,47 +2280,46 @@ fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
 /// any exposure. The edges clamped, and the mean rounded to half floats
 /// ([`half_of`]); the shader's `wide_lab` is the same arithmetic.
 pub fn wide_lab_at(image: &WorkingImage, local: &[[f32; 2]], reach: f32) -> Vec<[f32; 3]> {
-    wide_lab(&pixel_lab(image), local, image.width, image.height, reach)
-}
-
-fn wide_lab(lab: &[[f32; 3]], local: &[[f32; 2]], w: usize, h: usize, reach: f32) -> Vec<[f32; 3]> {
-    use greycard_edit::bw::{WIDE_LIGHT_FLOOR, WIDE_SIGMA, WIDE_TAPS, wide_step};
-    let step = wide_step(reach) as isize;
-    let offsets: Vec<isize> = (-WIDE_TAPS..=WIDE_TAPS)
-        .map(|i| i as isize * step)
+    use greycard_edit::bw::{WIDE_LIGHT_FLOOR, WIDE_SIGMA, wide_offsets};
+    let (w, h) = (image.width, image.height);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let offsets: Vec<isize> = wide_offsets(reach)
+        .into_iter()
+        .map(|i| i as isize)
         .collect();
+    let pairs = pair_lab(image);
     let mut out = vec![[0.0f32; 3]; w * h];
-    out.par_chunks_mut(w.max(1))
-        .enumerate()
-        .for_each(|(y, line)| {
-            for (x, o) in line.iter_mut().enumerate() {
-                let m = local[y * w + x];
-                let own = lab[y * w + x][0];
-                let sigma = WIDE_SIGMA * own.max(WIDE_LIGHT_FLOOR);
-                let k = -0.5 / (sigma * sigma);
-                let (mut acc, mut total) = ([own, m[0], m[1]], 1.0f32);
-                for dy in &offsets {
-                    let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
-                    for dx in &offsets {
-                        let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
-                        let t = lab[sy * w + sx];
-                        // A tap that is no number counts for nothing,
-                        // or the mean about every pixel it reaches is
-                        // none (the shader's `wide_lab_in`).
-                        if !t.iter().all(|v| v.is_finite()) {
-                            continue;
-                        }
-                        let (da, db) = (t[1] - m[0], t[2] - m[1]);
-                        let wt = (k * (da * da + db * db)).exp();
-                        for c in 0..3 {
-                            acc[c] += wt * t[c];
-                        }
-                        total += wt;
+    out.par_chunks_mut(w).enumerate().for_each(|(y, line)| {
+        for (x, o) in line.iter_mut().enumerate() {
+            let m = local[y * w + x];
+            let own = kept_lab(image.pixel(x, y))[0];
+            let sigma = WIDE_SIGMA * own.max(WIDE_LIGHT_FLOOR);
+            let k = -0.5 / (sigma * sigma);
+            let (mut acc, mut total) = ([own, m[0], m[1]], 1.0f32);
+            for dy in &offsets {
+                let sy = (y as isize + dy).clamp(-1, h as isize - 1) + 1;
+                for dx in &offsets {
+                    let sx = (x as isize + dx).clamp(-1, w as isize - 1) + 1;
+                    let t = pairs[sy as usize * (w + 1) + sx as usize];
+                    // A tap that is no number counts for nothing,
+                    // or the mean about every pixel it reaches is
+                    // none (the shader's `wide_lab_in`).
+                    if !t.iter().all(|v| v.is_finite()) {
+                        continue;
                     }
+                    let (da, db) = (t[1] - m[0], t[2] - m[1]);
+                    let wt = (k * (da * da + db * db)).exp();
+                    for c in 0..3 {
+                        acc[c] += wt * t[c];
+                    }
+                    total += wt;
                 }
-                *o = acc.map(|v| half_of(v / total));
             }
-        });
+            *o = acc.map(|v| half_of(v / total));
+        }
+    });
     out
 }
 
@@ -3405,12 +3470,8 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     // The black and white's wider mean only when it acts.
     let reference = reads_mean(global, locals).then(|| {
         let (w, h) = (image.width, image.height);
-        let lab = pixel_lab(image);
-        let local = box_ab(&lab, w, h, reach);
-        let wide = global
-            .bw
-            .enabled
-            .then(|| wide_lab(&lab, &local, w, h, reach));
+        let local = box_ab(&pixel_lab(image), w, h, reach);
+        let wide = global.bw.enabled.then(|| wide_lab_at(image, &local, reach));
         (local, wide)
     });
     let (reference, wide) = match reference {
@@ -9778,15 +9839,15 @@ mod tests {
     }
 }
 
-/// What the shipped film presets do to a picture, measured on the
-/// render rather than read off the sliders.
+/// What the shipped presets do to a picture, measured on the render
+/// rather than read off the sliders.
 ///
 /// A preset is a set of numbers whose effect is not the sum of their
 /// signs: a desaturation before the tone curve fights a contrast
 /// after it, and a grading wheel puts chroma into neutrals that had
-/// none. Both went wrong once — an earlier "Muted Slide" raised mean
-/// saturation and took half a frame to pure black — so what is
-/// asserted here is what came out the other end.
+/// none. Both went wrong once — a preset we shipped before these
+/// raised mean saturation and took half a frame to pure black — so
+/// what is asserted here is what came out the other end.
 #[cfg(test)]
 mod shipped_presets {
     use super::*;
@@ -9895,50 +9956,134 @@ mod shipped_presets {
         px.iter().filter(|p| p.iter().all(|&v| v == 0)).count() as f32 / px.len() as f32
     }
 
+    /// The shipped presets whose look is hard blacks, and the most of
+    /// this frame each may take to black: what it took when we took it
+    /// in, and about a hundredth over.
+    const DEEP: [(&str, f32); 10] = [
+        ("reportage-push", 0.26),
+        ("silver-noir", 0.22),
+        ("low-key-studio", 0.22),
+        ("editorial-contrast", 0.205),
+        ("slide-pushed", 0.19),
+        ("slide-vivid", 0.185),
+        ("direct-flash-look", 0.155),
+        ("bleach-bypass", 0.14),
+        ("slide-warm", 0.125),
+        ("cross-processed-negative", 0.115),
+    ];
+
+    /// Those in black and white outside its group.
+    const MONO: [&str; 4] = ["silver-noir", "duotone-amber", "duotone-teal", "solarized"];
+
     #[test]
     fn the_shipped_presets_do_what_their_names_say() {
         let bare = render(&Edit::default());
-        let plain_saturation = mean_saturation(&bare);
+        let mut mono = 0;
         assert_eq!(
             black_fraction(&bare),
             0.0,
             "the frame itself is not crushed"
         );
 
-        let of = |stem: &str| {
-            let (_, text) = SHIPPED.iter().find(|(s, _)| *s == stem).expect("shipped");
-            let preset = Preset::from_json(text).expect("it reads");
-            render(&preset.applied(&Edit::default()))
-        };
-
-        // None of them may crush the picture. A black point is a
-        // per-picture decision, and a shipped preset does not make it.
-        for (stem, _) in SHIPPED {
-            let black = black_fraction(&of(stem));
-            assert!(black < 0.10, "{stem} took {:.1}% to black", black * 100.0);
+        for s in SHIPPED {
+            let preset = Preset::from_json(s.text).expect("it reads");
+            let out = render(&preset.applied(&Edit::default()));
+            // A black point is a per-picture decision, so none of them
+            // may crush the picture. The deep ones, whose look is hard
+            // blacks, take the last stops of this frame's nine, each
+            // to its own limit.
+            let black = black_fraction(&out);
+            let deep = DEEP.iter().find(|(stem, _)| *stem == s.stem);
+            let most = deep.map_or(0.10, |(_, most)| *most);
+            assert!(preset.edit.light.tone.blacks > -0.0301, "{}", s.stem);
+            assert!(
+                black < most,
+                "{} took {:.1}% to black",
+                s.stem,
+                black * 100.0
+            );
+            // Black and white, where it is a look of it, and with no
+            // toning over it, what is left is the rounding of a
+            // neutral to eight bits.
+            assert_eq!(
+                preset.edit.bw.enabled,
+                s.group == "Black and White" || MONO.contains(&s.stem),
+                "{}",
+                s.stem
+            );
+            let g = &preset.edit.grading;
+            let toned = [g.shadows, g.midtones, g.highlights]
+                .iter()
+                .any(|w| w.saturation > 0.0);
+            if preset.edit.bw.enabled && !toned {
+                mono += 1;
+                let left = mean_saturation(&out);
+                assert!(left < 0.05, "{}: {left:.3}", s.stem);
+            }
         }
+        assert!(mono > 0);
+    }
 
-        // Muted Slide is muted: less saturation than the picture came
-        // with, not more. The desaturation has to outweigh a contrast
-        // and two grading wheels for that to hold.
-        let slide = mean_saturation(&of("muted-slide"));
-        assert!(
-            slide < plain_saturation * 0.95,
-            "Muted Slide: {slide:.3} against {plain_saturation:.3}"
-        );
-
-        // Warm Negative is softer than the picture, and also less
-        // saturated, though less so than the slide.
-        let negative = mean_saturation(&of("warm-negative"));
-        assert!(
-            negative < plain_saturation,
-            "Warm Negative: {negative:.3} against {plain_saturation:.3}"
-        );
-
-        // Red-Filter Mono is mono: what is left is the rounding of a
-        // neutral to eight bits.
-        let mono = mean_saturation(&of("red-filter-mono"));
-        assert!(mono < 0.05, "Red-Filter Mono: {mono:.3}");
+    /// A preset whose masks no model has made, laid on a picture and
+    /// written: the masked adjustments change nothing, wherever the
+    /// shape that is missing sits. The polarizers' glints, the
+    /// highlights less the sky and the water, are the case that was
+    /// wrong: with neither made they were the sky's highlights too.
+    #[test]
+    fn a_preset_whose_masks_are_not_made_draws_as_without_them() {
+        let image = a_frame();
+        let write = |edit: &Edit, learned: &Learned| {
+            let settings = crate::export::Settings::default();
+            let source = (image.width as u32, image.height as u32);
+            let out = crate::export::render(
+                &image,
+                edit,
+                &greycard_edit::NoStores,
+                source,
+                &settings,
+                learned,
+                f32::INFINITY,
+                None,
+                Source::SCENE,
+                None,
+                None,
+            );
+            match out.pixels {
+                crate::export::Pixels::Eight(d) => d,
+                _ => unreachable!("eight bit"),
+            }
+        };
+        let mut masked = 0;
+        for s in SHIPPED {
+            let edit = Preset::from_json(s.text).unwrap().applied(&Edit::default());
+            if edit.adjustments.is_empty() {
+                continue;
+            }
+            masked += 1;
+            let mut bare = edit.clone();
+            bare.adjustments.clear();
+            let bare = write(&bare, &Learned::new());
+            assert!(write(&edit, &Learned::new()) == bare, "{}", s.stem);
+            // Made, and found to hold no sky and no water: those masks
+            // are empty and change nothing, and the glints, less
+            // nothing, are every highlight.
+            if s.stem.contains("polarizer") {
+                let mut found = Learned::new();
+                let none = Arc::new(Raster::new(image.height as f32 / image.width as f32));
+                for a in &edit.adjustments {
+                    for i in 0..a.mask.components.len() {
+                        found.insert((a.id, i), none.clone());
+                    }
+                }
+                let got = write(&edit, &found);
+                assert!(got != bare, "{}: no glints", s.stem);
+                let mut glints = edit.clone();
+                glints.adjustments.retain(|a| a.name == "Polarizer glints");
+                assert_eq!(glints.adjustments.len(), 1);
+                assert!(got == write(&glints, &found), "{}", s.stem);
+            }
+        }
+        assert_eq!(masked, 4);
     }
 }
 

@@ -352,6 +352,18 @@ With **Film** on, Auto reads the picture before the film and sets the
 sliders for the film's print. It leaves Blacks at zero there, since the
 paper has a black of its own.
 
+With several frames selected, **Auto** sets each raw among them from
+its own picture, one step in each frame's history. The open frame
+changes as soon as its picture is ready and the ISO of each new raw
+has been read, and the others follow one at a time, as each has to be
+developed first. The jobs list shows how far it is, and **Stop** there
+keeps the frames done and leaves the rest. JPEGs and other pictures,
+read-only frames, frames on a drive that is offline, and frames edited
+or turned while they wait are left as they are, and the status line
+counts them at the end. While the export queue is shown, Auto waits,
+and it goes on when you leave the queue. Another folder ends it; the
+frames done keep their light.
+
 **Highlights**, **Midtones**, and **Shadows** work on areas, not
 single pixels, so the texture inside a sky or a shadow keeps its
 contrast.
@@ -645,7 +657,8 @@ lens**, narrows it further to the lenses whose name, maker, or another
 name for the lens holds every word typed, such as "24-70" or "sigma
 art". It lists the best matches as you type. The line under
 **Lens** names the profile found and its source, lensfun or an Adobe
-profile, or says why none was:
+profile, or the camera where a Fujifilm raw carries its own correction,
+or says why none was:
 
 - "no lens profiles on this machine": click **Get lens profiles**.
 - "the file names no lens": for example a manual or adapted lens. Pick
@@ -947,6 +960,9 @@ size. At the fit zoom you may hardly see it, so check it at 1:1.
 - **Cubic** or **Tabular**: classic film grain, or the finer and more
   even grain of modern film.
 
+While [Film](#film) is on and lays its own grain, that one is drawn and
+this section is dimmed. To use this one, set **Grain** to 0% in **FILM**.
+
 A mask can take the grain away where it reaches, or add more there
 ([Grain in a mask](masks.md#grain-in-a-mask)).
 
@@ -1096,7 +1112,9 @@ Turn on the switch at the title, then choose:
   its grain, so there the switch and **Chroma** are dimmed.
 
 At 0% each is off. Above it, each takes the place of the **HALATION** or
-**GRAIN** section on the Effects tab, which rests.
+**GRAIN** section on the Effects tab, which is dimmed; rest the pointer
+on its title to see why. To use the section instead, set the film's own
+to 0% here (**Luma** and **Chroma** both, with **Split grain** on).
 
 ## What happens without a control
 

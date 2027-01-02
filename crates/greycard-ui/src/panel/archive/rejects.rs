@@ -1802,8 +1802,20 @@ mod tests {
             },
         );
         assert!(c.app.get_archive_running(), "{}", c.app.get_status());
-        assert_eq!(c.land(), 1);
+        assert_eq!(c.land(), 2, "the move, and the cloud's count");
         assert!(crate::cull::rejects_dir(&c.there).join("a.tif").is_file());
+        // Counted now: the archive's next word asks for nothing.
+        crate::library::told(
+            &c.app,
+            crate::library::Told::Background {
+                path: c.nas.join("clients"),
+                launch: false,
+                report: greycard_library::Report::default(),
+                seconds: 0.0,
+                error: None,
+            },
+        );
+        assert_eq!(c.land(), 0);
         crate::STATE.with(|s| *s.borrow_mut() = None);
         c.done();
     }

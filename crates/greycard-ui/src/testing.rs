@@ -10,7 +10,9 @@ use crate::{App, Shared, State, Thumb, grid, install_callbacks};
 mod by_label;
 
 // The helpers the render crate's tests share with these.
-pub(crate) use greycard_engine::testing::{Scratch, linear_dng, monochrome_dng, scratch_dir};
+pub(crate) use greycard_engine::testing::{
+    LinearDng, Scratch, linear_dng, monochrome_dng, scratch_dir, textured,
+};
 pub(crate) use greycard_render::testing::{bar_png, remove_dir_retry};
 
 thread_local! {

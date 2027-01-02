@@ -787,6 +787,32 @@ msgstr ""
 "In de wachtrij voor export. De weergave toont het exportresultaat. Bewerk de "
 "foto vanuit de oorspronkelijke map."
 
+#. LOOK's hover while dimmed; FILM is the section that is on
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "an export is running; rename the look when it is done"
+msgid "FILM sets the look while it is on"
+msgstr "er loopt een export; hernoem de look als die klaar is"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM sets the display curve while it is on"
+msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Profile tone curve takes its place while it is on"
+msgstr ""
+
+#. GRAIN's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM's own grain is used instead. Set it to 0% there to use this one."
+msgstr ""
+
+#. HALATION's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"FILM's own halation is used instead. Set it to 0% there to use this one."
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/app.slint
 msgid "DEVELOP"
@@ -1191,6 +1217,11 @@ msgstr "Neutraal"
 msgid "WHITE BALANCE"
 msgstr "WITBALANS"
 
+#. WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect: this camera records no color"
+msgstr ""
+
 #. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
@@ -1258,6 +1289,11 @@ msgstr "Verzadiging"
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "COLOR MIXER"
 msgstr "KLEURMIXER"
+
+#. COLOR MIXER's hover while dimmed
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect while BLACK & WHITE is on"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Color"
@@ -2150,6 +2186,11 @@ msgstr "Canvas"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "LIGHT"
 msgstr "LICHT"
+
+#. Hover text: Auto in the LIGHT header, with several frames selected
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Sets each selected raw from its own picture"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Exposure"
@@ -5961,6 +6002,12 @@ msgstr "Lokale voorvertoningen maken"
 msgid "Finding masks"
 msgstr "Maskers zoeken"
 
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+#| msgid "Settings"
+msgid "Setting light"
+msgstr "Instellingen"
+
 # draft
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
@@ -6244,27 +6291,67 @@ msgstr "Softproef (in het raster een stapel: zie hieronder)"
 msgid "Rating and sorting"
 msgstr "Waarderen en sorteren"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1 tot 5, 0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "Geen sterren"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "Een waardering geven of wissen"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "Geen sterren"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "Geen sterren"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "Geen sterren"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "Geen sterren"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "Markeren, afwijzen, vlag verwijderen"
 
-#. Keys sheet: the key column for the label keys
+# draft
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6 tot 9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
 
 # draft
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
 
 #: crates/greycard-ui/src/keys.rs
@@ -6679,6 +6766,15 @@ msgid ""
 msgstr ""
 "de afgewezen foto's van {label} verwijderen: {done} van {total}; stopt na "
 "deze foto"
+
+#. Library's toolbar, the cloud button's hover: the
+#. open folder was never backed up, and no archive
+#. answers to count its frames
+#: crates/greycard-ui/src/panel/archive.rs
+#, fuzzy
+#| msgid ", {} backed up"
+msgid "Not backed up yet"
+msgstr ", {} geback-upt"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "Back up..."
@@ -7740,6 +7836,14 @@ msgid "{name} is not in the list."
 msgstr "{name} staat niet in de lijst."
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "Elke standaardvoorinstelling staat in de lijst."
+msgstr[1] "Elke standaardvoorinstelling staat in de lijst."
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} en {last} staan niet in de lijst."
 
@@ -7748,6 +7852,10 @@ msgstr "{names} en {last} staan niet in de lijst."
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "geen configuratiemap om voorinstellingen in te bewaren"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "elke standaardvoorinstelling staat in de lijst"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7837,6 +7945,13 @@ msgstr "{lens} (gemeten op een kleinere sensor)"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{lens} (body unknown)"
 msgstr "{lens} (body onbekend)"
+
+#. Lens section, after the lens name: corrected by the data the camera wrote in the raw
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Camera"
+msgid "camera"
+msgstr "Camera"
 
 #. Lens section, after the lens name: profile from an Adobe .lcp file
 #: crates/greycard-ui/src/panel/assets.rs
@@ -7962,8 +8077,12 @@ msgid "removing {name}: {why}"
 msgstr "{name} verwijderen: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "elke standaardvoorinstelling staat in de lijst"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "de standaardvoorinstellingen terugzetten: {why}"
+msgstr[1] "de standaardvoorinstellingen terugzetten: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"
@@ -7995,6 +8114,120 @@ msgstr "Voorinstellingen"
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "import canceled"
 msgstr "import geannuleerd"
+
+# draft
+#. Status line: Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{done} of {n} frame"
+#| msgid_plural "{done} of {n} frames"
+msgid "Auto set on {n} frame"
+msgid_plural "Auto set on {n} frames"
+msgstr[0] "{done} van {n} foto"
+msgstr[1] "{done} van {n} foto's"
+
+#. Status line: ends "Auto set on 74 frames", as the next five do
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "; {n} not found"
+#| msgid_plural "; {n} not found"
+msgid ", {n} not raw"
+msgid_plural ", {n} not raw"
+msgstr[0] "; {n} niet gevonden"
+msgstr[1] "; {n} niet gevonden"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "read-only"
+msgid ", {n} read-only"
+msgid_plural ", {n} read-only"
+msgstr[0] "alleen-lezen"
+msgstr[1] "alleen-lezen"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{} is offline"
+msgid ", {n} skipped (offline)"
+msgid_plural ", {n} skipped (offline)"
+msgstr[0] "{} is offline"
+msgstr[1] "{} is offline"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "; {n} changed since"
+#| msgid_plural "; {n} changed since"
+msgid ", {n} changed since"
+msgid_plural ", {n} changed since"
+msgstr[0] "; {n} sindsdien gewijzigd"
+msgstr[1] "; {n} sindsdien gewijzigd"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{n} failed"
+#| msgid_plural "{n} failed"
+msgid ", {n} skipped"
+msgid_plural ", {n} skipped"
+msgstr[0] "{n} mislukt"
+msgstr[1] "{n} mislukt"
+
+# draft
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{n} failed"
+#| msgid_plural "{n} failed"
+msgid ", {n} failed"
+msgid_plural ", {n} failed"
+msgstr[0] "{n} mislukt"
+msgstr[1] "{n} mislukt"
+
+#. Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgctxt "watermark place"
+#| msgid "Bottom right"
+msgid "Auto light"
+msgstr "Rechtsonder"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "its head could not be read"
+msgid "its shape could not be read"
+msgstr "het begin kon niet worden gelezen"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "its head could not be read"
+msgid "its sidecar could not be read"
+msgstr "het begin kon niet worden gelezen"
+
+# draft
+#. Status line and jobs list: the frames Auto still had waiting
+#. are in no list now, another folder being open
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "stopped: the folder can no longer be read"
+msgid "Auto stopped: its frames are no longer listed"
+msgstr "gestopt: de map kan niet meer worden gelezen"
+
+# draft
+#. Jobs list: Auto on several frames, by frames done
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{done} of {total} files"
+msgid "{done} of {total}"
+msgstr "{done} van {total} bestanden"
+
+# draft
+#. Status line and jobs list: Auto on several frames, by its Stop
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "stopped"
+msgid "Auto stopped"
+msgstr "gestopt"
 
 #: crates/greycard-ui/src/panel/beside.rs
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -13136,6 +13369,16 @@ msgid_plural "{n} syncs"
 msgstr[0] "{n} synchronisatie"
 msgstr[1] "{n} synchronisaties"
 
+#. Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgid "{n} preset"
+#| msgid_plural "{n} presets"
+msgid "{n} press of Auto"
+msgid_plural "{n} presses of Auto"
+msgstr[0] "{n} voorinstelling"
+msgstr[1] "{n} voorinstellingen"
+
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} undo"
 msgid_plural "{n} undos"
@@ -13246,6 +13489,15 @@ msgid "the sync was not applied to it"
 msgid_plural "the sync was not applied to them"
 msgstr[0] "het synchroniseren is er niet op toegepast"
 msgstr[1] "het synchroniseren is er niet op toegepast"
+
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgid "the undo was not applied to it"
+#| msgid_plural "the undo was not applied to them"
+msgid "Auto was not applied to it"
+msgid_plural "Auto was not applied to them"
+msgstr[0] "het ongedaan maken is er niet op toegepast"
+msgstr[1] "het ongedaan maken is er niet op toegepast"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "the undo was not applied to it"
@@ -13434,18 +13686,18 @@ msgctxt "sort order"
 msgid "Focus"
 msgstr "Scherpte"
 
-#: crates/greycard-ui/src/sync.rs
-msgid "{n} edit waiting for {name}"
-msgid_plural "{n} edits waiting for {name}"
-msgstr[0] "{n} bewerking wacht op {name}"
-msgstr[1] "{n} bewerkingen wachten op {name}"
-
 # draft
 #: crates/greycard-ui/src/sync.rs
 msgid "; {n} cannot tell which copy is its own"
 msgid_plural "; {n} cannot tell which copy are their own"
 msgstr[0] "; bij {n} is onduidelijk welke kopie de eigen is"
 msgstr[1] "; bij {n} is onduidelijk welke kopie de eigen is"
+
+#: crates/greycard-ui/src/sync.rs
+msgid "{n} edit waiting for {name}"
+msgid_plural "{n} edits waiting for {name}"
+msgstr[0] "{n} bewerking wacht op {name}"
+msgstr[1] "{n} bewerkingen wachten op {name}"
 
 #: crates/greycard-ui/src/sync.rs
 msgid "its root"
@@ -13712,6 +13964,15 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1 tot 5, 0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "Een waardering geven of wissen"
+
+#~ msgid "6 to 9"
+#~ msgstr "6 tot 9"
 
 #~ msgid "Selection"
 #~ msgstr "Selectie"

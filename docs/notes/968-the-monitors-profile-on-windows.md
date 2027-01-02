@@ -62,7 +62,7 @@ non-ASCII path or one with an unpaired surrogate comes through as
 Windows has it. A failed call is a `warn` in the log and the next step
 of the chain, never a panic.
 
-**HDR and Auto Color Management.** When a display's
+**HDR and Auto Color Management.** (Corrected by §1182: the state is asked first, and `wideColorEnforced` alone does not mean Windows converts.) When a display's
 `advancedColorEnabled` (HDR) or `wideColorEnforced` (Auto Color
 Management on an SDR display) bit is set, the desktop composes in a
 wide space and converts an SDR window's pixels from sRGB to the

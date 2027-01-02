@@ -4,9 +4,9 @@ use crate::grain_quality::measure::{Case, Model, Window};
 use greycard_edit::Grain;
 
 /// Today's grain, as the export lays it on a flat patch: the field at
-/// each output pixel's middle, in the frame's units (`export.rs`'s
-/// `frame_at`), through [`Grain::apply`] on the encoded value, as
-/// `finish_pixel_output` has it. The same whatever the case asks: there
+/// each output pixel's middle, in the frame's units
+/// (`export/rendering.rs`'s `frame_at`), through [`Grain::apply`] on the
+/// encoded value, as `finish_pixel_output` has it. The same whatever the case asks: there
 /// is no choice of the grain's color, and in a black and white picture
 /// the grain is added after the conversion, which does not reach it.
 pub struct Today(pub Grain);

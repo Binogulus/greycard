@@ -1012,6 +1012,7 @@ pub fn hdr_of(
         denoised,
         headroom_stops: headroom.log2(),
         lens_corrected: false,
+        lens_tables: ref_frame.shot.lens_tables,
         heads,
         wholes,
         unread: None,
@@ -1621,7 +1622,8 @@ impl Drop for Reserved {
 }
 
 /// Whether `a` and `b` name one file: by their canonical paths, the
-/// folder's alone for a file not there yet.
+/// folder's alone for a file not there yet; and on Unix by the file
+/// itself, so a hard link is seen too.
 fn same_file(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| {
         std::fs::canonicalize(p).ok().or_else(|| {
@@ -1629,10 +1631,27 @@ fn same_file(a: &Path, b: &Path) -> bool {
             Some(std::fs::canonicalize(dir).ok()?.join(p.file_name()?))
         })
     };
-    match (canon(a), canon(b)) {
+    let one_path = match (canon(a), canon(b)) {
         (Some(a), Some(b)) => a == b,
         _ => a == b,
+    };
+    one_path || one_inode(a, b)
+}
+
+/// Whether two paths lead to one file on one device.
+#[cfg(unix)]
+fn one_inode(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.metadata(), b.metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
     }
+}
+
+/// Windows has no stable call for it in the standard library.
+#[cfg(not(unix))]
+fn one_inode(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// Whether frame `f` moved off the reference, and if it did, `f`
@@ -2104,6 +2123,32 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), b"kept");
         drop(held);
         assert!(!folder.exists());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A hard link to one of the frames is the same file under another
+    /// name: refused with the same error, even when asked to overwrite,
+    /// while another file beside it is still accepted.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_link_to_a_frame_is_refused() {
+        let (dir, files) = bracket("hard-link", [0; 3]);
+        let sources = Files(&files);
+        let link = dir.join("alias.dng");
+        std::fs::hard_link(&files[1], &link).expect("a hard link");
+        let refused = hold(&sources, &link, OnExists::Overwrite)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            refused,
+            "IMG_1.dng is one of the frames: a merge is never written over its frames"
+        );
+        let other = dir.join("other.dng");
+        std::fs::write(&other, b"other").unwrap();
+        let held = hold(&sources, &other, OnExists::Overwrite).unwrap();
+        assert_eq!(held.out(), other);
+        drop(held);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

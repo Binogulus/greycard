@@ -90,6 +90,8 @@ Hasselblad X2D 100C, and GoPro HERO9 Black raws.
   runner. Its AI features run on the CPU alone, and I haven't run it
   on an ARM machine myself, so how its GPU drawing fares on every
   driver is unknown.
+- No HDR or 10-bit display output yet; editing and exports are
+  unaffected. On KDE, set MONITOR to sRGB.
 
 ## Install
 

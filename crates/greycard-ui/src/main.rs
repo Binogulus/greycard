@@ -26,6 +26,8 @@ mod chooser;
 mod clipboard;
 #[cfg(test)]
 mod data_for_tests;
+#[cfg(test)]
+mod dimmed;
 mod edited;
 mod entry;
 mod finder;
@@ -919,6 +921,7 @@ impl State {
                 mask_clipboard: None,
             },
             work: owners::Work {
+                auto_light: Default::default(),
                 exporting: None,
                 export_held: Vec::new(),
                 export_gathered: Vec::new(),
@@ -1205,6 +1208,8 @@ impl State {
                 reasks: Default::default(),
                 quiet: Default::default(),
                 opened_shapes: HashMap::new(),
+                preset_shapes: HashMap::new(),
+                none_found: Vec::new(),
                 sought: Default::default(),
                 store: None,
                 lens: LensReport::NoDatabase,

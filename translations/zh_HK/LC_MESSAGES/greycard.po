@@ -706,6 +706,32 @@ msgstr "關於 greycard"
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr "已排入匯出隊列，顯示的是匯出後的樣子。請到它所在的資料夾中編輯。"
 
+#. LOOK's hover while dimmed; FILM is the section that is on
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "an export is running; rename the look when it is done"
+msgid "FILM sets the look while it is on"
+msgstr "正在匯出；請在完成後再重新命名風格"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM sets the display curve while it is on"
+msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Profile tone curve takes its place while it is on"
+msgstr ""
+
+#. GRAIN's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM's own grain is used instead. Set it to 0% there to use this one."
+msgstr ""
+
+#. HALATION's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"FILM's own halation is used instead. Set it to 0% there to use this one."
+msgstr ""
+
 #: crates/greycard-slint/ui/app.slint
 msgid "DEVELOP"
 msgstr "修圖"
@@ -1079,6 +1105,11 @@ msgstr "中性色"
 msgid "WHITE BALANCE"
 msgstr "白平衡"
 
+#. WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect: this camera records no color"
+msgstr ""
+
 #. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
@@ -1146,6 +1177,11 @@ msgstr "飽和度"
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "COLOR MIXER"
 msgstr "混色器"
+
+#. COLOR MIXER's hover while dimmed
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect while BLACK & WHITE is on"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Color"
@@ -1986,6 +2022,11 @@ msgstr "畫布"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "LIGHT"
 msgstr "光線"
+
+#. Hover text: Auto in the LIGHT header, with several frames selected
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Sets each selected raw from its own picture"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Exposure"
@@ -5420,6 +5461,12 @@ msgstr "正在產生本地預覽"
 msgid "Finding masks"
 msgstr "正在尋找遮罩"
 
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+#| msgid "Settings"
+msgid "Setting light"
+msgstr "設定"
+
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
 msgid "{n} failed"
@@ -5651,26 +5698,63 @@ msgstr "軟打樣（在網格中為堆疊：見下文）"
 msgid "Rating and sorting"
 msgstr "星級與排序"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1 到 5、0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "未評分"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "設定星級，或清除星級"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "未評分"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "未評分"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "未評分"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "未評分"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "留用、排除、取消旗標"
 
-#. Keys sheet: the key column for the label keys
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6 到 9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "紅色、黃色、綠色或藍色標籤（再按一次清除）"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "紅色、黃色、綠色或藍色標籤（再按一次清除）"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "紅色、黃色、綠色或藍色標籤（再按一次清除）"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "紅色、黃色、綠色或藍色標籤（再按一次清除）"
 
 #: crates/greycard-ui/src/keys.rs
@@ -6039,6 +6123,15 @@ msgid ""
 "deleting the rejects from {label}: {done} of {total}; stopping after this "
 "frame"
 msgstr "正在從 {label} 刪除排除的相片：{done}/{total}；完成這張後停止"
+
+#. Library's toolbar, the cloud button's hover: the
+#. open folder was never backed up, and no archive
+#. answers to count its frames
+#: crates/greycard-ui/src/panel/archive.rs
+#, fuzzy
+#| msgid ", {} backed up"
+msgid "Not backed up yet"
+msgstr "，已備份 {}"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "Back up..."
@@ -6940,6 +7033,13 @@ msgid "{name} is not in the list."
 msgstr "{name} 不在清單中。"
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "所有內建預設都在清單中。"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} 和 {last} 不在清單中。"
 
@@ -6947,6 +7047,10 @@ msgstr "{names} 和 {last} 不在清單中。"
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "沒有可儲存預設的設定資料夾"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "所有內建預設都在清單中"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7031,6 +7135,13 @@ msgstr "{lens}（在較小的感光元件上測得）"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{lens} (body unknown)"
 msgstr "{lens}（機身未知）"
+
+#. Lens section, after the lens name: corrected by the data the camera wrote in the raw
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Camera"
+msgid "camera"
+msgstr "相機"
 
 #. Lens section, after the lens name: profile from an Adobe .lcp file
 #: crates/greycard-ui/src/panel/assets.rs
@@ -7146,8 +7257,11 @@ msgid "removing {name}: {why}"
 msgstr "移除 {name} 時出錯：{why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "所有內建預設都在清單中"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "還原內建預設時出錯：{why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"
@@ -7178,6 +7292,105 @@ msgstr "預設"
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "import canceled"
 msgstr "已取消匯入"
+
+#. Status line: Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{done} of {n} frame"
+#| msgid_plural "{done} of {n} frames"
+msgid "Auto set on {n} frame"
+msgid_plural "Auto set on {n} frames"
+msgstr[0] "{done}/{n} 張相片"
+
+#. Status line: ends "Auto set on 74 frames", as the next five do
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "; {n} not found"
+#| msgid_plural "; {n} not found"
+msgid ", {n} not raw"
+msgid_plural ", {n} not raw"
+msgstr[0] "；{n} 張找不到"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "read-only"
+msgid ", {n} read-only"
+msgid_plural ", {n} read-only"
+msgstr[0] "唯讀"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{} is offline"
+msgid ", {n} skipped (offline)"
+msgid_plural ", {n} skipped (offline)"
+msgstr[0] "{} 已離線"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "; {n} changed since"
+#| msgid_plural "; {n} changed since"
+msgid ", {n} changed since"
+msgid_plural ", {n} changed since"
+msgstr[0] "；{n} 張此後已變更"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{n} failed"
+#| msgid_plural "{n} failed"
+msgid ", {n} skipped"
+msgid_plural ", {n} skipped"
+msgstr[0] "{n} 個失敗"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{n} failed"
+#| msgid_plural "{n} failed"
+msgid ", {n} failed"
+msgid_plural ", {n} failed"
+msgstr[0] "{n} 個失敗"
+
+#. Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgctxt "watermark place"
+#| msgid "Bottom right"
+msgid "Auto light"
+msgstr "右下"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "its head could not be read"
+msgid "its shape could not be read"
+msgstr "無法讀取其檔案頭"
+
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "its head could not be read"
+msgid "its sidecar could not be read"
+msgstr "無法讀取其檔案頭"
+
+#. Status line and jobs list: the frames Auto still had waiting
+#. are in no list now, another folder being open
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "stopped: the folder can no longer be read"
+msgid "Auto stopped: its frames are no longer listed"
+msgstr "已停止：已無法讀取該資料夾"
+
+#. Jobs list: Auto on several frames, by frames done
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "{done} of {total} files"
+msgid "{done} of {total}"
+msgstr "{done}/{total} 個檔案"
+
+#. Status line and jobs list: Auto on several frames, by its Stop
+#: crates/greycard-ui/src/panel/auto_light_all.rs
+#, fuzzy
+#| msgid "stopped"
+msgid "Auto stopped"
+msgstr "已停止"
 
 #: crates/greycard-ui/src/panel/beside.rs
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -11560,6 +11773,15 @@ msgid "{n} sync"
 msgid_plural "{n} syncs"
 msgstr[0] "{n} 次同步"
 
+#. Auto in the Light section, pressed on several frames
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgid "{n} preset"
+#| msgid_plural "{n} presets"
+msgid "{n} press of Auto"
+msgid_plural "{n} presses of Auto"
+msgstr[0] "{n} 個預設"
+
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} undo"
 msgid_plural "{n} undos"
@@ -11651,6 +11873,14 @@ msgstr[0] "未套用貼上"
 msgid "the sync was not applied to it"
 msgid_plural "the sync was not applied to them"
 msgstr[0] "未套用同步"
+
+#: crates/greycard-ui/src/rows.rs
+#, fuzzy
+#| msgid "the undo was not applied to it"
+#| msgid_plural "the undo was not applied to them"
+msgid "Auto was not applied to it"
+msgid_plural "Auto was not applied to them"
+msgstr[0] "未套用復原"
 
 #: crates/greycard-ui/src/rows.rs
 msgid "the undo was not applied to it"
@@ -11826,14 +12056,14 @@ msgid "Focus"
 msgstr "對焦"
 
 #: crates/greycard-ui/src/sync.rs
-msgid "{n} edit waiting for {name}"
-msgid_plural "{n} edits waiting for {name}"
-msgstr[0] "{n} 項編輯正在等待 {name}"
-
-#: crates/greycard-ui/src/sync.rs
 msgid "; {n} cannot tell which copy is its own"
 msgid_plural "; {n} cannot tell which copy are their own"
 msgstr[0] "；{n} 項無法判斷哪個副本屬於自己"
+
+#: crates/greycard-ui/src/sync.rs
+msgid "{n} edit waiting for {name}"
+msgid_plural "{n} edits waiting for {name}"
+msgstr[0] "{n} 項編輯正在等待 {name}"
 
 #: crates/greycard-ui/src/sync.rs
 msgid "its root"
@@ -12068,6 +12298,15 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1 到 5、0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "設定星級，或清除星級"
+
+#~ msgid "6 to 9"
+#~ msgstr "6 到 9"
 
 #~ msgid "Selection"
 #~ msgstr "選取範圍"

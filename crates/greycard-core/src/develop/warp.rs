@@ -229,6 +229,7 @@ struct Geometry {
     cx: f64,
     cy: f64,
     radius: f64,
+    short: bool,
 }
 
 impl Geometry {
@@ -242,6 +243,7 @@ impl Geometry {
             cx,
             cy,
             radius: far_x.hypot(far_y).max(f64::MIN_POSITIVE),
+            short: warp.planes.iter().all(short_radial),
         }
     }
 
@@ -251,7 +253,7 @@ impl Geometry {
         let dx = (x + self.at.x - self.cx) / self.radius;
         let dy = (y + self.at.y - self.cy) / self.radius;
         let rr = (dx * dx + dy * dy).min(1.0);
-        let ratio = ratio(plane, rr, reciprocal);
+        let ratio = ratio(plane, rr, reciprocal, self.short);
         let [kt0, kt1] = plane.tangential;
         let tan_x = kt1 * (rr + 2.0 * dx * dx) + 2.0 * kt0 * dx * dy;
         let tan_y = kt0 * (rr + 2.0 * dy * dy) + 2.0 * kt1 * dx * dy;
@@ -265,12 +267,25 @@ impl Geometry {
     }
 }
 
+fn short_radial(plane: &WarpPlane) -> bool {
+    plane.radial[7..].iter().all(|&k| k == 0.0)
+}
+
 /// The radial polynomial's ratio of source to corrected radius at the
 /// squared radius `rr`, the radius held to the plane's valid range.
-fn ratio(plane: &WarpPlane, rr: f64, reciprocal: bool) -> f64 {
+fn ratio(plane: &WarpPlane, rr: f64, reciprocal: bool, short: bool) -> f64 {
     let (lo, hi) = plane.valid;
     let r = rr.clamp(lo * lo, hi * hi).sqrt();
-    let poly = plane.radial.iter().rev().fold(0.0, |acc, k| acc * r + k);
+    // WarpRectilinear only uses powers through six. Keep the order of
+    // the remaining terms, including the zero coefficients between them.
+    let poly = if short {
+        plane.radial[..7]
+            .iter()
+            .rev()
+            .fold(0.0, |acc, k| acc * r + k)
+    } else {
+        plane.radial.iter().rev().fold(0.0, |acc, k| acc * r + k)
+    };
     if reciprocal { 1.0 / poly } else { poly }
 }
 
@@ -325,6 +340,49 @@ mod tests {
         (0..height)
             .flat_map(|y| (0..width).flat_map(move |x| [x as f32, y as f32, (x + y) as f32]))
             .collect()
+    }
+
+    #[test]
+    fn short_and_long_warps_match_the_full_polynomial() {
+        for last in 6..RADIAL_TERMS {
+            let mut plane = radial(&[
+                (0, 1.0),
+                (1, 0.01),
+                (2, -0.125),
+                (3, -0.02),
+                (4, 0.03125),
+                (5, 0.003),
+                (last, -0.015625),
+            ]);
+            assert_eq!(short_radial(&plane), last == 6);
+            plane.valid = (0.15, 0.9);
+            for rr in [0.0_f64, 0.17, 0.64, 1.0] {
+                let (lo, hi) = plane.valid;
+                let r = rr.clamp(lo * lo, hi * hi).sqrt();
+                let full = plane.radial.iter().rev().fold(0.0, |acc, k| acc * r + k);
+                assert_eq!(
+                    ratio(&plane, rr, false, short_radial(&plane)).to_bits(),
+                    full.to_bits()
+                );
+                assert_eq!(
+                    ratio(&plane, rr, true, short_radial(&plane)).to_bits(),
+                    (1.0 / full).to_bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_higher_term_in_blue_keeps_the_full_warp() {
+        let mut lens = warp(vec![
+            WarpPlane::identity(),
+            WarpPlane::identity(),
+            radial(&[(0, 1.0), (14, 1.0)]),
+        ]);
+        lens.reciprocal = true;
+        let out = warp_rgb(&ramps(8, 6), 8, 6, whole(8, 6), &[lens]);
+        // At the corner r = 1, so blue reads halfway to (4, 3).
+        assert_eq!(&out[..3], &[0.0, 0.0, 3.5]);
     }
 
     /// The identity moves nothing, to the bit.

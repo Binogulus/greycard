@@ -423,7 +423,7 @@ pub(super) fn run(
                     REMOVE_BY_TEST.with(|r| *r.borrow_mut() = Some(make));
                     remove_by_test(&mut ai);
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "testing"))]
                 if let Some(f) = q.depth_by_test.take() {
                     ai.depth_by_test = Some(f);
                 }
@@ -544,6 +544,10 @@ pub(super) fn run(
                     q.drop_sessions = false;
                     ai.drop_sessions();
                     greycard_ai::remove::let_go_unet();
+                }
+                if q.auto_light_over && q.auto_light.is_empty() && q.exports.is_empty() {
+                    q.auto_light_over = false;
+                    set_ai = None;
                 }
                 for (id, of) in std::mem::take(&mut q.fills_again) {
                     fill_again(&mut ai, id, of.as_deref(), opened_path.as_deref());
@@ -748,6 +752,9 @@ pub(super) fn run(
                     break job;
                 }
                 if let Some(job) = q.people_on.pop_front() {
+                    break job;
+                }
+                if let Some(job) = q.auto_light.pop_front() {
                     break job;
                 }
                 // Not while a frame is open in the editor: a decode and
@@ -1451,6 +1458,128 @@ pub(super) fn run(
             }
             deliver(Outcome::PersonOn {
                 batch: job.batch,
+                frame: job.frame,
+                found,
+            });
+            continue;
+        }
+        // Auto's light of a frame not open, developed on the side with an
+        // export's models. Stopped before it began, it is passed over; a
+        // panic in it is that frame's answer.
+        if let Job::AutoLight(job) = job {
+            let found = if job.stop.is_stopped() {
+                Err(NoAutoLight::Stopped)
+            } else {
+                if let (Some(shelf), Some(b)) = (shelf.as_ref(), base.as_mut()) {
+                    shelf.let_go_rested(b);
+                }
+                let lent = Arc::new(Mutex::new(shelf.take()));
+                // Short after its tries, tried once more with the card
+                // given back, as an export's frame is.
+                let mut tried_again = false;
+                let held = loop {
+                    let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let other = set_ai.get_or_insert_with(|| fresh_ai(&test_store));
+                        #[cfg(any(test, feature = "testing"))]
+                        {
+                            other.fill_by_test = other.fill_by_test.or(ai.fill_by_test);
+                            other.depth_by_test = other.depth_by_test.or(ai.depth_by_test);
+                        }
+                        #[cfg(test)]
+                        if let Some(free) = ai.free_memory_by_test {
+                            other.free_memory_by_test = Some(free);
+                            other.set_providers_by_test(vec![
+                                greycard_ai::Provider::WebGpu,
+                                greycard_ai::Provider::Cpu,
+                            ]);
+                        }
+                        let stop = job.stop.clone();
+                        other.set_patience(Some(crate::ai::Patience {
+                            tries: crate::ai::PATIENT_TRIES,
+                            // A test's frame asks again at once.
+                            wait: if cfg!(test) {
+                                std::time::Duration::ZERO
+                            } else {
+                                crate::ai::PATIENT_WAIT
+                            },
+                            canceled: Arc::new(move || stop.is_stopped()),
+                        }));
+                        // A removal at 1024 falls to 512 only then.
+                        other.set_fill_fallback(tried_again);
+                        other.set_card_release(gpu.as_ref().map(card_release));
+                        let let_go = unified::shelf_let_go(&lent, opened_path.clone());
+                        other.set_shelf_let_go(Some(let_go));
+                        auto_light_other(
+                            &job,
+                            other,
+                            (
+                                std::iter::once(&mut ai)
+                                    .chain(masks_ai.as_mut())
+                                    .chain(people_ai.as_mut())
+                                    .collect(),
+                                unified::open_bytes(base.as_ref(), gpu.as_ref()),
+                            ),
+                            cache.as_ref(),
+                            lenses.as_deref(),
+                            &mut gpu,
+                            &deliver,
+                        )
+                    }));
+                    if !tried_again
+                        && matches!(held, Ok(Err(NoAutoLight::Failed(_))))
+                        && set_ai.as_ref().is_some_and(Ai::short_failed)
+                    {
+                        let others = [&mut people_ai, &mut set_ai, &mut masks_ai];
+                        let gave = give_back(&mut ai, others, true, lock);
+                        let large = set_ai.as_mut().is_some_and(Ai::card_given_back);
+                        if gave || large {
+                            tried_again = true;
+                            tracing::info!("the card given back; the frame tried again");
+                            continue;
+                        }
+                    }
+                    break held;
+                };
+                if let Some(other) = set_ai.as_mut() {
+                    other.set_patience(None);
+                    other.set_fill_fallback(false);
+                    other.set_card_release(None);
+                    other.set_shelf_let_go(None);
+                    // Said to nobody: the picture is not kept.
+                    other.take_stepped_down();
+                }
+                shelf = unified::take_lent(&lent);
+                let found = held.unwrap_or_else(|payload| {
+                    let why = panic_message(payload.as_ref());
+                    lost_seen |= says_lost(&why);
+                    // As after an export's frame that panicked.
+                    discard_base(&mut base, gpu.as_ref());
+                    ai.forget(opened_path.clone());
+                    set_ai = None;
+                    Err(NoAutoLight::Failed(format!("the worker panicked: {why}")))
+                });
+                // A device its walk let go is gone for the open frame too.
+                if gpu.is_none()
+                    && let Some(b) = base.as_mut()
+                {
+                    b.kept.forget_device();
+                }
+                depth_made(
+                    &edited,
+                    &ai,
+                    (&job.frame.path, &job.edit, job.turn),
+                    &deliver,
+                );
+                give_back(
+                    &mut ai,
+                    [&mut people_ai, &mut set_ai, &mut masks_ai],
+                    false,
+                    lock,
+                );
+                found
+            };
+            deliver(Outcome::AutoLight {
+                run: job.run,
                 frame: job.frame,
                 found,
             });
@@ -3075,10 +3204,7 @@ pub(super) fn run(
                             model,
                         ) {
                             Ok((made, print)) => {
-                                ai.given(key, &shape, model, print, b.print);
-                                if made.part.is_none() {
-                                    ai.gave_raster(key, b.turn, &shape, &made.raster);
-                                }
+                                ai.answered(key, b.turn, &shape, model, print, b.print, &made);
                                 Outcome::Mask {
                                     key,
                                     shape,
@@ -3403,9 +3529,10 @@ pub(super) fn run(
             | Job::ExportSet { .. }
             | Job::ExportFrame { .. }
             | Job::PersonOn(_)
+            | Job::AutoLight(_)
             | Job::Keep { .. } => {
                 unreachable!(
-                    "fetches and thumbnails run on threads of their own; the device, a set's frames, a save and a person looked for are taken above"
+                    "fetches and thumbnails run on threads of their own; the device, a set's frames, a save, a person looked for, and Auto on another frame are taken above"
                 )
             }
         }));

@@ -5449,6 +5449,25 @@ fn the_color_masks_dropper_stays_with_its_shape() {
     }
 }
 
+/// It goes down too for a change of the film it has off, which would
+/// show nothing: a preset's.
+#[test]
+fn the_color_masks_dropper_goes_down_for_a_film() {
+    use greycard_edit::preset::{Entry, Preset, Section};
+    let (app, state, _worker) = a_frame_with_a_mask();
+    a_color_shape_under_a_film(&app, &state);
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film.exposure = 1.0;
+    state.borrow_mut().develop.presets = vec![Entry {
+        path: std::path::PathBuf::new(),
+        preset: Preset::from_edit("Film", &edit, &[Section::Film]),
+    }];
+    app.invoke_preset_applied(0);
+    assert_eq!(app.get_picking(), "");
+    assert_eq!(state.borrow().develop.edit.film.exposure, 1.0);
+    assert!(film_sent(&app, &state));
+}
+
 /// A Color pick under a film reads the scene's color, not the print's
 /// on screen when the dropper was taken up; and its word on a color
 /// nearly grey is still there once the film's develop lands. Skipped

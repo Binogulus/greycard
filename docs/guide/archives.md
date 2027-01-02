@@ -70,9 +70,16 @@ later; it skips what already arrived.
 
 ### The cloud's count
 
-Once a folder has been backed up, the cloud button's words say what has
-changed since (rest the pointer on it), such as "3 frames not on
-Archive" or "All on Archive". Click it to back up the rest.
+The cloud button's words say what in the open folder is not backed up
+(rest the pointer on it), such as "3 frames not on Archive" or "All on
+Archive". Click it to back up the rest.
+
+A dot on the cloud means something in the folder is not backed up:
+frames that are not on the archive, or edits still waiting for it,
+such as "3 edits waiting for Archive". A library folder that was never
+backed up has the dot too; with the archive offline, its words are
+"Not backed up yet". A folder opened from outside the library is
+counted once you have backed it up.
 
 "Not known" in the count means greycard could not tell without
 reading the whole file. The **Back up** menu checks those fully.

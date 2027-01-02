@@ -97,6 +97,8 @@ export component Section inherits VerticalLayout {
     // `action-enabled` is false.
     in property <bool> action-button: false;
     in property <bool> action-enabled: true;
+    // The button's words at the pointer after a rest; empty for none.
+    in property <string> action-tip;
     // A reset at the header's right, left of the switch or of its
     // room: a click puts the whole section back to what a new edit
     // has, as one step, and leaves the fold and the section's place as
@@ -124,6 +126,11 @@ export component Section inherits VerticalLayout {
     // off and is dead, the body is dimmed, and `on` keeps what it was
     // for when it acts again.
     in property <bool> superseded: false;
+    // Why, in a line: at the pointer after a rest on the header or its
+    // dead switch while `superseded`, and to a screen reader. Empty for
+    // none.
+    in property <string> superseded-why;
+    property <string> why: root.superseded ? root.superseded-why : "";
     in-out property <bool> collapsed: false;
     // A header that moves its section by a drag, in a SectionStack: the
     // stack works out where it lands and says at the release whether
@@ -163,12 +170,17 @@ export component Section inherits VerticalLayout {
             root.reorder-armed = root.reorderable && e.button == PointerEventButton.left;
             root.reorder-down-y = y;
             root.reorder-dragging = false;
-        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+        } else if (e.kind == PointerEventKind.up) {
             // Released off the header, no click follows: the drop is here.
             // Over it, the click came first and has had it.
-            root.reorder-finish(e.kind == PointerEventKind.up);
+            root.reorder-finish(true);
             root.reorder-armed = false;
         }
+    }
+    // The pointer's grab lost: nothing moves.
+    function reorder-cancel() {
+        root.reorder-finish(false);
+        root.reorder-armed = false;
     }
     function reorder-motion(x: length, y: length) {
         if (!root.reorder-armed) { return; }
@@ -336,18 +348,25 @@ export component Section inherits VerticalLayout {
             background: root.lit ? Theme.head-hover : Theme.head;
             animate background { duration: Theme.quick; }
         }
-        row := TouchArea {
+        row := TipArea {
+            // Not while the section is dragged, over the drag.
+            words: root.reorder-dragging ? "" : root.why;
             // To a screen reader the fold: a button named by the
             // section's title, open or folded, whose press folds it as
             // a click does.
             accessible-role: button;
             accessible-label: root.title;
+            accessible-description: root.why;
             accessible-expandable: true;
             accessible-expanded: !root.collapsed;
             accessible-action-default => { root.fold-clicked(); }
             accessible-action-expand => { if (root.collapsed) { root.fold-clicked(); } }
             mouse-cursor: root.reorder-dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-            pointer-event(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            // The area's own callbacks, not `pointer-event`, which is
+            // what takes its words down.
+            down(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            up(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            canceled => { root.reorder-cancel(); }
             moved => { root.reorder-motion(self.absolute-position.x + self.mouse-x,
                 self.absolute-position.y + self.mouse-y); }
             clicked => { root.header-clicked(); }
@@ -420,6 +439,7 @@ export component Section inherits VerticalLayout {
                             y: (parent.height - self.height) / 2;
                             text: root.action;
                             enabled: root.action-enabled;
+                            words: root.action-tip;
                             clicked => { root.action-clicked(); }
                         }
                     }
@@ -568,6 +588,7 @@ export component Section inherits VerticalLayout {
                 checked <=> root.on;
                 enabled: !root.superseded;
                 force-off: root.superseded;
+                tip: root.why;
                 y: (parent.height - self.height) / 2;
                 toggled => { root.switched(); }
             }

@@ -10,6 +10,8 @@ use crate::{export_queue, queue, sheet, sync};
 /// their queue and the settings they keep, and the writes to the
 /// archives' copies.
 pub(crate) struct Work {
+    /// Auto in the Light section over a selection, while it runs.
+    pub(crate) auto_light: crate::panel::auto_light_all::All,
     /// A set being exported, until its last frame is done with: held
     /// to cancel it and to know its outcomes from a stale set's.
     pub(crate) exporting: Option<Arc<queue::Set>>,

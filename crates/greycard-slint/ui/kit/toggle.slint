@@ -12,6 +12,9 @@ export component Switch inherits Rectangle {
     // section has taken over, which keeps what it was set to for
     // when it is handed back.
     in property <bool> force-off: false;
+    /// Why the switch stands down, when that wants saying: at the
+    /// pointer after a rest, dead or not, and to a screen reader.
+    in property <string> tip;
     callback toggled();
     width: 28px;
     height: 16px;
@@ -23,6 +26,7 @@ export component Switch inherits Rectangle {
     accessible-label: root.label;
     accessible-checkable: true;
     accessible-checked: root.shown;
+    accessible-description: root.tip;
     accessible-enabled: root.enabled;
     // A screen reader's press is a click.
     accessible-action-default => {
@@ -67,7 +71,8 @@ export component Switch inherits Rectangle {
     // Enabled either way: a disabled switch takes the press and does
     // nothing, so it never falls through to the header row under it,
     // which would fold the section.
-    ta := TouchArea {
+    ta := TipArea {
+        words: root.tip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             if (root.enabled) {

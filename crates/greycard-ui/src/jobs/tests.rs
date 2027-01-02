@@ -856,6 +856,7 @@ fn the_clock_runs_when_and_only_when_something_turns() {
         Kind::Film,
         Kind::Previews,
         Kind::Masks,
+        Kind::AutoLight,
     ];
     let (mut frozen, mut idle) = (0, 0);
     let mut first = None;
@@ -869,7 +870,7 @@ fn the_clock_runs_when_and_only_when_something_turns() {
             let what = format!("{op}");
             match (op, id) {
                 (0 | 1, _) | (_, None) => {
-                    let kind = kinds[rand(10) as usize];
+                    let kind = kinds[rand(11) as usize];
                     let total = [0, 0, 5][rand(3) as usize];
                     let id = if kind == Kind::Index {
                         let key = ["a", "b", "c", FOLDER_KEY][rand(4) as usize];

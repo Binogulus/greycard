@@ -1023,12 +1023,13 @@ fn auto_picture(
 /// One step of the history, under the button's name; only those five
 /// sliders change, and pressing it again changes nothing. A raw's
 /// develop only, and only once it is up: a miss is logged, not said.
-pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
+/// Whether the picture was read, its light moved or not.
+pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) -> bool {
     if crate::panel::queue_view::refused(st, "auto light") {
-        return;
+        return false;
     }
     let Some(c) = st.current else {
-        return;
+        return false;
     };
     // A panel still showing a stand-in is never recorded as a state,
     // as a preset's is not.
@@ -1036,61 +1037,50 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
         && let Some(why) = crate::rows::not_kept(st, c)
     {
         app.set_status(why.into());
-        return;
+        return false;
     }
     if st.culling.cull.is_some() || own_develop(st).is_none() {
         tracing::info!("auto light: the open frame's develop is not up yet");
-        return;
+        return false;
     }
     // Any change shows the edit again, this one too, even where Auto then
     // waits for the edit's own print.
     crate::panel::original::off(st, app, false);
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
-    if !draws_the_edits_film(st, &edit) {
-        return;
+    if !greycard_engine::auto_light::on_its_film(
+        drawn_kind(st),
+        &st.develop.drawn_guide,
+        &edit.film,
+    ) {
+        return false;
     }
-    let set = match drawn_kind(st) {
-        kind @ finish::Source::Scene(_) => {
-            let Some((grid, _)) = auto_white_grid(st) else {
-                tracing::info!("auto light: the picture could not be read");
-                return;
-            };
-            let kind = kind.lifted(&edit);
-            let baseline = kind.baseline(&edit.light);
-            let headroom = kind.auto_headroom(&st.develop.drawn_guide);
-            let histogram = greycard_edit::auto::Histogram::of_pixels(&grid);
-            let set = greycard_edit::auto::auto_light_kept(&histogram, baseline, headroom);
-            tracing::info!(
-                "auto light: middle {:+.2}, 0.5/50/99.5% {:+.2} {:+.2} {:+.2} stops, baseline {baseline:.2}, headroom {:.2}: {set:?}",
-                histogram.trimmed_mean(0.1, 0.9),
-                histogram.quantile(0.005),
-                histogram.quantile(0.5),
-                histogram.quantile(0.995),
-                kind.headroom(),
-            );
-            set
-        }
-        // What is drawn is the print: Auto reads the scene it was made
-        // of, which came with it.
-        finish::Source::Film(print) => {
-            let before = st.develop.drawn_guide.before_film.as_ref();
-            let Some(set) = before.and_then(|b| b.auto_light(print, &edit)) else {
-                tracing::info!("auto light: no raw's scene under the film");
-                return;
-            };
-            tracing::info!("auto light: over a film's print: {set:?}");
-            set
-        }
-        finish::Source::Display => {
-            tracing::info!("auto light: not a raw");
-            return;
-        }
+    let set = greycard_engine::auto_light::of_develop(
+        drawn_kind(st),
+        &st.develop.drawn_guide,
+        &edit,
+        || auto_white_grid(st).map(|(grid, _)| grid),
+    );
+    let Some(set) = set else {
+        return false;
     };
     let mut auto = edit.clone();
     auto.light = set.applied(&edit.light);
-    if auto == edit {
-        return;
+    if auto != edit {
+        record_auto_light(st, c, edit, auto);
+        crate::panel::history::take_current(st, app, worker);
     }
+    true
+}
+
+/// `auto`, the open frame `c`'s edit under Auto's light, as one step of
+/// its history after `edit`, the panel's; the panel shows it once it is
+/// taken.
+pub(crate) fn record_auto_light(
+    st: &mut State,
+    c: usize,
+    edit: greycard_edit::Edit,
+    auto: greycard_edit::Edit,
+) {
     if let Some(edit) = crate::panel::edit::panel_state(st, edit)
         && let Some(mut line) = st.line_mut(c)
     {
@@ -1099,29 +1089,6 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
     if let Some(mut line) = st.line_mut(c) {
         line.record_as(auto, Some(greycard_edit::history::AUTO_LIGHT.to_string()));
     }
-    crate::panel::history::take_current(st, app, worker);
-}
-
-/// Whether the picture drawn is on the film `edit` asks for, or on none
-/// as it asks for none, so what Auto reads of it is what its sliders
-/// act on; logged where it is not: a film just switched, or changed,
-/// whose develop has not landed, or the Original's scene under it.
-fn draws_the_edits_film(st: &State, edit: &greycard_edit::Edit) -> bool {
-    let drawn = match drawn_kind(st) {
-        // No Auto either way, which the caller says.
-        finish::Source::Display => return true,
-        finish::Source::Scene(_) => None,
-        finish::Source::Film(_) => match &st.develop.drawn_guide.before_film {
-            Some(before) => Some(before.stock()),
-            None => return true,
-        },
-    };
-    let asked = greycard_engine::film::stock_here(&edit.film);
-    let same = asked.as_ref().map(Option::as_ref) == Some(drawn);
-    if !same {
-        tracing::info!("auto light: the edit's film is not the drawn picture's yet");
-    }
-    same
 }
 
 /// `source_size` brought to the size the open frame is drawn at, for
@@ -1317,6 +1284,58 @@ fn dropper_develops(st: &State, kind: &str) -> bool {
     kind == "Defringe"
         || kind == "Negative"
         || (st.develop.edit.film.enabled && dropper_before_film(kind))
+}
+
+/// Whether the move from `was` to `now` is one the dropper `kind` keeps
+/// off the picture: in a section it has developed off while it is out
+/// (`edit_to_develop`), and on in one of the two. The picture would
+/// stand still under the change, so the dropper goes down for it
+/// (issue 1310). The defringe's own sliders are not here: its dropper
+/// stays in hand from pick to pick, and its Center moves with each.
+pub(crate) fn dropper_hides(
+    kind: &str,
+    was: &greycard_edit::Edit,
+    now: &greycard_edit::Edit,
+) -> bool {
+    // Not a grey match landed on its own: no change of the user's.
+    let film = !crate::panel::film::stands_as(
+        &was.film,
+        &greycard_edit::Film {
+            base: was.film.base,
+            ..now.film.clone()
+        },
+    );
+    match kind {
+        "White" | "Range" => film,
+        "Defringe" => film || was.lens.defringe != now.lens.defringe,
+        "Negative" => {
+            let (a, b) = (&was.effects, &now.effects);
+            film || (was.negative != now.negative && (was.negative.enabled || now.negative.enabled))
+                || was.white_balance != now.white_balance
+                || (was.lens.defringe() != now.lens.defringe())
+                || (was.retouch != now.retouch && (was.retouch.enabled || now.retouch.enabled))
+                || (was.detail != now.detail && (was.detail.enabled || now.detail.enabled))
+                || (was.lens_blur != now.lens_blur
+                    && (was.lens_blur.enabled || now.lens_blur.enabled))
+                || (a.bloom != b.bloom && (a.bloom.enabled || b.bloom.enabled))
+                || (a.halation != b.halation && (a.halation.enabled || b.halation.enabled))
+                || (a.diffusion != b.diffusion && (a.diffusion.enabled || b.diffusion.enabled))
+                || (was.sharpen != now.sharpen && (was.sharpen.enabled || now.sharpen.enabled))
+        }
+        _ => false,
+    }
+}
+
+/// The dropper put down as another frame is opened, where it does not go
+/// on to it: the negative's, which would open that frame unconverted, and
+/// any whose button went with the mask ([`dropper_off_panel`]). The
+/// frame's own develop follows, so none is asked for here.
+pub(crate) fn dropper_left_frame(st: &mut State, app: &App) {
+    let _ = if app.get_picking() == "Negative" {
+        dropper_down(st, app)
+    } else {
+        dropper_off_panel(st, app)
+    };
 }
 
 /// The dropper in hand put down, with its hint; whether a develop is
@@ -3012,7 +3031,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            auto_light(&mut state.borrow_mut(), &app, &worker);
+            crate::panel::auto_light_all::pressed(&state, &app, &worker);
         });
     }
     // The Auto white balance: the white read off the whole picture.
@@ -3926,5 +3945,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
 }
 
+#[cfg(test)]
+mod auto_light_same;
 #[cfg(test)]
 pub(crate) mod tests;

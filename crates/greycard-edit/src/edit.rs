@@ -481,8 +481,9 @@ impl Edit {
 
     /// Whether this is `other` but for the process each was made under
     /// ([`Edit::process`]), the lift its frame's capture gave it
-    /// ([`Edit::lift`]), and the file's own render as its frame starts
-    /// it, none or on ([`Edit::own_render`]): what a state develops, not
+    /// ([`Edit::lift`]), whether its camera's lens tables come first
+    /// ([`Lens::camera_tables`]), and the file's own render as its frame
+    /// starts it, none or on ([`Edit::own_render`]): what a state develops, not
     /// the rendering it was made for. The own render turned off is a
     /// develop. The rule for a default: a state an earlier process made
     /// at the defaults is still no develop.
@@ -491,6 +492,7 @@ impl Edit {
         if self.process == other.process
             && self.lift == other.lift
             && self.own_render == other.own_render
+            && self.lens.camera_tables == other.lens.camera_tables
         {
             return self == other;
         }
@@ -498,6 +500,7 @@ impl Edit {
         let mut same = self.clone();
         same.process = other.process;
         same.lift = other.lift;
+        same.lens.camera_tables = other.lens.camera_tables;
         if off(self) == off(other) {
             same.own_render = other.own_render;
         }
@@ -636,6 +639,17 @@ impl Edit {
                 .adjustments
                 .iter()
                 .any(|a| a.look.light.tone.midtones != 0.0)
+    }
+
+    /// Whether the picture is a converted negative with a slider placed
+    /// by the frame's range set, Highlights, Midtones, or Whites, the
+    /// picture's own or a mask's: where
+    /// [`crate::key::NEGATIVE_RANGE`]'s reading reaches a pixel.
+    pub fn places_tones_on_a_negative(&self) -> bool {
+        let placed = |t: &crate::Tone| t.highlights != 0.0 || t.midtones != 0.0 || t.whites != 0.0;
+        self.negative.converts()
+            && (placed(&self.light.tone)
+                || self.adjustments.iter().any(|a| placed(&a.look.light.tone)))
     }
 
     /// Whether the output sharpen acts, whose radius

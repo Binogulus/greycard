@@ -336,6 +336,10 @@ pub(crate) fn merge(
         crate::panel::cull::cull_select(st, app, c);
     }
     crate::versions::refit_compare(st, app, compared);
+    // Not for a list only sorted another way.
+    if fresh > 0 || !left.is_empty() {
+        crate::panel::archive::list_changed(st, app, fresh > 0);
+    }
     let next = match (current, gone_row) {
         // The frame on screen is gone from the disk: the nearest row
         // is opened, and nothing is saved for the file that went.
@@ -398,6 +402,7 @@ pub(crate) fn background_done(
         let placed = placed(report);
         if placed {
             recount(&mut st, app);
+            crate::panel::archive::passed(&mut st, app, path);
         }
         if placed || failed {
             crate::tree::passed(&mut st, path);

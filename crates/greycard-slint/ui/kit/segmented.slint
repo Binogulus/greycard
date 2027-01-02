@@ -22,6 +22,11 @@ export component Segmented inherits Rectangle {
     in property <length> option-height: Theme.input-height - (root.padded ? 6px : 0px);
     in-out property <string> current;
     in property <bool> enabled: true;
+    /// Why the whole row is off, while `enabled` is false: at the
+    /// pointer after a rest on an option, in place of the option's own
+    /// words, and to a screen reader. Nothing is struck through.
+    in property <string> off-why;
+    property <bool> says-why: !root.enabled && root.off-why != "";
     /// Whether a click makes its option current itself; false for a
     /// row whose current the host sets once it has acted on the click.
     in property <bool> picks: true;
@@ -192,7 +197,7 @@ export component Segmented inherits Rectangle {
                 // One that cannot be picked is off to a screen reader
                 // too, which hears why as its description.
                 accessible-enabled: root.enabled && usable;
-                accessible-description: !usable ? root.why-not[i] : seg.dotted ? @tr("Edited") : "";
+                accessible-description: root.says-why ? root.off-why : !usable ? root.why-not[i] : seg.dotted ? @tr("Edited") : "";
                 accessible-action-default => {
                     if (root.enabled && usable) { root.pick(i); }
                 }
@@ -275,11 +280,12 @@ export component Segmented inherits Rectangle {
                     background: usable ? Theme.accent-text : Theme.text-muted;
                 }
                 t := TipArea {
-                    enabled: root.enabled;
-                    words: usable ? root.tips[i] : root.why-not[i];
-                    mouse-cursor: usable ? MouseCursor.pointer : MouseCursor.default;
+                    // Off, it hears the pointer for its words alone.
+                    enabled: root.enabled || root.says-why;
+                    words: root.says-why ? root.off-why : usable ? root.tips[i] : root.why-not[i];
+                    mouse-cursor: root.enabled && usable ? MouseCursor.pointer : MouseCursor.default;
                     clicked => {
-                        if (!usable) { return; }
+                        if (!root.enabled || !usable) { return; }
                         Typing.close-all();
                         if (root.picks) { root.current = option; }
                         root.selected(option);

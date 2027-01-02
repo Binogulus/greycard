@@ -766,6 +766,35 @@ fn the_worker_runs_none_ahead_beside_its_other_models() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The models of Auto over a selection are let go once the window says
+/// it is over, and the network runs ahead again.
+#[test]
+fn autos_models_are_let_go_when_it_is_over() {
+    let (dir, p) = raws("ahead-auto", &["ah-auto-A.dng", "ah-auto-B.dng"]);
+    let walk = Walk::new();
+    let (net, seen) = Network::new(false);
+    walk.worker.denoises_by_test(Box::new(net));
+    walk.open(&p[0], Edit::default(), 1);
+    walk.lands(1);
+    walk.worker.send(Job::AutoLight(Box::new(AutoLightJob {
+        run: 1,
+        frame: Frame::file(p[1].clone()),
+        edit: Edit::default(),
+        turn: 0,
+        stop: greycard_core::stop::Stop::new(),
+    })));
+    walk.worker.neighbors(
+        1,
+        Heading::steady(Side::Next),
+        vec![neighbor(&p[1], learned_edit(), Side::Next, 1)],
+    );
+    until("looked at", || seen.not_run.load(Ordering::SeqCst) == 1);
+    walk.worker.auto_light_over();
+    until("run once let go", || seen.ended.load(Ordering::SeqCst) == 1);
+    assert!(walk.worker.stop());
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The worker stopped with a run in hand ends within a tile, its thread
 /// joined; and a step onto the frame being made stops the run, its decode
 /// taken by the open.

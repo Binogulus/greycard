@@ -235,6 +235,8 @@ export component App inherits Window {
     /// How many frames the selection holds, the current one among
     /// them: 1 with a frame open and nothing else chosen.
     in property <int> set-count: 1;
+    // Several frames are selected, a raw among them.
+    in property <bool> set-has-raw;
     /// Escape over a set of more than one: back to the current frame.
     callback set-collapsed();
     /// Ctrl+Shift+S, or the presets' Sync button: the sync sheet.
@@ -473,10 +475,11 @@ export component App inherits Window {
     /// Ctrl+V, or the menu's Paste settings: the sheet, over the
     /// selection.
     callback paste-asked();
-    /// A culling key over the browser: its chord (a flag's is P, X, or
-    /// U, whatever was pressed, "Shift+" on it when held), and true when
-    /// it meant something. Rust reads the key, applies it to the whole
-    /// selection and writes the sidecars; the badges follow.
+    /// A culling key over the browser: its default chord, whatever was
+    /// pressed (a rating's 0 to 5, a label's 6 to 9, a flag's P, X, or
+    /// U, "Shift+" on it when held), and true when it meant something.
+    /// Rust reads the key, applies it to the whole selection and writes
+    /// the sidecars; the badges follow.
     callback meta-key(string) -> bool;
     /// The frame's own quarter turns, clockwise: the camera's
     /// orientation tag put right. Not an edit, so undo, the history
@@ -1640,6 +1643,9 @@ export component App inherits Window {
     /// The grid header's Back up or Bring back: its words, empty for
     /// none, and its choices by name.
     in property <string> archive-header: "";
+    /// Something is not backed up, a frame or an edit, and the words
+    /// above say what: the button's mark.
+    in property <bool> archive-header-behind: false;
     in property <[string]> archive-choices: [];
     /// The header's menu with more than one choice: each in full
     /// ("Back up to nas (3 frames not on nas)..."), in the same order.
@@ -5353,9 +5359,11 @@ export component App inherits Window {
     }
     // Frame › Rating: the stars the item names, as the frame menu's
     // Rating sets them, never the toggle a rating key can be. The rest
-    // is what the key does: the keys handed back, the Original put away.
+    // is what the key does: the keys handed back, the Original put away,
+    // a held shortcut's repeats let go by.
     function menu-stars(stars: int) {
         keys.focus();
+        if (root.menu-chord-repeat("" + stars)) { return; }
         if (root.original-on) { root.original-off(); }
         root.menu-meta("rating", stars);
         root.bar-refresh();
@@ -5682,11 +5690,15 @@ export component App inherits Window {
                 enabled: root.bar-frame;
                 MenuItem {
                     title: @tr("No stars");
+                    shortcut: root.menu-key("0", root.keys-rev, root.menu-live);
                     activated => { root.menu-stars(0); }
                 }
                 for n in [1, 2, 3, 4, 5]: MenuItem {
                     // Menu bar: Frame › Rating, a number of stars
                     title: @tr("{n} star" | "{n} stars" % n);
+                    // None while the key can clear: the menu would take
+                    // the chord and only ever set the stars.
+                    shortcut: root.menu-key(root.rating-key-clears ? "" : "" + n, root.keys-rev, root.menu-live);
                     activated => { root.menu-stars(n); }
                 }
             }
@@ -5719,7 +5731,13 @@ export component App inherits Window {
                 enabled: root.bar-frame;
                 for name[n] in [@tr("None"), @tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("Purple")]: MenuItem {
                     title: name;
-                    activated => { root.menu-meta("label", n); keys.focus(); }
+                    // Red to blue are the keys 6 to 9, and go the key's
+                    // way: a held shortcut labels once.
+                    shortcut: root.menu-key(n >= 1 && n <= 4 ? "" + (n + 5) : "", root.keys-rev, root.menu-live);
+                    activated => {
+                        if (n >= 1 && n <= 4) { root.menu-chord("" + (n + 5), false); }
+                        else { root.menu-meta("label", n); keys.focus(); }
+                    }
                 }
             }
             MenuItem {
@@ -7862,6 +7880,8 @@ export component App inherits Window {
                                     collapsed-look <=> root.collapsed-look;
                                     // A film's print takes the look's place.
                                     superseded: root.film-acting;
+                                    // LOOK's hover while dimmed; FILM is the section that is on
+                                    superseded-why: @tr("FILM sets the look while it is on");
                                     look-enabled <=> root.look-enabled;
                                     look-name <=> root.look-name;
                                     look-strength <=> root.look-strength;
@@ -7993,10 +8013,15 @@ export component App inherits Window {
                                     display-curve <=> root.display-curve;
                                     show-display-curve: root.target == 0 && root.raw-input;
                                     display-curve-inert: (root.camera-tone-curve && root.camera-profile-has-curve) || root.film-acting;
+                                    // The display curve's hover while dimmed
+                                    display-curve-why: root.film-acting
+                                        ? @tr("FILM sets the display curve while it is on")
+                                        : @tr("Profile tone curve takes its place while it is on");
                                     collapsed-light <=> root.collapsed-light;
                                     opened-alone => { root.alone-with-masks(); }
                                     target-name <=> root.target-name;
                                     raw-input: root.raw-input;
+                                    set-has-raw: root.set-has-raw;
                                     auto-shown: root.target == 0;
                                     light-auto => { root.light-auto(); }
                                     view-changed => { root.view-changed(); }
@@ -8786,6 +8811,8 @@ export component App inherits Window {
                                     superseded: root.film-acting && (round(root.film-grain * 100) > 0
                                         || (root.film-grain-split && !root.film-one-color
                                             && round(root.film-grain-chroma * 100) > 0));
+                                    // GRAIN's hover while dimmed; there means the FILM section
+                                    superseded-why: @tr("FILM's own grain is used instead. Set it to 0% there to use this one.");
                                     grain-enabled <=> root.grain-enabled;
                                     collapsed-grain <=> root.collapsed-grain;
                                     grain-amount <=> root.grain-amount;
@@ -8821,6 +8848,8 @@ export component App inherits Window {
                                     reorder-ended(commit) => { return effects-stack.end(commit); }
                                     // The film's own halation stands in for it.
                                     superseded: root.film-acting && round(root.film-halation * 100) > 0;
+                                    // HALATION's hover while dimmed; there means the FILM section
+                                    superseded-why: @tr("FILM's own halation is used instead. Set it to 0% there to use this one.");
                                     one-of-panel: !root.grid-open;
                                     has-reset: true;
                                     reset-live: root.section-resets.halation;
@@ -9210,6 +9239,7 @@ export component App inherits Window {
         sync-retry => { root.sync-retry(); }
         focus-keys => { keys.focus(); }
         archive-text: root.archive-header;
+        archive-behind: root.archive-header-behind;
         archive-choices: root.archive-header-choices;
         archive-pressed(i) => { root.archive-header-pressed(i); }
         reject-count: root.reject-count;

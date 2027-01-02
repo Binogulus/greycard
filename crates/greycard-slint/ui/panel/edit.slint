@@ -3,7 +3,7 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, AltView, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, AltView, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton, TipArea } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 import { ModelLine } from "../structs.slint";
 
@@ -26,10 +26,15 @@ export component LightSection inherits Section {
     // curve's place: the choice is dimmed and takes no input, and what
     // it says is kept for when the profile's curve is switched off.
     in property <bool> display-curve-inert;
+    // What stands in for it, in a line, while it is inert.
+    in property <string> display-curve-why;
     in-out property <bool> collapsed-light;
     in-out property <string> target-name;
     /// The open frame is a raw, which Auto reads.
     in property <bool> raw-input;
+    /// Several frames are selected, a raw among them, which Auto takes
+    /// whatever the open one is.
+    in property <bool> set-has-raw;
     /// The picture's light, not a mask's: Auto sets the former only.
     in property <bool> auto-shown;
     // The learned highlight fill, the picture's alone: on or off, and
@@ -54,7 +59,9 @@ export component LightSection inherits Section {
     // frame's own histogram, in the header so it takes no row.
     action: root.auto-shown ? @tr("Auto") : "";
     action-button: true;
-    action-enabled: root.raw-input;
+    action-enabled: root.raw-input || root.set-has-raw;
+    // Hover text: Auto in the LIGHT header, with several frames selected
+    action-tip: root.set-has-raw ? @tr("Sets each selected raw from its own picture") : "";
     action-clicked => { root.light-auto(); }
     // Named so the tests find it.
     exposure := EditSlider {
@@ -167,6 +174,12 @@ export component LightSection inherits Section {
             font-size: Theme.font-sm;
             vertical-alignment: center;
             overflow: elide;
+            // Made once and only switched off, so words up as the curve
+            // acts again (an undo by a key) go down with it.
+            TipArea {
+                enabled: root.display-curve-inert;
+                words: root.display-curve-inert ? root.display-curve-why : "";
+            }
         }
         // Named so the tests find it.
         display-curve-choice := Segmented {
@@ -176,6 +189,7 @@ export component LightSection inherits Section {
             options: ["Per channel", "AgX"];
             labels: [@tr("Per channel"), "AgX"];
             enabled: !root.display-curve-inert;
+            off-why: root.display-curve-why;
             equal-width: true;
             current <=> root.display-curve;
             selected(v) => { root.view-changed(); }

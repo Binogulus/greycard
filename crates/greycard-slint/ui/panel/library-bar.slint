@@ -71,6 +71,8 @@ export component LibraryBar inherits Rectangle {
     callback sync-retry();
     callback focus-keys();
     in property <string> archive-text;
+    // A frame or an edit is not backed up, as `archive-text` says.
+    in property <bool> archive-behind;
     in property <[string]> archive-choices;
     callback archive-pressed(int);
     callback archive-all();
@@ -235,6 +237,16 @@ export component LibraryBar inherits Rectangle {
                     } else {
                         root.archive-pressed(0);
                     }
+                }
+                // The filter tabs' dot, at the cloud's upper right: over
+                // the button and out of its layout, so nothing moves.
+                if root.archive-behind: archive-mark := Rectangle {
+                    x: (parent.width + Theme.icon) / 2 - 3px;
+                    y: (parent.height - Theme.icon) / 2 - 1px;
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.accent-text;
                 }
                 archive-menu := PopMenu {
                     for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: PopItem {

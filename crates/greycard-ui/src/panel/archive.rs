@@ -60,6 +60,12 @@ pub(crate) struct Archive {
     count_token: u64,
     /// Stops the count out when a newer one is asked for.
     count_stop: Option<Arc<AtomicBool>>,
+    /// The count out went quiet and was set aside: another may start,
+    /// which still stops it.
+    count_aside: bool,
+    /// Takes the count again once files have stopped coming and going
+    /// in the open folder ([`list_changed`]).
+    recount: slint::Timer,
     /// Numbers the Delete sheet's looks.
     delete_token: u64,
     /// Remove rejects from an archive: its sheet and its queue.
@@ -67,14 +73,29 @@ pub(crate) struct Archive {
 }
 
 impl Archive {
+    /// Stop the count out, if one is, set aside or not; what it says
+    /// after is not taken.
+    fn drop_count(&mut self) {
+        if let Some(out) = self.count_stop.take() {
+            out.store(true, Ordering::SeqCst);
+            self.count_token += 1;
+        }
+        self.count_aside = false;
+    }
+
     /// Whether a copy or a move to or from an archive is under way.
     pub(crate) fn copying(&self) -> bool {
         self.running.is_some()
     }
 }
 
+/// How long the open folder is let settle after a file came or went
+/// before the header's count is taken again: longer than the 2 s
+/// between the words of a pass, so a long one is counted once.
+const RECOUNT_AFTER: Duration = Duration::from_secs(3);
+
 /// The header's counts: the view's generation they were taken over,
-/// and each paired archive with how many frames are not on it and how
+/// and each archive counted with how many frames are not on it and how
 /// many could not be told without reading them whole (none when it did
 /// not answer).
 type Counts = (u64, Vec<(PathBuf, Option<(usize, usize)>)>);
@@ -360,44 +381,138 @@ impl Doing {
     }
 }
 
-/// The header's button and the frame menu's items, for the view as it
-/// is: no disk.
-pub(crate) fn show(st: &State, app: &App) {
-    let side = side(st);
-    let choices = choices(st, &side);
-    let roots = &st.views.library.roots;
-    // The counts as last taken over this list, by archive.
-    let counts: Vec<(PathBuf, (usize, usize))> = st
+/// What is known of one archive, for the header: the count as last
+/// taken, none when the archive was not counted or did not answer, and
+/// how many edits wait to be written there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Standing {
+    count: Option<(usize, usize)>,
+    waiting: usize,
+}
+
+impl Standing {
+    /// Whether something is known not to be backed up there: a frame,
+    /// or an edit. A frame that could not be told is not: the words
+    /// say it, and the mark stays off.
+    fn behind(self) -> bool {
+        self.waiting > 0 || self.count.is_some_and(|(missing, _)| missing > 0)
+    }
+
+    /// The words on the archive called `label`, none when nothing is
+    /// known. "All on" is not said over edits that wait.
+    fn words(self, label: &str) -> Option<String> {
+        let waiting = (self.waiting > 0).then(|| crate::sync::waiting_words(self.waiting, label));
+        let count = self
+            .count
+            .filter(|n| waiting.is_none() || *n != (0, 0))
+            .map(|(missing, unknown)| header_words(missing, unknown, label));
+        let parts: Vec<String> = count.into_iter().chain(waiting).collect();
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+}
+
+/// How each of `archives` stands for the view over `folder`: the counts
+/// as last taken over this list, and the writes the index keeps waiting
+/// for the frames under the folder. No disk but the index's.
+fn standings(st: &State, folder: Option<&Path>, archives: &[PathBuf]) -> Vec<Standing> {
+    let counts = st
         .archive
         .count
         .as_ref()
         .filter(|(generation, _)| *generation == st.views.view_generation)
-        .map(|(_, c)| {
-            c.iter()
-                .filter_map(|(a, n)| n.map(|n| (a.clone(), n)))
-                .filter(|(a, _)| roots.is_archive(a))
-                .collect()
-        })
+        .map(|(_, c)| c.as_slice())
         .unwrap_or_default();
-    let count_of = |a: &Path| counts.iter().find(|(c, _)| c == a).map(|(_, n)| *n);
-    let not_on = |(n, u): (usize, usize), label: &str| header_words(n, u, label);
+    let waiting = folder
+        .zip(st.views.index_reader.as_ref())
+        .and_then(|(f, lib)| lib.pending_counts_under_canonical(f).ok())
+        .unwrap_or_default();
+    archives
+        .iter()
+        .map(|a| Standing {
+            count: counts.iter().find(|(c, _)| c == a).and_then(|(_, n)| *n),
+            waiting: waiting
+                .iter()
+                .find(|w| w.archive == *a)
+                .map_or(0, |w| w.total),
+        })
+        .collect()
+}
+
+/// Whether nothing under `base` was ever backed up to any archive and
+/// none of them answered the count: the frames cannot be counted, and
+/// that they were not backed up is known all the same. Not said before
+/// the count is in, which may find them copied by hand.
+fn nowhere_backed_up(st: &State, base: &Path) -> bool {
+    let counted = st.archive.count.as_ref().is_some_and(|(generation, c)| {
+        *generation == st.views.view_generation
+            && !c.is_empty()
+            && c.iter().all(|(_, n)| n.is_none())
+    });
+    counted && never_backed_up(&st.views.library.roots, base)
+}
+
+/// Whether `base` is a root of the library with no folder under it
+/// backed up to any archive.
+fn never_backed_up(roots: &Roots, base: &Path) -> bool {
+    roots.root_of(base).is_some()
+        && !roots
+            .archives()
+            .iter()
+            .any(|a| roots.backed_up_under(base, a))
+}
+
+/// The header's button and the frame menu's items, for the view as it
+/// is: no disk.
+pub(crate) fn show(st: &State, app: &App) {
+    let choices = show_header(st, app);
+    app.set_archive_verb(app.get_archive_header_verb());
+    app.set_archive_choices(labels(st, &choices));
+    rejects::show(st, app);
+}
+
+/// The header's button alone: its words, its mark, and its menu. What a
+/// write landing or left waiting changes, with the frame menu's items
+/// left as they are. What the button's menu offers.
+pub(crate) fn show_header(st: &State, app: &App) -> Vec<PathBuf> {
+    let side = side(st);
+    let choices = choices(st, &side);
+    let roots = &st.views.library.roots;
+    let mut behind = false;
     let (header, verb, items) = match &side {
         _ if choices.is_empty() => (String::new(), String::new(), Vec::new()),
-        Side::Local { .. } => {
-            // The first archive with a count names the button; each
-            // choice in the menu carries its own.
-            let words = counts
-                .first()
-                .map(|(a, n)| not_on(*n, &roots.label(a)))
-                .unwrap_or_else(|| tr!("Back up..."));
+        Side::Local { base, folder } => {
+            let stand = standings(st, folder.as_deref(), &choices);
+            let unbacked = nowhere_backed_up(st, base);
+            // The first archive something is not on names the button,
+            // so the mark and the words are of one archive; with none,
+            // the first counted. Each choice in the menu carries its
+            // own.
+            let named = stand
+                .iter()
+                .position(|s| s.behind())
+                .or_else(|| stand.iter().position(|s| s.count.is_some()));
+            behind = unbacked || named.is_some_and(|i| stand[i].behind());
+            let words = named
+                .and_then(|i| stand[i].words(&roots.label(&choices[i])))
+                .unwrap_or_else(|| {
+                    if unbacked {
+                        // Library's toolbar, the cloud button's hover: the
+                        // open folder was never backed up, and no archive
+                        // answers to count its frames
+                        tr!("Not backed up yet")
+                    } else {
+                        tr!("Back up...")
+                    }
+                });
             let items = choices
                 .iter()
-                .map(|a| {
+                .zip(&stand)
+                .map(|(a, s)| {
                     let label = roots.label(a);
-                    match count_of(a) {
-                        Some(n) => tr!(
+                    match s.words(&label) {
+                        Some(count) => tr!(
                             "Back up to {label} ({count})...",
-                            count = not_on(n, &label),
+                            count = count,
                             label = label
                         ),
                         None => tr!("Back up to {label}...", label = label),
@@ -417,14 +532,21 @@ pub(crate) fn show(st: &State, app: &App) {
         Side::None => (String::new(), String::new(), Vec::new()),
     };
     app.set_archive_header(header.into());
-    app.set_archive_header_verb(verb.as_str().into());
-    app.set_archive_verb(verb.into());
-    app.set_archive_choices(labels(st, &choices));
+    app.set_archive_header_behind(behind);
+    app.set_archive_header_verb(verb.into());
     // Its own copy: the frame menu's ask overwrites `archive_choices`.
     app.set_archive_header_names(labels(st, &choices));
+    // Only when they differ: a write landing while the menu is open
+    // would make its rows again under the pointer.
     let items: Vec<slint::SharedString> = items.into_iter().map(Into::into).collect();
-    app.set_archive_header_choices(ModelRc::new(VecModel::from(items)));
-    rejects::show(st, app);
+    if !app
+        .get_archive_header_choices()
+        .iter()
+        .eq(items.iter().cloned())
+    {
+        app.set_archive_header_choices(ModelRc::new(VecModel::from(items)));
+    }
+    choices
 }
 
 /// The header's words for an archive: how many frames are not on it, and
@@ -1561,14 +1683,21 @@ pub(crate) fn summary(report: &Report, direction: Direction, label: &str) -> Str
     parts.join("; ")
 }
 
-/// The header's counts taken again, off the window's thread, when the
-/// view is a source that has been backed up once (a folder under its
-/// root, or under the folder of no root's, has a pairing to the archive:
-/// the pairing is the mark, §219): for each archive so paired,
+/// The header's counts taken again, off the window's thread: for each
+/// archive the view's root was backed up to (a folder under it, or
+/// under the folder of no root's, has a pairing to the archive: §219),
 /// how many of the frames a Back up of the view would walk (its folder,
-/// every folder down, the rejects left out) are not on it. A count
-/// overtaken by a newer one stops between frames.
+/// every folder down, the rejects left out) are not on it. A root never
+/// backed up to any is counted against every archive, and one that
+/// turns out to hold all of it, copied there by hand, stands for them
+/// all. A folder of no root's never backed up is not counted: it may
+/// be a whole disk or a card, walked and read for a mark nobody asked
+/// for. A count overtaken by a newer one stops between frames.
 pub(crate) fn want_count(st: &mut State, app: &App) {
+    st.archive.recount.stop();
+    // Before anything else: a view with nothing to count leaves none
+    // of the last one's running.
+    st.archive.drop_count();
     show(st, app);
     let Side::Local {
         base,
@@ -1578,19 +1707,17 @@ pub(crate) fn want_count(st: &mut State, app: &App) {
         return;
     };
     let roots = &st.views.library.roots;
-    let paired: Vec<PathBuf> = roots
+    let never = never_backed_up(roots, &base);
+    let counted: Vec<PathBuf> = roots
         .archives()
         .iter()
-        .filter(|a| roots.backed_up_under(&base, a))
+        .filter(|a| never || roots.backed_up_under(&base, a))
         .cloned()
         .collect();
-    if paired.is_empty() {
+    if counted.is_empty() {
         return;
     }
     let skip = roots.archives().to_vec();
-    if let Some(old) = st.archive.count_stop.take() {
-        old.store(true, Ordering::SeqCst);
-    }
     let stop = Arc::new(AtomicBool::new(false));
     st.archive.count_stop = Some(stop.clone());
     st.archive.count_token += 1;
@@ -1603,17 +1730,21 @@ pub(crate) fn want_count(st: &mut State, app: &App) {
         ROOT_WAIT,
         token,
         move |beat| {
-            let answered = look_at(&paired, beat);
+            let answered = look_at(&counted, beat);
             let halt = || stop.load(Ordering::SeqCst);
             let (frames, _) = archive::walk(&folder, false, &skip, &**beat, &halt);
             if halt() {
                 return None;
             }
+            // Nothing there to back up.
+            if never && frames.is_empty() {
+                return Some((generation, Vec::new()));
+            }
             let lib = index
                 .as_deref()
                 .and_then(|p| archive::open_index(p, false, beat));
             let mut counts = Vec::new();
-            for (a, there) in paired.iter().zip(answered) {
+            for (a, there) in counted.iter().zip(answered) {
                 if !there {
                     counts.push((a.clone(), None));
                     continue;
@@ -1635,10 +1766,80 @@ pub(crate) fn want_count(st: &mut State, app: &App) {
                     .count();
                 counts.push((a.clone(), Some((missing, unknown))));
             }
+            if never && counts.iter().any(|(_, n)| *n == Some((0, 0))) {
+                counts.retain(|(_, n)| *n == Some((0, 0)));
+            }
             Some((generation, counts))
         },
         land_count,
     );
+}
+
+/// Files came to the open folder's list or left it: the count is taken
+/// again once they stop. With `fresh`, some came: what was known to be
+/// all on an archive no longer is, and is not said until the count is
+/// in; nor by one under way, which may have walked before they came.
+pub(crate) fn list_changed(st: &mut State, app: &App, fresh: bool) {
+    if st.views.library.roots.archives().is_empty() || !matches!(side(st), Side::Local { .. }) {
+        return;
+    }
+    if fresh {
+        st.archive.drop_count();
+        // An archive that did not answer stays so: a root backed up to
+        // none keeps its mark.
+        if let Some((_, counts)) = &mut st.archive.count {
+            counts.retain(|(_, n)| n.is_none_or(|(missing, _)| missing > 0));
+        }
+        show_header(st, app);
+    }
+    let app_weak = app.as_weak();
+    st.archive
+        .recount
+        .start(slint::TimerMode::SingleShot, RECOUNT_AFTER, move || {
+            let (Some(app), Some(state)) = (
+                app_weak.upgrade(),
+                crate::STATE.with(|s| s.borrow().clone()),
+            ) else {
+                return;
+            };
+            want_count(&mut state.borrow_mut(), &app);
+        });
+}
+
+/// A pass over `path` found files placed or gone there: the open
+/// folder's count is taken again when the two overlap, a folder under
+/// it that its list does not show among them.
+pub(crate) fn passed(st: &mut State, app: &App, path: &Path) {
+    let Side::Local {
+        folder: Some(folder),
+        ..
+    } = side(st)
+    else {
+        return;
+    };
+    if folder.starts_with(path) || path.starts_with(&folder) {
+        list_changed(st, app, false);
+    }
+}
+
+/// `archive` answered a look made for something else: the count is
+/// taken when the last one found it not answering, or never came in.
+/// Not while a list is being read, which is counted when it lands, nor
+/// beside a count under way.
+pub(crate) fn answered_again(st: &mut State, app: &App, archive: &Path) {
+    let counting = st.archive.count_stop.is_some() && !st.archive.count_aside;
+    if st.views.library.loading || counting {
+        return;
+    }
+    let due = match &st.archive.count {
+        Some((generation, counts)) if *generation == st.views.view_generation => {
+            counts.iter().any(|(a, n)| a == archive && n.is_none())
+        }
+        _ => true,
+    };
+    if due {
+        want_count(st, app);
+    }
 }
 
 fn land_count(
@@ -1652,13 +1853,18 @@ fn land_count(
     if token != st.archive.count_token {
         return;
     }
+    // One set aside is still taken when it comes in late, unless it was
+    // stopped; any other end, and it is not under way any more.
+    st.archive.count_aside = matches!(heard, Heard::Aside);
+    if !st.archive.count_aside {
+        st.archive.count_stop = None;
+    }
     if let Heard::Done {
         result: Some(count),
         ..
     } = heard
     {
         st.archive.count = Some(count);
-        st.archive.count_stop = None;
         show(&st, app);
     }
 }
@@ -2710,6 +2916,16 @@ pub(crate) mod tests {
                 "Back up to cloud (4 frames not on cloud)..."
             ]
         );
+        // All of it on nas and not on cloud: the button names cloud, the
+        // one its mark is for.
+        for f in ["b.tif", "c.tif"] {
+            std::fs::copy(shoot.join(f), on_nas.join(f)).unwrap();
+        }
+        index(&dir.join("library.sqlite"), &[&nas]);
+        want_count(&mut state.borrow_mut(), &app);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "4 frames not on cloud");
+        assert!(app.get_archive_header_behind());
         // The count lists and stats the archives and reads nothing
         // there: the roots' wait.
         let waits = WAITS.with(|w| w.borrow().clone());
@@ -2721,6 +2937,392 @@ pub(crate) mod tests {
             "{waits:?}"
         );
         crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// The cloud's mark: on for a frame not on the archive and for an
+    /// edit waiting for it, off when all is there, when nothing is
+    /// known, and when a frame only could not be told; the button as
+    /// wide and where it was either way, and its name saying what.
+    #[test]
+    fn the_cloud_is_marked_when_a_frame_or_an_edit_is_not_backed_up() {
+        use crate::testing::{all_by_id, by_id, settle};
+        let (dir, local, nas, app, state, worker) = shoot_window("mark");
+        let db = dir.join("library.sqlite");
+        app.set_grid_open(true);
+        settle(&app);
+        let place = by_id(&app, "LibraryBar::archive-button");
+        let rejects = by_id(&app, "LibraryBar::rejects-button");
+        let marked = |marked: bool| {
+            settle(&app);
+            let button = all_by_id(&app, "LibraryBar::archive-button");
+            assert_eq!(
+                button[0].accessible_label().unwrap(),
+                app.get_archive_header()
+            );
+            let marks = all_by_id(&app, "LibraryBar::archive-mark").len();
+            assert_eq!(marks, usize::from(marked), "{}", app.get_archive_header());
+            assert_eq!(by_id(&app, "LibraryBar::archive-button"), place);
+            assert_eq!(by_id(&app, "LibraryBar::rejects-button"), rejects);
+        };
+        let count = || {
+            want_count(&mut state.borrow_mut(), &app);
+            assert_eq!(land_sent(&state, &app, &worker), 1);
+        };
+        let away = |away: bool| {
+            crate::roots::tests::NOT_ANSWERING.with(|n| {
+                let mut n = n.borrow_mut();
+                n.clear();
+                if away {
+                    n.push(nas.clone());
+                }
+            });
+        };
+        // Never backed up: nothing is counted, so nothing is claimed.
+        assert_eq!(app.get_archive_header(), "Back up...");
+        marked(false);
+
+        // Every frame but c there.
+        let (shoot, there) = (local.join("shoot"), nas.join("local").join("shoot"));
+        std::fs::create_dir_all(there.join("exports")).unwrap();
+        for f in ["a.tif", "b.tif", "exports/e.tif"] {
+            std::fs::copy(shoot.join(f), there.join(f)).unwrap();
+        }
+        index(&db, &[&nas]);
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.set_backup_folder(&local, &nas, &nas.join("local"));
+        })
+        .unwrap();
+        count();
+        assert_eq!(app.get_archive_header(), "1 frame not on nas");
+        marked(true);
+
+        // c there too, at another time: only a whole read would tell.
+        let c = there.join("c.tif");
+        std::fs::copy(shoot.join("c.tif"), &c).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let touch = |at| {
+            let f = std::fs::File::options().write(true).open(&c).unwrap();
+            f.set_modified(at).unwrap();
+        };
+        touch(old);
+        index(&db, &[&nas]);
+        count();
+        assert_eq!(app.get_archive_header(), "1 frame not known on nas");
+        marked(false);
+
+        let now = std::fs::metadata(shoot.join("c.tif")).unwrap();
+        touch(now.modified().unwrap());
+        index(&db, &[&nas]);
+        count();
+        assert_eq!(app.get_archive_header(), "All on nas");
+        marked(false);
+
+        // An edit waiting, of a frame here and of one elsewhere: the
+        // one here counts, with no count taken again.
+        let wait = |f: &Path| {
+            let mut lib = greycard_library::Library::open(&db).unwrap();
+            lib.add_pending("h", &nas, &there, f, "offline").unwrap();
+        };
+        // A write just sent is not one that waits, and the menu's rows
+        // are not made again for it.
+        let rows = app.get_archive_header_choices();
+        let sent = shoot.join("b.tif");
+        greycard_library::Library::open(&db)
+            .unwrap()
+            .add_pending("w", &nas, &there, &sent, greycard_library::WRITING)
+            .unwrap();
+        crate::sync::refresh_note(&state.borrow(), &app);
+        assert_eq!(app.get_archive_header(), "All on nas");
+        marked(false);
+        assert!(app.get_archive_header_choices() == rows);
+        greycard_library::Library::open(&db)
+            .unwrap()
+            .clear_pending("w", &nas, &there, &sent)
+            .unwrap();
+        wait(&local.join("other").join("x.tif"));
+        crate::sync::refresh_note(&state.borrow(), &app);
+        assert_eq!(app.get_archive_header(), "All on nas");
+        marked(false);
+        wait(&shoot.join("a.tif"));
+        crate::sync::refresh_note(&state.borrow(), &app);
+        assert_eq!(app.get_archive_header(), "1 edit waiting for nas");
+        marked(true);
+
+        // The archive offline: the count is not known, and the edit
+        // still waits.
+        away(true);
+        count();
+        assert_eq!(app.get_archive_header(), "1 edit waiting for nas");
+        marked(true);
+        greycard_library::Library::open(&db)
+            .unwrap()
+            .clear_pending("h", &nas, &there, &shoot.join("a.tif"))
+            .unwrap();
+        crate::sync::refresh_note(&state.borrow(), &app);
+        assert_eq!(app.get_archive_header(), "Back up...");
+        marked(false);
+        away(false);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// Files arriving in the open folder: "All on" is not left standing
+    /// over them, and a burst of them is counted once, when it is over.
+    #[test]
+    fn frames_arriving_in_the_open_folder_are_counted_once_settled() {
+        let (dir, local, nas, app, state, worker) = shoot_window("arrive");
+        let db = dir.join("library.sqlite");
+        let (shoot, there) = (local.join("shoot"), nas.join("local").join("shoot"));
+        std::fs::create_dir_all(there.join("exports")).unwrap();
+        for f in ["a.tif", "b.tif", "c.tif", "exports/e.tif"] {
+            std::fs::copy(shoot.join(f), there.join(f)).unwrap();
+        }
+        index(&db, &[&nas]);
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.set_backup_folder(&local, &nas, &nas.join("local"));
+        })
+        .unwrap();
+        open_branch(&state, &app, &worker, &local, &shoot);
+        land_sent(&state, &app, &worker);
+        assert_eq!(app.get_archive_header(), "All on nas");
+        let arrive = |name: &str, seed: u16| {
+            write_frame(&shoot.join(name), &A7, seed);
+            index(&db, &[&local]);
+            assert!(crate::roots::refresh_view(&state, &app, &worker));
+            crate::roots::land_sent(&state, &app, &worker);
+        };
+        crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+        let later = |ms| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+        let counts = || SENT.with(|s| s.borrow().len());
+
+        // Not said from the first one on, and not counted yet.
+        arrive("n1.tif", 4001);
+        assert_eq!(app.get_archive_header(), "Back up...");
+        assert!(!app.get_archive_header_behind());
+        later(2000);
+        arrive("n2.tif", 4002);
+        later(2000);
+        arrive("n3.tif", 4003);
+        later(2000);
+        assert_eq!(counts(), 0, "still arriving");
+        later(1500);
+        assert_eq!(counts(), 1, "once, settled");
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "3 frames not on nas");
+        assert!(app.get_archive_header_behind());
+        later(10_000);
+        assert_eq!(counts(), 0);
+
+        // What is known to be missing stands while another arrives, and
+        // a count out since before it came says nothing.
+        want_count(&mut state.borrow_mut(), &app);
+        arrive("n4.tif", 4004);
+        land_sent(&state, &app, &worker);
+        assert_eq!(app.get_archive_header(), "3 frames not on nas");
+        later(3500);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "4 frames not on nas");
+
+        // Nor one set aside before it came, landing late.
+        ASIDE_NEXT.with(|a| a.set(true));
+        want_count(&mut state.borrow_mut(), &app);
+        assert_eq!(land_once(&state, &app, &worker), 1);
+        let token = state.borrow().archive.count_token;
+        list_changed(&mut state.borrow_mut(), &app, true);
+        assert!(state.borrow().archive.count_token > token);
+        state.borrow_mut().archive.count = None;
+        assert_eq!(land_once(&state, &app, &worker), 1, "the late one");
+        assert!(state.borrow().archive.count.is_none(), "not taken");
+        later(3500);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "4 frames not on nas");
+
+        // One gone from the list is counted again as well, and a list
+        // with nothing new in it is not.
+        std::fs::remove_file(shoot.join("n4.tif")).unwrap();
+        index(&db, &[&local]);
+        assert!(crate::roots::refresh_view(&state, &app, &worker));
+        crate::roots::land_sent(&state, &app, &worker);
+        later(3500);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "3 frames not on nas");
+        assert!(crate::roots::refresh_view(&state, &app, &worker));
+        crate::roots::land_sent(&state, &app, &worker);
+        later(3500);
+        assert_eq!(counts(), 0);
+
+        // A pass that placed files under the folder, and one elsewhere.
+        passed(&mut state.borrow_mut(), &app, &local.join("other"));
+        later(3500);
+        assert_eq!(counts(), 0);
+        passed(&mut state.borrow_mut(), &app, &shoot.join("exports"));
+        later(3500);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        crate::STATE.with(|s| *s.borrow_mut() = None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    fn set_away(nas: &[&Path]) {
+        crate::roots::tests::NOT_ANSWERING.with(|n| {
+            *n.borrow_mut() = nas.iter().map(|p| p.to_path_buf()).collect();
+        });
+    }
+
+    /// An archive away when the folder was counted is counted when it
+    /// answers again, once, and with sidecars off too.
+    #[test]
+    fn an_archive_that_answers_again_is_counted() {
+        let (dir, local, nas, app, state, worker) = shoot_window("again");
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.set_backup_folder(&local, &nas, &nas.join("local"));
+        })
+        .unwrap();
+        state.borrow_mut().window.write_sidecars = false;
+        let heard = |answered| {
+            crate::sync::heard_from(&mut state.borrow_mut(), &app, &nas, answered);
+        };
+        set_away(&[&nas]);
+        want_count(&mut state.borrow_mut(), &app);
+        // Nothing beside a count under way.
+        heard(true);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "Back up...");
+        assert!(!app.get_archive_header_behind());
+        heard(false);
+        assert_eq!(land_sent(&state, &app, &worker), 0);
+        set_away(&[]);
+        // While a list is being read, its landing counts.
+        state.borrow_mut().views.library.loading = true;
+        heard(true);
+        assert_eq!(land_sent(&state, &app, &worker), 0);
+        state.borrow_mut().views.library.loading = false;
+        heard(true);
+        assert_eq!(land_sent(&state, &app, &worker), 1);
+        assert_eq!(app.get_archive_header(), "4 frames not on nas");
+        assert!(app.get_archive_header_behind());
+        heard(true);
+        assert_eq!(land_sent(&state, &app, &worker), 0, "counted already");
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A root never backed up is marked once an archive is set up: with
+    /// its count where an archive answers, and as not backed up where
+    /// none does; not one copied there by hand, one with no frames, or
+    /// any when there is no archive.
+    #[test]
+    fn a_root_never_backed_up_is_marked_when_there_is_an_archive() {
+        let (dir, local, nas, app, state, worker) = shoot_window("never");
+        let db = dir.join("library.sqlite");
+        let cloud = dir.join("cloud");
+        std::fs::create_dir_all(&cloud).unwrap();
+        let says = |jobs: usize, words: &str, marked: bool| {
+            want_count(&mut state.borrow_mut(), &app);
+            assert_eq!(land_sent(&state, &app, &worker), jobs, "{words}");
+            assert_eq!(app.get_archive_header(), words);
+            assert_eq!(app.get_archive_header_behind(), marked, "{words}");
+        };
+        says(1, "4 frames not on nas", true);
+        set_away(&[&nas]);
+        says(1, "Not backed up yet", true);
+        // A file arriving does not take the mark off.
+        list_changed(&mut state.borrow_mut(), &app, true);
+        assert_eq!(app.get_archive_header(), "Not backed up yet");
+        assert!(app.get_archive_header_behind());
+        set_away(&[]);
+        // A view with nothing to count stops the count out.
+        want_count(&mut state.borrow_mut(), &app);
+        let out = state.borrow().archive.count_stop.clone().unwrap();
+        let view = std::mem::replace(&mut state.borrow_mut().views.view, View::Roots(None));
+        want_count(&mut state.borrow_mut(), &app);
+        assert!(out.load(Ordering::SeqCst));
+        state.borrow_mut().views.view = view;
+        land_sent(&state, &app, &worker);
+        // A folder of no root's is not walked for a mark.
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.remove(&local);
+        })
+        .unwrap();
+        says(0, "Back up...", false);
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.add(&local).unwrap();
+        })
+        .unwrap();
+
+        // All of it on nas by hand: nas stands for the cloud, which has
+        // none of it and was never asked to.
+        let (shoot, there) = (local.join("shoot"), nas.join("mine"));
+        std::fs::create_dir_all(there.join("exports")).unwrap();
+        for f in ["a.tif", "b.tif", "c.tif", "exports/e.tif"] {
+            std::fs::copy(shoot.join(f), there.join(f)).unwrap();
+        }
+        index(&db, &[&nas]);
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.add(&cloud).unwrap();
+            r.set_archive(&cloud, true);
+        })
+        .unwrap();
+        says(1, "All on nas", false);
+
+        // Backed up to one: the other is no longer counted.
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.set_backup_folder(&local, &cloud, &cloud.join("local"));
+        })
+        .unwrap();
+        says(1, "4 frames not on cloud", true);
+        set_away(&[&cloud]);
+        says(1, "Back up...", false);
+        set_away(&[]);
+
+        // No archive: no cloud, and no mark.
+        crate::roots::edit_roots(&mut state.borrow_mut(), |r| {
+            r.set_archive(&nas, false);
+            r.set_archive(&cloud, false);
+        })
+        .unwrap();
+        says(0, "", false);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A root with no frames has nothing to back up, whether its
+    /// archive answers or not.
+    #[test]
+    fn a_root_with_no_frames_is_not_marked() {
+        let (dir, local, nas, app, state, worker) = shoot_window("empty");
+        let bare = local.join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        for away in [false, true] {
+            set_away(&[]);
+            if away {
+                set_away(&[&nas]);
+            }
+            open_branch(&state, &app, &worker, &local, &bare);
+            assert_eq!(app.get_archive_header(), "Back up...");
+            assert!(!app.get_archive_header_behind());
+        }
+        set_away(&[]);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// What the button says of an archive, and whether it is marked.
+    #[test]
+    fn an_archives_standing_words_what_its_mark_means() {
+        let of = |count, waiting| {
+            let s = Standing { count, waiting };
+            (s.words("nas"), s.behind())
+        };
+        let said = |w: &str, b| (Some(w.to_string()), b);
+        assert_eq!(of(None, 0), (None, false));
+        assert_eq!(of(Some((0, 0)), 0), said("All on nas", false));
+        assert_eq!(
+            of(Some((0, 2)), 0),
+            said("2 frames not known on nas", false)
+        );
+        assert_eq!(of(Some((1, 0)), 0), said("1 frame not on nas", true));
+        assert_eq!(of(None, 3), said("3 edits waiting for nas", true));
+        assert_eq!(of(Some((0, 0)), 3), said("3 edits waiting for nas", true));
+        assert_eq!(
+            of(Some((2, 0)), 1),
+            said("2 frames not on nas; 1 edit waiting for nas", true)
+        );
     }
 
     /// Under `--no-sidecars` the sheet says the frames go without them.

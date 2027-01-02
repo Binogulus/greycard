@@ -1,5 +1,6 @@
 pub(crate) mod archive;
 pub(crate) mod assets;
+pub(crate) mod auto_light_all;
 pub(crate) mod beside;
 pub(crate) mod browser;
 pub(crate) mod bursts;

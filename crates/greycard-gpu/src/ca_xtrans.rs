@@ -703,16 +703,49 @@ mod tests {
     /// The uniform and the tables sit where the WGSL puts them.
     #[test]
     fn the_params_are_laid_out_as_the_shader_reads_them() {
-        use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, tiles), 8);
-        assert_eq!(offset_of!(Params, cells), 16);
-        assert_eq!(offset_of!(Params, reach), 24);
-        assert_eq!(offset_of!(Params, floor), 32);
-        assert_eq!(offset_of!(Params, colors), 48);
-        assert_eq!(offset_of!(Estimate, taps), 4);
-        assert_eq!(offset_of!(ReadTaps, taps), 4);
-        assert_eq!(std::mem::size_of::<Tap>(), 12);
+        use std::mem::{offset_of, size_of};
+        let source = include_str!("ca_xtrans.wgsl");
+        crate::wgsl_layout::assert_laid_out(
+            source,
+            "Params",
+            size_of::<Params>(),
+            &[
+                ("size", offset_of!(Params, size)),
+                ("tiles", offset_of!(Params, tiles)),
+                ("cells", offset_of!(Params, cells)),
+                ("reach", offset_of!(Params, reach)),
+                ("floor", offset_of!(Params, floor)),
+                ("colors", offset_of!(Params, colors)),
+            ],
+        );
+        crate::wgsl_layout::assert_laid_out(
+            source,
+            "Tap",
+            size_of::<Tap>(),
+            &[
+                ("dy", offset_of!(Tap, dy)),
+                ("dx", offset_of!(Tap, dx)),
+                ("w", offset_of!(Tap, w)),
+            ],
+        );
+        crate::wgsl_layout::assert_laid_out(
+            source,
+            "Interp",
+            size_of::<Estimate>(),
+            &[
+                ("n", offset_of!(Estimate, n)),
+                ("taps", offset_of!(Estimate, taps)),
+            ],
+        );
+        crate::wgsl_layout::assert_laid_out(
+            source,
+            "Read",
+            size_of::<ReadTaps>(),
+            &[
+                ("n", offset_of!(ReadTaps, n)),
+                ("taps", offset_of!(ReadTaps, taps)),
+            ],
+        );
     }
 
     /// Every estimate of every phase fits the table the shader reads.

@@ -20,6 +20,8 @@ use greycard_library::thumbs::{Tag, Thumb, Thumbs};
 mod ahead;
 #[cfg(test)]
 mod ahead_tests;
+#[cfg(test)]
+mod auto_light_tests;
 mod base;
 mod decode;
 mod depth;
@@ -85,7 +87,7 @@ use self::{
     decode::{kept_open, lens_report, open_told, timed_open},
     develop::{Round, develop_aside, develop_round},
     engine::{left_out_of, left_out_words, run},
-    export::{Written, export_open, export_other, seeded, walk_for_export},
+    export::{Written, auto_light_other, export_open, export_other, seeded, walk_for_export},
     held::{Held, develop_held},
     keep::keep_open,
     masks::{MasksMade, learned_masks, masks_for, person_on},
@@ -327,6 +329,11 @@ pub enum Job {
     /// `PersonOn`. One a frame, so a develop asked for goes first
     /// between any two.
     PersonOn(Box<PersonJob>),
+    /// What the Light section's Auto sets on a frame that isn't open,
+    /// one of a selection it was pressed on: answered with `AutoLight`.
+    /// The window sends the next once one has landed, and says when the
+    /// last has ([`Worker::auto_light_over`]).
+    AutoLight(Box<AutoLightJob>),
     /// Fetch a model into the store; on its own thread. `warm`: on a
     /// Mac, Core ML's compile of it is made once it lands
     /// (`ai::warm_core_ml`), for a fetch of every model at once.
@@ -370,6 +377,7 @@ impl Job {
             Job::Keep { .. } => "a save",
             Job::MasksFor(_) => "another frame's masks",
             Job::PersonOn(_) => "a person on another frame",
+            Job::AutoLight(_) => "Auto on another frame",
             Job::Fetch { .. }
             | Job::FetchRuntime { .. }
             | Job::FetchLenses
@@ -393,6 +401,31 @@ pub struct PersonJob {
     pub carried: Option<greycard_edit::mask::Person>,
     /// The person picked on the other frame, and how.
     pub wanted: crate::ai::Picked,
+}
+
+/// A frame to read Auto's light of ([`Job::AutoLight`]).
+#[derive(Debug, Clone)]
+pub struct AutoLightJob {
+    /// Which run of Auto over a selection it is of.
+    pub run: u64,
+    pub frame: Frame,
+    /// The frame's line's edit, its learned blend seeded already, and
+    /// its quarter turns.
+    pub edit: Edit,
+    pub turn: u8,
+    /// Set by the run's Stop.
+    pub stop: greycard_core::stop::Stop,
+}
+
+/// Why a frame of a run of Auto got no light.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoAutoLight {
+    /// Its file is a picture already rendered, which Auto takes none of.
+    NotRaw,
+    /// The run was stopped.
+    Stopped,
+    /// It could not be read or developed, or its film is not here.
+    Failed(String),
 }
 
 /// What the learned denoiser did for a develop.
@@ -559,6 +592,16 @@ pub enum LensReport {
     NoLensName,
     /// The lens is not in the database.
     Unknown(String),
+    /// The file corrects its lens by tables of the camera's own
+    /// (`Shot::lens_tables`): the lens it names, which corrections there
+    /// are for the frame, and what the database makes of the file, which
+    /// an edit made before the tables were read is corrected by
+    /// ([`LensReport::under`]).
+    Camera {
+        lens: String,
+        carries: crate::lens::Carries,
+        matched: Box<LensReport>,
+    },
     /// The lens found, whether the body was, whether the profile was
     /// measured on a smaller sensor than the body's, and which
     /// corrections it has for the frame.
@@ -568,6 +611,44 @@ pub enum LensReport {
         smaller_sensor: bool,
         carries: crate::lens::Carries,
     },
+}
+
+impl LensReport {
+    /// What corrects the file's own lens under `lens`: the database for
+    /// an edit that wants no tables of the camera's.
+    pub fn under(&self, lens: &greycard_edit::Lens) -> &Self {
+        match self {
+            Self::Camera { matched, .. } if !lens.camera_tables => matched,
+            _ => self,
+        }
+    }
+
+    /// `now`, a Lens section changed from `was`, as the file takes it:
+    /// its own lens picked again after another is the camera's tables,
+    /// where it has them, on an edit made before they were read too.
+    pub fn picked(&self, was: &greycard_edit::Lens, now: &mut greycard_edit::Lens) {
+        if matches!(self, Self::Camera { .. })
+            && now.chosen.is_from_file()
+            && !was.chosen.is_from_file()
+        {
+            now.camera_tables = true;
+        }
+    }
+
+    /// Whether this machine has no lens database.
+    pub fn no_database(&self) -> bool {
+        match self {
+            Self::NoDatabase => true,
+            Self::Camera { matched, .. } => matched.no_database(),
+            _ => false,
+        }
+    }
+
+    /// Whether a database is missed for this frame: there is none, and
+    /// no table of the camera's straightens the picture without it.
+    pub fn misses_database(&self) -> bool {
+        self.no_database() && !matches!(self, Self::Camera { carries, .. } if carries.distortion)
+    }
 }
 
 /// What kind of file is open.
@@ -824,6 +905,12 @@ pub enum Outcome {
         batch: u64,
         frame: Frame,
         found: Result<crate::ai::PersonOn, String>,
+    },
+    /// The light Auto sets on `frame`, for run `run` over a selection.
+    AutoLight {
+        run: u64,
+        frame: Frame,
+        found: Result<greycard_edit::auto::LightChanges, NoAutoLight>,
     },
     /// What the Landscape button offers on the open picture, `file`,
     /// the largest first, with the provider and the seconds; or why it
@@ -1084,6 +1171,14 @@ struct Queue {
     /// (`Job::PersonOn`), behind the open frame's own masks and the
     /// exports.
     people_on: std::collections::VecDeque<Job>,
+    /// The frames Auto reads the light of (`Job::AutoLight`), behind the
+    /// exports and the people: one at a time, but for one stopped.
+    auto_light: std::collections::VecDeque<Job>,
+    /// The stop of the last of them sent, for the editor's leaving.
+    auto_light_stop: Option<greycard_core::stop::Stop>,
+    /// The run of Auto is over: the models it shares with an export's
+    /// frames go, unless an export is still to use them.
+    auto_light_over: bool,
     /// A Subject model arrived since the one loaded, if any: drop it,
     /// so the next Subject mask picks up the new file rather than the
     /// one already running.
@@ -1130,7 +1225,7 @@ struct Queue {
     remove_by_test: Option<engine::RemoveByTest>,
     /// The open frame's depth made with no model, by this stand-in
     /// (`Ai::depth_by_test`): for a test of the depth's rounds.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     depth_by_test: Option<fn(&greycard_ai::Rgb8) -> greycard_ai::depth::Raw>,
     /// The patient waits the worker had slept by the end of each export
     /// frame, in order (`crate::ai::waits_by_test`).
@@ -1626,6 +1721,8 @@ impl Blame {
             // A frame of a set is caught where it runs, and counted
             // there as the set's failure.
             Job::ExportSet { .. } | Job::ExportFrame { .. } => Blame::Nobody,
+            // Caught where it runs, and answered there.
+            Job::AutoLight(_) => Blame::Nobody,
             Job::Mask { key, shape, .. } => Blame::Mask {
                 key: *key,
                 shape: shape.clone(),

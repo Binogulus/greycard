@@ -40,7 +40,23 @@ const BORDER: usize = 3;
 /// dcraw's gradient terms: two sample offsets `(y1, x1)`, `(y2, x2)`, the
 /// weight as a power of two, and the directions (a bit per [`CHOOD`]
 /// entry) their difference contributes to.
-const TERMS: [(i8, i8, i8, i8, u8, u8); 64] = [
+type Spec = (i8, i8, i8, i8, u8, u8);
+
+// One table for the general path, the GPU, and the fixed Bayer sums.
+// Visiting the literals lets the compiler resolve each sample offset,
+// weight, and direction mask before the pixel loop.
+macro_rules! gradient_table {
+    ($($term:expr),+ $(,)?) => {
+        const TERMS: [Spec; 64] = [$($term),+];
+
+        #[inline]
+        fn for_each_term(mut add: impl FnMut(Spec)) {
+            $(add($term);)+
+        }
+    };
+}
+
+gradient_table![
     (-2, -2, 0, -1, 0, 0x01),
     (-2, -2, 0, 0, 1, 0x01),
     (-2, -1, -1, 0, 0, 0x01),
@@ -126,7 +142,7 @@ const CHOOD: [(i8, i8); 8] = [
 /// `x * 1.0` and `x + 0.0` are exact, so the sums are the bits the branch
 /// gave. A difference that was not finite would not be, since `NaN * 0.0`
 /// and `inf * 0.0` are NaN where the branch left the direction alone;
-/// [`Mosaic::green`] says so in a debug build.
+/// [`Mosaic::gradients`] says so in a debug build.
 #[derive(Clone, Copy)]
 struct Term {
     d1: (isize, isize),
@@ -142,6 +158,9 @@ struct Mosaic<'a> {
     width: usize,
     /// Four-color index by phase `[y & 1][x & 1]`.
     color: [[usize; 2]; 2],
+    /// Each site in the 2x2 cell has its own four-color index, and
+    /// every weighted difference will be finite.
+    fixed: bool,
     /// Gradient terms by phase.
     terms: [[Vec<Term>; 2]; 2],
 }
@@ -192,6 +211,7 @@ impl Mosaic<'_> {
             [terms_for(1, 0), terms_for(1, 1)],
         ];
         Mosaic {
+            fixed: false,
             samples,
             width,
             color,
@@ -222,6 +242,25 @@ impl Mosaic<'_> {
         if self.fc(y, x) == c {
             return self.raw(y, x);
         }
+        if self.fixed {
+            // The other phase is either on one axis (two sites of
+            // weight two) or on both diagonals (four of weight one).
+            // Read in the same row-major order as the loop below.
+            let mut sum = 0.0;
+            if self.fc(y - 1, x) == c {
+                sum += 2.0 * self.raw(y - 1, x);
+                sum += 2.0 * self.raw(y + 1, x);
+            } else if self.fc(y, x - 1) == c {
+                sum += 2.0 * self.raw(y, x - 1);
+                sum += 2.0 * self.raw(y, x + 1);
+            } else {
+                sum += self.raw(y - 1, x - 1);
+                sum += self.raw(y - 1, x + 1);
+                sum += self.raw(y + 1, x - 1);
+                sum += self.raw(y + 1, x + 1);
+            }
+            return sum / 4.0;
+        }
         let mut sum = 0.0;
         let mut weight = 0.0;
         for dy in -1..=1isize {
@@ -239,9 +278,27 @@ impl Mosaic<'_> {
         sum / weight
     }
 
-    /// The VNG green at an interior pixel. `greens` must hold rows `y-1`
-    /// to `y+1` of the two interpolated green planes.
-    fn green(&self, y: usize, x: usize, greens: &Greens) -> f32 {
+    // In four distinct phases, two samples match exactly when their
+    // offsets differ by even amounts on both axes. The diagonal
+    // exclusion in terms_for is then one step and cannot apply.
+    fn fixed_gradients(&self, y: usize, x: usize) -> [f32; 8] {
+        let mut sums = [0.0; 8];
+        for_each_term(|(y1, x1, y2, x2, weight, mask)| {
+            if (y1 - y2) % 2 == 0 && (x1 - x2) % 2 == 0 {
+                let a = self.at(y, x, y1 as isize, x1 as isize);
+                let b = self.at(y, x, y2 as isize, x2 as isize);
+                let diff = (a - b).abs() * (1u32 << weight) as f32;
+                for (g, sum) in sums.iter_mut().enumerate() {
+                    if mask & (1 << g) != 0 {
+                        *sum += diff;
+                    }
+                }
+            }
+        });
+        sums
+    }
+
+    fn gradients(&self, y: usize, x: usize) -> [f32; 8] {
         let mut gval = [0.0f32; 8];
         for t in &self.terms[y & 1][x & 1] {
             let diff =
@@ -254,6 +311,17 @@ impl Mosaic<'_> {
                 *v += diff * g;
             }
         }
+        gval
+    }
+
+    /// The VNG green at an interior pixel. `greens` must hold rows `y-1`
+    /// to `y+1` of the two interpolated green planes.
+    fn green(&self, y: usize, x: usize, greens: &Greens) -> f32 {
+        let gval = if self.fixed {
+            self.fixed_gradients(y, x)
+        } else {
+            self.gradients(y, x)
+        };
         let lo = gval.iter().copied().fold(f32::INFINITY, f32::min);
         let hi = gval.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let thold = lo + hi * 0.5;
@@ -455,19 +523,31 @@ impl<'a> Vng4<'a> {
                 "VNG4 needs a 2x2 Bayer pattern, got {pattern}"
             )));
         }
+        // Check the bounds in the existing pass over the samples. A
+        // difference can be twice the largest magnitude, its weight at
+        // most two. Only finite differences can skip a zero multiplier.
+        let empty = || (1.0f32, true);
+        let (ceiling, bounded) = samples
+            .par_iter()
+            .copied()
+            .fold(empty, |(high, ok), s| {
+                (high.max(s), ok && s.abs() <= f32::MAX / 4.0)
+            })
+            .reduce(empty, |(a, left), (b, right)| (a.max(b), left && right));
+        let mut mosaic = Mosaic::new(samples, width, pattern);
+        let phases = mosaic
+            .color
+            .iter()
+            .flatten()
+            .fold(0, |bits, c| bits | 1 << c);
+        mosaic.fixed = bounded && phases == 0b1111;
         Ok(Self {
-            mosaic: Mosaic::new(samples, width, pattern),
+            mosaic,
             samples,
             pattern,
             width,
             height,
-            // The largest sample, in parallel: the maximum is exact and
-            // does not care in what order it is taken.
-            ceiling: samples
-                .par_iter()
-                .copied()
-                .fold(|| 1.0f32, f32::max)
-                .reduce(|| 1.0f32, f32::max),
+            ceiling,
             small: width < 2 * BORDER + 2 || height < 2 * BORDER + 2,
         })
     }
@@ -650,6 +730,69 @@ mod tests {
                 assert!(t.len() > 20 && t.len() < 64, "{}", t.len());
             }
         }
+    }
+
+    #[test]
+    fn fixed_sums_and_green_planes_match_the_general_path() {
+        assert!(TERMS.iter().all(|term| term.4 <= 1));
+        for (sx, sy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let pattern = CfaPattern::rggb().shifted(sx, sy);
+            for (w, h) in [
+                (8, 8),
+                (97, BAND - 1),
+                (48, BAND),
+                (103, BAND + 1),
+                (99, 2 * BAND + 3),
+            ] {
+                let mut samples = synthetic(w, h, &pattern);
+                samples[..w * (h / 3)].fill(0.25);
+                let edge = w * (h / 2) + 2;
+                samples[edge..edge + 4].copy_from_slice(&[-0.0, -0.05, 4.0, 65504.0]);
+                let mut vng = Vng4::new(&samples, w, h, &pattern).unwrap();
+                assert!(vng.mosaic.fixed);
+                let m = &vng.mosaic;
+                for y in 2..h - 2 {
+                    for x in 2..w - 2 {
+                        assert_eq!(
+                            m.fixed_gradients(y, x).map(f32::to_bits),
+                            m.gradients(y, x).map(f32::to_bits),
+                            "{pattern} at ({x},{y})"
+                        );
+                    }
+                }
+                let mut fixed = vec![0.0; w * h * 3];
+                let mut general = fixed.clone();
+                for y in (0..h).step_by(BAND) {
+                    let end = (y + BAND).min(h);
+                    let band = y * w * 3..end * w * 3;
+                    vng.mosaic.fixed = true;
+                    vng.rows(y, end, &mut fixed[band.clone()]);
+                    vng.mosaic.fixed = false;
+                    vng.rows(y, end, &mut general[band]);
+                }
+                for (i, (a, b)) in fixed.iter().zip(general).enumerate() {
+                    assert_eq!(a.to_bits(), b.to_bits(), "{pattern} {w}x{h} sample {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_sums_require_distinct_phases_and_bounded_samples() {
+        let mut pattern = CfaPattern::rggb();
+        for value in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            -f32::MAX,
+        ] {
+            let mut samples = [0.5; 64];
+            samples[17] = value;
+            assert!(!Vng4::new(&samples, 8, 8, &pattern).unwrap().mosaic.fixed);
+        }
+        pattern.colors[0] = CfaColor::Green;
+        assert!(!Vng4::new(&[0.5; 64], 8, 8, &pattern).unwrap().mosaic.fixed);
     }
 
     #[test]
