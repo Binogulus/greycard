@@ -1,4 +1,4 @@
-//! `greycard publish`: keep local exported folders synchronized with
+//! `greycard publish`: keep local exported folders in sync with
 //! source folders of frames edited in greycard.
 
 use std::path::PathBuf;
@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use greycard_engine::headless::{FAILED, LEFT_OUT, WRITTEN};
 use greycard_engine::publish::{
-    self, FrameAction, Manifest, PublishPlan, Replaced, RunOptions, Store, Target,
+    self, FrameAction, Manifest, PublishPlan, Replaced, RunLock, RunOptions, StaleReason, Store,
+    Target,
 };
 use greycard_engine::settings::Shared;
 
@@ -17,20 +18,21 @@ pub(crate) enum PublishAction {
     Add {
         /// Unique name for this publish target (e.g. `web`, `portfolio`)
         name: String,
-        /// Source folder containing RAWs and/or pictures
+        /// Source folder containing raws and/or pictures
         source: PathBuf,
         /// Local destination folder kept in sync with the source
         destination: PathBuf,
         /// Scan subfolders of the source recursively (skipping hidden
-        /// folders and symlinks to directories)
+        /// folders and symlinks to folders)
         #[arg(short, long)]
         recursive: bool,
         /// With --recursive, flatten outputs into the destination root
         /// instead of mirroring the source's subfolder tree
         #[arg(long, requires = "recursive")]
         flat: bool,
-        /// Remove previously published files when their source disappears
-        /// or no longer matches --filter (off by default)
+        /// Delete previously published files for good (not to the trash)
+        /// when their source disappears or no longer matches --filter
+        /// (off by default)
         #[arg(long)]
         remove: bool,
         /// Only publish frames matching this sidecar filter (e.g.
@@ -51,9 +53,10 @@ pub(crate) enum PublishAction {
         version_name: Option<String>,
         /// Replace an existing publish target of the same name. Keeps the
         /// existing manifest when the destination folder is unchanged so
-        /// already-published files stay tracked; clears the manifest when
-        /// the destination changes (leaving files in the old folder
-        /// untouched on disk)
+        /// already-published files stay tracked (with --remove and a new
+        /// source folder, the next run deletes those old files); clears
+        /// the manifest when the destination changes (leaving files in
+        /// the old folder untouched on disk)
         #[arg(long)]
         force: bool,
     },
@@ -73,12 +76,12 @@ pub(crate) enum PublishAction {
         #[arg(long)]
         verify: bool,
     },
-    /// Synchronize one publish target (or all of them with --all)
+    /// Sync one publish target (or all of them with --all)
     Run {
-        /// Name of the publish target to synchronize
+        /// Name of the publish target to sync
         #[arg(conflicts_with = "all")]
         name: Option<String>,
-        /// Synchronize every configured publish target
+        /// Sync every configured publish target
         #[arg(long)]
         all: bool,
         /// Print what would be added, updated, or removed without touching disk
@@ -111,8 +114,9 @@ pub(crate) enum PublishAction {
 pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
     let publish_dir = match dir {
         Some(p) => p,
-        None => publish::default_publish_dir()
-            .context("could not determine data directory for publish")?,
+        None => {
+            publish::default_publish_dir().context("could not determine data folder for publish")?
+        }
     };
     let store_path = publish::store_path(&publish_dir);
     let shared = Shared::load();
@@ -152,7 +156,13 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
                 format,
                 version_name,
             };
+            let _store_lock = RunLock::acquire_store(&publish_dir)?;
             let mut store = Store::load_from(&store_path)?;
+            let _target_lock = if force && store.get(&name).is_some() {
+                Some(RunLock::acquire(&publish_dir, &name)?)
+            } else {
+                None
+            };
             let replaced = store.add(target.clone(), force)?;
             store.save_to(&store_path)?;
             let mpath = publish::manifest_path(&publish_dir, &target.name);
@@ -164,7 +174,7 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
                 if target.remove { "on" } else { "off" }
             );
             if let Replaced::Replaced(prev) = replaced {
-                if prev.destination != target.destination {
+                if !publish::same_folder(&prev.destination, &target.destination) {
                     if mpath.exists() {
                         let _ = std::fs::remove_file(&mpath);
                     }
@@ -173,10 +183,18 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
                         prev.destination.display()
                     );
                 } else if mpath.exists() {
-                    println!(
-                        "  kept existing manifest (files already published in {} stay tracked)",
-                        target.destination.display()
-                    );
+                    if !publish::same_folder(&prev.source, &target.source) && target.remove {
+                        println!(
+                            "  source changed with the same destination: because --remove is on, \
+                             the next run will delete previously published files from {}",
+                            prev.source.display()
+                        );
+                    } else {
+                        println!(
+                            "  kept existing manifest (files already published in {} stay tracked)",
+                            target.destination.display()
+                        );
+                    }
                 }
             }
             Ok(WRITTEN)
@@ -189,9 +207,10 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
             }
             for target in &store.targets {
                 let mpath = publish::manifest_path(&publish_dir, &target.name);
-                let tracked = Manifest::load_from(&mpath, &target.name)
-                    .map(|m| m.entries.len())
-                    .unwrap_or(0);
+                let published = match Manifest::load_from(&mpath, &target.name) {
+                    Ok(m) => format!("{} files", m.entries.len()),
+                    Err(e) => format!("manifest unreadable ({e})"),
+                };
                 println!("{}", target.name);
                 println!("  source:      {}", target.source.display());
                 println!("  destination: {}", target.destination.display());
@@ -222,15 +241,25 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
                 if let Some(v) = &target.version_name {
                     println!("  version:     {v}");
                 }
-                println!("  published:   {tracked} files");
+                println!("  published:   {published}");
             }
             Ok(WRITTEN)
         }
         PublishAction::Remove { name } => {
+            let _store_lock = RunLock::acquire_store(&publish_dir)?;
             let mut store = Store::load_from(&store_path)?;
-            let Some(removed) = store.remove(&name) else {
+            let Some(existing) = store.get(&name) else {
                 anyhow::bail!("no publish target named {name:?}");
             };
+            let existing_name = existing.name.clone();
+            // Hold the target lock while removing so we never delete a
+            // manifest out from under a running publish. Leave the lock
+            // file itself on disk: unlinking a flocked file lets another
+            // process create a fresh inode and race the lock.
+            let _target_lock = RunLock::acquire(&publish_dir, &existing_name)?;
+            let removed = store
+                .remove(&existing_name)
+                .expect("target checked above must exist");
             store.save_to(&store_path)?;
             let mpath = publish::manifest_path(&publish_dir, &removed.name);
             if mpath.exists() {
@@ -251,13 +280,26 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
                 verify,
                 ..Default::default()
             };
+            let index = greycard_library::Library::user_path();
+            let mut worst = WRITTEN;
             for target in targets {
                 let mpath = publish::manifest_path(&publish_dir, &target.name);
-                let manifest = Manifest::load_from(&mpath, &target.name)?;
-                let p = publish::plan(target, &manifest, &shared, &opts, None)?;
-                print_plan(&p);
+                match Manifest::load_from(&mpath, &target.name).and_then(|manifest| {
+                    publish::plan(target, &manifest, &shared, &opts, index.clone())
+                }) {
+                    Ok(p) => {
+                        if !p.unready.is_empty() {
+                            worst = FAILED;
+                        }
+                        print_plan(&p);
+                    }
+                    Err(e) => {
+                        eprintln!("publish {}: {e:?}", target.name);
+                        worst = FAILED;
+                    }
+                }
             }
-            Ok(WRITTEN)
+            Ok(worst)
         }
         PublishAction::Run {
             name,
@@ -271,7 +313,10 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
             cpu,
         } => {
             let store = Store::load_from(&store_path)?;
-            let targets = select_targets(&store, name.as_deref(), all)?;
+            let target_names: Vec<String> = select_targets(&store, name.as_deref(), all)?
+                .into_iter()
+                .map(|t| t.name.clone())
+                .collect();
             let opts = RunOptions {
                 dry_run,
                 no_remove,
@@ -283,10 +328,51 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
             let index = greycard_library::Library::user_path();
             let mut worst = WRITTEN;
 
-            for target in targets {
+            for target_name in target_names {
+                let _lock = if !dry_run {
+                    match RunLock::acquire(&publish_dir, &target_name) {
+                        Ok(lock) => Some(lock),
+                        Err(e) => {
+                            eprintln!("publish {target_name}: {e:?}");
+                            worst = FAILED;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
+                // Reload the store under the target lock so a concurrent
+                // `remove` or `add --force` while an earlier target was
+                // running is respected instead of running stale settings.
+                let fresh = match Store::load_from(&store_path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("publish {target_name}: {e:?}");
+                        worst = FAILED;
+                        continue;
+                    }
+                };
+                let Some(target) = fresh.get(&target_name) else {
+                    eprintln!("publish {target_name}: removed since this run started");
+                    continue;
+                };
                 let mpath = publish::manifest_path(&publish_dir, &target.name);
-                let mut manifest = Manifest::load_from(&mpath, &target.name)?;
-                let p = publish::plan(target, &manifest, &shared, &opts, index.clone())?;
+                let mut manifest = match Manifest::load_from(&mpath, &target.name) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        eprintln!("publish {}: {e:?}", target.name);
+                        worst = FAILED;
+                        continue;
+                    }
+                };
+                let p = match publish::plan(target, &manifest, &shared, &opts, index.clone()) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("publish {}: {e:?}", target.name);
+                        worst = FAILED;
+                        continue;
+                    }
+                };
                 if dry_run {
                     print_plan(&p);
                 }
@@ -307,6 +393,9 @@ pub(crate) fn run(dir: Option<PathBuf>, action: PublishAction) -> Result<u8> {
                     eprintln!("  failed: {path}: {err}");
                 }
                 worst = combine_codes(worst, outcome.code());
+            }
+            if !dry_run {
+                greycard_ai::runtime::end(worst);
             }
             Ok(worst)
         }
@@ -360,7 +449,11 @@ fn print_plan(plan: &PublishPlan) {
     if !plan.stale_kept.is_empty() {
         let n = plan.stale_kept.len();
         let word = if n == 1 { "file" } else { "files" };
-        println!("  note: {n} stale {word} left (remove is off)");
+        let why = match plan.stale_reason {
+            Some(StaleReason::NoRemoveFlag) => "skipped by --no-remove",
+            Some(StaleReason::RemoveOff) | None => "remove is off",
+        };
+        println!("  note: {n} stale {word} left ({why})");
     }
 }
 

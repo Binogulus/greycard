@@ -228,8 +228,8 @@ enum Command {
     /// Local-filesystem publish targets: keep exported folders in sync
     /// with source folders of frames edited in greycard
     Publish {
-        /// A publish directory other than the user's (`publish/` under
-        /// the data directory, beside `collections/`)
+        /// A publish folder other than the user's (`publish/` under
+        /// the data folder, beside `collections/`)
         #[arg(long, value_name = "DIR", global = true)]
         dir: Option<PathBuf>,
         #[command(subcommand)]
